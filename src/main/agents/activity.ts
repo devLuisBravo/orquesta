@@ -40,6 +40,11 @@ const WORKING_EVENTS = new Set<HookEventName>([
   'SubagentStop'
 ])
 
+const SUBAGENT_EVENTS = new Set<HookEventName>(['SubagentStart', 'SubagentStop'])
+
+/** Estados de reposo: de ellos solo sale el agente principal (prompt o herramienta propia). */
+const REST_ACTIVITIES = new Set<AgentActivity>(['idle', 'done', 'failed'])
+
 /** Origen de un evento: `main` (agente principal) o el `agent_id` del subagente. */
 export const MAIN_ORIGIN = 'main'
 
@@ -130,6 +135,14 @@ export function nextActivity(prev: ActivityState, input: ActivityInput): Activit
   }
 
   if (!WORKING_EVENTS.has(input.event)) return unchanged(prev)
-  if (prev.activity === 'needs-input' && prev.needsInputOrigin !== origin) return unchanged(prev)
+  if (prev.activity === 'needs-input') {
+    return prev.needsInputOrigin === origin ? enter(prev, 'working') : unchanged(prev)
+  }
+  // Desde un estado de reposo solo el principal reabre el trabajo. Tras `Stop`, Claude Code sigue
+  // ejecutando subagentes internos (títulos, resúmenes…) que mandan SubagentStop sin SubagentStart:
+  // no deben devolver el agente a azul.
+  if (REST_ACTIVITIES.has(prev.activity) && (origin !== MAIN_ORIGIN || SUBAGENT_EVENTS.has(input.event))) {
+    return unchanged(prev)
+  }
   return enter(prev, 'working')
 }

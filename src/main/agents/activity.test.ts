@@ -29,13 +29,42 @@ function run(inputs: ActivityInput[], start: ActivityState = INITIAL_ACTIVITY) {
 }
 
 describe('nextActivity: tabla de estados', () => {
-  it.each<HookEventName>(['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'SubagentStart', 'SubagentStop'])(
-    '%s → working, sin aviso',
+  it.each<HookEventName>(['UserPromptSubmit', 'PreToolUse', 'PostToolUse'])(
+    '%s del principal → working, sin aviso (también desde reposo)',
     (event) => {
       expect(nextActivity(at('idle'), hook(event))).toEqual({ state: at('working'), alert: null })
       expect(nextActivity(at('done'), hook(event)).state.activity).toBe('working')
+      expect(nextActivity(at('failed'), hook(event)).state.activity).toBe('working')
     }
   )
+
+  it.each<HookEventName>(['SubagentStart', 'SubagentStop'])('%s mantiene working mientras trabaja', (event) => {
+    expect(nextActivity(at('working'), hook(event, { agentId: 'sub-1' }))).toEqual({ state: at('working'), alert: null })
+  })
+
+  it.each<[HookEventName, string | null]>([
+    ['SubagentStart', 'sub-1'],
+    ['SubagentStop', 'sub-1'],
+    ['PreToolUse', 'sub-1'],
+    ['PostToolUse', 'sub-1']
+  ])('desde reposo, %s de un subagente no reabre el trabajo', (event, agentId) => {
+    for (const rest of ['idle', 'done', 'failed'] as const) {
+      expect(nextActivity(at(rest), hook(event, { agentId }))).toEqual({ state: at(rest), alert: null })
+    }
+  })
+
+  it('regresión: Stop seguido de un SubagentStop interno (sin SubagentStart) se queda en verde', () => {
+    const r = run([
+      hook('UserPromptSubmit'),
+      hook('PreToolUse', { toolName: 'Write' }),
+      hook('PermissionRequest', { toolName: 'Write' }),
+      hook('PostToolUse', { toolName: 'Write' }),
+      hook('Stop'),
+      hook('SubagentStop', { agentId: 'a98c9e8287fc82bf3' })
+    ])
+    expect(r.activities).toEqual(['working', 'working', 'needs-input', 'working', 'done', 'done'])
+    expect(r.alerts.filter(Boolean)).toEqual(['attention', 'done'])
+  })
 
   it.each<[string, ActivityInput]>([
     ['PermissionRequest', hook('PermissionRequest', { toolName: 'Bash' })],
