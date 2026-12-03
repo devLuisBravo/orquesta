@@ -9,6 +9,7 @@ import {
   PERMISSION_MODES,
   type AgentRecord,
   type AgentWorktree,
+  type AppSettings,
   type LaunchRequest,
   type Space
 } from './types'
@@ -84,8 +85,31 @@ export const AgentRecordSchema: z.ZodType<AgentRecord> = z.object({
   effort: EffortSchema.nullable(),
   permissionMode: PermissionModeSchema.nullable(),
   createdAt: z.string(),
-  lastStatus: AgentStatusSchema
+  lastStatus: AgentStatusSchema,
+  // Opcional: los registros de la Fase 1 no lo tienen.
+  currentSessionId: IdSchema.optional()
 })
+
+export const AppSettingsSchema: z.ZodType<AppSettings> = z.object({
+  soundEnabled: z.boolean(),
+  volume: z.number().min(0).max(1),
+  showCost: z.boolean()
+})
+
+/** Cambio parcial de ajustes: solo claves conocidas. */
+export const AppSettingsPatchSchema: z.ZodType<Partial<AppSettings>> = z
+  .object({
+    soundEnabled: z.boolean().optional(),
+    volume: z.number().min(0).max(1).optional(),
+    showCost: z.boolean().optional()
+  })
+  .strict()
+
+/** Imagen PNG pequeña (insignia de la barra de tareas) como data URL. */
+const BadgeImageSchema = z
+  .string()
+  .max(200_000)
+  .regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/, 'La insignia debe ser un PNG en data URL')
 
 const UrlSchema = z
   .string()
@@ -119,7 +143,11 @@ export const invokeArgSchemas: InvokeArgSchemas = {
   [INVOKE.agentBuffer]: z.tuple([IdSchema]),
   [INVOKE.clipboardRead]: z.tuple([]),
   [INVOKE.clipboardWrite]: z.tuple([z.string().max(10_000_000)]),
-  [INVOKE.openExternal]: z.tuple([UrlSchema])
+  [INVOKE.openExternal]: z.tuple([UrlSchema]),
+  [INVOKE.settingsGet]: z.tuple([]),
+  [INVOKE.settingsSet]: z.tuple([AppSettingsPatchSchema]),
+  [INVOKE.rateLimitsGet]: z.tuple([]),
+  [INVOKE.setBadge]: z.tuple([z.int().min(0).max(999), BadgeImageSchema.nullable()])
 }
 
 type SendArgSchemas = {
