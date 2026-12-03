@@ -14,3 +14,7 @@ Thumbs.db
 *.local.md
 .claude/settings.local.json
 .claude/worktrees/
+
+# Playwright
+test-results/
+playwright-report/

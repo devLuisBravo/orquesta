@@ -1,0 +1,187 @@
+// Tests e2e de Orquesta con un `claude` falso (e2e/fixtures/fake-claude).
+import { expect, test } from '@playwright/test'
+import type { ElectronApplication, Page } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { claudeLaunches, close, createEnv, launch, selectProject } from './helpers'
+import type { Env, SeedAgent } from './helpers'
+
+let env: Env
+let app: ElectronApplication | null = null
+
+test.beforeEach(() => {
+  env = createEnv()
+})
+
+test.afterEach(async () => {
+  if (app) await close(app)
+  app = null
+})
+
+async function start(): Promise<Page> {
+  const launched = await launch(env)
+  app = launched.app
+  return launched.page
+}
+
+/** Cierra la app y la vuelve a abrir con el mismo perfil. */
+async function restart(): Promise<Page> {
+  await close(app!)
+  app = null
+  return start()
+}
+
+/** Perfil nuevo con un agente dormido sembrado. */
+function seedSleeping(agent: SeedAgent): void {
+  env = createEnv([agent])
+}
+
+test('1. distribución de la interfaz', async () => {
+  const page = await start()
+  const space = page.getByRole('button', { name: 'space-e2e' })
+  await expect(space).toBeVisible()
+  await expect(space.locator('svg')).toBeVisible()
+  await expect(page.getByRole('button', { name: /repo-e2e/ })).toBeVisible()
+  await selectProject(page)
+  for (const name of ['Agentes', 'Servidor', 'Ajustes']) {
+    await expect(page.getByRole('tab', { name })).toBeVisible()
+  }
+})
+
+test('2. agente con un clic', async () => {
+  const page = await start()
+  await selectProject(page)
+  await page.getByRole('button', { name: 'Nuevo agente', exact: true }).last().click()
+  await expect(page.getByText('Agente 1', { exact: true }).first()).toBeVisible()
+  // xterm 6 pinta en canvas: los argumentos se leen del registro del `claude` falso.
+  await expect.poll(() => claudeLaunches(env).length, { timeout: 30_000 }).toBeGreaterThan(0)
+  expect(claudeLaunches(env)[0]).toContain('--session-id')
+})
+
+test('3. renombrar un agente', async () => {
+  const page = await start()
+  await selectProject(page)
+  await page.getByRole('button', { name: 'Nuevo agente', exact: true }).last().click()
+  await page.getByText('Agente 1', { exact: true }).first().dblclick()
+  const input = page.getByRole('textbox', { name: 'Nuevo título del agente' })
+  await input.fill('Revisor')
+  await input.press('Enter')
+  await expect(page.getByText('Revisor', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('Agente 1', { exact: true }).first()).toHaveCount(0)
+})
+
+test('4. dormir y reanudar', async () => {
+  let page = await start()
+  await selectProject(page)
+  await page.getByRole('button', { name: 'Nuevo agente', exact: true }).last().click()
+  await expect.poll(() => claudeLaunches(env).length, { timeout: 30_000 }).toBe(1)
+  const first = claudeLaunches(env)[0]
+  expect(first).toContain('--session-id')
+  const sessionId = first[first.indexOf('--session-id') + 1]
+
+  // Cierra con el agente vivo y relanza con el mismo perfil.
+  page = await restart()
+  await selectProject(page)
+  await expect(page.getByText('Agente 1', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText(/de la última vez/i).first()).toBeVisible()
+  await page.getByRole('button', { name: /Reanudar/ }).first().click()
+  await expect.poll(() => claudeLaunches(env).length, { timeout: 30_000 }).toBe(2)
+  const second = claudeLaunches(env)[1]
+  expect(second).toContain('--resume')
+  expect(second[second.indexOf('--resume') + 1]).toBe(sessionId)
+  expect(second).not.toContain('--session-id')
+})
+
+test('5. archivar y restaurar un dormido', async () => {
+  seedSleeping({ id: randomUUID(), title: 'Dormido' })
+  const page = await start()
+  await selectProject(page)
+  await expect(page.getByText('Dormido', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /Archivar/ }).first().click()
+  await expect(page.getByText('Dormido', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: /Archivados/ }).first().click()
+  await page.getByRole('button', { name: /Restaurar/ }).first().click()
+  await expect(page.getByText('Dormido', { exact: true })).toBeVisible()
+})
+
+test('6. ajustes: guardar CLAUDE.md con diff', async () => {
+  const page = await start()
+  await selectProject(page)
+  await page.getByRole('tab', { name: 'Ajustes' }).click()
+  await page.getByRole('button', { name: /^CLAUDE\.md/ }).click()
+  await page.getByRole('textbox', { name: /Contenido de/ }).fill('Responde siempre en español.')
+  await page.getByRole('button', { name: 'Guardar…' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect
+    .poll(() => {
+      try {
+        return readFileSync(join(env.repoDir, 'CLAUDE.md'), 'utf8')
+      } catch {
+        return ''
+      }
+    })
+    .toContain('Responde siempre en español.')
+})
+
+test('7. servidor con un clic', async () => {
+  writeFileSync(
+    join(env.repoDir, 'package.json'),
+    JSON.stringify({ name: 'repo-e2e', version: '1.0.0', scripts: { dev: 'node server.js' } })
+  )
+  // Escucha en un puerto libre (o el de PORT), imprime su URL y deja su PID en server.pid.
+  writeFileSync(
+    join(env.repoDir, 'server.js'),
+    [
+      "const http = require('node:http')",
+      "const fs = require('node:fs')",
+      "const server = http.createServer((_q, r) => r.end('ok'))",
+      "server.listen(Number(process.env.PORT) || 0, '127.0.0.1', () => {",
+      "  fs.writeFileSync(__dirname + '/server.pid', String(process.pid))",
+      "  console.log('http://localhost:' + server.address().port)",
+      '})',
+      ''
+    ].join('\n')
+  )
+  const page = await start()
+  await selectProject(page)
+  await page.getByRole('tab', { name: 'Servidor' }).click()
+  await page.getByRole('button', { name: 'Levantar', exact: true }).click()
+  // Con el servidor arriba aparece «Parar».
+  const stop = page.getByRole('button', { name: 'Parar', exact: true }).first()
+  await expect(stop).toBeVisible({ timeout: 30_000 })
+  await expect.poll(() => readPid(env.repoDir), { timeout: 30_000 }).not.toBeNull()
+  const pid = readPid(env.repoDir)!
+  expect(alive(pid)).toBe(true)
+  await stop.click()
+  await expect.poll(() => alive(pid), { timeout: 20_000 }).toBe(false)
+})
+
+test('8. conversación inexistente al reanudar', async () => {
+  seedSleeping({ id: randomUUID(), title: 'Fantasma', currentSessionId: '0badbeef-dead-4eef-8000-deadbeef0000' })
+  const page = await start()
+  await selectProject(page)
+  await expect(page.getByText('Fantasma', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /Reanudar/ }).first().click()
+  await expect(page.getByText(/conversación|No conversation found/i).first()).toBeVisible({ timeout: 30_000 })
+})
+
+function readPid(dir: string): number | null {
+  try {
+    return Number(readFileSync(join(dir, 'server.pid'), 'utf8')) || null
+  } catch {
+    return null
+  }
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}

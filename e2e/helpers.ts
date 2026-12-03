@@ -1,0 +1,140 @@
+// Utilidades comunes de los tests e2e: perfil temporal, repo git real y lanzamiento de la app.
+import { _electron as electron } from '@playwright/test'
+import type { ElectronApplication, Page } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join, resolve } from 'node:path'
+import { createRequire } from 'node:module'
+
+const require = createRequire(__filename)
+const electronPath: string = require('electron')
+export const ROOT = resolve(__dirname, '..')
+const FAKE_CLAUDE_DIR = join(__dirname, 'fixtures', 'fake-claude')
+
+export interface SeedAgent {
+  id: string
+  title: string
+  currentSessionId?: string
+  archivedAt?: string
+  endedWithApp?: boolean
+}
+
+export interface Env {
+  /** Carpeta del space (contiene `repo-e2e`). */
+  spaceDir: string
+  repoDir: string
+  userData: string
+  /** El `claude` falso anota aquí los argumentos de cada arranque (una línea JSON). */
+  claudeLog: string
+}
+
+/** Perfil y repo nuevos: space con `repo-e2e` (git real con un commit). */
+export function createEnv(agents: SeedAgent[] = []): Env {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'orquesta-e2e-')))
+  const spaceDir = join(base, 'space-e2e')
+  const repoDir = join(spaceDir, 'repo-e2e')
+  const userData = join(base, 'userdata')
+  mkdirSync(repoDir, { recursive: true })
+  mkdirSync(userData, { recursive: true })
+  const git = (...args: string[]): void => {
+    execFileSync('git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', ...args], {
+      cwd: repoDir,
+      stdio: 'ignore'
+    })
+  }
+  git('init', '-q')
+  writeFileSync(join(repoDir, 'README.md'), '# repo-e2e\n')
+  git('add', '.')
+  git('commit', '-q', '-m', 'init')
+
+  const spaceId = randomUUID()
+  const now = new Date().toISOString()
+  writeFileSync(
+    join(userData, 'orquesta.json'),
+    JSON.stringify({
+      version: 1,
+      spaces: [{ id: spaceId, path: spaceDir, name: 'space-e2e', addedAt: now }],
+      activeSpaceId: spaceId,
+      agents: agents.map((a) => ({
+        id: a.id,
+        title: a.title,
+        projectPath: repoDir,
+        kind: 'claude',
+        agentName: null,
+        worktree: null,
+        branch: null,
+        model: null,
+        effort: null,
+        permissionMode: null,
+        createdAt: now,
+        lastStatus: 'closed',
+        ...(a.currentSessionId ? { currentSessionId: a.currentSessionId } : {}),
+        ...(a.archivedAt ? { archivedAt: a.archivedAt } : {}),
+        ...(a.endedWithApp ? { endedWithApp: true } : {})
+      })),
+      settings: { soundEnabled: false, volume: 0, theme: 'dark' }
+    })
+  )
+  return { spaceDir, repoDir, userData, claudeLog: join(base, 'fake-claude.log') }
+}
+
+export interface Launched {
+  app: ElectronApplication
+  page: Page
+}
+
+/** Lanza Orquesta con el `claude` falso delante en el PATH y sin notificaciones ni diálogos reales. */
+export async function launch(env: Env): Promise<Launched> {
+  const clean: Record<string, string> = {}
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v !== undefined && !k.toUpperCase().startsWith('CLAUDE')) clean[k] = v
+  }
+  const pathKey = Object.keys(clean).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
+  // Se quitan del PATH las carpetas con un `claude` real: en Windows Orquesta prefiere `.exe` a `.cmd`.
+  const others = (clean[pathKey] ?? '')
+    .split(delimiter)
+    .filter((dir) => dir && !['claude', 'claude.exe', 'claude.cmd'].some((f) => existsSync(join(dir, f))))
+  clean[pathKey] = [FAKE_CLAUDE_DIR, ...others].join(delimiter)
+  clean.FAKE_CLAUDE_LOG = env.claudeLog
+  delete clean.ELECTRON_RUN_AS_NODE
+
+  const app = await electron.launch({
+    executablePath: electronPath,
+    args: ['.', `--user-data-dir=${env.userData}`],
+    cwd: ROOT,
+    env: clean
+  })
+  await app.evaluate(({ Notification, shell, dialog }) => {
+    Notification.prototype.show = () => {}
+    shell.openExternal = async () => {}
+    // «Sí» a la confirmación de cierre.
+    dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as typeof dialog.showMessageBox
+  })
+  const page = await app.firstWindow()
+  await page.waitForLoadState('domcontentloaded')
+  return { app, page }
+}
+
+/** Cierra la app (la confirmación de salir está sustituida). */
+export async function close(app: ElectronApplication): Promise<void> {
+  await app.close().catch(() => {})
+}
+
+/** Selecciona el proyecto `repo-e2e` en la columna izquierda. */
+export async function selectProject(page: Page): Promise<void> {
+  await page.getByRole('button', { name: /repo-e2e/ }).click()
+}
+
+/** Argumentos de cada arranque del `claude` falso (xterm 6 pinta en canvas: el texto no está en el DOM). */
+export function claudeLaunches(env: Env): string[][] {
+  try {
+    return readFileSync(env.claudeLog, 'utf8')
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as string[])
+  } catch {
+    return []
+  }
+}
