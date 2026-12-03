@@ -4,6 +4,8 @@
 // Uso: `npm run release` (con la versión ya subida en package.json y el árbol de git limpio).
 
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
@@ -82,6 +84,17 @@ run('npm', ['run', 'dist:win'], { inherit: true })
 // 4. El ZIP existe.
 const zipPath = join(root, 'dist', `Orquesta-${version}-win-x64.zip`)
 if (!existsSync(zipPath)) fail(`No se encontró ${relative(root, zipPath)} tras el build.`)
+
+// 4b. Orquesta.exe tiene que ser el electron.exe oficial sin tocar: si no, Smart App Control lo bloquea.
+if (isWindows) {
+  const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex')
+  const official = createRequire(import.meta.url)('electron')
+  const packed = join(root, 'dist', 'win-unpacked', `${pkg.productName ?? 'Orquesta'}.exe`)
+  if (!existsSync(packed) || sha256(packed) !== sha256(official)) {
+    fail(`${relative(root, packed)} no es el electron.exe oficial (${official}). Revisa build/afterPack.cjs antes de publicar.`)
+  }
+  console.log('Orquesta.exe = electron.exe oficial.')
+}
 
 // 5. Notas: commits desde el último tag (o los últimos 30).
 const lastTag = run('git', ['describe', '--tags', '--abbrev=0'], { allowFail: true })
