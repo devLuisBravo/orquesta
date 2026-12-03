@@ -1,7 +1,9 @@
-// Genera build/icon.png (1024) y build/icon.ico (256…16) a partir de build/icon.svg.
+// Genera los iconos a partir de build/icon-source.jpg (el logo de Orquesta):
+// build/icon.png (1024), build/icon.ico (256…16) y src/renderer/src/assets/logo.png (128, para la barra superior).
+// Esquinas redondeadas, como los iconos de Windows 11; el resto, tal cual.
 // Uso: npx electron build/make-icons.cjs --user-data-dir=<carpeta temporal>
 const { app, BrowserWindow, nativeImage } = require('electron')
-const { readFileSync, writeFileSync } = require('node:fs')
+const { readFileSync, writeFileSync, mkdirSync } = require('node:fs')
 const { join } = require('node:path')
 
 /** ICO con imágenes PNG dentro (válido desde Windows Vista). */
@@ -30,25 +32,41 @@ function toIco(pngs) {
 
 app.whenReady().then(async () => {
   const dir = __dirname
-  const svg = readFileSync(join(dir, 'icon.svg'), 'utf8')
-  const html = `<html><body style="margin:0;background:transparent">${svg}</body></html>`
-  const win = new BrowserWindow({
-    show: false,
-    width: 1024,
-    height: 1024,
-    useContentSize: true,
-    transparent: true,
-    frame: false,
-    webPreferences: { offscreen: true }
-  })
-  await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
-  await new Promise((r) => setTimeout(r, 500))
-  const full = await win.webContents.capturePage({ x: 0, y: 0, width: 1024, height: 1024 })
-  writeFileSync(join(dir, 'icon.png'), full.toPNG())
-  const png = nativeImage.createFromBuffer(full.toPNG())
+  const source = `data:image/jpeg;base64,${readFileSync(join(dir, 'icon-source.jpg')).toString('base64')}`
+  const win = new BrowserWindow({ show: false, width: 400, height: 400, webPreferences: { offscreen: true } })
+  await win.loadURL('data:text/html;charset=utf-8,<html><body></body></html>')
+  // Dibuja en un canvas de 1024 con esquinas redondeadas y devuelve el PNG en base64.
+  const base64 = await win.webContents.executeJavaScript(`
+    new Promise((resolve, reject) => {
+      const img = new Image()
+      img.onload = () => {
+        const size = 1024, r = size * 0.22
+        const c = document.createElement('canvas')
+        c.width = size
+        c.height = size
+        const g = c.getContext('2d')
+        g.imageSmoothingEnabled = true
+        g.imageSmoothingQuality = 'high'
+        g.beginPath()
+        g.roundRect(0, 0, size, size, r)
+        g.clip()
+        g.drawImage(img, 0, 0, size, size)
+        resolve(c.toDataURL('image/png').split(',')[1])
+      }
+      img.onerror = () => reject(new Error('No se pudo cargar icon-source.jpg'))
+      img.src = ${JSON.stringify(source)}
+    })
+  `)
+  const png = nativeImage.createFromBuffer(Buffer.from(base64, 'base64'))
+  writeFileSync(join(dir, 'icon.png'), png.toPNG())
   const sizes = [256, 64, 48, 32, 24, 16]
-  const ico = toIco(sizes.map((size) => ({ size, data: png.resize({ width: size, height: size, quality: 'best' }).toPNG() })))
-  writeFileSync(join(dir, 'icon.ico'), ico)
-  console.log('icon.png e icon.ico generados')
+  writeFileSync(
+    join(dir, 'icon.ico'),
+    toIco(sizes.map((size) => ({ size, data: png.resize({ width: size, height: size, quality: 'best' }).toPNG() })))
+  )
+  const assets = join(dir, '..', 'src', 'renderer', 'src', 'assets')
+  mkdirSync(assets, { recursive: true })
+  writeFileSync(join(assets, 'logo.png'), png.resize({ width: 128, height: 128, quality: 'best' }).toPNG())
+  console.log('icon.png, icon.ico y assets/logo.png generados')
   app.quit()
 })
