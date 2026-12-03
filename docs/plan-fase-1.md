@@ -1,7 +1,7 @@
 # Orquesta: plan de la Fase 1 (aprobado con ajustes)
 
-> **Estado (03/12/2026):** el paso 0.1 está hecho. Ya existen el repo `C:\Users\luisb\dev\orquesta` (rama `main`, sin commits), `CLAUDE.md`, `HANDOFF.md` y `.gitignore`.
-> **El siguiente paso es el 0.2.** La sesión debe abrirse desde esta carpeta.
+> **Estado (03/12/2026):** Fase 1 implementada, integrada y verificada (typecheck, lint, 88 tests, build y prueba real por CDP). `tree-kill` no hizo falta: en las pruebas no quedó ningún huérfano, ni con servidores MCP vivos.
+> **Pendiente:** la verificación manual de Luis (sección Verificación). La Fase 2 no empieza hasta que la apruebe.
 
 ## Contexto
 

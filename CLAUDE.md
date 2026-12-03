@@ -17,19 +17,26 @@ El encargo completo, las fases y los criterios de aceptación están en `HANDOFF
 
 ## Stack
 
-Electron + electron-vite + React + TypeScript estricto · `@xterm/xterm` · `node-pty` (recompilado con `@electron/rebuild`) · `chokidar` · `yaml` · `zod` · `tree-kill` · persistencia JSON en `userData` · `vitest` (+ Playwright para E2E más adelante).
+Electron 45 + electron-vite 6 + React 19 + TypeScript 6 estricto + Tailwind 4 · `@xterm/xterm` · `node-pty` 1.1 (binarios N-API precompilados en Windows y macOS) · `zod` · `zustand` · persistencia JSON propia en `userData` · `vitest`. Llegan en su fase: `tree-kill` (3), `chokidar` y `yaml` (4), Playwright (5).
 
 ## Estructura
 
-<!-- Rellenar al terminar el andamiaje de la Fase 1: carpetas de main, preload, renderer y shared, y qué vive en cada una. -->
+- `src/shared/`: tipos del dominio (`types.ts`), contrato IPC (`ipc.ts`, sin dependencias en ejecución), esquemas zod (`schemas.ts`, solo para main) y slugs. Sin Node ni DOM.
+- `src/main/`: ventana y ciclo de vida (`index.ts`), handlers IPC validados (`ipc.ts`), `agents/` (PTYs, argv, worktrees, árbol de procesos), `env/` (PATH y binario de `claude`), `spaces/`, `store/` (`orquesta.json`), `pty/`.
+- `src/preload/`: `window.orquesta` por `contextBridge`. Va con sandbox: solo importa constantes de `@shared/ipc`, nunca zod ni `node_modules`.
+- `src/renderer/`: React + zustand (`state/`), `components/` (layout, terminal, diálogos), `lib/`.
+- Tests junto al código (`*.test.ts`) en `main/` y `shared/`.
 
 ## Comandos
 
-<!-- Rellenar al terminar el andamiaje: dev, build, test, lint, rebuild de node-pty. -->
+- `npm run dev`: app en desarrollo. Main no se recarga en caliente: reiniciar tras cambiar `src/main/`.
+- `npm run typecheck` · `npm run lint` · `npm test` · `npm run build`.
+- `npm run rebuild:pty`: solo en Linux.
+- Probar sin tocar los datos reales: `npx electron-vite dev --remoteDebuggingPort 9333 -- --user-data-dir=<carpeta temporal>` y manejarla por CDP, nunca simulando ratón o teclado del sistema.
 
 ## Forma de trabajar
 
-- La sesión principal es el orquestador: las tareas pequeñas las hace él; las grandes las delega en subagentes (máximo 5 a la vez), cada uno con un módulo y archivos propios.
+- La sesión principal es el orquestador: las tareas pequeñas las hace él; las grandes las delega en subagentes (máximo 3 a la vez), cada uno con un módulo y archivos propios.
 - Empezar cada fase en modo plan y esperar aprobación antes de escribir código.
 - Terminar cada fase con tests en verde, la app arrancando y la lista de lo que debo probar. Parar ahí.
 - Commits pequeños, uno por paso lógico.
