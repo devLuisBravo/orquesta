@@ -40,7 +40,7 @@ describe('nextAgentTitle', () => {
 
 describe('agentDefaults', () => {
   it('sin inspección: Claude normal, sin worktree', () => {
-    const d = agentDefaults(null, [], NO_PREFS)
+    const d = agentDefaults(null, [], NO_PREFS, [], () => 0)
     expect(d).toEqual({
       title: 'Agente 1',
       kind: 'claude',
@@ -70,12 +70,26 @@ describe('agentDefaults', () => {
   })
 
   it('título y color a partir de los agentes del proyecto', () => {
-    const d = agentDefaults(inspection(), [
-      { id: 'a', title: 'Agente 1', color: 'violet' },
-      { id: 'b', title: 'Otro', color: 'teal' }
-    ])
+    const d = agentDefaults(
+      inspection(),
+      [
+        { id: 'a', title: 'Agente 1', color: 'violet' },
+        { id: 'b', title: 'Otro', color: 'teal' }
+      ],
+      NO_PREFS,
+      [],
+      () => 0
+    )
     expect(d.title).toBe('Agente 2')
     expect(d.color).toBe('pink')
+  })
+
+  it('el color evita también los de agentes vivos de otros proyectos', () => {
+    const agents = [{ id: 'a', title: 'Agente 1', color: 'violet' as const }]
+    for (let i = 0; i < 10; i++) {
+      const d = agentDefaults(inspection(), agents, NO_PREFS, ['teal', 'pink'], () => i / 10)
+      expect(['violet', 'teal', 'pink']).not.toContain(d.color)
+    }
   })
 })
 
@@ -95,7 +109,7 @@ describe('defaultWorktree', () => {
 
 describe('launchRequest', () => {
   it('omite modelo, esfuerzo y permisos si son null', () => {
-    const values = agentDefaults(inspection(), [], NO_PREFS)
+    const values = agentDefaults(inspection(), [], NO_PREFS, [], () => 0)
     expect(launchRequest('/repo', values)).toEqual({
       projectPath: '/repo',
       title: 'Agente 1',

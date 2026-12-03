@@ -73,15 +73,16 @@ export function agentColorHex(record: Pick<AgentRecord, 'id' | 'color'>): string
   return AGENT_COLOR_HEX[agentColor(record)]
 }
 
-/** El primer color que no usa nadie; si están todos, el menos usado (y entre empates, el primero). */
-export function firstUnusedColor(used: Iterable<AgentColor>): AgentColor {
+/**
+ * Color de un agente nuevo: aleatorio entre los menos usados (los libres si los hay; si están todos
+ * en uso, los de menor cuenta). `random` es inyectable para los tests.
+ */
+export function pickNewAgentColor(used: Iterable<AgentColor>, random: () => number = Math.random): AgentColor {
   const counts = new Map<AgentColor, number>(AGENT_COLORS.map((c) => [c, 0]))
   for (const color of used) counts.set(color, (counts.get(color) ?? 0) + 1)
-  let best: AgentColor = AGENT_COLORS[0]
-  for (const color of AGENT_COLORS) {
-    if ((counts.get(color) ?? 0) < (counts.get(best) ?? 0)) best = color
-  }
-  return best
+  const min = Math.min(...AGENT_COLORS.map((c) => counts.get(c) ?? 0))
+  const candidates = AGENT_COLORS.filter((c) => (counts.get(c) ?? 0) === min)
+  return candidates[Math.min(candidates.length - 1, Math.floor(random() * candidates.length))]
 }
 
 /** `#rrggbb` con opacidad, para fondos y bordes suaves. */

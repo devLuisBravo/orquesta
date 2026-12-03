@@ -224,15 +224,18 @@ export function buildPtyEnv(base: Env): Env {
 }
 
 /**
- * Color de un agente nuevo: el primero de `AGENT_COLORS` que no usa ningún agente vivo del mismo
- * proyecto; si están todos en uso, el menos usado (el primero de la lista en caso de empate).
+ * Color de un agente nuevo (si la petición no trae uno): aleatorio entre los que no usa ningún agente
+ * vivo del mismo proyecto; si están todos en uso, entre los menos usados. `random` es inyectable.
  */
-export function pickAgentColor(used: readonly (AgentColor | undefined)[]): AgentColor {
+export function pickAgentColor(
+  used: readonly (AgentColor | undefined)[],
+  random: () => number = Math.random
+): AgentColor {
   const counts = new Map<AgentColor, number>(AGENT_COLORS.map((c) => [c, 0]))
   for (const c of used) if (c !== undefined && counts.has(c)) counts.set(c, (counts.get(c) as number) + 1)
-  let best: AgentColor = AGENT_COLORS[0]
-  for (const c of AGENT_COLORS) if ((counts.get(c) as number) < (counts.get(best) as number)) best = c
-  return best
+  const min = Math.min(...counts.values())
+  const candidates = AGENT_COLORS.filter((c) => counts.get(c) === min)
+  return candidates[Math.min(candidates.length - 1, Math.floor(random() * candidates.length))]
 }
 
 export class AgentManager {

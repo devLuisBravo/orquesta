@@ -11,7 +11,7 @@ import {
   type PermissionMode,
   type ProjectInspection
 } from '@shared/types'
-import { agentColor, firstUnusedColor } from './agentColors'
+import { agentColor, pickNewAgentColor } from './agentColors'
 
 export const AGENT_TITLE_MAX = 120
 
@@ -55,18 +55,21 @@ export function defaultWorktree(inspection: ProjectInspection | null, isolation:
 /**
  * Valores por defecto para un agente nuevo del proyecto. `agents` son los del proyecto en el store
  * (vivos y cerrados); `prefs`, los predeterminados de la app (⚙ app → Agentes nuevos).
- * Sin inspección todavía: Claude normal y sin worktree.
+ * `usedElsewhere` son los colores de los agentes vivos de otros proyectos: el color nuevo es aleatorio
+ * entre los que no usa ninguno. Sin inspección todavía: Claude normal y sin worktree.
  */
 export function agentDefaults(
   inspection: ProjectInspection | null,
   agents: Pick<AgentRecord, 'id' | 'title' | 'color'>[],
-  prefs: AgentDefaults = DEFAULT_AGENT_DEFAULTS
+  prefs: AgentDefaults = DEFAULT_AGENT_DEFAULTS,
+  usedElsewhere: readonly AgentColor[] = [],
+  random: () => number = Math.random
 ): NewAgentValues {
   return {
     title: nextAgentTitle(agents.map((a) => a.title)),
     kind: inspection?.orchestrator ? 'orchestrator' : 'claude',
     worktree: defaultWorktree(inspection, prefs.isolation),
-    color: firstUnusedColor(agents.map((a) => agentColor(a))),
+    color: pickNewAgentColor([...agents.map((a) => agentColor(a)), ...usedElsewhere], random),
     model: prefs.model,
     effort: prefs.effort,
     permissionMode: prefs.permissionMode,
