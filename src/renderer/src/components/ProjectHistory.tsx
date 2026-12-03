@@ -1,4 +1,5 @@
 import type { AgentRecord } from '@shared/types'
+import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '@renderer/state/store'
 import { dormantOf, shortDate } from '@renderer/lib/history'
 import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
@@ -58,7 +59,7 @@ function HistoryCard({
 /** Dormidos del proyecto (se pueden reanudar o eliminar), debajo de los agentes vivos. */
 export function ProjectHistory({ projectPath }: { projectPath: string }): React.JSX.Element | null {
   const history = useStore((s) => s.history)
-  const agents = useStore((s) => s.agents)
+  const agentIds = useStore(useShallow((s) => s.agents.map((a) => a.record.id)))
   const windows = useStore((s) => s.isWindows())
   const resuming = useStore((s) => s.resuming)
   const resumeAgent = useStore((s) => s.resumeAgent)
@@ -67,7 +68,7 @@ export function ProjectHistory({ projectPath }: { projectPath: string }): React.
   const now = useNow()
 
   // Uno ya reanudado puede seguir en un historial que llegó tarde: los de la sesión no se repiten aquí.
-  const sessionIds = new Set(agents.map((a) => a.record.id))
+  const sessionIds = new Set(agentIds)
   const outside = history.filter((r) => !sessionIds.has(r.id))
   const dormant = dormantOf(outside, projectPath, windows)
   if (dormant.length === 0) return null

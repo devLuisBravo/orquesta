@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
-import type { AgentInfo, DevServerInfo } from '@shared/types'
+import { useShallow } from 'zustand/react/shallow'
+import type { AgentInfo, DevServerInfo, Project, Space } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { displayState, mostUrgentState, STATE_STYLE, visibleState, type SeenDone, type VisibleState } from '@renderer/lib/agentState'
 import { containerOf, samePath } from '@renderer/lib/paths'
@@ -12,6 +13,58 @@ import { AgentsMiniList } from '../AgentsMiniList'
 /** Estado más urgente de un grupo de agentes: naranja > rojo > verde > azul > verde apagado > gris. */
 function groupState(agents: AgentInfo[], seenDone: SeenDone): VisibleState | null {
   return mostUrgentState(agents.map((a) => displayState(a, seenDone)))
+}
+
+interface GroupSummary {
+  state: VisibleState | null
+  /** Agentes que te necesitan. */
+  needYou: number
+}
+
+const EMPTY_GROUP: GroupSummary = { state: null, needYou: 0 }
+
+const summaryKey = (summary: GroupSummary): string => `${summary.state ?? ''}|${summary.needYou}`
+
+function parseSummary(key: string | undefined): GroupSummary {
+  if (!key) return EMPTY_GROUP
+  const [state, needYou] = key.split('|')
+  return { state: (state || null) as VisibleState | null, needYou: Number(needYou) || 0 }
+}
+
+function summarize(agents: AgentInfo[], seenDone: SeenDone): string {
+  return summaryKey({
+    state: groupState(agents, seenDone),
+    needYou: agents.filter((a) => visibleState(a.runtime) === 'needs-input').length
+  })
+}
+
+/**
+ * Resumen (texto «estado|nº») de cada space (`s:<id>`) y repo (`p:<ruta>`). Con `useShallow`, la columna
+ * solo se repinta cuando cambia un punto o un contador, no con cada `agentUpdate`.
+ */
+function groupSummaries(
+  agents: AgentInfo[],
+  seenDone: SeenDone,
+  spaces: Space[],
+  projects: Project[],
+  windows: boolean
+): Record<string, string> {
+  const bySpace = new Map<string, AgentInfo[]>()
+  for (const agent of agents) {
+    // Cada agente cuenta en el space más interior que contiene su proyecto.
+    const space = containerOf(spaces, agent.record.projectPath, windows)
+    if (!space) continue
+    const list = bySpace.get(space.id)
+    if (list) list.push(agent)
+    else bySpace.set(space.id, [agent])
+  }
+  const out: Record<string, string> = {}
+  for (const space of spaces) out[`s:${space.id}`] = summarize(bySpace.get(space.id) ?? [], seenDone)
+  for (const project of projects) {
+    const inProject = agents.filter((a) => samePath(a.record.projectPath, project.path, windows))
+    out[`p:${project.path}`] = summarize(inProject, seenDone)
+  }
+  return out
 }
 
 const SERVER_DOT_TITLE: Record<ProjectServerState, string> = {
@@ -54,9 +107,7 @@ function EmptyDot(): React.JSX.Element {
 }
 
 /** Punto con el estado más urgente de un grupo de agentes (o vacío si no hay ninguno). */
-function GroupDot({ agents }: { agents: AgentInfo[] }): React.JSX.Element {
-  const seenDone = useStore((s) => s.seenDone)
-  const state = groupState(agents, seenDone)
+function GroupDot({ state }: { state: VisibleState | null }): React.JSX.Element {
   return state ? (
     <StatusDot state={state} title={`Agente más urgente: ${STATE_STYLE[state].label}`} />
   ) : (
@@ -65,8 +116,7 @@ function GroupDot({ agents }: { agents: AgentInfo[] }): React.JSX.Element {
 }
 
 /** Contador naranja de agentes que te necesitan; nada si no hay ninguno. */
-function NeedsYouBadge({ agents, className = '' }: { agents: AgentInfo[]; className?: string }): React.JSX.Element | null {
-  const count = agents.filter((a) => visibleState(a.runtime) === 'needs-input').length
+function NeedsYouBadge({ count, className = '' }: { count: number; className?: string }): React.JSX.Element | null {
   if (count === 0) return null
   return (
     <span
@@ -85,7 +135,6 @@ export function LeftSidebar(): React.JSX.Element {
   const projectsLoading = useStore((s) => s.projectsLoading)
   const projectsError = useStore((s) => s.projectsError)
   const selectedProjectPath = useStore((s) => s.selectedProjectPath)
-  const agents = useStore((s) => s.agents)
   const servers = useStore((s) => s.servers)
   const windows = useStore((s) => s.isWindows())
   const addSpace = useStore((s) => s.addSpace)
@@ -93,6 +142,9 @@ export function LeftSidebar(): React.JSX.Element {
   const setActiveSpace = useStore((s) => s.setActiveSpace)
   const selectProject = useStore((s) => s.selectProject)
   const projectUsedAt = useStore((s) => s.projectUsedAt)
+  const summaries = useStore(
+    useShallow((s) => groupSummaries(s.agents, s.seenDone, s.spaces, s.projects, s.isWindows()))
+  )
 
   // El store guarda el orden original; aquí se pinta por último uso (más reciente arriba).
   const sortedSpaces = useMemo(
@@ -103,18 +155,6 @@ export function LeftSidebar(): React.JSX.Element {
     () => sortProjectsByUse(projects, projectUsedAt, windows),
     [projects, projectUsedAt, windows]
   )
-  /** Agentes de cada space: cada uno en el space más interior que contiene su proyecto. */
-  const agentsBySpace = useMemo(() => {
-    const bySpace = new Map<string, AgentInfo[]>()
-    for (const agent of agents) {
-      const space = containerOf(spaces, agent.record.projectPath, windows)
-      if (!space) continue
-      const list = bySpace.get(space.id)
-      if (list) list.push(agent)
-      else bySpace.set(space.id, [agent])
-    }
-    return bySpace
-  }, [agents, spaces, windows])
 
   return (
     <aside className="flex w-60 shrink-0 flex-col overflow-hidden border-r border-line bg-panel">
@@ -145,7 +185,7 @@ export function LeftSidebar(): React.JSX.Element {
           <ul>
             {sortedSpaces.map((space) => {
               const active = space.id === activeSpaceId
-              const spaceAgents = agentsBySpace.get(space.id) ?? []
+              const summary = parseSummary(summaries[`s:${space.id}`])
               return (
                 <li key={space.id} className="group relative">
                   <button
@@ -157,11 +197,11 @@ export function LeftSidebar(): React.JSX.Element {
                     title={space.path}
                     aria-current={active ? 'true' : undefined}
                   >
-                    <GroupDot agents={spaceAgents} />
+                    <GroupDot state={summary.state} />
                     <FolderIcon className={`size-3.5 shrink-0 ${active ? 'text-accent' : ''}`} />
                     <span className="truncate">{space.name}</span>
                     {/* El `pr-8` del botón deja sitio a la X de quitar: no se solapan. */}
-                    <NeedsYouBadge agents={spaceAgents} className="ml-auto" />
+                    <NeedsYouBadge count={summary.needYou} className="ml-auto" />
                   </button>
                   <button
                     type="button"
@@ -193,7 +233,7 @@ export function LeftSidebar(): React.JSX.Element {
           <ul>
             {sortedProjects.map((project) => {
               const selected = project.path === selectedProjectPath
-              const projectAgents = agents.filter((a) => samePath(a.record.projectPath, project.path, windows))
+              const summary = parseSummary(summaries[`p:${project.path}`])
               const projectServers = servers.filter((s) => samePath(s.config.projectPath, project.path, windows))
               return (
                 <li key={project.path}>
@@ -205,11 +245,11 @@ export function LeftSidebar(): React.JSX.Element {
                     }`}
                     title={project.path}
                   >
-                    <GroupDot agents={projectAgents} />
+                    <GroupDot state={summary.state} />
                     <span className="truncate">{project.name}</span>
                     {project.isSpaceRoot && <span className="text-[10px] text-dim">raíz</span>}
                     <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                      <NeedsYouBadge agents={projectAgents} />
+                      <NeedsYouBadge count={summary.needYou} />
                       <ServerDot servers={projectServers} />
                     </span>
                   </button>

@@ -73,7 +73,7 @@ function ServerItem({
     <div className={`rounded border px-2.5 py-2 ${viewing ? 'border-accent/40 bg-raised' : 'border-line'}`}>
       <div className="flex items-center gap-2">
         <span
-          className={`inline-block size-2 shrink-0 rounded-full ${style.dot} ${style.pulse ? 'status-pulse' : ''}`}
+          className={`inline-block size-2 shrink-0 rounded-full ${style.dot}`}
           title={style.label}
         />
         <span className="truncate text-fg">{config.name}</span>

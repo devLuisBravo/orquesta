@@ -659,7 +659,10 @@ export class AgentManager {
     e.subagentTimer = null
   }
 
-  /** Aplica los datos de la status line (modelo, % de contexto y coste). */
+  /**
+   * Aplica los datos de la status line (modelo, % de contexto y coste). El coste solo no emite: la
+   * interfaz no lo muestra (el reparto de 5 h lo recibe aparte, en el router) y cambia en casi cada línea.
+   */
   applyStatus(id: string, status: AgentStatusUpdate): void {
     const e = this.agents.get(id)
     if (!e || !this.acceptsTelemetry(e)) return
@@ -677,10 +680,7 @@ export class AgentManager {
       r.effort = status.effort
       changed = true
     }
-    if (status.costUsd !== undefined && status.costUsd !== r.costUsd) {
-      r.costUsd = status.costUsd
-      changed = true
-    }
+    if (status.costUsd !== undefined) r.costUsd = status.costUsd
     if (changed) this.deps.emitUpdate(this.info(e))
   }
 

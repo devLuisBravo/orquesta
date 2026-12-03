@@ -599,6 +599,20 @@ describe('AgentManager: hooks, status line y tokens (Fase 2)', () => {
     expect(updates).toHaveLength(before)
   })
 
+  it('status line: si solo cambia el coste, se guarda pero no emite', () => {
+    const { manager, updates } = setup()
+    manager.launch(PLAN)
+    const id = IDS[0] as string
+    manager.applyStatus(id, { sessionId: id, model: 'Opus 5.5', contextPercent: 10, costUsd: 0.1 })
+    const before = updates.length
+    manager.applyStatus(id, { sessionId: id, model: 'Opus 5.5', contextPercent: 10, costUsd: 0.25 })
+    expect(updates).toHaveLength(before)
+    expect(manager.get(id).runtime.costUsd).toBe(0.25)
+    manager.applyStatus(id, { sessionId: id, contextPercent: 11, costUsd: 0.3 })
+    expect(updates).toHaveLength(before + 1)
+    expect(updates.at(-1)?.runtime).toMatchObject({ contextPercent: 11, costUsd: 0.3 })
+  })
+
   it('tokens: se emiten y se copian', () => {
     const { manager, updates } = setup()
     manager.launch(PLAN)

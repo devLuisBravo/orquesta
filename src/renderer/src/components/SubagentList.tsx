@@ -19,7 +19,7 @@ function SubagentDot({ subagent }: { subagent: SubagentSummary }): React.JSX.Ele
   const style = SUBAGENT_STYLE[subagent.status]
   return (
     <span
-      className={`inline-block size-1.5 shrink-0 rounded-full ${style.dot} ${style.pulse ? 'status-pulse' : ''}`}
+      className={`inline-block size-1.5 shrink-0 rounded-full ${style.dot}`}
       title={style.label}
     />
   )

@@ -64,7 +64,8 @@ test('3. renombrar un agente', async () => {
   const page = await start()
   await selectProject(page)
   await page.getByRole('button', { name: 'Nuevo agente', exact: true }).last().click()
-  await page.getByText('Agente 1', { exact: true }).first().dblclick()
+  // El título del panel (clic para renombrar); el de la lista de la izquierda solo salta al agente.
+  await page.getByRole('main').getByText('Agente 1', { exact: true }).click()
   const input = page.getByRole('textbox', { name: 'Nuevo título del agente' })
   await input.fill('Revisor')
   await input.press('Enter')

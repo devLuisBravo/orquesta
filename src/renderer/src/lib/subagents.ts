@@ -53,10 +53,10 @@ export function longestRunningTime(list: readonly SubagentSummary[], now: number
   return oldest ? subagentTime(oldest, now) : null
 }
 
-export const SUBAGENT_STYLE: Record<SubagentStatus, { dot: string; label: string; pulse: boolean }> = {
-  running: { dot: 'bg-status-working', label: 'en marcha', pulse: true },
-  done: { dot: 'bg-status-done', label: 'terminado', pulse: false },
-  interrupted: { dot: 'bg-status-idle', label: 'interrumpido', pulse: false }
+export const SUBAGENT_STYLE: Record<SubagentStatus, { dot: string; label: string }> = {
+  running: { dot: 'bg-status-working', label: 'en marcha' },
+  done: { dot: 'bg-status-done', label: 'terminado' },
+  interrupted: { dot: 'bg-status-idle', label: 'interrumpido' }
 }
 
 /** "14:05:32" */

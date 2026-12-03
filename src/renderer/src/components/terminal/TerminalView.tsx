@@ -23,8 +23,13 @@ interface TerminalViewProps {
 }
 
 /**
- * Se monta una vez por fuente y no se desmonta al cambiar lo que se ve: las ocultas quedan apiladas
- * con `visibility: hidden` (conservan su tamaño, así xterm puede medir al volver).
+ * Se monta una vez por fuente y no se desmonta al cambiar lo que se ve. Las ocultas quedan invisibles y
+ * fuera de la pantalla, con su tamaño: xterm pausa su render (su IntersectionObserver deja de verlas) y
+ * sigue pudiendo medir. Con solo `visibility: hidden` las seguía viendo y repintaba toda su salida; con
+ * `display: none` el render DOM (el de las que soltaron WebGL) no puede cachear el ancho de los
+ * caracteres y cada repintado forzoso (xterm repinta la selección en cada scroll) sale más caro.
+ * Al volver, el controlador mide, ajusta y repinta (ver `TerminalController.setVisible`). Mientras están
+ * ocultas no se ajustan, así que el PTY nunca recibe un tamaño 0.
  */
 export function TerminalView({
   kind,
@@ -78,7 +83,7 @@ export function TerminalView({
   return (
     <div
       className={`absolute ${rect ? '' : 'inset-0'} py-1.5 pr-1 pl-2.5 ${
-        visible ? 'visible z-10' : 'pointer-events-none invisible z-0'
+        visible ? 'visible z-10' : 'pointer-events-none invisible z-0 -translate-x-[200vw]'
       }`}
       style={rect}
       aria-hidden={!visible}

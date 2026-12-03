@@ -40,6 +40,9 @@ export const BASE_SOURCE_LABELS: Record<WorktreeBaseModeSource, string> = {
 }
 
 const LOCALE = 'es-ES'
+// Formateadores creados una vez: `toLocaleString` con locale crea uno nuevo en cada llamada (caro al repintar).
+const ONE_DECIMAL = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 })
+const INTEGER = new Intl.NumberFormat(LOCALE)
 
 /** Tokens que se muestran: entrada + escritura de caché + salida (la lectura de caché va aparte). */
 export function visibleTokens(tokens: TokenUsage): number {
@@ -50,13 +53,13 @@ export function visibleTokens(tokens: TokenUsage): number {
 export function formatTokens(count: number, unit = 't'): string {
   if (count < 1000) return `${count} ${unit}`
   if (count < 1_000_000) {
-    return `${(count / 1000).toLocaleString(LOCALE, { maximumFractionDigits: 1 })}k ${unit}`
+    return `${ONE_DECIMAL.format(count / 1000)}k ${unit}`
   }
-  return `${(count / 1_000_000).toLocaleString(LOCALE, { maximumFractionDigits: 1 })}M ${unit}`
+  return `${ONE_DECIMAL.format(count / 1_000_000)}M ${unit}`
 }
 
 function formatInt(n: number): string {
-  return n.toLocaleString(LOCALE)
+  return INTEGER.format(n)
 }
 
 /** Tooltip con el detalle de tokens. */

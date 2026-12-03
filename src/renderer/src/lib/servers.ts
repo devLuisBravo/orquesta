@@ -4,16 +4,15 @@ export interface ServerStatusStyle {
   dot: string
   text: string
   label: string
-  pulse: boolean
 }
 
 /** stopped = gris, starting = azul, up = verde, stopping = atenuado, error = rojo. */
 export const SERVER_STYLE: Record<DevServerStatus, ServerStatusStyle> = {
-  stopped: { dot: 'bg-status-idle', text: 'text-muted', label: 'parado', pulse: false },
-  starting: { dot: 'bg-status-working', text: 'text-status-working', label: 'arrancando', pulse: true },
-  up: { dot: 'bg-status-done', text: 'text-status-done', label: 'en marcha', pulse: false },
-  stopping: { dot: 'bg-status-closing', text: 'text-dim', label: 'parando…', pulse: false },
-  error: { dot: 'bg-status-error', text: 'text-status-error', label: 'error', pulse: false }
+  stopped: { dot: 'bg-status-idle', text: 'text-muted', label: 'parado' },
+  starting: { dot: 'bg-status-working', text: 'text-status-working', label: 'arrancando' },
+  up: { dot: 'bg-status-done', text: 'text-status-done', label: 'en marcha' },
+  stopping: { dot: 'bg-status-closing', text: 'text-dim', label: 'parando…' },
+  error: { dot: 'bg-status-error', text: 'text-status-error', label: 'error' }
 }
 
 /** El proceso existe (hay salida que ver y algo que parar). */
