@@ -2,6 +2,7 @@ import type { RateLimitWindow } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { useNow } from '@renderer/lib/clock'
 import { playSound } from '@renderer/lib/sounds'
+import { accountLabel } from '@renderer/lib/format'
 import { BellIcon, GearIcon } from '../icons'
 import { Popover } from '../Popover'
 
@@ -95,11 +96,48 @@ function SoundPanel(): React.JSX.Element {
 
 function AppSettingsPanel(): React.JSX.Element {
   const appInfo = useStore((s) => s.appInfo)
+  const authStatus = useStore((s) => s.authStatus)
+  const loginTask = useStore((s) => s.setupTasks.login)
+  const runSetup = useStore((s) => s.runSetup)
+  const showProc = useStore((s) => s.showProc)
+  const hasSpaces = useStore((s) => s.spaces.length > 0)
+  const loggingIn = loginTask?.status === 'running'
 
   return (
-    <div className="flex flex-col gap-1 text-[11px] text-dim">
-      <span>Orquesta {appInfo?.appVersion ?? ''}</span>
-      <span>Claude Code {appInfo?.claudeVersion ?? 'no encontrado'}</span>
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1 text-[11px] text-dim">
+        <span>Orquesta {appInfo?.appVersion ?? ''}</span>
+        <span>Claude Code {appInfo?.claudeVersion ?? 'no encontrado'}</span>
+      </div>
+      <div className="flex flex-col gap-1.5 border-t border-line pt-3">
+        <span className="section-label">Cuenta</span>
+        {authStatus?.loggedIn ? (
+          <span className="break-all text-muted select-text">{accountLabel(authStatus)}</span>
+        ) : (
+          <>
+            <span className="text-muted">
+              {authStatus === null
+                ? 'Comprobando…'
+                : authStatus.loggedIn === false
+                  ? 'Sin sesión'
+                  : 'No se pudo comprobar la sesión'}
+            </span>
+            {appInfo?.claudePath && authStatus !== null && (
+              <button
+                type="button"
+                className="rounded border border-line px-3 py-1.5 text-muted hover:bg-hover hover:text-fg"
+                onClick={() =>
+                  loggingIn && loginTask
+                    ? showProc({ kind: 'setup', id: loginTask.id })
+                    : void runSetup('login', hasSpaces)
+                }
+              >
+                {loggingIn ? 'Ver terminal de inicio de sesión' : 'Iniciar sesión'}
+              </button>
+            )}
+          </>
+        )}
+      </div>
     </div>
   )
 }

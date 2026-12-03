@@ -5,29 +5,24 @@ import {
   connectBadge,
   connectFocusRequests,
   connectLimits,
+  connectServerUpdates,
+  connectSetupUpdates,
   useStore
 } from '@renderer/state/store'
 import { errorMessage } from '@renderer/lib/api'
 import { TopBar } from '@renderer/components/layout/TopBar'
 import { LeftSidebar } from '@renderer/components/layout/LeftSidebar'
-import { CenterTabs } from '@renderer/components/layout/CenterTabs'
+import { CenterView } from '@renderer/components/layout/CenterView'
 import { RightPanel } from '@renderer/components/layout/RightPanel'
 import { NewAgentDialog } from '@renderer/components/dialogs/NewAgentDialog'
 import { ConfirmDialog } from '@renderer/components/dialogs/ConfirmDialog'
-
-function ClaudeMissingBanner(): React.JSX.Element | null {
-  const appInfo = useStore((s) => s.appInfo)
-  if (!appInfo || appInfo.claudePath) return null
-  return (
-    <div className="shrink-0 border-b border-warn/30 bg-warn/10 px-4 py-2 text-warn">
-      No se encontró el binario <code>claude</code> en el PATH. Instala Claude Code o revisa tu PATH y
-      reinicia Orquesta; sin él no se pueden lanzar agentes.
-    </div>
-  )
-}
+import { ClaudeBanners } from '@renderer/components/ClaudeBanners'
+import { WelcomeScreen } from '@renderer/components/WelcomeScreen'
 
 export default function App(): React.JSX.Element {
   const newAgentFor = useStore((s) => s.newAgentFor)
+  const initialized = useStore((s) => s.initialized)
+  const welcome = useStore((s) => s.initialized && s.spaces.length === 0)
 
   useEffect(() => {
     const disconnects: (() => void)[] = []
@@ -38,7 +33,9 @@ export default function App(): React.JSX.Element {
         connectLimits,
         connectAlerts,
         connectFocusRequests,
-        connectBadge
+        connectBadge,
+        connectServerUpdates,
+        connectSetupUpdates
       ]) {
         disconnects.push(connect())
       }
@@ -54,10 +51,10 @@ export default function App(): React.JSX.Element {
   return (
     <div className="flex h-full flex-col">
       <TopBar />
-      <ClaudeMissingBanner />
+      {initialized && !welcome && <ClaudeBanners />}
       <div className="flex min-h-0 flex-1">
         <LeftSidebar />
-        <CenterTabs />
+        {welcome ? <WelcomeScreen /> : <CenterView />}
         <RightPanel />
       </div>
       {newAgentFor && <NewAgentDialog key={newAgentFor} projectPath={newAgentFor} />}

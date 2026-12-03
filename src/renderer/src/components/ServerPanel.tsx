@@ -1,0 +1,209 @@
+import { useState } from 'react'
+import type { DevServerInfo, DevServerSuggestion } from '@shared/types'
+import { useStore } from '@renderer/state/store'
+import { errorMessage, getApi } from '@renderer/lib/api'
+import { samePath } from '@renderer/lib/paths'
+import { isServerActive, SERVER_STYLE } from '@renderer/lib/servers'
+import { emptyServerForm, formFromConfig, formFromSuggestion, type ServerFormValues } from '@renderer/lib/serverForm'
+import { PlusIcon } from './icons'
+import { ServerFormDialog } from './dialogs/ServerFormDialog'
+
+const actionClass = 'rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-hover hover:text-fg disabled:opacity-40'
+
+function ServerItem({
+  server,
+  viewing,
+  onEdit
+}: {
+  server: DevServerInfo
+  viewing: boolean
+  onEdit(): void
+}): React.JSX.Element {
+  const startServer = useStore((s) => s.startServer)
+  const stopServer = useStore((s) => s.stopServer)
+  const restartServer = useStore((s) => s.restartServer)
+  const openServer = useStore((s) => s.openServer)
+  const deleteServer = useStore((s) => s.deleteServer)
+  const showServerLogs = useStore((s) => s.showServerLogs)
+  const { config, runtime } = server
+  const style = SERVER_STYLE[runtime.status]
+  const active = isServerActive(runtime.status)
+  const stopping = runtime.status === 'stopping'
+
+  return (
+    <div className={`rounded border px-2.5 py-2 ${viewing ? 'border-accent/40 bg-raised' : 'border-line'}`}>
+      <div className="flex items-center gap-2">
+        <span
+          className={`inline-block size-2 shrink-0 rounded-full ${style.dot} ${style.pulse ? 'status-pulse' : ''}`}
+          title={style.label}
+        />
+        <span className="truncate text-fg">{config.name}</span>
+        {runtime.port !== null && <span className="shrink-0 text-muted">:{runtime.port}</span>}
+        <span className={`ml-auto shrink-0 text-[11px] ${style.text}`}>{style.label}</span>
+      </div>
+      <div className="mt-0.5 truncate pl-4 text-[11px] text-dim" title={config.command}>
+        {config.cwd ? `${config.cwd} · ` : ''}
+        {config.command}
+      </div>
+      {runtime.errorMessage && (
+        <div className="mt-1 pl-4 text-[11px] break-words text-status-error select-text">{runtime.errorMessage}</div>
+      )}
+      <div className="mt-1.5 flex flex-wrap gap-0.5 pl-3">
+        {active ? (
+          <>
+            <button type="button" className={actionClass} disabled={stopping} onClick={() => void stopServer(config.id)}>
+              Parar
+            </button>
+            <button
+              type="button"
+              className={actionClass}
+              disabled={stopping}
+              onClick={() => void restartServer(config.id)}
+            >
+              Reiniciar
+            </button>
+          </>
+        ) : (
+          <button type="button" className={actionClass} onClick={() => void startServer(config.id)}>
+            Levantar
+          </button>
+        )}
+        {runtime.port !== null && active && (
+          <button
+            type="button"
+            className={actionClass}
+            disabled={runtime.status !== 'up'}
+            onClick={() => void openServer(config.id)}
+          >
+            Abrir
+          </button>
+        )}
+        <button type="button" className={actionClass} onClick={() => showServerLogs(config.id)}>
+          Logs
+        </button>
+        <button type="button" className={actionClass} disabled={stopping} onClick={onEdit}>
+          Editar
+        </button>
+        <button
+          type="button"
+          className={`${actionClass} hover:text-danger`}
+          disabled={stopping}
+          onClick={() => void deleteServer(config.id)}
+        >
+          Borrar
+        </button>
+      </div>
+    </div>
+  )
+}
+
+type DetectState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'done'; suggestions: DevServerSuggestion[] }
+  | { status: 'error'; message: string }
+
+/** Pestaña «Servidor» del panel derecho: servidores del proyecto seleccionado. */
+export function ServerPanel({
+  projectPath,
+  projectName
+}: {
+  projectPath: string
+  projectName: string
+}): React.JSX.Element {
+  const allServers = useStore((s) => s.servers)
+  const centerProc = useStore((s) => s.centerProc)
+  const windows = useStore((s) => s.isWindows())
+  const [form, setForm] = useState<{ values: ServerFormValues; running: boolean } | null>(null)
+  const [detect, setDetect] = useState<DetectState>({ status: 'idle' })
+  const servers = allServers.filter((s) => samePath(s.config.projectPath, projectPath, windows))
+
+  async function runDetect(): Promise<void> {
+    setDetect({ status: 'loading' })
+    try {
+      setDetect({ status: 'done', suggestions: await getApi().servers.detect(projectPath) })
+    } catch (err) {
+      setDetect({ status: 'error', message: errorMessage(err) })
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5 p-2">
+      {servers.length === 0 ? (
+        <p className="px-1 py-1 text-dim">Este proyecto no tiene servidores configurados.</p>
+      ) : (
+        servers.map((server) => (
+          <ServerItem
+            key={server.config.id}
+            server={server}
+            viewing={centerProc?.kind === 'server' && centerProc.id === server.config.id}
+            onEdit={() =>
+              setForm({ values: formFromConfig(server.config), running: isServerActive(server.runtime.status) })
+            }
+          />
+        ))
+      )}
+
+      <div className="mt-1 flex gap-1.5">
+        <button
+          type="button"
+          onClick={() => setForm({ values: emptyServerForm(), running: false })}
+          className="flex flex-1 items-center justify-center gap-1 rounded border border-line py-1.5 text-muted hover:bg-hover hover:text-fg"
+        >
+          <PlusIcon className="size-3" />
+          Añadir
+        </button>
+        <button
+          type="button"
+          disabled={detect.status === 'loading'}
+          onClick={() => void runDetect()}
+          className="flex-1 rounded border border-line py-1.5 text-muted hover:bg-hover hover:text-fg disabled:opacity-50"
+          title="Buscar comandos de desarrollo en el repo. No ejecuta nada."
+        >
+          {detect.status === 'loading' ? 'Detectando…' : 'Detectar'}
+        </button>
+      </div>
+
+      {detect.status === 'error' && <p className="px-1 text-danger select-text">{detect.message}</p>}
+      {detect.status === 'done' && (
+        <div className="mt-1 flex flex-col gap-1">
+          <div className="section-label px-1">Propuestas</div>
+          {detect.suggestions.length === 0 ? (
+            <p className="px-1 text-dim">No se encontró ningún comando de desarrollo.</p>
+          ) : (
+            detect.suggestions.map((s, i) => (
+              <div key={`${s.source}-${s.command}-${i}`} className="rounded border border-dashed border-line px-2.5 py-2">
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-fg">{s.name}</span>
+                  {s.port !== null && <span className="text-muted">:{s.port}</span>}
+                  <button
+                    type="button"
+                    onClick={() => setForm({ values: formFromSuggestion(s), running: false })}
+                    className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[11px] text-accent hover:bg-accent/10"
+                  >
+                    Añadir
+                  </button>
+                </div>
+                <code className="mt-0.5 block text-[11px] break-all text-muted select-text">
+                  {s.cwd ? `${s.cwd} · ` : ''}
+                  {s.command}
+                </code>
+                <div className="mt-0.5 text-[10px] text-dim">{s.source}</div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {form && (
+        <ServerFormDialog
+          projectPath={projectPath}
+          projectName={projectName}
+          initial={form.values}
+          running={form.running}
+          onClose={() => setForm(null)}
+        />
+      )}
+    </div>
+  )
+}

@@ -71,15 +71,6 @@ export function tokensTooltip(tokens: TokenUsage): string {
   ].join('\n')
 }
 
-/** "~0,12 $ est." */
-export function formatCost(usd: number): string {
-  return `~${usd.toLocaleString(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $ est.`
-}
-
-export const COST_TOOLTIP =
-  'Coste estimado a precio de la API. No es un cobro real: con una suscripción no se factura por tokens.'
-
-/** "ctx 42%" */
 /** Aviso sobre un agente que terminó con error. El mensaje de main manda; el código solo si no hay mensaje. */
 export function errorBanner(exitCode: number | null, errorMessage: string | null): string {
   const message = errorMessage?.trim().replace(/[.\s]+$/, '')
@@ -87,6 +78,20 @@ export function errorBanner(exitCode: number | null, errorMessage: string | null
   return exitCode !== null ? `El agente terminó con error (código ${exitCode}).` : 'El agente terminó con error.'
 }
 
-export function formatContext(percent: number): string {
-  return `ctx ${Math.round(percent)}%`
+/** "luis@ejemplo.com · max". Sin email, la organización o el método de acceso. */
+export function accountLabel(auth: {
+  email: string | null
+  plan: string | null
+  orgName: string | null
+  method: string | null
+}): string {
+  const who = auth.email ?? auth.orgName ?? auth.method ?? 'cuenta desconocida'
+  return auth.plan ? `${who} · ${auth.plan}` : who
+}
+
+/** Comando oficial de instalación de Claude Code, para quien prefiera hacerlo a mano. */
+export function installCommand(platform: string | null | undefined): string {
+  return platform === 'win32'
+    ? 'irm https://claude.ai/install.ps1 | iex'
+    : 'curl -fsSL https://claude.ai/install.sh | bash'
 }
