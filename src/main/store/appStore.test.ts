@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DisabledHook } from '@shared/config'
 import type { AgentRecord, DevServerConfig, Space } from '@shared/types'
 import { DEFAULT_APP_SETTINGS } from '@shared/types'
-import { AppStore, STORE_FILE, writeFileAtomic } from './appStore'
+import { AppStore, normalizeSettings, STORE_FILE, writeFileAtomic } from './appStore'
 
 let dir = ''
 
@@ -165,7 +165,7 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
   it('settings y currentSessionId: ida y vuelta', async () => {
     const a = new AppStore(dir)
     await a.load()
-    expect(a.setSettings({ volume: 0.2, soundEnabled: false })).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark' })
+    expect(a.setSettings({ volume: 0.2, soundEnabled: false })).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark', checkUpdates: true })
     a.upsertAgent({
       ...agent('aaaaaaaa-2222-4333-8444-555555555555', 'closed'),
       currentSessionId: 'bbbbbbbb-2222-4333-8444-555555555555'
@@ -173,7 +173,7 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
     await a.flush()
     const b = new AppStore(dir)
     await b.load()
-    expect(b.getSettings()).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark' })
+    expect(b.getSettings()).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark', checkUpdates: true })
     expect(b.getAgents()[0]?.currentSessionId).toBe('bbbbbbbb-2222-4333-8444-555555555555')
   })
 
@@ -185,6 +185,12 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
     // `showCost` (Fase 2) y claves desconocidas se ignoran; el volumen inválido vuelve al valor por defecto.
     expect(s.getSettings()).toEqual({ ...DEFAULT_APP_SETTINGS, soundEnabled: false })
     expect((await fs.readdir(dir)).some((f) => f.includes('.corrupt-'))).toBe(false)
+  })
+
+  it('checkUpdates: por defecto true, se respeta false y un valor raro vuelve al defecto', () => {
+    expect(normalizeSettings({ soundEnabled: false }).checkUpdates).toBe(true)
+    expect(normalizeSettings({ checkUpdates: false }).checkUpdates).toBe(false)
+    expect(normalizeSettings({ checkUpdates: 'no' }).checkUpdates).toBe(true)
   })
 
   it('setSettings rechaza valores fuera de rango', async () => {

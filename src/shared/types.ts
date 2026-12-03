@@ -78,10 +78,41 @@ export interface AppSettings {
   volume: number
   /** Interfaz y terminales. `system` sigue al tema del sistema operativo. */
   theme: AppTheme
+  /** Buscar versiones nuevas en GitHub Releases al arrancar y cada 6 h. */
+  checkUpdates: boolean
 }
 
 /** Un `orquesta.json` antiguo puede traer más claves (p. ej. `showCost`): se ignoran al cargar. */
-export const DEFAULT_APP_SETTINGS: AppSettings = { soundEnabled: true, volume: 0.6, theme: 'dark' }
+export const DEFAULT_APP_SETTINGS: AppSettings = { soundEnabled: true, volume: 0.6, theme: 'dark', checkUpdates: true }
+
+/** Una versión publicada más nueva que la instalada. Las URLs son siempre de `https://github.com/`. */
+export interface UpdateInfo {
+  /** Sin la `v` del tag, p. ej. "1.2.3". */
+  version: string
+  /** Página de la versión en GitHub. */
+  pageUrl: string
+  /** ZIP (o paquete) de esta plataforma; null si la versión no lo trae. */
+  downloadUrl: string | null
+  /** Notas de la versión, recortadas. */
+  notes: string
+  publishedAt: string | null
+}
+
+export interface UpdateCheckResult {
+  /** Versión instalada. */
+  current: string
+  /** `owner/nombre` del repo de versiones; null si esta copia no lo tiene configurado. */
+  source: string | null
+  /** null si no hay una versión más nueva (o si hubo error). */
+  update: UpdateInfo | null
+  /** Mensaje en español si la comprobación falló. */
+  error: string | null
+  /** ISO 8601. */
+  checkedAt: string
+}
+
+export const UPDATE_OPEN_KINDS = ['download', 'page'] as const
+export type UpdateOpenKind = (typeof UPDATE_OPEN_KINDS)[number]
 
 /** Sesión de Claude según `claude auth status` (solo datos de cuenta, nunca credenciales). */
 export interface ClaudeAuthStatus {

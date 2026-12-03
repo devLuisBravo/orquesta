@@ -22,6 +22,7 @@ import type { SetupManager } from './procs/setupTasks'
 import type { ServerManager } from './servers/serverManager'
 import { findRegisteredRepo, samePath, scanRepos } from './spaces/scanRepos'
 import type { AppStore } from './store/appStore'
+import type { UpdateChecker } from './updates/updateChecker'
 
 export interface IpcDeps {
   getWindow(): BrowserWindow | null
@@ -46,6 +47,8 @@ export interface IpcDeps {
   /** Fase 4: archivos de configuración de Claude Code de los repos. */
   config: ConfigService
   configWatcher: ConfigWatcher
+  /** Aviso de versión nueva vía GitHub Releases. */
+  updates: Pick<UpdateChecker, 'check' | 'open'>
 }
 
 type InvokeHandler<C extends keyof InvokeContract> = (
@@ -274,6 +277,10 @@ export function registerIpc(deps: IpcDeps): void {
   handle(INVOKE.serverRestart, getWindow, (serverId, cols, rows) => servers.restart(serverId, cols, rows))
   handle(INVOKE.serverOpen, getWindow, (serverId) => servers.open(serverId))
   handle(INVOKE.procBuffer, getWindow, (procId) => procs.getBuffer(procId))
+
+  // La comprobación manual funciona aunque `checkUpdates` esté desactivado. Abrir solo usa URLs de main.
+  handle(INVOKE.updatesCheck, getWindow, () => deps.updates.check())
+  handle(INVOKE.updatesOpen, getWindow, (kind) => deps.updates.open(kind))
 
   on(SEND.agentWrite, getWindow, (agentId, data) => manager.write(agentId, data))
   on(SEND.agentResize, getWindow, (agentId, cols, rows) => manager.resize(agentId, cols, rows))

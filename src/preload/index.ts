@@ -116,6 +116,11 @@ const api: OrquestaApi = {
   },
   shell: {
     openExternal: (url) => invoke(INVOKE.openExternal, url)
+  },
+  updates: {
+    check: () => invoke(INVOKE.updatesCheck),
+    open: (kind) => invoke(INVOKE.updatesOpen, kind),
+    onAvailable: (listener) => subscribe(EVENT.updateAvailable, listener)
   }
 }
 

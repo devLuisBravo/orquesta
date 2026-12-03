@@ -48,7 +48,7 @@ mac:
   icon: build/icon.png
   category: public.app-category.developer-tools
   identity: null
-  artifactName: ${productName}-${version}-${arch}.${ext}
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}
 linux:
   target: AppImage
   icon: build/icon.png

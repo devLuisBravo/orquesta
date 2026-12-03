@@ -1,5 +1,6 @@
-import { APP_THEMES, type RateLimitWindow } from '@shared/types'
+import { APP_THEMES, type RateLimitWindow, type UpdateCheckResult } from '@shared/types'
 import { useStore } from '@renderer/state/store'
+import { useUpdateStore } from '@renderer/state/updateStore'
 import { useNow } from '@renderer/lib/clock'
 import { playSound } from '@renderer/lib/sounds'
 import { accountLabel } from '@renderer/lib/format'
@@ -153,6 +154,45 @@ function ShortcutHelp(): React.JSX.Element {
   )
 }
 
+function updateStatusText(result: UpdateCheckResult | null): string | null {
+  if (!result) return null
+  if (!result.source) return 'Esta copia no tiene configurado de dónde descargar versiones.'
+  if (result.error) return result.error
+  if (result.update) return `Hay una nueva: ${result.update.version}`
+  return 'Tienes la última versión'
+}
+
+function UpdatesSection({ version }: { version: string }): React.JSX.Element {
+  const checkUpdates = useStore((s) => s.settings.checkUpdates)
+  const updateSettings = useStore((s) => s.updateSettings)
+  const result = useUpdateStore((s) => s.result)
+  const checking = useUpdateStore((s) => s.checking)
+  const check = useUpdateStore((s) => s.check)
+  const status = checking ? 'Buscando…' : updateStatusText(result)
+  const tone = result?.error && !checking ? 'text-warn' : result?.update && !checking ? 'text-accent' : 'text-muted'
+
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-line pt-3">
+      <span className="section-label">Versión {version}</span>
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={checkUpdates} onChange={(e) => updateSettings({ checkUpdates: e.target.checked })} />
+        <span>Buscar actualizaciones al arrancar</span>
+      </label>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={checking}
+          onClick={() => void check()}
+          className="shrink-0 rounded border border-line px-3 py-1.5 text-muted hover:bg-hover hover:text-fg disabled:opacity-50"
+        >
+          Buscar ahora
+        </button>
+        {status && <span className={`text-[11px] ${tone}`}>{status}</span>}
+      </div>
+    </div>
+  )
+}
+
 function AppSettingsPanel(): React.JSX.Element {
   const appInfo = useStore((s) => s.appInfo)
   const authStatus = useStore((s) => s.authStatus)
@@ -197,6 +237,7 @@ function AppSettingsPanel(): React.JSX.Element {
           </>
         )}
       </div>
+      <UpdatesSection version={appInfo?.appVersion ?? ''} />
       <ThemePicker />
       <ShortcutHelp />
     </div>
