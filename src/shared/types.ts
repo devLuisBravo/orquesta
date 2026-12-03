@@ -13,6 +13,13 @@ export type PermissionMode = (typeof PERMISSION_MODES)[number]
 export type AgentKind = 'orchestrator' | 'claude'
 
 /**
+ * Color propio de cada agente, para distinguirlos (barra en la tarjeta, cabecera y borde de su terminal).
+ * No son los colores de estado: el estado va en un punto redondo. Los tonos los define el renderer.
+ */
+export const AGENT_COLORS = ['violet', 'teal', 'pink', 'yellow', 'cyan', 'lime', 'coral', 'indigo'] as const
+export type AgentColor = (typeof AGENT_COLORS)[number]
+
+/**
  * Estado de proceso de un agente. Fase 1: vivo, cerrando, cerrado y error.
  * Los estados por hooks (trabajando, te necesita, terminado…) llegan en la Fase 2.
  */
@@ -175,6 +182,8 @@ export interface LaunchRequest {
   model?: string
   effort?: EffortLevel
   permissionMode?: PermissionMode
+  /** Omitido: main elige el primero que no use ningún agente del proyecto. */
+  color?: AgentColor
   /** Tamaño inicial del PTY; main usa 120x32 si se omite. */
   cols?: number
   rows?: number
@@ -207,6 +216,8 @@ export interface AgentRecord {
   lastStatus: AgentStatus
   /** Último `session_id` visto (cambia tras `/clear`); el que se reanudará en la Fase 5. Si falta, es `id`. */
   currentSessionId?: string
+  /** Falta en los registros anteriores a los colores: el renderer deriva uno estable del id. */
+  color?: AgentColor
 }
 
 /** running = en marcha (azul), done = terminó (verde), interrupted = su agente paró o murió antes (gris). */

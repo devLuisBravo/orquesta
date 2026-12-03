@@ -2,9 +2,18 @@
 // para que el preload (con sandbox) no arrastre dependencias. Los esquemas zod están en schemas.ts.
 
 import type {
+  ConfigChangedEvent,
+  ConfigEdit,
+  ConfigFileRef,
+  ConfigFileSnapshot,
+  ConfigPreview,
+  ProjectConfigOverview
+} from './config'
+import type {
   AgentAlert,
   AgentBufferSnapshot,
   AgentDataEvent,
+  AgentColor,
   AgentInfo,
   AppInfo,
   AppSettings,
@@ -81,7 +90,17 @@ export const INVOKE = {
   /** Abre `http://localhost:<puerto>`; la URL la construye main. */
   serverOpen: 'server:open',
   /** Buffer de repetición de un proceso auxiliar (servidor o tarea de bienvenida). */
-  procBuffer: 'proc:buffer'
+  procBuffer: 'proc:buffer',
+  agentSetColor: 'agent:set-color',
+  /** Fase 4. Qué archivos de configuración tiene el proyecto, con su resumen. */
+  configOverview: 'config:overview',
+  configRead: 'config:read',
+  /** Aplica el cambio en memoria: texto nuevo, diff y validación. No escribe nada. */
+  configPreview: 'config:preview',
+  /** Escribe (atómico) si valida y si los archivos no cambiaron desde `baseHashes`. */
+  configApply: 'config:apply',
+  /** Vigila los archivos de configuración de un proyecto (uno a la vez; null = ninguno). */
+  configWatch: 'config:watch'
 } as const
 
 /** Canales renderer → main sin respuesta (`ipcRenderer.send` / `ipcMain.on`). */
@@ -107,7 +126,8 @@ export const EVENT = {
   serverUpdate: 'server:update',
   /** Un servidor se borró de la configuración. */
   serverRemoved: 'server:removed',
-  setupUpdate: 'setup:update'
+  setupUpdate: 'setup:update',
+  configChanged: 'config:changed'
 } as const
 
 type Values<T> = T[keyof T]
@@ -152,6 +172,15 @@ export interface InvokeContract {
   [INVOKE.serverRestart]: { args: [serverId: string, cols: number, rows: number]; result: DevServerInfo }
   [INVOKE.serverOpen]: { args: [serverId: string]; result: void }
   [INVOKE.procBuffer]: { args: [procId: string]; result: ProcBufferSnapshot }
+  [INVOKE.agentSetColor]: { args: [agentId: string, color: AgentColor]; result: AgentInfo }
+  [INVOKE.configOverview]: { args: [projectPath: string]; result: ProjectConfigOverview }
+  [INVOKE.configRead]: { args: [projectPath: string, ref: ConfigFileRef]; result: ConfigFileSnapshot }
+  [INVOKE.configPreview]: { args: [projectPath: string, edit: ConfigEdit]; result: ConfigPreview }
+  [INVOKE.configApply]: {
+    args: [projectPath: string, edit: ConfigEdit, baseHashes: Record<string, string | null>]
+    result: ProjectConfigOverview
+  }
+  [INVOKE.configWatch]: { args: [projectPath: string | null]; result: void }
 }
 
 export interface SendContract {
@@ -171,6 +200,7 @@ export interface EventContract {
   [EVENT.serverUpdate]: DevServerInfo
   [EVENT.serverRemoved]: string
   [EVENT.setupUpdate]: SetupTaskInfo
+  [EVENT.configChanged]: ConfigChangedEvent
 }
 
 /**
@@ -226,6 +256,16 @@ export interface OrquestaApi {
     /** Petición de main (clic en una notificación) para activar un agente. */
     onFocusRequest(listener: (agentId: string) => void): () => void
     peekSubagent(agentId: string, subagentId: string): Promise<SubagentPeek>
+    setColor(agentId: string, color: AgentColor): Promise<AgentInfo>
+  }
+  /** Fase 4: ajustes del proyecto (archivos reales de Claude Code del repo). */
+  config: {
+    overview(projectPath: string): Promise<ProjectConfigOverview>
+    read(projectPath: string, ref: ConfigFileRef): Promise<ConfigFileSnapshot>
+    preview(projectPath: string, edit: ConfigEdit): Promise<ConfigPreview>
+    apply(projectPath: string, edit: ConfigEdit, baseHashes: Record<string, string | null>): Promise<ProjectConfigOverview>
+    watch(projectPath: string | null): Promise<void>
+    onChanged(listener: (event: ConfigChangedEvent) => void): () => void
   }
   servers: {
     list(): Promise<DevServerInfo[]>

@@ -2,8 +2,19 @@
 // No importar desde el preload (arrastraría zod al bundle con sandbox).
 
 import { z } from 'zod'
+import {
+  CLAUDE_MD_FILES,
+  HOOK_EVENT_NAMES,
+  SETTINGS_SCOPES,
+  type CommandHook,
+  type ConfigEdit,
+  type ConfigFileRef,
+  type JsonValue,
+  type McpServerConfig
+} from './config'
 import { INVOKE, SEND, type InvokeContract, type SendContract } from './ipc'
 import {
+  AGENT_COLORS,
   AGENT_STATUSES,
   EFFORT_LEVELS,
   PERMISSION_MODES,
@@ -62,6 +73,7 @@ export const LaunchRequestSchema: z.ZodType<LaunchRequest> = z.object({
   model: ModelSchema.optional(),
   effort: EffortSchema.optional(),
   permissionMode: PermissionModeSchema.optional(),
+  color: z.enum(AGENT_COLORS).optional(),
   cols: TermSizeSchema.optional(),
   rows: TermSizeSchema.optional()
 })
@@ -93,7 +105,9 @@ export const AgentRecordSchema: z.ZodType<AgentRecord> = z.object({
   createdAt: z.string(),
   lastStatus: AgentStatusSchema,
   // Opcional: los registros de la Fase 1 no lo tienen.
-  currentSessionId: IdSchema.optional()
+  currentSessionId: IdSchema.optional(),
+  // Opcional: los registros anteriores a los colores no lo tienen.
+  color: z.enum(AGENT_COLORS).optional()
 })
 
 export const AppSettingsSchema: z.ZodType<AppSettings> = z.object({
@@ -178,6 +192,166 @@ const UrlSchema = z
     }
   }, 'Solo se abren enlaces http y https')
 
+// ── Fase 4: ajustes del proyecto ──
+
+/** Valor JSON con topes (llega del renderer). */
+export const JsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
+  z.union([
+    z.string().max(100_000),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.array(JsonValueSchema).max(1000),
+    z.record(z.string().max(500), JsonValueSchema)
+  ])
+)
+
+const JsonObjectSchema = z.record(z.string().max(500), JsonValueSchema)
+
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i
+
+/** Nombre de archivo de agente (sin `.md`) o de carpeta de skill: sin rutas, sin `..`, sin nombres reservados. */
+export const ConfigNameSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/, 'Nombre no válido: letras, números, punto, guion y guion bajo')
+  .refine((s) => !s.includes('..') && !s.endsWith('.'), 'Nombre no válido')
+  .refine((s) => !WINDOWS_RESERVED.test(s.split('.')[0] ?? s), 'Ese nombre está reservado en Windows')
+
+const SettingsScopeSchema = z.enum(SETTINGS_SCOPES)
+
+export const ConfigFileRefSchema: z.ZodType<ConfigFileRef> = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('claudeMd'), file: z.enum(CLAUDE_MD_FILES) }),
+  z.object({ kind: z.literal('settings'), scope: SettingsScopeSchema }),
+  z.object({ kind: z.literal('agent'), file: ConfigNameSchema }),
+  z.object({ kind: z.literal('skill'), dir: ConfigNameSchema }),
+  z.object({ kind: z.literal('mcp') })
+])
+
+const singleLine = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .refine((s) => !CONTROL_CHARS.test(s), 'Sin saltos de línea ni caracteres de control')
+
+const StringRecordSchema = z
+  .record(z.string().min(1).max(500), z.string().max(10_000))
+  .refine((r) => Object.keys(r).length <= 200, 'Demasiadas entradas (máx. 200)')
+
+export const CommandHookSchema: z.ZodType<CommandHook> = z.object({
+  type: z.literal('command'),
+  command: singleLine(10_000).refine((s) => s.trim().length > 0, 'El comando es obligatorio'),
+  args: z.array(z.string().max(10_000)).max(100).optional(),
+  timeout: z.int().min(1).max(86_400).optional(),
+  async: z.boolean().optional(),
+  shell: z.enum(['bash', 'powershell']).optional()
+})
+
+export const McpServerConfigSchema: z.ZodType<McpServerConfig> = z.union([
+  z.object({
+    type: z.literal('http'),
+    url: singleLine(8192).refine((s) => {
+      try {
+        const u = new URL(s)
+        return u.protocol === 'http:' || u.protocol === 'https:'
+      } catch {
+        return false
+      }
+    }, 'La URL debe ser http o https'),
+    headers: StringRecordSchema.optional()
+  }),
+  z.object({
+    type: z.literal('stdio').optional(),
+    command: singleLine(2000).refine((s) => s.trim().length > 0, 'El comando es obligatorio'),
+    args: z.array(z.string().max(10_000)).max(200).optional(),
+    env: StringRecordSchema.optional()
+  })
+])
+
+const McpNameSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/, 'Nombre de servidor no válido: letras, números, punto, guion y guion bajo')
+
+/** Evento de un hook ya existente (puede ser de una versión más nueva que la lista documentada). */
+const HookEventSchema = z.string().regex(/^[A-Za-z]{1,64}$/, 'Evento no válido')
+const MatcherSchema = singleLine(1000)
+const IndexSchema = z.int().min(0).max(10_000)
+const MAX_TEXT = 2_000_000
+
+export const ConfigEditSchema: z.ZodType<ConfigEdit> = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('text'), ref: ConfigFileRefSchema, content: z.string().max(MAX_TEXT) }),
+  z.object({
+    kind: z.literal('settingsSet'),
+    scope: SettingsScopeSchema,
+    changes: z
+      .array(z.object({ path: z.array(z.string().min(1).max(500)).min(1).max(10), value: JsonValueSchema }))
+      .min(1)
+      .max(50)
+  }),
+  z.object({
+    kind: z.literal('agentSave'),
+    file: ConfigNameSchema,
+    previousFile: ConfigNameSchema.optional(),
+    frontmatter: JsonObjectSchema,
+    body: z.string().max(MAX_TEXT)
+  }),
+  z.object({
+    kind: z.literal('skillSave'),
+    dir: ConfigNameSchema,
+    previousDir: ConfigNameSchema.optional(),
+    frontmatter: JsonObjectSchema,
+    body: z.string().max(MAX_TEXT)
+  }),
+  z.object({
+    kind: z.literal('delete'),
+    ref: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('agent'), file: ConfigNameSchema }),
+      z.object({ kind: z.literal('skill'), dir: ConfigNameSchema })
+    ])
+  }),
+  z.object({
+    kind: z.literal('mcpSet'),
+    name: McpNameSchema,
+    previousName: McpNameSchema.optional(),
+    server: McpServerConfigSchema.nullable()
+  }),
+  z.object({
+    kind: z.literal('hookAdd'),
+    scope: SettingsScopeSchema,
+    event: z.enum(HOOK_EVENT_NAMES),
+    matcher: MatcherSchema,
+    hook: CommandHookSchema
+  }),
+  z.object({
+    kind: z.literal('hookUpdate'),
+    scope: SettingsScopeSchema,
+    event: HookEventSchema,
+    groupIndex: IndexSchema,
+    hookIndex: IndexSchema,
+    matcher: MatcherSchema,
+    hook: CommandHookSchema
+  }),
+  z.object({
+    kind: z.literal('hookDelete'),
+    scope: SettingsScopeSchema,
+    event: HookEventSchema,
+    groupIndex: IndexSchema,
+    hookIndex: IndexSchema
+  }),
+  z.object({
+    kind: z.literal('hookDisable'),
+    scope: SettingsScopeSchema,
+    event: HookEventSchema,
+    groupIndex: IndexSchema,
+    hookIndex: IndexSchema
+  }),
+  z.object({ kind: z.literal('hookEnable'), disabledId: IdSchema })
+])
+
+/** Huellas de `configPreview` (por ruta relativa; null = no existía). */
+const BaseHashesSchema = z
+  .record(z.string().min(1).max(1024), z.string().regex(/^[0-9a-f]{64}$/).nullable())
+  .refine((r) => Object.keys(r).length <= 10, 'Demasiados archivos')
+
 type InvokeArgSchemas = {
   [C in keyof InvokeContract]: z.ZodType<InvokeContract[C]['args']>
 }
@@ -216,7 +390,13 @@ export const invokeArgSchemas: InvokeArgSchemas = {
   [INVOKE.serverStop]: z.tuple([IdSchema]),
   [INVOKE.serverRestart]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
   [INVOKE.serverOpen]: z.tuple([IdSchema]),
-  [INVOKE.procBuffer]: z.tuple([IdSchema])
+  [INVOKE.procBuffer]: z.tuple([IdSchema]),
+  [INVOKE.agentSetColor]: z.tuple([IdSchema, z.enum(AGENT_COLORS)]),
+  [INVOKE.configOverview]: z.tuple([PathSchema]),
+  [INVOKE.configRead]: z.tuple([PathSchema, ConfigFileRefSchema]),
+  [INVOKE.configPreview]: z.tuple([PathSchema, ConfigEditSchema]),
+  [INVOKE.configApply]: z.tuple([PathSchema, ConfigEditSchema, BaseHashesSchema]),
+  [INVOKE.configWatch]: z.tuple([PathSchema.nullable()])
 }
 
 type SendArgSchemas = {

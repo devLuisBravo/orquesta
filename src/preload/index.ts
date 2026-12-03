@@ -72,7 +72,16 @@ const api: OrquestaApi = {
     onUpdate: (listener) => subscribe(EVENT.agentUpdate, listener),
     onAlert: (listener) => subscribe(EVENT.agentAlert, listener),
     onFocusRequest: (listener) => subscribe(EVENT.focusAgent, listener),
-    peekSubagent: (agentId, subagentId) => invoke(INVOKE.agentSubagentPeek, agentId, subagentId)
+    peekSubagent: (agentId, subagentId) => invoke(INVOKE.agentSubagentPeek, agentId, subagentId),
+    setColor: (agentId, color) => invoke(INVOKE.agentSetColor, agentId, color)
+  },
+  config: {
+    overview: (projectPath) => invoke(INVOKE.configOverview, projectPath),
+    read: (projectPath, ref) => invoke(INVOKE.configRead, projectPath, ref),
+    preview: (projectPath, edit) => invoke(INVOKE.configPreview, projectPath, edit),
+    apply: (projectPath, edit, baseHashes) => invoke(INVOKE.configApply, projectPath, edit, baseHashes),
+    watch: (projectPath) => invoke(INVOKE.configWatch, projectPath),
+    onChanged: (listener) => subscribe(EVENT.configChanged, listener)
   },
   servers: {
     list: () => invoke(INVOKE.serversList),
