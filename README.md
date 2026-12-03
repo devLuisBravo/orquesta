@@ -22,6 +22,7 @@ Tú diriges y ellos ejecutan. Es trabajar en ola.
 - **Más ángulos en el mismo proyecto.** Varios orquestadores en paralelo, cada uno aislado en su rama para que no se pisen. Al final lo juntas todo.
 - **Más proyectos al mismo tiempo.** Saltas de un repo a otro sin perder el hilo: cada agente sigue trabajando y te avisa cuando te necesita.
 - **Todo a la vista.** Quién trabaja, quién te espera y quién ha terminado: colores, sonidos y una bandeja con lo urgente primero.
+- **Contesta sin abrir nada.** Al terminar, cada agente te deja un resumen de dos o tres frases en su tarjeta. Pulsa el micrófono y respóndele de viva voz.
 - **Control del consumo.** El contexto de cada agente, tu límite de 5 horas y cuánto falta para que se reinicie.
 - **Tu Claude de siempre.** Cada agente es el `claude` real, con tu cuenta, tus ajustes y tus MCP. Orquesta solo lo organiza.
 - **Nada se pierde.** Cierras la app y, al volver, tus agentes retoman la conversación donde la dejaron.
@@ -46,13 +47,16 @@ Orquesta aún no está firmada. Si Windows muestra «Windows protegió tu PC», 
 
 ## Actualizar
 
-Orquesta te avisa cuando hay una versión nueva. Para instalarla, ciérrala y descomprime el ZIP nuevo encima de la carpeta anterior. Tus proyectos, agentes y ajustes se conservan.
+Orquesta te avisa cuando hay una versión nueva. Pulsa **Actualizar ahora**: la descarga, se cierra, se instala encima y se vuelve a abrir sola. Tus proyectos, agentes y ajustes se conservan.
+
+Si vienes de la 1.0.3 o de una anterior, esta vez hazlo a mano: cierra Orquesta y descomprime el ZIP nuevo encima de la carpeta anterior.
 
 ## Privacidad
 
 - No hay servidor ni cuenta de Orquesta: todo se ejecuta en tu ordenador.
 - Orquesta **nunca lee tus credenciales de Claude**. El inicio de sesión lo hace Claude Code.
-- La única conexión propia de Orquesta es comprobar en GitHub si hay una versión nueva, sin enviar ningún dato tuyo. Se puede desactivar.
+- La única conexión propia de Orquesta es con GitHub: comprobar si hay una versión nueva y, si pulsas «Actualizar ahora», descargarla. No envía ningún dato tuyo y se puede desactivar.
+- El dictado por voz es el de Claude Code: el audio lo transcribe Anthropic con tu cuenta, igual que en la terminal. Orquesta no lo graba ni lo guarda.
 
 ## Desarrollo
 
