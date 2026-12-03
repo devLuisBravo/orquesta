@@ -96,7 +96,7 @@ export function ServerFormDialog({
             <input
               className={inputClass}
               value={values.cwd}
-              placeholder="(raíz del proyecto)"
+              placeholder="(raíz del repositorio)"
               spellCheck={false}
               onChange={(e) => update({ cwd: e.target.value })}
             />

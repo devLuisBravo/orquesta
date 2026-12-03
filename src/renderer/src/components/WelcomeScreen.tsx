@@ -143,9 +143,9 @@ export function WelcomeScreen(): React.JSX.Element {
             {hasClaude && login && <SetupTerminal info={login} />}
           </Step>
 
-          <Step number={3} title="Tu carpeta de proyectos" done={false}>
+          <Step number={3} title="Tu carpeta de repositorios" done={false}>
             <span className="text-muted">
-              Elige la carpeta donde tienes tus repos. Orquesta la recorre y lista los proyectos git que hay dentro.
+              Elige la carpeta donde tienes tus repos. Orquesta la recorre y lista los repositorios git que hay dentro.
             </span>
             <div>
               <button type="button" className={buttonClass.primary} onClick={() => void addSpace()}>

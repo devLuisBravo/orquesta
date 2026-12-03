@@ -85,8 +85,8 @@ export function shortcutList(mac: boolean): ShortcutHelp[] {
   const mod = mac ? '⌘' : 'Ctrl+Mayús+'
   const plain = mac ? '⌘' : 'Ctrl+'
   return [
-    { keys: `${mod}N`, label: 'Nuevo agente en el proyecto' },
-    { keys: `${plain}1…9`, label: 'Ir al agente vivo N del proyecto' },
+    { keys: `${mod}N`, label: 'Nuevo agente en el repositorio' },
+    { keys: `${plain}1…9`, label: 'Ir al agente vivo N del repositorio' },
     { keys: `${plain},`, label: 'Ajustes del proyecto' },
     { keys: `${mod}W`, label: 'Cerrar el agente del panel con foco' },
     { keys: `${mod}D`, label: 'Abrir al lado el agente con foco' },

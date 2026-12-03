@@ -180,7 +180,7 @@ export function LeftSidebar(): React.JSX.Element {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto border-t border-line pt-2 pb-3">
-        <SectionHeader label="Proyectos" />
+        <SectionHeader label="Repositorios" />
         {!activeSpaceId ? (
           <p className="px-3 text-dim">Sin space activo.</p>
         ) : projectsLoading && projects.length === 0 ? (
