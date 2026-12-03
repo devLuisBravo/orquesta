@@ -15,6 +15,7 @@ import {
 import { INVOKE, SEND, type InvokeContract, type SendContract } from './ipc'
 import {
   AGENT_COLORS,
+  APP_THEMES,
   AGENT_STATUSES,
   EFFORT_LEVELS,
   PERMISSION_MODES,
@@ -107,19 +108,22 @@ export const AgentRecordSchema: z.ZodType<AgentRecord> = z.object({
   // Opcional: los registros de la Fase 1 no lo tienen.
   currentSessionId: IdSchema.optional(),
   // Opcional: los registros anteriores a los colores no lo tienen.
-  color: z.enum(AGENT_COLORS).optional()
+  color: z.enum(AGENT_COLORS).optional(),
+  archivedAt: z.string().optional()
 })
 
 export const AppSettingsSchema: z.ZodType<AppSettings> = z.object({
   soundEnabled: z.boolean(),
-  volume: z.number().min(0).max(1)
+  volume: z.number().min(0).max(1),
+  theme: z.enum(APP_THEMES)
 })
 
 /** Cambio parcial de ajustes: solo claves conocidas. */
 export const AppSettingsPatchSchema: z.ZodType<Partial<AppSettings>> = z
   .object({
     soundEnabled: z.boolean().optional(),
-    volume: z.number().min(0).max(1).optional()
+    volume: z.number().min(0).max(1).optional(),
+    theme: z.enum(APP_THEMES).optional()
   })
   .strict()
 
@@ -393,6 +397,14 @@ export const invokeArgSchemas: InvokeArgSchemas = {
   [INVOKE.procBuffer]: z.tuple([IdSchema]),
   [INVOKE.agentSetColor]: z.tuple([IdSchema, z.enum(AGENT_COLORS)]),
   [INVOKE.agentRename]: z.tuple([IdSchema, TitleSchema]),
+  [INVOKE.agentsHistory]: z.tuple([]),
+  [INVOKE.agentResume]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
+  [INVOKE.agentRestart]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
+  [INVOKE.agentArchive]: z.tuple([IdSchema]),
+  [INVOKE.agentRestore]: z.tuple([IdSchema]),
+  [INVOKE.agentForget]: z.tuple([IdSchema]),
+  [INVOKE.worktreeStatus]: z.tuple([IdSchema]),
+  [INVOKE.worktreeRemove]: z.tuple([IdSchema, z.boolean()]),
   [INVOKE.configOverview]: z.tuple([PathSchema]),
   [INVOKE.configRead]: z.tuple([PathSchema, ConfigFileRefSchema]),
   [INVOKE.configPreview]: z.tuple([PathSchema, ConfigEditSchema]),

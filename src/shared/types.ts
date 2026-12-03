@@ -69,14 +69,19 @@ export interface AgentAlert {
   kind: AgentAlertKind
 }
 
+export const APP_THEMES = ['dark', 'light', 'system'] as const
+export type AppTheme = (typeof APP_THEMES)[number]
+
 export interface AppSettings {
   soundEnabled: boolean
   /** 0–1 */
   volume: number
+  /** Interfaz y terminales. `system` sigue al tema del sistema operativo. */
+  theme: AppTheme
 }
 
 /** Un `orquesta.json` antiguo puede traer más claves (p. ej. `showCost`): se ignoran al cargar. */
-export const DEFAULT_APP_SETTINGS: AppSettings = { soundEnabled: true, volume: 0.6 }
+export const DEFAULT_APP_SETTINGS: AppSettings = { soundEnabled: true, volume: 0.6, theme: 'dark' }
 
 /** Sesión de Claude según `claude auth status` (solo datos de cuenta, nunca credenciales). */
 export interface ClaudeAuthStatus {
@@ -218,6 +223,23 @@ export interface AgentRecord {
   currentSessionId?: string
   /** Falta en los registros anteriores a los colores: el renderer deriva uno estable del id. */
   color?: AgentColor
+  /** ISO. Archivado: no aparece entre los dormidos (Fase 5). */
+  archivedAt?: string
+}
+
+/**
+ * Estado del worktree de un agente antes de borrarlo. Nunca se borra sin confirmación explícita,
+ * y con cambios sin commitear o commits sin subir hace falta confirmarlo a propósito.
+ */
+export interface WorktreeStatus {
+  exists: boolean
+  /** Ruta absoluta del worktree; null si el agente no tiene. */
+  path: string | null
+  branch: string | null
+  /** Líneas de `git status --porcelain` (como mucho 50). */
+  uncommitted: string[]
+  /** Commits de la rama que no están en ningún remoto (`git log <rama> --not --remotes`); null si no se pudo saber. */
+  unpushed: number | null
 }
 
 /** running = en marcha (azul), done = terminó (verde), interrupted = su agente paró o murió antes (gris). */

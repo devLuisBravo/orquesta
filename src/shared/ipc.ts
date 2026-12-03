@@ -15,6 +15,7 @@ import type {
   AgentDataEvent,
   AgentColor,
   AgentInfo,
+  AgentRecord,
   AppInfo,
   AppSettings,
   ClaudeAuthStatus,
@@ -32,7 +33,8 @@ import type {
   SetupTaskInfo,
   Space,
   SpacesState,
-  SubagentPeek
+  SubagentPeek,
+  WorktreeStatus
 } from './types'
 
 /** Canales renderer → main con respuesta (`ipcRenderer.invoke` / `ipcMain.handle`). */
@@ -94,6 +96,23 @@ export const INVOKE = {
   agentSetColor: 'agent:set-color',
   /** Cambia el título en Orquesta (no el `--name` de la sesión de Claude, que se fijó al lanzar). */
   agentRename: 'agent:rename',
+  /**
+   * Fase 5. Registros guardados que no están en esta sesión: dormidos (sin `archivedAt`, se pueden
+   * reanudar) y archivados. Los de la sesión actual van por `agentsList`.
+   */
+  agentsHistory: 'agents:history',
+  /** `claude --resume` del último `session_id` del agente, con el mismo id, título y color. */
+  agentResume: 'agent:resume',
+  /** Cierra el agente y lo reanuda (para que vea la configuración nueva). Conserva la conversación. */
+  agentRestart: 'agent:restart',
+  /** Lo quita de los dormidos (no puede estar vivo). Devuelve el historial nuevo. */
+  agentArchive: 'agent:archive',
+  agentRestore: 'agent:restore',
+  /** Borra el registro (solo archivados). No toca su worktree ni su conversación. */
+  agentForget: 'agent:forget',
+  worktreeStatus: 'worktree:status',
+  /** `git worktree remove` (con `--force` solo si se pasa force, tras confirmar a propósito). Conserva la rama. */
+  worktreeRemove: 'worktree:remove',
   /** Fase 4. Qué archivos de configuración tiene el proyecto, con su resumen. */
   configOverview: 'config:overview',
   configRead: 'config:read',
@@ -176,6 +195,14 @@ export interface InvokeContract {
   [INVOKE.procBuffer]: { args: [procId: string]; result: ProcBufferSnapshot }
   [INVOKE.agentSetColor]: { args: [agentId: string, color: AgentColor]; result: AgentInfo }
   [INVOKE.agentRename]: { args: [agentId: string, title: string]; result: AgentInfo }
+  [INVOKE.agentsHistory]: { args: []; result: AgentRecord[] }
+  [INVOKE.agentResume]: { args: [agentId: string, cols: number, rows: number]; result: AgentInfo }
+  [INVOKE.agentRestart]: { args: [agentId: string, cols: number, rows: number]; result: AgentInfo }
+  [INVOKE.agentArchive]: { args: [agentId: string]; result: AgentRecord[] }
+  [INVOKE.agentRestore]: { args: [agentId: string]; result: AgentRecord[] }
+  [INVOKE.agentForget]: { args: [agentId: string]; result: AgentRecord[] }
+  [INVOKE.worktreeStatus]: { args: [agentId: string]; result: WorktreeStatus }
+  [INVOKE.worktreeRemove]: { args: [agentId: string, force: boolean]; result: WorktreeStatus }
   [INVOKE.configOverview]: { args: [projectPath: string]; result: ProjectConfigOverview }
   [INVOKE.configRead]: { args: [projectPath: string, ref: ConfigFileRef]; result: ConfigFileSnapshot }
   [INVOKE.configPreview]: { args: [projectPath: string, edit: ConfigEdit]; result: ConfigPreview }
@@ -261,6 +288,15 @@ export interface OrquestaApi {
     peekSubagent(agentId: string, subagentId: string): Promise<SubagentPeek>
     setColor(agentId: string, color: AgentColor): Promise<AgentInfo>
     rename(agentId: string, title: string): Promise<AgentInfo>
+    /** Fase 5: dormidos y archivados. */
+    history(): Promise<AgentRecord[]>
+    resume(agentId: string, cols: number, rows: number): Promise<AgentInfo>
+    restart(agentId: string, cols: number, rows: number): Promise<AgentInfo>
+    archive(agentId: string): Promise<AgentRecord[]>
+    restore(agentId: string): Promise<AgentRecord[]>
+    forget(agentId: string): Promise<AgentRecord[]>
+    worktreeStatus(agentId: string): Promise<WorktreeStatus>
+    removeWorktree(agentId: string, force: boolean): Promise<WorktreeStatus>
   }
   /** Fase 4: ajustes del proyecto (archivos reales de Claude Code del repo). */
   config: {

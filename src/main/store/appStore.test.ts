@@ -144,7 +144,7 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
   it('settings y currentSessionId: ida y vuelta', async () => {
     const a = new AppStore(dir)
     await a.load()
-    expect(a.setSettings({ volume: 0.2, soundEnabled: false })).toEqual({ soundEnabled: false, volume: 0.2 })
+    expect(a.setSettings({ volume: 0.2, soundEnabled: false })).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark' })
     a.upsertAgent({
       ...agent('aaaaaaaa-2222-4333-8444-555555555555', 'closed'),
       currentSessionId: 'bbbbbbbb-2222-4333-8444-555555555555'
@@ -152,7 +152,7 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
     await a.flush()
     const b = new AppStore(dir)
     await b.load()
-    expect(b.getSettings()).toEqual({ soundEnabled: false, volume: 0.2 })
+    expect(b.getSettings()).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark' })
     expect(b.getAgents()[0]?.currentSessionId).toBe('bbbbbbbb-2222-4333-8444-555555555555')
   })
 
