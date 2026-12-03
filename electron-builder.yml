@@ -1,4 +1,4 @@
-# Empaquetado de Orquesta. `npm run dist:win` (instalador NSIS), `dist:mac` (dmg, en un Mac) o `dist:linux` (AppImage).
+# Empaquetado de Orquesta. `npm run dist:win` (ZIP portátil), `dist:win-installer` (NSIS), `dist:mac` (dmg, en un Mac) o `dist:linux` (AppImage).
 # Sin firma de código: la primera vez Windows (SmartScreen) y macOS (Gatekeeper) piden confirmación.
 appId: com.orquesta.app
 productName: Orquesta
@@ -10,16 +10,30 @@ files:
   - out/**
   - package.json
   - '!**/*.map'
+# Icono de la ventana y del acceso del menú Inicio (en Windows el .exe conserva el de Electron: ver afterPack).
+extraResources:
+  - from: build/icon.ico
+    to: icon.ico
+  - from: build/icon.png
+    to: icon.png
+afterPack: build/afterPack.cjs
 # node-pty carga binarios nativos y lanza conpty/OpenConsole: tienen que estar fuera del asar.
 asarUnpack:
   - node_modules/node-pty/**
 # node-pty 1.1 trae binarios N-API precompilados: no hay que recompilar (ni hacen falta Build Tools).
 npmRebuild: false
 win:
-  target: nsis
+  # ZIP portátil: se descomprime y se abre Orquesta.exe (al primer arranque crea su acceso en el menú Inicio).
+  # El instalador NSIS (`npm run dist:win-installer`) necesita ejecutar un .exe sin firma al compilarse:
+  # con Smart App Control activado, Windows lo bloquea.
+  target: zip
   icon: build/icon.png
-  artifactName: ${productName}-Setup-${version}.${ext}
+  # Sin firma: que electron-builder no vuelva a editar el .exe (ver build/afterPack.cjs).
+  # Al añadir firma de código, quitar esto y el afterPack.
+  signAndEditExecutable: false
+  artifactName: ${productName}-${version}-win-${arch}.${ext}
 nsis:
+  artifactName: ${productName}-Setup-${version}.${ext}
   # Un clic, por usuario y sin pedir administrador.
   oneClick: true
   perMachine: false
