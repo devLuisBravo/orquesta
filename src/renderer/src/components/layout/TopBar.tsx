@@ -9,6 +9,7 @@ import { THEME_LABELS } from '@renderer/lib/theme'
 import { isMacPlatform, shortcutList } from '@renderer/lib/shortcuts'
 import { BellIcon, GearIcon } from '../icons'
 import { Popover } from '../Popover'
+import logoUrl from '@renderer/assets/logo.png'
 
 const NO_LIMITS_TOOLTIP =
   'Tu plan no informa de los límites (solo Pro, Max y Ultra) o aún no ha llegado la primera respuesta'
@@ -252,7 +253,8 @@ export function TopBar(): React.JSX.Element {
 
   return (
     <header className="flex h-9 shrink-0 items-center gap-6 border-b border-line bg-panel px-4">
-      <div className="flex items-baseline gap-2">
+      <div className="flex items-center gap-2">
+        <img src={logoUrl} alt="" className="size-5 rounded" draggable={false} />
         <span className="font-semibold tracking-wide text-fg">Orquesta</span>
         {appInfo?.claudeVersion && (
           <span className="text-[10px] text-dim">claude {appInfo.claudeVersion.split(' ')[0]}</span>

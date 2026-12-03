@@ -4,6 +4,7 @@
   "private": true,
   "description": "Panel de escritorio para trabajar con varios agentes de Claude Code a la vez",
   "author": "Orquesta",
+  "license": "MIT",
   "orquesta": {
     "releasesRepo": "devLuisBravo/orquesta"
   },

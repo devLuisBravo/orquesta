@@ -1,3 +1,5 @@
+<img src="build/icon.png" width="96" alt="Orquesta">
+
 # Orquesta
 
 Panel de escritorio para trabajar con **varios agentes de Claude Code a la vez**, en varios proyectos.
@@ -59,3 +61,7 @@ npm run release      # compila y publica una versión en GitHub (necesita gh)
 ```
 
 Stack: Electron, React, TypeScript, xterm.js y node-pty. Más detalles en [`CLAUDE.md`](CLAUDE.md).
+
+## Licencia
+
+[MIT](LICENSE).
