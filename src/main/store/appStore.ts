@@ -313,3 +313,8 @@ export class AppStore {
     return this.saving
   }
 }
+
+/** El tema intermedio (`dim`) es oscuro para Windows y los diálogos nativos. */
+export function nativeThemeSource(theme: AppSettings['theme']): 'dark' | 'light' | 'system' {
+  return theme === 'dim' ? 'dark' : theme
+}

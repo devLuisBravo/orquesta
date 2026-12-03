@@ -32,7 +32,7 @@ import { findRegisteredRepo } from './spaces/scanRepos'
 import { LimitShare } from './stats/limitShare'
 import { RateLimitsState } from './stats/rateLimits'
 import { claudeProjectsDir, UsageTracker } from './stats/transcriptUsage'
-import { AppStore } from './store/appStore'
+import { AppStore, nativeThemeSource } from './store/appStore'
 import { parseReleasesRepo, UpdateChecker } from './updates/updateChecker'
 
 let mainWindow: BrowserWindow | null = null
@@ -384,7 +384,7 @@ if (!app.requestSingleInstanceLock()) {
     } catch (error) {
       console.error('[app] No se pudo cargar orquesta.json:', error)
     }
-    nativeTheme.themeSource = store.getSettings().theme
+    nativeTheme.themeSource = nativeThemeSource(store.getSettings().theme)
     registerIpc({
       getWindow: () => mainWindow,
       store,

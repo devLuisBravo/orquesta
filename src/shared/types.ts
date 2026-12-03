@@ -69,8 +69,61 @@ export interface AgentAlert {
   kind: AgentAlertKind
 }
 
-export const APP_THEMES = ['dark', 'light', 'system'] as const
+/** `dim` = intermedio: ni claro ni oscuro (gris pizarra). */
+export const APP_THEMES = ['dark', 'dim', 'light', 'system'] as const
 export type AppTheme = (typeof APP_THEMES)[number]
+
+/** Aislar los agentes nuevos en worktree: `auto` = solo si ya hay otro vivo en el repo. */
+export const ISOLATION_MODES = ['auto', 'always', 'never'] as const
+export type IsolationMode = (typeof ISOLATION_MODES)[number]
+
+/** Instrucciones de orquestador por defecto (se añaden con `--append-system-prompt`). */
+export const DEFAULT_ORCHESTRATOR_INSTRUCTIONS = `Trabajas como orquestador. El usuario habla contigo; tú no haces el trabajo directamente: lo repartes entre subagentes y vuelves con el resultado.
+
+- Antes de empezar, entiende la tarea. Si es grande o ambigua, propón un plan corto y espera el visto bueno.
+- Delega con la herramienta Agent y elige el modelo de cada subagente según la dificultad: Opus para lo importante o difícil (diseño, arquitectura, seguridad, bugs complejos) y Sonnet para lo mecánico o sencillo (buscar, ediciones acotadas, verificar).
+- Como mucho 3 subagentes a la vez. Dale a cada uno un encargo completo: objetivo, archivos, reglas, qué no tocar y cómo verificar. Que no se pisen: archivos o áreas distintas.
+- Lo trivial (leer un archivo, una búsqueda) puedes hacerlo tú.
+- Revisa lo que entregan: no des nada por hecho sin comprobarlo (tests, typecheck, ejecutar).
+- Al terminar, vuelve al usuario con un resumen corto: qué se hizo, qué se comprobó y qué queda pendiente.`
+
+/**
+ * Cómo nacen los agentes que se lanzan desde Orquesta (⚙ app → Agentes nuevos). Vale para cualquier
+ * proyecto y space. Nunca se escribe en los repos ni en `~/.claude`: se pasa al lanzar.
+ */
+export interface AgentDefaults {
+  /** Modelo del agente (`--model`); null = el de Claude Code. */
+  model: string | null
+  /** `--effort`; null = el de Claude Code. */
+  effort: EffortLevel | null
+  /** `--permission-mode`; null = el de Claude Code. */
+  permissionMode: PermissionMode | null
+  isolation: IsolationMode
+  /**
+   * Modo orquestador: añade `instructions` con `--append-system-prompt`, salvo si el agente se lanza
+   * con el `orquestador.md` del repo (`--agent`), que manda.
+   */
+  orchestrate: boolean
+  instructions: string
+  /** `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` en el entorno del agente; null = sin fijar. Un `env` del repo manda. */
+  maxConcurrentSubagents: number | null
+  /** `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`; null = sin fijar (Claude: 3). */
+  maxSpawnDepth: number | null
+  /** `CLAUDE_CODE_SUBAGENT_MODEL`; null = heredan el modelo del agente. */
+  subagentModel: string | null
+}
+
+export const DEFAULT_AGENT_DEFAULTS: AgentDefaults = {
+  model: 'opus',
+  effort: 'high',
+  permissionMode: null,
+  isolation: 'auto',
+  orchestrate: true,
+  instructions: DEFAULT_ORCHESTRATOR_INSTRUCTIONS,
+  maxConcurrentSubagents: 3,
+  maxSpawnDepth: null,
+  subagentModel: null
+}
 
 export interface AppSettings {
   soundEnabled: boolean
@@ -80,10 +133,18 @@ export interface AppSettings {
   theme: AppTheme
   /** Buscar versiones nuevas en GitHub Releases al arrancar y cada 6 h. */
   checkUpdates: boolean
+  /** Cómo nacen los agentes nuevos (orquestador global). */
+  agentDefaults: AgentDefaults
 }
 
 /** Un `orquesta.json` antiguo puede traer más claves (p. ej. `showCost`): se ignoran al cargar. */
-export const DEFAULT_APP_SETTINGS: AppSettings = { soundEnabled: true, volume: 0.6, theme: 'dark', checkUpdates: true }
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  soundEnabled: true,
+  volume: 0.6,
+  theme: 'dark',
+  checkUpdates: true,
+  agentDefaults: DEFAULT_AGENT_DEFAULTS
+}
 
 /** Una versión publicada más nueva que la instalada. Las URLs son siempre de `https://github.com/`. */
 export interface UpdateInfo {
@@ -220,6 +281,8 @@ export interface LaunchRequest {
   permissionMode?: PermissionMode
   /** Omitido: main elige el primero que no use ningún agente del proyecto. */
   color?: AgentColor
+  /** Modo orquestador para este agente; omitido = `agentDefaults.orchestrate`. */
+  orchestrate?: boolean
   /** Tamaño inicial del PTY; main usa 120x32 si se omite. */
   cols?: number
   rows?: number
@@ -258,6 +321,8 @@ export interface AgentRecord {
   archivedAt?: string
   /** Seguía vivo cuando se cerró la app: es de «la última vez» (aviso al abrir). Se quita al reanudar o archivar. */
   endedWithApp?: boolean
+  /** Se lanzó en modo orquestador: al reanudar se vuelven a pasar sus instrucciones y límites. */
+  orchestrate?: boolean
 }
 
 /**

@@ -22,6 +22,7 @@ import type { SetupManager } from './procs/setupTasks'
 import type { ServerManager } from './servers/serverManager'
 import { findRegisteredRepo, samePath, scanRepos } from './spaces/scanRepos'
 import type { AppStore } from './store/appStore'
+import { nativeThemeSource } from './store/appStore'
 import type { UpdateChecker } from './updates/updateChecker'
 
 export interface IpcDeps {
@@ -231,7 +232,7 @@ export function registerIpc(deps: IpcDeps): void {
   handle(INVOKE.settingsSet, getWindow, (patch) => {
     const settings = store.setSettings(patch)
     // Para que `prefers-color-scheme` y los diálogos nativos sigan el tema elegido.
-    if (patch.theme !== undefined) nativeTheme.themeSource = settings.theme
+    if (patch.theme !== undefined) nativeTheme.themeSource = nativeThemeSource(settings.theme)
     return settings
   })
   handle(INVOKE.rateLimitsGet, getWindow, () => deps.getRateLimits())
