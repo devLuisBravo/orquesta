@@ -1,0 +1,113 @@
+// Argumentos de `claude` y línea de comandos por plataforma. Funciones puras.
+
+import type { EffortLevel, PermissionMode } from '@shared/types'
+
+export interface ClaudeArgsInput {
+  sessionId: string
+  title: string
+  /** Valor de `--agent` (orquestador). */
+  agentName?: string | null
+  /** Nombre del worktree para `-w`. */
+  worktreeSlug?: string | null
+  model?: string | null
+  effort?: EffortLevel | null
+  permissionMode?: PermissionMode | null
+}
+
+/** `--session-id <uuid> --name <título> [--agent <n>] [-w <slug>] [--model] [--effort] [--permission-mode]` */
+export function buildClaudeArgs(input: ClaudeArgsInput): string[] {
+  const args = ['--session-id', input.sessionId, '--name', input.title]
+  if (input.agentName) args.push('--agent', input.agentName)
+  if (input.worktreeSlug) args.push('-w', input.worktreeSlug)
+  if (input.model) args.push('--model', input.model)
+  if (input.effort) args.push('--effort', input.effort)
+  if (input.permissionMode) args.push('--permission-mode', input.permissionMode)
+  return args
+}
+
+/**
+ * Entrecomillado de un argumento según las reglas de `CommandLineToArgvW` / MSVCRT:
+ * las barras invertidas solo son especiales delante de una comilla o del cierre.
+ */
+export function quoteWindowsArg(arg: string): string {
+  if (arg !== '' && !/[\s"]/.test(arg)) return arg
+  let out = '"'
+  let backslashes = 0
+  for (const ch of arg) {
+    if (ch === '\\') {
+      backslashes++
+    } else if (ch === '"') {
+      out += '\\'.repeat(backslashes * 2 + 1) + '"'
+      backslashes = 0
+    } else {
+      out += '\\'.repeat(backslashes) + ch
+      backslashes = 0
+    }
+  }
+  out += '\\'.repeat(backslashes * 2) + '"'
+  return out
+}
+
+// Metacaracteres de cmd.exe (mismo conjunto que cross-spawn).
+const CMD_META = /([()\][%!^"`<>&|;, *?])/g
+
+/** Escapa con `^` el nombre del comando para `cmd.exe /d /s /c`. */
+export function escapeCmdCommand(command: string): string {
+  return command.replace(CMD_META, '^$1')
+}
+
+/**
+ * Argumento para `cmd.exe /d /s /c` (algoritmo de cross-spawn): entrecomillado MSVCRT siempre
+ * entre comillas y luego todos los metacaracteres escapados con `^`. Las comillas también se
+ * escapan, así cmd nunca entra en "modo comillas" y todos los `^` siguen activos.
+ * `doubleEscape`: segunda pasada, porque un `.cmd` que reenvía `%*` vuelve a interpretar la línea.
+ */
+export function escapeCmdArg(arg: string, doubleEscape: boolean): string {
+  let s = arg.replace(/(\\*)"/g, '$1$1\\"')
+  s = s.replace(/(\\*)$/, '$1$1')
+  s = `"${s}"`
+  s = s.replace(CMD_META, '^$1')
+  if (doubleEscape) s = s.replace(CMD_META, '^$1')
+  return s
+}
+
+export function isCmdScript(file: string): boolean {
+  return /\.(cmd|bat)$/i.test(file)
+}
+
+export interface SpawnCommand {
+  file: string
+  /**
+   * Array en mac/linux. En Windows, string ya entrecomillado: node-pty lo concatena tal cual
+   * (`argsToCommandLine` no reentrecomilla un string), así no se entrecomilla dos veces.
+   */
+  args: string[] | string
+}
+
+export function buildSpawnCommand(
+  bin: string,
+  args: string[],
+  platform: NodeJS.Platform,
+  comspec = 'cmd.exe'
+): SpawnCommand {
+  if (platform !== 'win32') return { file: bin, args }
+  if (isCmdScript(bin)) {
+    const inner = [escapeCmdCommand(bin), ...args.map((a) => escapeCmdArg(a, true))].join(' ')
+    return { file: comspec, args: `/d /s /c "${inner}"` }
+  }
+  return { file: bin, args: args.map(quoteWindowsArg).join(' ') }
+}
+
+/** Variante para `child_process.execFile` (con `windowsVerbatimArguments` si el resultado lo pide). */
+export function buildExecCommand(
+  bin: string,
+  args: string[],
+  platform: NodeJS.Platform,
+  comspec = 'cmd.exe'
+): { file: string; args: string[]; verbatim: boolean } {
+  if (platform === 'win32' && isCmdScript(bin)) {
+    const cmd = buildSpawnCommand(bin, args, platform, comspec)
+    return { file: cmd.file, args: [cmd.args as string], verbatim: true }
+  }
+  return { file: bin, args, verbatim: false }
+}

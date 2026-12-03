@@ -1,0 +1,205 @@
+// Handlers IPC. Todo lo que llega se valida con zod y solo se atiende a nuestra ventana.
+
+import { randomUUID } from 'node:crypto'
+import { basename, resolve } from 'node:path'
+import { clipboard, dialog, ipcMain, shell } from 'electron'
+import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from 'electron'
+import { ZodError } from 'zod'
+import { INVOKE, SEND } from '@shared/ipc'
+import type { InvokeContract, IpcResult, SendContract } from '@shared/ipc'
+import { invokeArgSchemas, sendArgSchemas } from '@shared/schemas'
+import { slugify, uniqueSlug } from '@shared/slug'
+import type { AppInfo, Space } from '@shared/types'
+import { WORKTREE_NO_COMMITS_MESSAGE } from '@shared/types'
+import type { AgentManager } from './agents/agentManager'
+import { inspectProject, worktreePath } from './agents/worktree'
+import type { Env } from './env/shellEnv'
+import { findRegisteredRepo, samePath, scanRepos } from './spaces/scanRepos'
+import type { AppStore } from './store/appStore'
+
+export interface IpcDeps {
+  getWindow(): BrowserWindow | null
+  store: AppStore
+  manager: AgentManager
+  getEnv(): Promise<Env>
+  getAppInfo(): Promise<AppInfo>
+  homeDir: string
+}
+
+type InvokeHandler<C extends keyof InvokeContract> = (
+  ...args: InvokeContract[C]['args']
+) => Promise<InvokeContract[C]['result']> | InvokeContract[C]['result']
+
+function errorMessage(error: unknown): string {
+  if (error instanceof ZodError) {
+    const issue = error.issues[0]
+    return `Datos no válidos${issue?.message ? `: ${issue.message}` : ''}`
+  }
+  if (error instanceof Error && error.message) return error.message
+  return 'Error inesperado'
+}
+
+function isFromOurWindow(event: IpcMainInvokeEvent | IpcMainEvent, getWindow: () => BrowserWindow | null): boolean {
+  const win = getWindow()
+  if (!win || win.isDestroyed()) return false
+  return event.sender.id === win.webContents.id && event.senderFrame === win.webContents.mainFrame
+}
+
+function handle<C extends keyof InvokeContract>(
+  channel: C,
+  getWindow: () => BrowserWindow | null,
+  fn: InvokeHandler<C>
+): void {
+  ipcMain.handle(channel, async (event, ...raw: unknown[]): Promise<IpcResult<InvokeContract[C]['result']>> => {
+    if (!isFromOurWindow(event, getWindow)) return { ok: false, error: 'Origen no permitido' }
+    try {
+      const args = invokeArgSchemas[channel].parse(raw)
+      const value = await fn(...args)
+      return { ok: true, value }
+    } catch (error) {
+      if (!(error instanceof ZodError)) console.error(`[ipc] ${channel}:`, error)
+      return { ok: false, error: errorMessage(error) }
+    }
+  })
+}
+
+function on<C extends keyof SendContract>(
+  channel: C,
+  getWindow: () => BrowserWindow | null,
+  fn: (...args: SendContract[C]) => void
+): void {
+  ipcMain.on(channel, (event, ...raw: unknown[]) => {
+    if (!isFromOurWindow(event, getWindow)) return
+    const parsed = sendArgSchemas[channel].safeParse(raw)
+    if (!parsed.success) return
+    try {
+      fn(...parsed.data)
+    } catch (error) {
+      console.error(`[ipc] ${channel}:`, error)
+    }
+  })
+}
+
+async function requireRepo(store: AppStore, projectPath: string): Promise<string> {
+  const repo = await findRegisteredRepo(projectPath, store.getSpaces())
+  if (!repo) throw new Error('Esa carpeta no es un repo de ninguno de tus spaces.')
+  return repo
+}
+
+export function registerIpc(deps: IpcDeps): void {
+  const { getWindow, store, manager } = deps
+  const liveIn = (repo: string) => manager.liveAgents((r) => samePath(r.projectPath, repo))
+
+  handle(INVOKE.appInfo, getWindow, () => deps.getAppInfo())
+
+  handle(INVOKE.spacesList, getWindow, () => store.getSpacesState())
+
+  handle(INVOKE.spacesAdd, getWindow, async () => {
+    const win = getWindow()
+    const options: Electron.OpenDialogOptions = {
+      title: 'Añadir space',
+      buttonLabel: 'Añadir',
+      properties: ['openDirectory']
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    const picked = result.filePaths[0]
+    if (result.canceled || !picked) return null
+    const path = resolve(picked)
+    const existing = store.getSpaces().find((s) => samePath(s.path, path))
+    if (existing) {
+      store.setActiveSpace(existing.id)
+      return { ...existing }
+    }
+    const space: Space = { id: randomUUID(), path, name: basename(path) || path, addedAt: new Date().toISOString() }
+    store.addSpace(space)
+    store.setActiveSpace(space.id)
+    return { ...space }
+  })
+
+  handle(INVOKE.spacesRemove, getWindow, (spaceId) => {
+    store.removeSpace(spaceId)
+    return store.getSpacesState()
+  })
+
+  handle(INVOKE.spacesSetActive, getWindow, (spaceId) => {
+    if (!store.getSpace(spaceId)) throw new Error('Ese space no existe.')
+    store.setActiveSpace(spaceId)
+    return store.getSpacesState()
+  })
+
+  handle(INVOKE.spacesScan, getWindow, async (spaceId) => {
+    const space = store.getSpace(spaceId)
+    if (!space) throw new Error('Ese space no existe.')
+    return scanRepos(space)
+  })
+
+  handle(INVOKE.projectInspect, getWindow, async (projectPath) => {
+    const repo = await requireRepo(store, projectPath)
+    return inspectProject(repo, {
+      homeDir: deps.homeDir,
+      env: await deps.getEnv(),
+      liveAgents: liveIn(repo).map((r) => ({ worktreeSlug: r.worktree?.slug ?? null }))
+    })
+  })
+
+  handle(INVOKE.agentsList, getWindow, () => manager.list())
+
+  handle(INVOKE.agentLaunch, getWindow, async (request) => {
+    const repo = await requireRepo(store, request.projectPath)
+    const env = await deps.getEnv()
+    const appInfo = await deps.getAppInfo()
+    if (!appInfo.claudePath) {
+      throw new Error('No se encontró el ejecutable de claude. Instala Claude Code y reinicia Orquesta.')
+    }
+    const inspection = await inspectProject(repo, {
+      homeDir: deps.homeDir,
+      env,
+      liveAgents: liveIn(repo).map((r) => ({ worktreeSlug: r.worktree?.slug ?? null }))
+    })
+
+    let agentName: string | null = null
+    if (request.kind === 'orchestrator') {
+      if (!inspection.orchestrator) throw new Error('Este repo no tiene .claude/agents/orquestador.md.')
+      agentName = inspection.orchestrator.agentName
+    }
+
+    let worktree = null
+    if (request.worktree) {
+      if (!inspection.hasCommits) throw new Error(WORKTREE_NO_COMMITS_MESSAGE)
+      const slug = uniqueSlug(slugify(request.title), inspection.takenWorktreeSlugs)
+      worktree = { slug, path: worktreePath(repo, slug), baseRef: inspection.worktreeBase.ref }
+    }
+
+    return manager.launch({
+      claudePath: appInfo.claudePath,
+      env,
+      projectPath: repo,
+      title: request.title,
+      kind: request.kind,
+      agentName,
+      worktree,
+      branch: inspection.currentBranch,
+      model: request.model ?? null,
+      effort: request.effort ?? null,
+      permissionMode: request.permissionMode ?? null,
+      cols: request.cols,
+      rows: request.rows
+    })
+  })
+
+  handle(INVOKE.agentClose, getWindow, (agentId) => manager.close(agentId))
+  handle(INVOKE.agentDismiss, getWindow, (agentId) => manager.dismiss(agentId))
+  handle(INVOKE.agentBuffer, getWindow, (agentId) => manager.getBuffer(agentId))
+
+  handle(INVOKE.clipboardRead, getWindow, () => clipboard.readText())
+  handle(INVOKE.clipboardWrite, getWindow, (text) => clipboard.writeText(text))
+
+  handle(INVOKE.openExternal, getWindow, async (url) => {
+    const protocol = new URL(url).protocol
+    if (protocol !== 'http:' && protocol !== 'https:') throw new Error('Solo se abren enlaces http y https.')
+    await shell.openExternal(url)
+  })
+
+  on(SEND.agentWrite, getWindow, (agentId, data) => manager.write(agentId, data))
+  on(SEND.agentResize, getWindow, (agentId, cols, rows) => manager.resize(agentId, cols, rows))
+}
