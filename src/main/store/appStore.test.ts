@@ -1,0 +1,115 @@
+import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { AgentRecord, Space } from '@shared/types'
+import { AppStore, STORE_FILE, writeFileAtomic } from './appStore'
+
+let dir = ''
+
+const space: Space = {
+  id: '11111111-2222-4333-8444-555555555555',
+  path: 'C:\\dev',
+  name: 'dev',
+  addedAt: '2026-12-03T10:00:00.000Z'
+}
+
+function agent(id: string, lastStatus: AgentRecord['lastStatus']): AgentRecord {
+  return {
+    id,
+    title: 'Revisión "UI" home',
+    projectPath: 'C:\\dev\\a',
+    kind: 'claude',
+    agentName: null,
+    worktree: { slug: 'dos', path: 'C:\\dev\\a\\.claude\\worktrees\\dos', baseRef: 'origin/main' },
+    branch: 'worktree-dos',
+    model: null,
+    effort: 'high',
+    permissionMode: null,
+    createdAt: '2026-12-03T10:00:00.000Z',
+    lastStatus
+  }
+}
+
+beforeEach(async () => {
+  dir = await fs.mkdtemp(join(tmpdir(), 'orquesta-store-'))
+})
+
+afterEach(async () => {
+  await fs.rm(dir, { recursive: true, force: true })
+})
+
+describe('AppStore', () => {
+  it('sin archivo: vacío', async () => {
+    const store = new AppStore(dir)
+    await store.load()
+    expect(store.getSpacesState()).toEqual({ spaces: [], activeSpaceId: null })
+    expect(store.getAgents()).toEqual([])
+  })
+
+  it('ida y vuelta; running/closing pasan a closed al cargar', async () => {
+    const a = new AppStore(dir)
+    await a.load()
+    a.addSpace(space)
+    a.setActiveSpace(space.id)
+    a.upsertAgent(agent('aaaaaaaa-2222-4333-8444-555555555555', 'running'))
+    a.upsertAgent(agent('bbbbbbbb-2222-4333-8444-555555555555', 'closing'))
+    a.upsertAgent(agent('cccccccc-2222-4333-8444-555555555555', 'error'))
+    await a.flush()
+
+    const b = new AppStore(dir)
+    await b.load()
+    expect(b.getSpacesState()).toEqual({ spaces: [space], activeSpaceId: space.id })
+    expect(b.getAgents().map((r) => r.lastStatus)).toEqual(['closed', 'closed', 'error'])
+    expect(b.getAgents()[0]?.title).toBe('Revisión "UI" home')
+    await b.flush()
+  })
+
+  it('upsert reemplaza por id', async () => {
+    const s = new AppStore(dir)
+    await s.load()
+    const r = agent('aaaaaaaa-2222-4333-8444-555555555555', 'running')
+    s.upsertAgent(r)
+    s.upsertAgent({ ...r, lastStatus: 'closed' })
+    expect(s.getAgents()).toHaveLength(1)
+    expect(s.getAgents()[0]?.lastStatus).toBe('closed')
+    await s.flush()
+  })
+
+  it('archivo corrupto: se copia a .corrupt-<fecha> y empieza vacío', async () => {
+    await fs.writeFile(join(dir, STORE_FILE), '{ esto no es json', 'utf8')
+    const s = new AppStore(dir)
+    await s.load()
+    expect(s.getSpacesState().spaces).toEqual([])
+    const files = await fs.readdir(dir)
+    const backup = files.find((f) => f.startsWith(`${STORE_FILE}.corrupt-`))
+    expect(backup).toBeDefined()
+    expect(await fs.readFile(join(dir, backup as string), 'utf8')).toBe('{ esto no es json')
+  })
+
+  it('JSON válido con esquema inválido también cuenta como corrupto', async () => {
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify({ version: 1, spaces: [{ id: 'x' }] }), 'utf8')
+    const s = new AppStore(dir)
+    await s.load()
+    expect(s.getSpacesState().spaces).toEqual([])
+    expect((await fs.readdir(dir)).some((f) => f.includes('.corrupt-'))).toBe(true)
+  })
+})
+
+describe('writeFileAtomic', () => {
+  it('reemplaza el contenido y no deja temporales', async () => {
+    const file = join(dir, 'x.json')
+    await writeFileAtomic(file, 'uno')
+    await writeFileAtomic(file, 'dos')
+    expect(await fs.readFile(file, 'utf8')).toBe('dos')
+    expect(await fs.readdir(dir)).toEqual(['x.json'])
+  })
+
+  it('escrituras concurrentes: el archivo final es una de ellas completa', async () => {
+    const file = join(dir, 'y.json')
+    const contents = Array.from({ length: 10 }, (_, i) => JSON.stringify({ i, pad: 'x'.repeat(10000) }))
+    await Promise.all(contents.map((c) => writeFileAtomic(file, c)))
+    expect(contents).toContain(await fs.readFile(file, 'utf8'))
+    expect((await fs.readdir(dir)).filter((f) => f.includes('.tmp-'))).toEqual([])
+  })
+})
