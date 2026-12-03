@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AGENT_COLORS, type AgentColor } from '@shared/types'
-import { AGENT_COLOR_HEX, AGENT_COLOR_LABEL } from '@renderer/lib/agentColors'
+import { AGENT_COLOR_LABEL, agentColorVar } from '@renderer/lib/agentColors'
 
 const PANEL_WIDTH = 132
 const MARGIN = 8
@@ -33,7 +33,7 @@ export function ColorSwatches({
             className={`${box} shrink-0 rounded border-2 ${
               selected ? 'border-fg' : 'border-transparent hover:border-muted'
             }`}
-            style={{ backgroundColor: AGENT_COLOR_HEX[color] }}
+            style={{ backgroundColor: agentColorVar(color) }}
           />
         )
       })}
@@ -112,7 +112,7 @@ export function AgentColorPicker({
         title={`Color: ${label}`}
         className="flex size-5 shrink-0 items-center justify-center rounded hover:bg-hover"
       >
-        <span className="size-2.5 rounded-sm" style={{ backgroundColor: AGENT_COLOR_HEX[color] }} />
+        <span className="size-2.5 rounded-sm" style={{ backgroundColor: agentColorVar(color) }} />
       </button>
       {position &&
         createPortal(

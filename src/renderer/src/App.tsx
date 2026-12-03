@@ -7,8 +7,10 @@ import {
   connectLimits,
   connectServerUpdates,
   connectSetupUpdates,
+  connectUiMemory,
   useStore
 } from '@renderer/state/store'
+import { connectShortcuts, connectTheme } from '@renderer/state/connect'
 import { errorMessage } from '@renderer/lib/api'
 import { TopBar } from '@renderer/components/layout/TopBar'
 import { LeftSidebar } from '@renderer/components/layout/LeftSidebar'
@@ -18,6 +20,9 @@ import { NewAgentDialog } from '@renderer/components/dialogs/NewAgentDialog'
 import { ConfirmDialog } from '@renderer/components/dialogs/ConfirmDialog'
 import { ClaudeBanners } from '@renderer/components/ClaudeBanners'
 import { WelcomeScreen } from '@renderer/components/WelcomeScreen'
+import { LastSessionBanner } from '@renderer/components/LastSessionBanner'
+import { ArchiveDialog } from '@renderer/components/dialogs/ArchiveDialog'
+import { RestartAgentsDialog } from '@renderer/components/settings/RestartAgentsDialog'
 
 export default function App(): React.JSX.Element {
   const newAgentFor = useStore((s) => s.newAgentFor)
@@ -35,7 +40,10 @@ export default function App(): React.JSX.Element {
         connectFocusRequests,
         connectBadge,
         connectServerUpdates,
-        connectSetupUpdates
+        connectSetupUpdates,
+        connectUiMemory,
+        connectTheme,
+        connectShortcuts
       ]) {
         disconnects.push(connect())
       }
@@ -52,12 +60,15 @@ export default function App(): React.JSX.Element {
     <div className="flex h-full flex-col">
       <TopBar />
       {initialized && !welcome && <ClaudeBanners />}
+      {initialized && !welcome && <LastSessionBanner />}
       <div className="flex min-h-0 flex-1">
         <LeftSidebar />
         {welcome ? <WelcomeScreen /> : <CenterView />}
         <RightPanel />
       </div>
       {newAgentFor && <NewAgentDialog key={newAgentFor} projectPath={newAgentFor} />}
+      <ArchiveDialog />
+      <RestartAgentsDialog />
       <ConfirmDialog />
     </div>
   )

@@ -1,9 +1,11 @@
-import type { RateLimitWindow } from '@shared/types'
+import { APP_THEMES, type RateLimitWindow } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { useNow } from '@renderer/lib/clock'
 import { playSound } from '@renderer/lib/sounds'
 import { accountLabel } from '@renderer/lib/format'
 import { formatCountdown } from '@renderer/lib/countdown'
+import { THEME_LABELS } from '@renderer/lib/theme'
+import { isMacPlatform, shortcutList } from '@renderer/lib/shortcuts'
 import { BellIcon, GearIcon } from '../icons'
 import { Popover } from '../Popover'
 
@@ -104,6 +106,50 @@ function SoundPanel(): React.JSX.Element {
   )
 }
 
+function ThemePicker(): React.JSX.Element {
+  const theme = useStore((s) => s.settings.theme)
+  const updateSettings = useStore((s) => s.updateSettings)
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-line pt-3">
+      <span className="section-label">Tema</span>
+      <div role="radiogroup" aria-label="Tema" className="flex gap-1">
+        {APP_THEMES.map((option) => (
+          <button
+            key={option}
+            type="button"
+            role="radio"
+            aria-checked={theme === option}
+            onClick={() => updateSettings({ theme: option })}
+            className={`flex-1 rounded border px-2 py-1 ${
+              theme === option ? 'border-accent/50 bg-accent/15 text-accent' : 'border-line text-muted hover:bg-hover hover:text-fg'
+            }`}
+          >
+            {THEME_LABELS[option]}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function ShortcutHelp(): React.JSX.Element {
+  const platform = useStore((s) => s.appInfo?.platform)
+  const mac = platform ? platform === 'darwin' : isMacPlatform()
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-line pt-3">
+      <span className="section-label">Atajos</span>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
+        {shortcutList(mac).map((s) => (
+          <div key={s.keys} className="contents">
+            <dt className="text-fg tabular-nums whitespace-nowrap">{s.keys}</dt>
+            <dd className="text-muted">{s.label}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  )
+}
+
 function AppSettingsPanel(): React.JSX.Element {
   const appInfo = useStore((s) => s.appInfo)
   const authStatus = useStore((s) => s.authStatus)
@@ -148,6 +194,8 @@ function AppSettingsPanel(): React.JSX.Element {
           </>
         )}
       </div>
+      <ThemePicker />
+      <ShortcutHelp />
     </div>
   )
 }

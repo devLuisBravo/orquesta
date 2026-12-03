@@ -7,6 +7,8 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import type { AgentDataEvent } from '@shared/types'
 import { getApi } from '@renderer/lib/api'
 import { setLastTerminalSize, type TerminalSource } from '@renderer/lib/terminalBus'
+import { isMacPlatform, matchShortcut } from '@renderer/lib/shortcuts'
+import type { ResolvedTheme } from '@renderer/lib/theme'
 
 const RESIZE_DEBOUNCE_MS = 80
 /** Pausa entre `cols-1` y `cols` para que el TUI vea dos cambios de tamaño y se redibuje entero. */
@@ -39,6 +41,43 @@ export const TERMINAL_THEME: ITheme = {
   brightMagenta: '#ccb0ff',
   brightCyan: '#a0dcff',
   brightWhite: '#e6ebf5'
+}
+
+/** Para el tema claro: fondo igual que `--color-bg` claro y colores ANSI oscurecidos para leerse sobre blanco. */
+export const TERMINAL_THEME_LIGHT: ITheme = {
+  background: '#fbfbfc',
+  foreground: '#1f2430',
+  cursor: '#1f2430',
+  cursorAccent: '#fbfbfc',
+  selectionBackground: '#c9d6f5',
+  black: '#1f2430',
+  red: '#c0263e',
+  green: '#3d7a1a',
+  yellow: '#966300',
+  blue: '#1f5fd1',
+  magenta: '#8a3fc4',
+  cyan: '#0e7490',
+  white: '#6b7280',
+  brightBlack: '#5b6375',
+  brightRed: '#d43450',
+  brightGreen: '#4a8c22',
+  brightYellow: '#ab7400',
+  brightBlue: '#3570e0',
+  brightMagenta: '#9d52d6',
+  brightCyan: '#117f9c',
+  brightWhite: '#9ca3af'
+}
+
+/** Terminales vivas, para cambiarles el tema en caliente. */
+const controllers = new Set<TerminalController>()
+let currentTheme: ITheme = TERMINAL_THEME
+
+/** Aplica el tema a todas las terminales (y a las que se creen después). */
+export function setTerminalTheme(theme: ResolvedTheme): void {
+  const next = theme === 'light' ? TERMINAL_THEME_LIGHT : TERMINAL_THEME
+  if (next === currentTheme) return
+  currentTheme = next
+  for (const controller of controllers) controller.applyTheme(next)
 }
 
 /**
@@ -89,9 +128,10 @@ export class TerminalController {
       lineHeight: 1.15,
       cursorBlink: true,
       scrollback: 10000,
-      theme: TERMINAL_THEME,
+      theme: currentTheme,
       macOptionIsMeta: true
     })
+    controllers.add(this)
 
     this.term.loadAddon(this.fit)
     this.term.loadAddon(new Unicode11Addon())
@@ -165,8 +205,14 @@ export class TerminalController {
     })
   }
 
+  applyTheme(theme: ITheme): void {
+    if (this.disposed) return
+    this.term.options.theme = theme
+  }
+
   dispose(): void {
     this.disposed = true
+    controllers.delete(this)
     this.resizeObserver.disconnect()
     this.unsubscribeData()
     if (this.resizeTimer) clearTimeout(this.resizeTimer)
@@ -293,8 +339,10 @@ export class TerminalController {
    * - Shift+Enter → `ESC CR` (Claude Code lo trata como salto de línea). Solo en agentes.
    * - Ctrl+C con selección → copia; sin selección pasa `^C`.
    * - Ctrl+V → pega una sola vez desde el portapapeles de main.
+   * - Los atajos de la app (`lib/shortcuts`) no llegan a la terminal: los atiende el listener de `window`.
    */
   private handleKey(event: KeyboardEvent): boolean {
+    if (matchShortcut(event, isMacPlatform())) return false
     const api = getApi()
     const ctrlOnly = event.ctrlKey && !event.altKey && !event.metaKey
 

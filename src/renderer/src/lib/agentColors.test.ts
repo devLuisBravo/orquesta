@@ -78,3 +78,15 @@ describe('withAlpha', () => {
     expect(withAlpha('#ff8000', 0.5)).toBe('rgba(255, 128, 0, 0.5)')
   })
 })
+
+describe('paleta de agentes en el tema claro', () => {
+  it('un tono distinto por color y cada uno se distingue del resto', async () => {
+    const { AGENT_COLOR_HEX_LIGHT } = await import('./agentColors')
+    for (const a of AGENT_COLORS) {
+      expect(AGENT_COLOR_HEX_LIGHT[a]).toMatch(/^#[0-9a-f]{6}$/)
+      for (const b of AGENT_COLORS) {
+        if (a !== b) expect(distance(AGENT_COLOR_HEX_LIGHT[a], AGENT_COLOR_HEX_LIGHT[b]), `${a} vs ${b}`).toBeGreaterThan(60)
+      }
+    }
+  })
+})

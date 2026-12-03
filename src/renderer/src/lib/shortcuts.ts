@@ -1,0 +1,73 @@
+/**
+ * Atajos de teclado de la app. En Windows y Linux van con Ctrl+Mayús (Ctrl+W y Ctrl+N son de la terminal,
+ * Claude los usa); en macOS, con Cmd. Ctrl+1…9 y Ctrl+, van sin Mayús. Lógica pura: evento → acción.
+ */
+
+export type ShortcutAction =
+  | { type: 'new-agent' }
+  /** Agente vivo número `index` (0–8) del proyecto, en el orden de las tarjetas. */
+  | { type: 'agent-n'; index: number }
+  | { type: 'project-settings' }
+  | { type: 'close-agent' }
+  | { type: 'open-beside' }
+
+export interface KeyLike {
+  key: string
+  code: string
+  ctrlKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+  metaKey: boolean
+}
+
+function letter(event: KeyLike, char: string): boolean {
+  return event.key.toLowerCase() === char || event.code === `Key${char.toUpperCase()}`
+}
+
+function digit(event: KeyLike): number | null {
+  const match = /^Digit([1-9])$/.exec(event.code) ?? /^([1-9])$/.exec(event.key)
+  return match ? Number(match[1]) : null
+}
+
+/** Acción de un `keydown`; null si no es un atajo de la app. */
+export function matchShortcut(event: KeyLike, mac: boolean): ShortcutAction | null {
+  if (event.altKey) return null
+  const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
+  if (!mod) return null
+
+  if (!event.shiftKey) {
+    const n = digit(event)
+    if (n !== null) return { type: 'agent-n', index: n - 1 }
+    if (event.key === ',' || event.code === 'Comma') return { type: 'project-settings' }
+  }
+
+  // En macOS, Cmd+N/W/D (con o sin Mayús); en el resto, siempre con Mayús.
+  if (!mac && !event.shiftKey) return null
+  if (letter(event, 'n')) return { type: 'new-agent' }
+  if (letter(event, 'w')) return { type: 'close-agent' }
+  if (letter(event, 'd')) return { type: 'open-beside' }
+  return null
+}
+
+export interface ShortcutHelp {
+  keys: string
+  label: string
+}
+
+/** Lista para mostrar en ⚙ app. */
+export function shortcutList(mac: boolean): ShortcutHelp[] {
+  const mod = mac ? '⌘' : 'Ctrl+Mayús+'
+  const plain = mac ? '⌘' : 'Ctrl+'
+  return [
+    { keys: `${mod}N`, label: 'Nuevo agente en el proyecto' },
+    { keys: `${plain}1…9`, label: 'Ir al agente vivo N del proyecto' },
+    { keys: `${plain},`, label: 'Ajustes del proyecto' },
+    { keys: `${mod}W`, label: 'Cerrar el agente del panel con foco' },
+    { keys: `${mod}D`, label: 'Abrir al lado el agente con foco' }
+  ]
+}
+
+/** macOS según el navegador (sin datos de main, p. ej. en una terminal). */
+export function isMacPlatform(): boolean {
+  return typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
+}

@@ -11,7 +11,7 @@ import {
   LIMIT_SHARE_EMPTY_TOOLTIP,
   LIMIT_SHARE_TOOLTIP
 } from '@renderer/lib/metrics'
-import { AGENT_COLOR_HEX, agentColor } from '@renderer/lib/agentColors'
+import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { BranchIcon, PencilIcon, SplitIcon } from './icons'
 import { StatusDot } from './StatusDot'
 import { SubagentList } from './SubagentList'
@@ -31,6 +31,8 @@ interface AgentCardProps {
   onColorChange(color: AgentColor): void
   /** Vacío o igual: no cambia (lo filtra el store). */
   onRename(title: string): void
+  /** Si se pasa, la tarjeta ofrece «Archivar» (p. ej. al reanudar, la conversación ya no existía). */
+  onArchive?(): void
 }
 
 interface MetricRowProps {
@@ -71,7 +73,8 @@ export function AgentCard({
   onActivate,
   onOpenBeside,
   onColorChange,
-  onRename
+  onRename,
+  onArchive
 }: AgentCardProps): React.JSX.Element {
   const { runtime, record } = agent
   const state = visibleState(runtime)
@@ -116,7 +119,7 @@ export function AgentCard({
         active ? 'border-accent/40 bg-raised' : shown ? 'border-dim/60' : 'border-line hover:border-dim'
       } ${alive ? '' : 'opacity-60'}`}
     >
-      <span className="w-1 shrink-0" style={{ backgroundColor: AGENT_COLOR_HEX[color] }} aria-hidden />
+      <span className="w-1 shrink-0" style={{ backgroundColor: agentColorVar(color) }} aria-hidden />
       <div className="min-w-0 flex-1">
         {/* Al renombrar, la fila del título sale del botón: un campo de texto no puede ir dentro. */}
         {editing && <div className="flex items-center gap-2 pt-2 pr-16 pl-2">{statusAndTitle}</div>}
@@ -181,6 +184,19 @@ ${LIMIT_SHARE_EMPTY_TOOLTIP}`}
             </span>
           )}
         </button>
+
+        {onArchive && (
+          <div className="flex items-center gap-2 pr-2.5 pb-2 pl-6 text-[11px]">
+            <span className="flex-1 text-dim">No se puede reanudar.</span>
+            <button
+              type="button"
+              onClick={onArchive}
+              className="rounded border border-line px-1.5 py-0.5 text-muted hover:bg-hover hover:text-fg"
+            >
+              Archivar
+            </button>
+          </div>
+        )}
 
         {runtime.subagents.length > 0 && (
           <SubagentList agentId={record.id} subagents={runtime.subagents} now={now} />
