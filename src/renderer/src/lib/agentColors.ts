@@ -1,0 +1,64 @@
+import { AGENT_COLORS, type AgentColor, type AgentRecord } from '@shared/types'
+
+/**
+ * Tono de cada color propio de agente. Van en barras y bordes (nunca en un punto redondo) y se alejan
+ * de los colores de estado: azul trabajando, naranja te necesita, verde terminado y rojo error.
+ */
+export const AGENT_COLOR_HEX: Record<AgentColor, string> = {
+  violet: '#c084fc',
+  teal: '#14b8a6',
+  pink: '#f472d0',
+  yellow: '#f5d90a',
+  cyan: '#22d3ee',
+  lime: '#c6f432',
+  coral: '#ff5a36',
+  indigo: '#5b4bf0'
+}
+
+export const AGENT_COLOR_LABEL: Record<AgentColor, string> = {
+  violet: 'Violeta',
+  teal: 'Verde azulado',
+  pink: 'Rosa',
+  yellow: 'Amarillo',
+  cyan: 'Cian',
+  lime: 'Lima',
+  coral: 'Coral',
+  indigo: 'Índigo'
+}
+
+/** Hash FNV-1a de 32 bits: estable entre sesiones y plataformas. */
+function hash(text: string): number {
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i)
+    h = Math.imul(h, 0x01000193)
+  }
+  return h >>> 0
+}
+
+/** Color propio del agente; los registros sin color reciben uno estable derivado de su id. */
+export function agentColor(record: Pick<AgentRecord, 'id' | 'color'>): AgentColor {
+  return record.color ?? AGENT_COLORS[hash(record.id) % AGENT_COLORS.length]
+}
+
+export function agentColorHex(record: Pick<AgentRecord, 'id' | 'color'>): string {
+  return AGENT_COLOR_HEX[agentColor(record)]
+}
+
+/** El primer color que no usa nadie; si están todos, el menos usado (y entre empates, el primero). */
+export function firstUnusedColor(used: Iterable<AgentColor>): AgentColor {
+  const counts = new Map<AgentColor, number>(AGENT_COLORS.map((c) => [c, 0]))
+  for (const color of used) counts.set(color, (counts.get(color) ?? 0) + 1)
+  let best: AgentColor = AGENT_COLORS[0]
+  for (const color of AGENT_COLORS) {
+    if ((counts.get(color) ?? 0) < (counts.get(best) ?? 0)) best = color
+  }
+  return best
+}
+
+/** `#rrggbb` con opacidad, para fondos y bordes suaves. */
+export function withAlpha(hex: string, alpha: number): string {
+  const n = Number.parseInt(hex.slice(1), 16)
+  const a = Math.max(0, Math.min(1, alpha))
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`
+}

@@ -14,6 +14,12 @@ interface TerminalViewProps {
   closing?: boolean
   /** Por defecto ocupa todo su contenedor (apilada con las demás); `inline` va en el flujo normal. */
   inline?: boolean
+  /** Rectángulo dentro del contenedor (posición absoluta); sin él, ocupa todo el contenedor. */
+  rect?: React.CSSProperties
+  /** Al pasar a true, la terminal recibe el teclado. */
+  focused?: boolean
+  /** Clic o foco dentro de la terminal (p. ej. para dar el foco a su panel). */
+  onActivate?(): void
 }
 
 /**
@@ -26,7 +32,10 @@ export function TerminalView({
   visible,
   alive,
   closing = false,
-  inline = false
+  inline = false,
+  rect,
+  focused = false,
+  onActivate
 }: TerminalViewProps): React.JSX.Element {
   const containerRef = useRef<HTMLDivElement>(null)
   const controllerRef = useRef<TerminalController | null>(null)
@@ -54,6 +63,10 @@ export function TerminalView({
     controllerRef.current?.setVisible(visible)
   }, [visible, kind, id])
 
+  useEffect(() => {
+    if (focused && visible) controllerRef.current?.focus()
+  }, [focused, visible, kind, id])
+
   if (inline) {
     return (
       <div className="h-full w-full py-2 pr-1 pl-3">
@@ -64,8 +77,13 @@ export function TerminalView({
 
   return (
     <div
-      className={`absolute inset-0 py-2 pr-1 pl-3 ${visible ? 'visible z-10' : 'pointer-events-none invisible z-0'}`}
+      className={`absolute ${rect ? '' : 'inset-0'} py-1.5 pr-1 pl-2.5 ${
+        visible ? 'visible z-10' : 'pointer-events-none invisible z-0'
+      }`}
+      style={rect}
       aria-hidden={!visible}
+      onMouseDown={onActivate}
+      onFocus={onActivate}
     >
       <div ref={containerRef} className="h-full w-full" />
     </div>

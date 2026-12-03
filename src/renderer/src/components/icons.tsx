@@ -67,3 +67,68 @@ export function ChevronIcon({ className }: IconProps): React.JSX.Element {
     </svg>
   )
 }
+
+export function FolderIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.5 1.5h4.7A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7z" />
+    </svg>
+  )
+}
+
+export function RobotIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <rect x="3" y="5" width="10" height="8" rx="2" />
+      <path d="M8 2.5V5M1.5 8.5v2M14.5 8.5v2" />
+      <circle cx="6" cy="9" r="0.6" fill="currentColor" />
+      <circle cx="10" cy="9" r="0.6" fill="currentColor" />
+    </svg>
+  )
+}
+
+export function ServerIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <rect x="2.5" y="2.5" width="11" height="4.5" rx="1" />
+      <rect x="2.5" y="9" width="11" height="4.5" rx="1" />
+      <path d="M5 4.75h.01M5 11.25h.01" />
+    </svg>
+  )
+}
+
+/** Dividir: abrir al lado. */
+export function SplitIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <rect x="2" y="3" width="12" height="10" rx="1.5" />
+      <path d="M8 3v10" />
+    </svg>
+  )
+}
+
+export function MaximizeIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" />
+    </svg>
+  )
+}
+
+export function RestoreIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5 14 2M6.5 9.5 2 14" />
+    </svg>
+  )
+}
+
+/** Apagar: cerrar el agente (no solo el panel). */
+export function PowerIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M8 2v6" />
+      <path d="M4.8 4.2a5 5 0 1 0 6.4 0" />
+    </svg>
+  )
+}

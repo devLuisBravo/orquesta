@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { DevServerInfo, DevServerSuggestion } from '@shared/types'
-import { useStore } from '@renderer/state/store'
+import { selectedLayout, useStore } from '@renderer/state/store'
 import { errorMessage, getApi } from '@renderer/lib/api'
 import { samePath } from '@renderer/lib/paths'
 import { isServerActive, SERVER_STYLE } from '@renderer/lib/servers'
@@ -112,7 +112,7 @@ export function ServerPanel({
   projectName: string
 }): React.JSX.Element {
   const allServers = useStore((s) => s.servers)
-  const centerProc = useStore((s) => s.centerProc)
+  const layout = useStore(selectedLayout)
   const windows = useStore((s) => s.isWindows())
   const [form, setForm] = useState<{ values: ServerFormValues; running: boolean } | null>(null)
   const [detect, setDetect] = useState<DetectState>({ status: 'idle' })
@@ -136,7 +136,7 @@ export function ServerPanel({
           <ServerItem
             key={server.config.id}
             server={server}
-            viewing={centerProc?.kind === 'server' && centerProc.id === server.config.id}
+            viewing={layout.panes.some((p) => p.kind === 'server' && p.id === server.config.id)}
             onEdit={() =>
               setForm({ values: formFromConfig(server.config), running: isServerActive(server.runtime.status) })
             }

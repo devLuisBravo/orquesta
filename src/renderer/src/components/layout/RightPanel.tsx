@@ -1,34 +1,22 @@
 import { useState } from 'react'
-import { agentsOfProject, useStore } from '@renderer/state/store'
+import { agentsOfProject, selectedLayout, useStore } from '@renderer/state/store'
 import { baseName } from '@renderer/lib/format'
 import { useNow } from '@renderer/lib/clock'
-import { GearIcon, PlusIcon } from '../icons'
+import { GearIcon, PlusIcon, RobotIcon, ServerIcon } from '../icons'
 import { AgentCard } from '../AgentCard'
 import { ServerPanel } from '../ServerPanel'
+import { SettingsSectionList } from '../settings/SettingsSectionList'
 
 type PanelTab = 'agents' | 'server' | 'settings'
 
-const TABS: { id: PanelTab; label: React.ReactNode }[] = [
-  { id: 'agents', label: 'Agentes' },
-  { id: 'server', label: 'Servidor' },
-  {
-    id: 'settings',
-    label: (
-      <span className="flex items-center gap-1">
-        <GearIcon className="size-3" />
-        Ajustes
-      </span>
-    )
-  }
+const TABS: { id: PanelTab; label: string; Icon: typeof GearIcon }[] = [
+  { id: 'agents', label: 'Agentes', Icon: RobotIcon },
+  { id: 'server', label: 'Servidor', Icon: ServerIcon },
+  { id: 'settings', label: 'Ajustes', Icon: GearIcon }
 ]
 
-function Placeholder({ phase, text }: { phase: number; text: string }): React.JSX.Element {
-  return (
-    <div className="m-3 rounded border border-dashed border-line px-3 py-4 text-center text-dim">
-      <div className="text-muted">Llega en la Fase {phase}</div>
-      <div className="mt-1">{text}</div>
-    </div>
-  )
+function PickProject(): React.JSX.Element {
+  return <p className="p-3 text-dim">Elige un proyecto en la columna izquierda.</p>
 }
 
 export function RightPanel(): React.JSX.Element {
@@ -37,7 +25,10 @@ export function RightPanel(): React.JSX.Element {
   const projects = useStore((s) => s.projects)
   const allAgents = useStore((s) => s.agents)
   const activeAgentId = useStore((s) => s.activeAgentId)
-  const activateAgent = useStore((s) => s.activateAgent)
+  const layout = useStore(selectedLayout)
+  const showInFocused = useStore((s) => s.showInFocused)
+  const openBeside = useStore((s) => s.openBeside)
+  const setAgentColor = useStore((s) => s.setAgentColor)
   const openNewAgent = useStore((s) => s.openNewAgent)
   const windows = useStore((s) => s.isWindows())
   const now = useNow()
@@ -66,10 +57,11 @@ export function RightPanel(): React.JSX.Element {
             role="tab"
             aria-selected={tab === t.id}
             onClick={() => setTab(t.id)}
-            className={`-mb-px border-b px-2 py-1.5 ${
+            className={`-mb-px flex items-center gap-1 border-b px-2 py-1.5 ${
               tab === t.id ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg'
             }`}
           >
+            <t.Icon className="size-3" />
             {t.label}
           </button>
         ))}
@@ -84,14 +76,17 @@ export function RightPanel(): React.JSX.Element {
               projectName={projectName ?? baseName(selectedProjectPath)}
             />
           ) : (
-            <p className="p-3 text-dim">Elige un proyecto en la columna izquierda.</p>
+            <PickProject />
           ))}
-        {tab === 'settings' && (
-          <Placeholder phase={4} text="CLAUDE.md, settings, agentes, skills y MCP del repo." />
-        )}
+        {tab === 'settings' &&
+          (selectedProjectPath ? (
+            <SettingsSectionList key={selectedProjectPath} projectPath={selectedProjectPath} />
+          ) : (
+            <PickProject />
+          ))}
         {tab === 'agents' &&
           (!selectedProjectPath ? (
-            <p className="p-3 text-dim">Elige un proyecto en la columna izquierda.</p>
+            <PickProject />
           ) : agents.length === 0 ? (
             <p className="p-3 text-dim">Este proyecto no tiene agentes abiertos.</p>
           ) : (
@@ -101,8 +96,11 @@ export function RightPanel(): React.JSX.Element {
                   <AgentCard
                     agent={agent}
                     active={agent.record.id === activeAgentId}
+                    shown={layout.panes.some((p) => p.kind === 'agent' && p.id === agent.record.id)}
                     now={now}
-                    onActivate={() => activateAgent(agent.record.id)}
+                    onActivate={() => showInFocused({ kind: 'agent', id: agent.record.id })}
+                    onOpenBeside={() => openBeside({ kind: 'agent', id: agent.record.id })}
+                    onColorChange={(color) => void setAgentColor(agent.record.id, color)}
                   />
                 </li>
               ))}

@@ -1,9 +1,9 @@
 import type { AgentInfo, DevServerInfo } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { mostUrgentState, STATE_STYLE, visibleState, type VisibleState } from '@renderer/lib/agentState'
-import { isPathInside, samePath } from '@renderer/lib/paths'
+import { samePath } from '@renderer/lib/paths'
 import { projectServerState, SERVER_STYLE, type ProjectServerState } from '@renderer/lib/servers'
-import { CloseIcon, PlusIcon } from '../icons'
+import { CloseIcon, FolderIcon, PlusIcon } from '../icons'
 import { StatusDot } from '../StatusDot'
 
 /** Estado más urgente de un grupo de agentes: naranja > rojo > azul > verde > gris. */
@@ -94,9 +94,6 @@ export function LeftSidebar(): React.JSX.Element {
           <ul>
             {spaces.map((space) => {
               const active = space.id === activeSpaceId
-              const state = groupState(
-                agents.filter((a) => isPathInside(a.record.projectPath, space.path, windows))
-              )
               return (
                 <li key={space.id} className="group relative">
                   <button
@@ -106,12 +103,9 @@ export function LeftSidebar(): React.JSX.Element {
                       active ? 'bg-raised text-fg' : 'text-muted hover:bg-hover hover:text-fg'
                     }`}
                     title={space.path}
+                    aria-current={active ? 'true' : undefined}
                   >
-                    {state ? (
-                      <StatusDot state={state} title={`Agente más urgente: ${STATE_STYLE[state].label}`} />
-                    ) : (
-                      <EmptyDot />
-                    )}
+                    <FolderIcon className={`size-3.5 shrink-0 ${active ? 'text-accent' : ''}`} />
                     <span className="truncate">{space.name}</span>
                   </button>
                   <button

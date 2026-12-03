@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest'
+import { AGENT_COLORS } from '@shared/types'
+import { AGENT_COLOR_HEX, agentColor, firstUnusedColor, withAlpha } from './agentColors'
+
+/** Colores de estado de styles.css: trabajando, te necesita, terminado y error. */
+const STATUS_HEX = ['#7aa2f7', '#ff9e3b', '#9ece6a', '#f7768e']
+
+function rgb(hex: string): [number, number, number] {
+  const n = Number.parseInt(hex.slice(1), 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+
+function distance(a: string, b: string): number {
+  const [r1, g1, b1] = rgb(a)
+  const [r2, g2, b2] = rgb(b)
+  return Math.hypot(r1 - r2, g1 - g2, b1 - b2)
+}
+
+describe('paleta de agentes', () => {
+  it('un tono distinto para cada color', () => {
+    const tones = AGENT_COLORS.map((c) => AGENT_COLOR_HEX[c])
+    expect(new Set(tones).size).toBe(AGENT_COLORS.length)
+    for (const tone of tones) expect(tone).toMatch(/^#[0-9a-f]{6}$/)
+  })
+
+  it('se distingue de los colores de estado', () => {
+    for (const color of AGENT_COLORS) {
+      for (const status of STATUS_HEX) {
+        expect(distance(AGENT_COLOR_HEX[color], status), `${color} vs ${status}`).toBeGreaterThan(60)
+      }
+    }
+  })
+
+  it('los tonos se distinguen entre sí', () => {
+    for (const a of AGENT_COLORS) {
+      for (const b of AGENT_COLORS) {
+        if (a !== b) {
+          expect(distance(AGENT_COLOR_HEX[a], AGENT_COLOR_HEX[b]), `${a} vs ${b}`).toBeGreaterThan(60)
+        }
+      }
+    }
+  })
+})
+
+describe('agentColor', () => {
+  it('usa el color guardado', () => {
+    expect(agentColor({ id: 'x', color: 'coral' })).toBe('coral')
+  })
+
+  it('sin color, deriva uno estable del id', () => {
+    const id = '3f2b8c1e-0000-4000-8000-000000000000'
+    const color = agentColor({ id })
+    expect(AGENT_COLORS).toContain(color)
+    expect(agentColor({ id })).toBe(color)
+  })
+
+  it('reparte ids distintos entre varios colores', () => {
+    const colors = new Set(Array.from({ length: 64 }, (_, i) => agentColor({ id: `agent-${i}` })))
+    expect(colors.size).toBeGreaterThan(4)
+  })
+})
+
+describe('firstUnusedColor', () => {
+  it('el primero libre', () => {
+    expect(firstUnusedColor([])).toBe('violet')
+    expect(firstUnusedColor(['violet', 'pink'])).toBe('teal')
+  })
+
+  it('con todos usados, el menos usado', () => {
+    const all = [...AGENT_COLORS, ...AGENT_COLORS.filter((c) => c !== 'cyan')]
+    expect(firstUnusedColor(all)).toBe('cyan')
+    expect(firstUnusedColor(AGENT_COLORS)).toBe('violet')
+  })
+})
+
+describe('withAlpha', () => {
+  it('convierte a rgba', () => {
+    expect(withAlpha('#ff8000', 0.5)).toBe('rgba(255, 128, 0, 0.5)')
+  })
+})

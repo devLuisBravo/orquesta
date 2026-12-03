@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import {
   DEFAULT_APP_SETTINGS,
+  type AgentColor,
   type AgentInfo,
   type AppInfo,
   type AppSettings,
@@ -20,9 +21,12 @@ import { baseName, isAlive } from '@renderer/lib/format'
 import { needsInputCount } from '@renderer/lib/agentState'
 import { drawBadge } from '@renderer/lib/badge'
 import { playSound } from '@renderer/lib/sounds'
-import { containerOf, detectWindows, isPathInside, samePath } from '@renderer/lib/paths'
+import { containerOf, detectWindows, isPathInside, normalizePath, samePath } from '@renderer/lib/paths'
 import { isServerActive } from '@renderer/lib/servers'
 import { getLastTerminalSize } from '@renderer/lib/terminalBus'
+import * as panes from '@renderer/lib/panes'
+import { useSettingsStore } from './settingsStore'
+import { EMPTY_LAYOUT, focusedPane, type Pane, type PaneLayout } from '@renderer/lib/panes'
 
 export interface ConfirmOptions {
   title: string
@@ -35,9 +39,9 @@ interface ConfirmRequest extends ConfirmOptions {
   resolve: (ok: boolean) => void
 }
 
-/** Terminal de un proceso auxiliar que se ve en el centro en lugar del agente. */
+/** Terminal de una tarea de bienvenida que se ve en el centro en lugar de la rejilla. */
 export interface CenterProc {
-  kind: 'server' | 'setup'
+  kind: 'setup'
   id: string
 }
 
@@ -67,11 +71,16 @@ interface OrquestaState {
 
   /** Agentes de esta sesión (vivos y cerrados no descartados), en orden de apertura. */
   agents: AgentInfo[]
-  /** Agente que se ve en el centro: siempre uno del proyecto seleccionado (o ninguno). */
+  /**
+   * Agente del panel con foco del proyecto seleccionado (o ninguno). Derivado de `paneLayouts`:
+   * no se escribe a mano, lo recalcula `syncPanes` en cada cambio.
+   */
   activeAgentId: string | null
   /** Último agente visto en cada proyecto (clave: ruta del proyecto). */
   lastAgentByProject: Record<string, string>
-  /** Si no es null, el centro muestra esta terminal (logs de un servidor o tarea de bienvenida). */
+  /** Paneles del centro de cada proyecto (clave: `normalizePath` de la ruta). */
+  paneLayouts: Record<string, PaneLayout>
+  /** Si no es null, el centro muestra esta terminal (tarea de bienvenida) encima de la rejilla. */
   centerProc: CenterProc | null
 
   /** Servidores de desarrollo de todos los proyectos. */
@@ -109,11 +118,21 @@ interface OrquestaState {
   selectProject(path: string): void
 
   upsertAgent(info: AgentInfo): void
-  /** Muestra el agente: selecciona su proyecto y, si es de otro space, cambia de space. */
+  /** Muestra el agente (en su panel o en el que tiene el foco); cambia de proyecto y de space si hace falta. */
   activateAgent(agentId: string): void
+  /** Si ya está en un panel, le da el foco; si no, lo pone en el panel con foco (o crea el primero). */
+  showInFocused(item: Pane): void
+  /** Abre un panel nuevo al lado del que tiene el foco (con 6 abiertos, sustituye a ese). */
+  openBeside(item: Pane): void
+  /** Paneles del proyecto seleccionado. Cerrar un panel no cierra lo que muestra. */
+  closePane(index: number): void
+  focusPane(index: number): void
+  toggleMaximize(index: number): void
   launchAgent(request: LaunchRequest): Promise<AgentInfo>
   /** Confirma y cierra si está vivo; si ya está cerrado, lo descarta. */
   closeOrDismissAgent(agentId: string): Promise<void>
+  /** Cambia el color propio del agente (lo guarda main). */
+  setAgentColor(agentId: string, color: AgentColor): Promise<void>
 
   showProc(proc: CenterProc): void
   backToAgent(): void
@@ -169,425 +188,555 @@ function mergeById<T>(list: T[], known: T[], idOf: (item: T) => string): T[] {
   return merged
 }
 
-export const useStore = create<OrquestaState>()((set, get) => ({
-  appInfo: null,
-  initialized: false,
-  notice: null,
-  authStatus: null,
-  setupTasks: {},
-  spaces: [],
-  activeSpaceId: null,
-  projects: [],
-  projectsLoading: false,
-  projectsError: null,
-  selectedProjectPath: null,
-  agents: [],
-  activeAgentId: null,
-  lastAgentByProject: {},
-  centerProc: null,
-  servers: [],
-  openedServerIds: [],
-  newAgentFor: null,
-  confirm: null,
-  settings: DEFAULT_APP_SETTINGS,
-  limits: null,
+function layoutKey(state: Pick<OrquestaState, 'appInfo'>, projectPath: string): string {
+  return normalizePath(projectPath, detectWindows(state.appInfo?.platform))
+}
 
-  async init() {
-    try {
-      const api = getApi()
-      const [appInfo, spaces, agents] = await Promise.all([
-        api.app.info(),
-        api.spaces.list(),
-        api.agents.list()
-      ])
-      const merged = mergeById(agents, get().agents, (a) => a.record.id)
-      const windows = detectWindows(appInfo.platform)
-      const activeSpace = spaces.spaces.find((s) => s.id === spaces.activeSpaceId)
-      // Se empieza en un agente vivo del space activo, si lo hay.
-      const candidate = activeSpace
-        ? merged.find(
-            (a) => isAlive(a.runtime.status) && isPathInside(a.record.projectPath, activeSpace.path, windows)
-          )
-        : undefined
-      set({
-        appInfo,
-        ...applySpaces(spaces),
-        agents: merged,
-        activeAgentId: get().activeAgentId ?? candidate?.record.id ?? null,
-        selectedProjectPath: get().selectedProjectPath ?? candidate?.record.projectPath ?? null,
-        initialized: true
+/** Paneles de un proyecto (vacío si aún no tiene). */
+export function layoutOf(
+  state: Pick<OrquestaState, 'appInfo' | 'paneLayouts'>,
+  projectPath: string | null
+): PaneLayout {
+  if (!projectPath) return EMPTY_LAYOUT
+  return state.paneLayouts[layoutKey(state, projectPath)] ?? EMPTY_LAYOUT
+}
+
+/** Paneles del proyecto seleccionado. */
+export function selectedLayout(state: OrquestaState): PaneLayout {
+  return layoutOf(state, state.selectedProjectPath)
+}
+
+/** Proyecto al que pertenece lo que muestra un panel; null si ya no existe. */
+function projectOfPane(state: Pick<OrquestaState, 'agents' | 'servers'>, item: Pane): string | null {
+  if (item.kind === 'agent') return state.agents.find((a) => a.record.id === item.id)?.record.projectPath ?? null
+  return state.servers.find((s) => s.config.id === item.id)?.config.projectPath ?? null
+}
+
+type Patch = Partial<OrquestaState>
+
+/**
+ * Mantiene los paneles coherentes tras cualquier cambio: quita los de agentes o servidores que ya no
+ * existen, muestra uno si el proyecto seleccionado tiene agentes y ningún panel, y deriva
+ * `activeAgentId` y `lastAgentByProject`. Devuelve solo lo que cambia.
+ */
+function syncPanes(state: OrquestaState): Patch {
+  const windows = detectWindows(state.appInfo?.platform)
+  const patch: Patch = {}
+  const agentIds = new Set(state.agents.map((a) => a.record.id))
+  const serverIds = new Set(state.servers.map((s) => s.config.id))
+  const exists = (pane: Pane): boolean => (pane.kind === 'agent' ? agentIds : serverIds).has(pane.id)
+
+  let layouts = state.paneLayouts
+  for (const [key, layout] of Object.entries(layouts)) {
+    const pruned = panes.prunePanes(layout, exists)
+    if (pruned !== layout) layouts = { ...layouts, [key]: pruned }
+  }
+
+  const selected = state.selectedProjectPath
+  let layout = EMPTY_LAYOUT
+  if (selected) {
+    const key = normalizePath(selected, windows)
+    layout = layouts[key] ?? EMPTY_LAYOUT
+    if (layout.panes.length === 0) {
+      const pick = pickAgentFor(state, selected, windows)
+      if (pick) {
+        layout = panes.showInFocused(EMPTY_LAYOUT, { kind: 'agent', id: pick })
+        layouts = { ...layouts, [key]: layout }
+      }
+    }
+  }
+  if (layouts !== state.paneLayouts) patch.paneLayouts = layouts
+
+  const focused = focusedPane(layout)
+  const active = focused?.kind === 'agent' ? focused.id : null
+  if (active !== state.activeAgentId) patch.activeAgentId = active
+  if (active) {
+    const agent = state.agents.find((a) => a.record.id === active)
+    if (agent && state.lastAgentByProject[agent.record.projectPath] !== active) {
+      patch.lastAgentByProject = { ...state.lastAgentByProject, [agent.record.projectPath]: active }
+    }
+  }
+  return patch
+}
+
+/** Si los ajustes de ese proyecto están abiertos en el centro, vuelve a las terminales. */
+function closeSettingsOf(projectPath: string): void {
+  const settings = useSettingsStore.getState()
+  if (settings.openFor !== null && samePath(settings.openFor, projectPath, useStore.getState().isWindows())) settings.close()
+}
+
+export const useStore = create<OrquestaState>()((rawSet, get) => {
+  /** `set` con los paneles sincronizados (ver `syncPanes`). */
+  const set = (update: Patch | ((state: OrquestaState) => Patch)): void => {
+    rawSet((state) => {
+      const patch = typeof update === 'function' ? update(state) : update
+      return { ...patch, ...syncPanes({ ...state, ...patch }) }
+    })
+  }
+
+  /** Aplica una operación de paneles al proyecto de `item` y lo selecciona. */
+  const updateItemLayout = (item: Pane, op: (layout: PaneLayout, item: Pane) => PaneLayout): void => {
+    set((state) => {
+      const projectPath = projectOfPane(state, item)
+      if (!projectPath) return {}
+      const windows = detectWindows(state.appInfo?.platform)
+      const selectedProjectPath =
+        state.selectedProjectPath && samePath(state.selectedProjectPath, projectPath, windows)
+          ? state.selectedProjectPath
+          : projectPath
+      return {
+        selectedProjectPath,
+        centerProc: null,
+        paneLayouts: {
+          ...state.paneLayouts,
+          [layoutKey(state, projectPath)]: op(layoutOf(state, projectPath), item)
+        }
+      }
+    })
+  }
+
+  /** Aplica una operación de paneles al proyecto seleccionado. */
+  const updateSelectedLayout = (op: (layout: PaneLayout) => PaneLayout): void => {
+    set((state) => {
+      const path = state.selectedProjectPath
+      if (!path) return {}
+      const layout = layoutOf(state, path)
+      const next = op(layout)
+      return next === layout ? {} : { paneLayouts: { ...state.paneLayouts, [layoutKey(state, path)]: next } }
+    })
+  }
+
+  /** Monta la terminal del servidor (sigue montada aunque se cierre su panel, para no perder salida). */
+  const markServerOpened = (serverId: string): void => {
+    set((state) =>
+      state.openedServerIds.includes(serverId) ? {} : { openedServerIds: [...state.openedServerIds, serverId] }
+    )
+  }
+
+  return {
+    appInfo: null,
+    initialized: false,
+    notice: null,
+    authStatus: null,
+    setupTasks: {},
+    spaces: [],
+    activeSpaceId: null,
+    projects: [],
+    projectsLoading: false,
+    projectsError: null,
+    selectedProjectPath: null,
+    agents: [],
+    activeAgentId: null,
+    lastAgentByProject: {},
+    paneLayouts: {},
+    centerProc: null,
+    servers: [],
+    openedServerIds: [],
+    newAgentFor: null,
+    confirm: null,
+    settings: DEFAULT_APP_SETTINGS,
+    limits: null,
+
+    async init() {
+      try {
+        const api = getApi()
+        const [appInfo, spaces, agents] = await Promise.all([
+          api.app.info(),
+          api.spaces.list(),
+          api.agents.list()
+        ])
+        const merged = mergeById(agents, get().agents, (a) => a.record.id)
+        const windows = detectWindows(appInfo.platform)
+        const activeSpace = spaces.spaces.find((s) => s.id === spaces.activeSpaceId)
+        // Se empieza en un agente vivo del space activo, si lo hay.
+        const candidate = activeSpace
+          ? merged.find(
+              (a) => isAlive(a.runtime.status) && isPathInside(a.record.projectPath, activeSpace.path, windows)
+            )
+          : undefined
+        set({
+          appInfo,
+          ...applySpaces(spaces),
+          agents: merged,
+          selectedProjectPath: get().selectedProjectPath ?? candidate?.record.projectPath ?? null,
+          initialized: true
+        })
+        await get().loadProjects()
+      } catch (err) {
+        set({ notice: errorMessage(err), initialized: true })
+      }
+      // Aparte: un fallo aquí no impide abrir los agentes.
+      await Promise.all([loadPreferences(), loadServers(), get().refreshAuth()])
+    },
+
+    isWindows() {
+      return detectWindows(get().appInfo?.platform)
+    },
+
+    updateSettings(patch) {
+      set((state) => ({ settings: { ...state.settings, ...patch } }))
+      pendingSettings = { ...pendingSettings, ...patch }
+      if (settingsTimer !== null) clearTimeout(settingsTimer)
+      settingsTimer = setTimeout(() => void flushSettings(), 300)
+    },
+
+    setLimits(limits) {
+      set({ limits })
+    },
+
+    setNotice(notice) {
+      set({ notice })
+    },
+
+    async recheckClaude() {
+      try {
+        set({ appInfo: await getApi().claude.recheck() })
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      }
+      await get().refreshAuth()
+    },
+
+    async refreshAuth() {
+      try {
+        set({ authStatus: await getApi().claude.authStatus() })
+      } catch {
+        set({ authStatus: { loggedIn: null, method: null, email: null, plan: null, orgName: null } })
+      }
+    },
+
+    async runSetup(task, showInCenter) {
+      try {
+        const { cols, rows } = procSize()
+        const info = await getApi().setup.run(task, cols, rows)
+        get().upsertSetupTask(info)
+        if (showInCenter) set({ centerProc: { kind: 'setup', id: info.id } })
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      }
+    },
+
+    upsertSetupTask(info) {
+      set((state) => {
+        const prev = state.setupTasks[info.task]
+        // La respuesta de `run` puede llegar después del aviso de que ya terminó: no se retrocede.
+        if (prev && prev.id === info.id && prev.status === 'exited' && info.status === 'running') return {}
+        return { setupTasks: { ...state.setupTasks, [info.task]: info } }
       })
-      await get().loadProjects()
-    } catch (err) {
-      set({ notice: errorMessage(err), initialized: true })
-    }
-    // Aparte: un fallo aquí no impide abrir los agentes.
-    await Promise.all([loadPreferences(), loadServers(), get().refreshAuth()])
-  },
+    },
 
-  isWindows() {
-    return detectWindows(get().appInfo?.platform)
-  },
-
-  updateSettings(patch) {
-    set((state) => ({ settings: { ...state.settings, ...patch } }))
-    pendingSettings = { ...pendingSettings, ...patch }
-    if (settingsTimer !== null) clearTimeout(settingsTimer)
-    settingsTimer = setTimeout(() => void flushSettings(), 300)
-  },
-
-  setLimits(limits) {
-    set({ limits })
-  },
-
-  setNotice(notice) {
-    set({ notice })
-  },
-
-  async recheckClaude() {
-    try {
-      set({ appInfo: await getApi().claude.recheck() })
-    } catch (err) {
-      set({ notice: errorMessage(err) })
-    }
-    await get().refreshAuth()
-  },
-
-  async refreshAuth() {
-    try {
-      set({ authStatus: await getApi().claude.authStatus() })
-    } catch {
-      set({ authStatus: { loggedIn: null, method: null, email: null, plan: null, orgName: null } })
-    }
-  },
-
-  async runSetup(task, showInCenter) {
-    try {
-      const { cols, rows } = procSize()
-      const info = await getApi().setup.run(task, cols, rows)
-      get().upsertSetupTask(info)
-      if (showInCenter) set({ centerProc: { kind: 'setup', id: info.id } })
-    } catch (err) {
-      set({ notice: errorMessage(err) })
-    }
-  },
-
-  upsertSetupTask(info) {
-    set((state) => {
-      const prev = state.setupTasks[info.task]
-      // La respuesta de `run` puede llegar después del aviso de que ya terminó: no se retrocede.
-      if (prev && prev.id === info.id && prev.status === 'exited' && info.status === 'running') return {}
-      return { setupTasks: { ...state.setupTasks, [info.task]: info } }
-    })
-  },
-
-  async addSpace() {
-    try {
-      const api = getApi()
-      const space = await api.spaces.add()
-      if (!space) return
-      const state = await api.spaces.setActive(space.id)
-      set(applySpaces(state))
-      await get().loadProjects()
-    } catch (err) {
-      set({ notice: errorMessage(err) })
-    }
-  },
-
-  async removeSpace(space) {
-    const ok = await get().askConfirm({
-      title: 'Quitar space',
-      message: `Se quitará "${space.name}" de Orquesta. La carpeta y sus repos no se tocan, y los agentes abiertos siguen vivos.`,
-      confirmLabel: 'Quitar',
-      danger: true
-    })
-    if (!ok) return
-    try {
-      const prevActive = get().activeSpaceId
-      const state = await getApi().spaces.remove(space.id)
-      set(applySpaces(state))
-      if (state.activeSpaceId !== prevActive) await get().loadProjects()
-    } catch (err) {
-      set({ notice: errorMessage(err) })
-    }
-  },
-
-  async setActiveSpace(spaceId) {
-    if (spaceId === get().activeSpaceId) return
-    try {
-      const state = await getApi().spaces.setActive(spaceId)
-      set(applySpaces(state))
-      await get().loadProjects()
-    } catch (err) {
-      set({ notice: errorMessage(err) })
-    }
-  },
-
-  async loadProjects() {
-    const spaceId = get().activeSpaceId
-    if (!spaceId) {
-      set({ projects: [], projectsLoading: false, projectsError: null })
-      return
-    }
-    set({ projectsLoading: true, projectsError: null })
-    try {
-      const projects = await getApi().spaces.scan(spaceId)
-      // Si mientras tanto cambió el space activo, esta respuesta ya no vale.
-      if (get().activeSpaceId !== spaceId) return
-      const windows = get().isWindows()
-      const space = get().spaces.find((s) => s.id === spaceId)
-      const selected = get().selectedProjectPath
-      // La selección se conserva si es de este space (p. ej. al activar un agente de otro space).
-      const keep = selected !== null && space !== undefined && isPathInside(selected, space.path, windows)
-      set({ projects, projectsLoading: false })
-      if (keep) {
-        const active = get().agents.find((a) => a.record.id === get().activeAgentId)
-        if (!active || !samePath(active.record.projectPath, selected, windows)) get().selectProject(selected)
-      } else if (projects[0]) {
-        get().selectProject(projects[0].path)
-      } else {
-        set({ selectedProjectPath: null, activeAgentId: null })
+    async addSpace() {
+      try {
+        const api = getApi()
+        const space = await api.spaces.add()
+        if (!space) return
+        const state = await api.spaces.setActive(space.id)
+        set(applySpaces(state))
+        await get().loadProjects()
+      } catch (err) {
+        set({ notice: errorMessage(err) })
       }
-    } catch (err) {
-      if (get().activeSpaceId !== spaceId) return
-      set({ projects: [], projectsLoading: false, projectsError: errorMessage(err) })
-    }
-  },
+    },
 
-  selectProject(path) {
-    set((state) => ({
-      selectedProjectPath: path,
-      activeAgentId: pickAgentFor(state, path, get().isWindows()),
-      centerProc: null
-    }))
-  },
-
-  upsertAgent(info) {
-    set((state) => {
-      const index = state.agents.findIndex((a) => a.record.id === info.record.id)
-      if (index !== -1) {
-        const agents = state.agents.slice()
-        agents[index] = info
-        return { agents }
-      }
-      const agents = [...state.agents, info]
-      // Un agente nuevo del proyecto que se ve, sin otro activo: pasa a verse.
-      const show =
-        state.activeAgentId === null &&
-        state.selectedProjectPath !== null &&
-        samePath(info.record.projectPath, state.selectedProjectPath, get().isWindows())
-      return show ? { agents, activeAgentId: info.record.id } : { agents }
-    })
-  },
-
-  activateAgent(agentId) {
-    const state = get()
-    const agent = state.agents.find((a) => a.record.id === agentId)
-    if (!agent) return
-    const { projectPath } = agent.record
-    set({
-      activeAgentId: agentId,
-      selectedProjectPath: projectPath,
-      centerProc: null,
-      lastAgentByProject: { ...state.lastAgentByProject, [projectPath]: agentId }
-    })
-    const space = containerOf(state.spaces, projectPath, state.isWindows())
-    if (space && space.id !== state.activeSpaceId) void get().setActiveSpace(space.id)
-  },
-
-  async launchAgent(request) {
-    const info = await getApi().agents.launch(request)
-    get().upsertAgent(info)
-    get().activateAgent(info.record.id)
-    return info
-  },
-
-  async closeOrDismissAgent(agentId) {
-    const agent = get().agents.find((a) => a.record.id === agentId)
-    if (!agent) return
-    const api = getApi()
-
-    if (agent.runtime.status === 'closing') return
-
-    if (agent.runtime.status === 'running') {
+    async removeSpace(space) {
       const ok = await get().askConfirm({
-        title: 'Cerrar agente',
-        message: `Se cerrará "${agent.record.title}" (${baseName(agent.record.projectPath)}). Primero se intenta una salida limpia; si no responde, se termina el proceso. Si usa worktree, se conserva.`,
-        confirmLabel: 'Cerrar agente',
+        title: 'Quitar space',
+        message: `Se quitará "${space.name}" de Orquesta. La carpeta y sus repos no se tocan, y los agentes abiertos siguen vivos.`,
+        confirmLabel: 'Quitar',
         danger: true
       })
       if (!ok) return
       try {
-        get().upsertAgent(await api.agents.close(agentId))
+        const prevActive = get().activeSpaceId
+        const state = await getApi().spaces.remove(space.id)
+        set(applySpaces(state))
+        if (state.activeSpaceId !== prevActive) await get().loadProjects()
       } catch (err) {
         set({ notice: errorMessage(err) })
       }
-      return
-    }
+    },
 
-    try {
-      await api.agents.dismiss(agentId)
+    async setActiveSpace(spaceId) {
+      if (spaceId === get().activeSpaceId) return
+      try {
+        const state = await getApi().spaces.setActive(spaceId)
+        set(applySpaces(state))
+        await get().loadProjects()
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      }
+    },
+
+    async loadProjects() {
+      const spaceId = get().activeSpaceId
+      if (!spaceId) {
+        set({ projects: [], projectsLoading: false, projectsError: null })
+        return
+      }
+      set({ projectsLoading: true, projectsError: null })
+      try {
+        const projects = await getApi().spaces.scan(spaceId)
+        // Si mientras tanto cambió el space activo, esta respuesta ya no vale.
+        if (get().activeSpaceId !== spaceId) return
+        const windows = get().isWindows()
+        const space = get().spaces.find((s) => s.id === spaceId)
+        const selected = get().selectedProjectPath
+        // La selección se conserva si es de este space (p. ej. al activar un agente de otro space).
+        const keep = selected !== null && space !== undefined && isPathInside(selected, space.path, windows)
+        set({ projects, projectsLoading: false })
+        // Si se conserva, sus paneles siguen como estaban (`syncPanes` muestra un agente si no hay ninguno).
+        if (keep) return
+        if (projects[0]) {
+          get().selectProject(projects[0].path)
+        } else {
+          set({ selectedProjectPath: null })
+        }
+      } catch (err) {
+        if (get().activeSpaceId !== spaceId) return
+        set({ projects: [], projectsLoading: false, projectsError: errorMessage(err) })
+      }
+    },
+
+    selectProject(path) {
+      // Los paneles del proyecto se conservan; si no tiene ninguno, `syncPanes` muestra un agente.
+      set({ selectedProjectPath: path, centerProc: null })
+    },
+
+    upsertAgent(info) {
       set((state) => {
-        const agents = state.agents.filter((a) => a.record.id !== agentId)
-        const lastAgentByProject = Object.fromEntries(
-          Object.entries(state.lastAgentByProject).filter(([, id]) => id !== agentId)
-        )
-        const activeAgentId =
-          state.activeAgentId === agentId
-            ? pickAgentFor({ agents, lastAgentByProject }, state.selectedProjectPath, get().isWindows())
-            : state.activeAgentId
-        return { agents, lastAgentByProject, activeAgentId }
+        const index = state.agents.findIndex((a) => a.record.id === info.record.id)
+        if (index !== -1) {
+          const agents = state.agents.slice()
+          agents[index] = info
+          return { agents }
+        }
+        // Si es del proyecto que se ve y este no tiene paneles, `syncPanes` lo muestra.
+        return { agents: [...state.agents, info] }
       })
-    } catch (err) {
-      set({ notice: errorMessage(err) })
-    }
-  },
+    },
 
-  showProc(proc) {
-    set({ centerProc: proc })
-  },
+    activateAgent(agentId) {
+      const state = get()
+      const agent = state.agents.find((a) => a.record.id === agentId)
+      if (!agent) return
+      const { projectPath } = agent.record
+      closeSettingsOf(projectPath)
+      updateItemLayout({ kind: 'agent', id: agentId }, panes.showInFocused)
+      const space = containerOf(state.spaces, projectPath, state.isWindows())
+      if (space && space.id !== state.activeSpaceId) void get().setActiveSpace(space.id)
+    },
 
-  backToAgent() {
-    set({ centerProc: null })
-  },
+    showInFocused(item) {
+      if (item.kind === 'server') get().showServerLogs(item.id)
+      else get().activateAgent(item.id)
+    },
 
-  upsertServer(info) {
-    set((state) => {
-      const id = info.config.id
-      const index = state.servers.findIndex((s) => s.config.id === id)
-      const servers = index === -1 ? [...state.servers, info] : state.servers.slice()
-      if (index !== -1) servers[index] = info
-      const opened =
-        isServerActive(info.runtime.status) && !state.openedServerIds.includes(id)
-          ? [...state.openedServerIds, id]
-          : state.openedServerIds
-      return { servers, openedServerIds: opened }
-    })
-  },
+    openBeside(item) {
+      if (item.kind === 'server') markServerOpened(item.id)
+      const selected = get().selectedProjectPath
+      if (selected) closeSettingsOf(selected)
+      updateItemLayout(item, panes.openBeside)
+    },
 
-  forgetServer(serverId) {
-    set((state) => ({
-      servers: state.servers.filter((s) => s.config.id !== serverId),
-      openedServerIds: state.openedServerIds.filter((id) => id !== serverId),
-      centerProc:
-        state.centerProc?.kind === 'server' && state.centerProc.id === serverId ? null : state.centerProc
-    }))
-  },
+    closePane(index) {
+      updateSelectedLayout((layout) => panes.closePane(layout, index))
+    },
 
-  async startServer(serverId) {
-    const api = getApi()
-    try {
-      const { cols, rows } = procSize()
-      let result = await api.servers.start(serverId, false, cols, rows)
-      if (!result.started) {
+    focusPane(index) {
+      updateSelectedLayout((layout) => panes.focusPane(layout, index))
+    },
+
+    toggleMaximize(index) {
+      updateSelectedLayout((layout) => panes.toggleMaximize(layout, index))
+    },
+
+    async launchAgent(request) {
+      const info = await getApi().agents.launch(request)
+      get().upsertAgent(info)
+      // Para trabajar con varios a la vez: el agente nuevo se abre al lado (con 6 paneles, en el del foco).
+      closeSettingsOf(info.record.projectPath)
+      updateItemLayout({ kind: 'agent', id: info.record.id }, panes.openBeside)
+      return info
+    },
+
+    async setAgentColor(agentId, color) {
+      try {
+        get().upsertAgent(await getApi().agents.setColor(agentId, color))
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      }
+    },
+
+    async closeOrDismissAgent(agentId) {
+      const agent = get().agents.find((a) => a.record.id === agentId)
+      if (!agent) return
+      const api = getApi()
+
+      if (agent.runtime.status === 'closing') return
+
+      if (agent.runtime.status === 'running') {
         const ok = await get().askConfirm({
-          title: 'Puerto en uso',
-          message: `El puerto ${result.port} ya está en uso. ¿Levantar igualmente?`,
-          confirmLabel: 'Levantar igualmente'
+          title: 'Cerrar agente',
+          message: `Se cerrará "${agent.record.title}" (${baseName(agent.record.projectPath)}). Primero se intenta una salida limpia; si no responde, se termina el proceso. Si usa worktree, se conserva.`,
+          confirmLabel: 'Cerrar agente',
+          danger: true
         })
         if (!ok) return
-        result = await api.servers.start(serverId, true, cols, rows)
+        try {
+          get().upsertAgent(await api.agents.close(agentId))
+        } catch (err) {
+          set({ notice: errorMessage(err) })
+        }
+        return
       }
-      if (result.started) get().upsertServer(result.info)
-    } catch (err) {
-      set({ notice: errorMessage(err) })
+
+      try {
+        await api.agents.dismiss(agentId)
+        // Sus paneles desaparecen con él (`syncPanes`).
+        set((state) => ({
+          agents: state.agents.filter((a) => a.record.id !== agentId),
+          lastAgentByProject: Object.fromEntries(
+            Object.entries(state.lastAgentByProject).filter(([, id]) => id !== agentId)
+          )
+        }))
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      }
+    },
+
+    showProc(proc) {
+      set({ centerProc: proc })
+    },
+
+    backToAgent() {
+      set({ centerProc: null })
+    },
+
+    upsertServer(info) {
+      set((state) => {
+        const id = info.config.id
+        const index = state.servers.findIndex((s) => s.config.id === id)
+        const servers = index === -1 ? [...state.servers, info] : state.servers.slice()
+        if (index !== -1) servers[index] = info
+        const opened =
+          isServerActive(info.runtime.status) && !state.openedServerIds.includes(id)
+            ? [...state.openedServerIds, id]
+            : state.openedServerIds
+        return { servers, openedServerIds: opened }
+      })
+    },
+
+    forgetServer(serverId) {
+      // Sus paneles desaparecen con él (`syncPanes`).
+      set((state) => ({
+        servers: state.servers.filter((s) => s.config.id !== serverId),
+        openedServerIds: state.openedServerIds.filter((id) => id !== serverId)
+      }))
+    },
+
+    async startServer(serverId) {
+      const api = getApi()
+      try {
+        const { cols, rows } = procSize()
+        let result = await api.servers.start(serverId, false, cols, rows)
+        if (!result.started) {
+          const ok = await get().askConfirm({
+            title: 'Puerto en uso',
+            message: `El puerto ${result.port} ya está en uso. ¿Levantar igualmente?`,
+            confirmLabel: 'Levantar igualmente'
+          })
+          if (!ok) return
+          result = await api.servers.start(serverId, true, cols, rows)
+        }
+        if (result.started) get().upsertServer(result.info)
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      }
+    },
+
+    async stopServer(serverId) {
+      try {
+        get().upsertServer(await getApi().servers.stop(serverId))
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      }
+    },
+
+    async restartServer(serverId) {
+      try {
+        const { cols, rows } = procSize()
+        get().upsertServer(await getApi().servers.restart(serverId, cols, rows))
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      }
+    },
+
+    async openServer(serverId) {
+      try {
+        await getApi().servers.open(serverId)
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      }
+    },
+
+    async deleteServer(serverId) {
+      const server = get().servers.find((s) => s.config.id === serverId)
+      if (!server) return
+      const running = isServerActive(server.runtime.status)
+      const ok = await get().askConfirm({
+        title: 'Borrar servidor',
+        message: `Se borrará "${server.config.name}" de la configuración de Orquesta.${
+          running ? ' Antes se parará.' : ''
+        } El repo no se toca.`,
+        confirmLabel: 'Borrar',
+        danger: true
+      })
+      if (!ok) return
+      try {
+        await getApi().servers.remove(serverId)
+        get().forgetServer(serverId)
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      }
+    },
+
+    async saveServer(input) {
+      const info = await getApi().servers.save(input)
+      get().upsertServer(info)
+      return info
+    },
+
+    showServerLogs(serverId) {
+      markServerOpened(serverId)
+      const selected = get().selectedProjectPath
+      if (selected) closeSettingsOf(selected)
+      updateItemLayout({ kind: 'server', id: serverId }, panes.showInFocused)
+    },
+
+    openNewAgent(projectPath) {
+      set({ newAgentFor: projectPath })
+      if (projectPath !== get().selectedProjectPath) get().selectProject(projectPath)
+    },
+
+    closeNewAgent() {
+      set({ newAgentFor: null })
+    },
+
+    askConfirm(options) {
+      // Si había otra confirmación pendiente, se da por cancelada.
+      get().confirm?.resolve(false)
+      return new Promise<boolean>((resolve) => {
+        set({ confirm: { ...options, resolve } })
+      })
+    },
+
+    resolveConfirm(ok) {
+      const pending = get().confirm
+      if (!pending) return
+      set({ confirm: null })
+      pending.resolve(ok)
     }
-  },
-
-  async stopServer(serverId) {
-    try {
-      get().upsertServer(await getApi().servers.stop(serverId))
-    } catch (err) {
-      set({ notice: errorMessage(err) })
-    }
-  },
-
-  async restartServer(serverId) {
-    try {
-      const { cols, rows } = procSize()
-      get().upsertServer(await getApi().servers.restart(serverId, cols, rows))
-    } catch (err) {
-      set({ notice: errorMessage(err) })
-    }
-  },
-
-  async openServer(serverId) {
-    try {
-      await getApi().servers.open(serverId)
-    } catch (err) {
-      set({ notice: errorMessage(err) })
-    }
-  },
-
-  async deleteServer(serverId) {
-    const server = get().servers.find((s) => s.config.id === serverId)
-    if (!server) return
-    const running = isServerActive(server.runtime.status)
-    const ok = await get().askConfirm({
-      title: 'Borrar servidor',
-      message: `Se borrará "${server.config.name}" de la configuración de Orquesta.${
-        running ? ' Antes se parará.' : ''
-      } El repo no se toca.`,
-      confirmLabel: 'Borrar',
-      danger: true
-    })
-    if (!ok) return
-    try {
-      await getApi().servers.remove(serverId)
-      get().forgetServer(serverId)
-    } catch (err) {
-      set({ notice: errorMessage(err) })
-    }
-  },
-
-  async saveServer(input) {
-    const info = await getApi().servers.save(input)
-    get().upsertServer(info)
-    return info
-  },
-
-  showServerLogs(serverId) {
-    set((state) => ({
-      centerProc: { kind: 'server', id: serverId },
-      openedServerIds: state.openedServerIds.includes(serverId)
-        ? state.openedServerIds
-        : [...state.openedServerIds, serverId]
-    }))
-  },
-
-  openNewAgent(projectPath) {
-    set({ newAgentFor: projectPath })
-    if (projectPath !== get().selectedProjectPath) get().selectProject(projectPath)
-  },
-
-  closeNewAgent() {
-    set({ newAgentFor: null })
-  },
-
-  askConfirm(options) {
-    // Si había otra confirmación pendiente, se da por cancelada.
-    get().confirm?.resolve(false)
-    return new Promise<boolean>((resolve) => {
-      set({ confirm: { ...options, resolve } })
-    })
-  },
-
-  resolveConfirm(ok) {
-    const pending = get().confirm
-    if (!pending) return
-    set({ confirm: null })
-    pending.resolve(ok)
   }
-}))
-
-/** Recuerda el último agente visto de cada proyecto (también al cambiar con las tarjetas o al lanzar). */
-useStore.subscribe((state, prev) => {
-  if (state.activeAgentId === prev.activeAgentId || state.activeAgentId === null) return
-  const agent = state.agents.find((a) => a.record.id === state.activeAgentId)
-  if (!agent) return
-  const { projectPath } = agent.record
-  if (state.lastAgentByProject[projectPath] === agent.record.id) return
-  useStore.setState({ lastAgentByProject: { ...state.lastAgentByProject, [projectPath]: agent.record.id } })
 })
 
 /** Suscribe el store a las actualizaciones de agentes de main. Devuelve la baja. */

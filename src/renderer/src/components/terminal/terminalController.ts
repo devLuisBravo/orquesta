@@ -11,6 +11,11 @@ import { setLastTerminalSize, type TerminalSource } from '@renderer/lib/terminal
 const RESIZE_DEBOUNCE_MS = 80
 /** Pausa entre `cols-1` y `cols` para que el TUI vea dos cambios de tamaño y se redibuje entero. */
 const REDRAW_GAP_MS = 60
+/**
+ * Tras este tiempo oculta, la terminal suelta su contexto WebGL (vuelve al render DOM). Chromium
+ * admite unos 16 contextos a la vez: con muchos agentes, solo las que se ven lo tienen.
+ */
+const WEBGL_RELEASE_MS = 5000
 
 export const TERMINAL_THEME: ITheme = {
   background: '#0b0d12',
@@ -44,6 +49,9 @@ export class TerminalController {
   private readonly term: Terminal
   private readonly fit = new FitAddon()
   private webgl: WebglAddon | null = null
+  /** WebGL no disponible en este equipo: no se reintenta. */
+  private webglUnsupported = false
+  private webglReleaseTimer: ReturnType<typeof setTimeout> | null = null
   private readonly resizeObserver: ResizeObserver
   private readonly unsubscribeData: () => void
   private readonly disposeInput: { dispose(): void }[]
@@ -67,6 +75,7 @@ export class TerminalController {
   private resizeTimer: ReturnType<typeof setTimeout> | null = null
   private redrawTimer: ReturnType<typeof setTimeout> | null = null
   private showFrame: number | null = null
+  private focusFrame: number | null = null
 
   constructor(
     private readonly source: TerminalSource,
@@ -95,7 +104,7 @@ export class TerminalController {
     )
 
     this.term.open(container)
-    this.loadWebgl()
+    // WebGL se carga al hacerse visible (ver `setVisible`).
     this.term.attachCustomKeyEventHandler((event) => this.handleKey(event))
 
     this.disposeInput = [
@@ -118,14 +127,21 @@ export class TerminalController {
   setVisible(visible: boolean): void {
     const wasHidden = !this.visible
     this.visible = visible
-    if (!visible || !wasHidden || this.disposed) return
-    // Al mostrar una pestaña oculta: siempre fit + resize (en el siguiente frame, ya con el layout hecho).
+    if (this.disposed || visible === !wasHidden) return
+    if (!visible) {
+      this.scheduleWebglRelease()
+      return
+    }
+    this.cancelWebglRelease()
+    if (!this.webgl) this.loadWebgl()
+    // Al mostrar una terminal oculta: siempre fit + resize + repintado (en el siguiente frame, ya con el
+    // layout hecho). El repintado también cubre el cambio de render DOM → WebGL.
     if (this.showFrame !== null) cancelAnimationFrame(this.showFrame)
     this.showFrame = requestAnimationFrame(() => {
       this.showFrame = null
+      if (this.disposed) return
       this.fitAndResize(true)
       this.term.refresh(0, this.term.rows - 1)
-      this.term.focus()
     })
   }
 
@@ -140,8 +156,13 @@ export class TerminalController {
     this.frozen = true
   }
 
+  /** Da el teclado a esta terminal (en el siguiente frame, cuando ya es visible). */
   focus(): void {
-    this.term.focus()
+    if (this.focusFrame !== null) cancelAnimationFrame(this.focusFrame)
+    this.focusFrame = requestAnimationFrame(() => {
+      this.focusFrame = null
+      if (!this.disposed && this.visible) this.term.focus()
+    })
   }
 
   dispose(): void {
@@ -151,6 +172,8 @@ export class TerminalController {
     if (this.resizeTimer) clearTimeout(this.resizeTimer)
     if (this.redrawTimer) clearTimeout(this.redrawTimer)
     if (this.showFrame !== null) cancelAnimationFrame(this.showFrame)
+    if (this.focusFrame !== null) cancelAnimationFrame(this.focusFrame)
+    this.cancelWebglRelease()
     for (const d of this.disposeInput) d.dispose()
     this.webgl?.dispose()
     this.webgl = null
@@ -158,9 +181,11 @@ export class TerminalController {
   }
 
   private loadWebgl(): void {
+    if (this.webglUnsupported) return
     try {
       const webgl = new WebglAddon()
       // Si se pierde el contexto (p. ej. demasiados WebGL abiertos), xterm vuelve al render DOM.
+      // Se vuelve a intentar la próxima vez que la terminal se haga visible.
       webgl.onContextLoss(() => {
         webgl.dispose()
         if (this.webgl === webgl) this.webgl = null
@@ -169,7 +194,25 @@ export class TerminalController {
       this.webgl = webgl
     } catch {
       this.webgl = null
+      this.webglUnsupported = true
     }
+  }
+
+  private scheduleWebglRelease(): void {
+    this.cancelWebglRelease()
+    if (!this.webgl) return
+    this.webglReleaseTimer = setTimeout(() => {
+      this.webglReleaseTimer = null
+      if (this.disposed || this.visible) return
+      this.webgl?.dispose()
+      this.webgl = null
+    }, WEBGL_RELEASE_MS)
+  }
+
+  private cancelWebglRelease(): void {
+    if (this.webglReleaseTimer === null) return
+    clearTimeout(this.webglReleaseTimer)
+    this.webglReleaseTimer = null
   }
 
   private async replay(): Promise<void> {

@@ -5,9 +5,10 @@ import {
   PERMISSION_MODES,
   WORKTREE_NO_COMMITS_MESSAGE
 } from '@shared/types'
-import type { AgentKind, EffortLevel, PermissionMode, ProjectInspection } from '@shared/types'
+import type { AgentColor, AgentKind, EffortLevel, PermissionMode, ProjectInspection } from '@shared/types'
 import { slugify, uniqueSlug, worktreeBranch } from '@shared/slug'
-import { useStore } from '@renderer/state/store'
+import { agentsOfProject, useStore } from '@renderer/state/store'
+import { agentColor, firstUnusedColor } from '@renderer/lib/agentColors'
 import { errorMessage, getApi } from '@renderer/lib/api'
 import { getLastTerminalSize } from '@renderer/lib/terminalBus'
 import {
@@ -17,6 +18,7 @@ import {
   PERMISSION_LABELS
 } from '@renderer/lib/format'
 import { BranchIcon, ChevronIcon } from '../icons'
+import { ColorSwatches } from '../AgentColorPicker'
 import { buttonClass, Modal } from './Modal'
 
 const CUSTOM_MODEL = '__custom__'
@@ -80,6 +82,12 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
   const [inspectError, setInspectError] = useState<string | null>(null)
 
   const [title, setTitle] = useState('')
+  // Preselección: el primer color que no usa ningún agente del proyecto (se calcula al abrir).
+  const [color, setColor] = useState<AgentColor>(() => {
+    const state = useStore.getState()
+    const used = agentsOfProject(state.agents, projectPath, state.isWindows()).map((a) => agentColor(a.record))
+    return firstUnusedColor(used)
+  })
   const [kind, setKind] = useState<AgentKind>('claude')
   const [worktree, setWorktree] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
@@ -132,6 +140,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
         title: title.trim(),
         kind,
         worktree: worktree && canWorktree,
+        color,
         ...(model ? { model } : {}),
         ...(effort ? { effort } : {}),
         ...(permissionMode ? { permissionMode } : {}),
@@ -174,6 +183,11 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
               spellCheck={false}
             />
           </Field>
+
+          <div className="flex flex-col gap-1">
+            <span className="text-[11px] text-muted">Color</span>
+            <ColorSwatches value={color} onChange={setColor} />
+          </div>
 
           {inspectError ? (
             <p className="rounded border border-danger/30 bg-danger/10 px-2.5 py-2 text-danger">
