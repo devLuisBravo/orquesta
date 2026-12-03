@@ -23,7 +23,8 @@ import { ClaudeBanners } from '@renderer/components/ClaudeBanners'
 import { WelcomeScreen } from '@renderer/components/WelcomeScreen'
 import { LastSessionBanner } from '@renderer/components/LastSessionBanner'
 import { UpdateBanner } from '@renderer/components/UpdateBanner'
-import { ArchiveDialog } from '@renderer/components/dialogs/ArchiveDialog'
+import { DeleteAgentDialog } from '@renderer/components/dialogs/DeleteAgentDialog'
+import { AgentDefaultsDialog } from '@renderer/components/dialogs/AgentDefaultsDialog'
 import { RestartAgentsDialog } from '@renderer/components/settings/RestartAgentsDialog'
 
 export default function App(): React.JSX.Element {
@@ -71,7 +72,8 @@ export default function App(): React.JSX.Element {
         <RightPanel />
       </div>
       {newAgentFor && <NewAgentDialog key={newAgentFor} projectPath={newAgentFor} />}
-      <ArchiveDialog />
+      <DeleteAgentDialog />
+      <AgentDefaultsDialog />
       <RestartAgentsDialog />
       <ConfirmDialog />
     </div>

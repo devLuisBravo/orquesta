@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentInfo, AgentRecord } from '@shared/types'
-import { archivedOf, conversationGone, dormantIds, dormantOf, lastSessionAgents } from './history'
+import { conversationGone, dormantIds, dormantOf, lastSessionAgents } from './history'
 
 function rec(id: string, extra: Partial<AgentRecord> = {}): AgentRecord {
   return {
@@ -28,12 +28,9 @@ const history = [
 ]
 
 describe('historial', () => {
-  it('dormidos del proyecto, el más reciente primero', () => {
+  it('dormidos del proyecto, el más reciente primero y sin los archivados', () => {
     expect(dormantOf(history, 'c:/repos/a', true).map((r) => r.id)).toEqual(['3', '1'])
-  })
-
-  it('archivados del proyecto', () => {
-    expect(archivedOf(history, 'C:\\repos\\a', true).map((r) => r.id)).toEqual(['2'])
+    expect(dormantOf(history, 'C:\\repos\\b', true)).toEqual([])
   })
 
   it('los de la última vez, sin archivados', () => {

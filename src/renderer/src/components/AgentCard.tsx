@@ -31,8 +31,8 @@ interface AgentCardProps {
   onColorChange(color: AgentColor): void
   /** Vacío o igual: no cambia (lo filtra el store). */
   onRename(title: string): void
-  /** Si se pasa, la tarjeta ofrece «Archivar» (p. ej. al reanudar, la conversación ya no existía). */
-  onArchive?(): void
+  /** Si se pasa, la tarjeta ofrece «Eliminar» (p. ej. al reanudar, la conversación ya no existía). */
+  onDelete?(): void
 }
 
 interface MetricRowProps {
@@ -74,7 +74,7 @@ export function AgentCard({
   onOpenBeside,
   onColorChange,
   onRename,
-  onArchive
+  onDelete
 }: AgentCardProps): React.JSX.Element {
   const { runtime, record } = agent
   const state = visibleState(runtime)
@@ -185,15 +185,15 @@ ${LIMIT_SHARE_EMPTY_TOOLTIP}`}
           )}
         </button>
 
-        {onArchive && (
+        {onDelete && (
           <div className="flex items-center gap-2 pr-2.5 pb-2 pl-6 text-[11px]">
             <span className="flex-1 text-dim">No se puede reanudar.</span>
             <button
               type="button"
-              onClick={onArchive}
-              className="rounded border border-line px-1.5 py-0.5 text-muted hover:bg-hover hover:text-fg"
+              onClick={onDelete}
+              className="rounded border border-line px-1.5 py-0.5 text-muted hover:bg-hover hover:text-danger"
             >
-              Archivar
+              Eliminar
             </button>
           </div>
         )}

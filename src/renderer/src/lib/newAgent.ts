@@ -1,5 +1,16 @@
 // Valores por defecto de un agente nuevo: los usa el lanzamiento con un clic y el diálogo de opciones.
-import type { AgentColor, AgentKind, AgentRecord, ProjectInspection } from '@shared/types'
+import {
+  DEFAULT_AGENT_DEFAULTS,
+  type AgentColor,
+  type AgentDefaults,
+  type AgentKind,
+  type AgentRecord,
+  type EffortLevel,
+  type IsolationMode,
+  type LaunchRequest,
+  type PermissionMode,
+  type ProjectInspection
+} from '@shared/types'
 import { agentColor, firstUnusedColor } from './agentColors'
 
 export const AGENT_TITLE_MAX = 120
@@ -18,27 +29,63 @@ export function nextAgentTitle(titles: Iterable<string>): string {
   return `Agente ${n}`
 }
 
-export interface AgentDefaults {
+export interface NewAgentValues {
   title: string
   kind: AgentKind
   worktree: boolean
   color: AgentColor
+  /** null = el de Claude Code (se omite al lanzar). */
+  model: string | null
+  effort: EffortLevel | null
+  permissionMode: PermissionMode | null
+  orchestrate: boolean
+}
+
+/**
+ * Worktree por defecto según `isolation`: `auto` = si ya hay otro agente vivo en el repo; `always` = siempre;
+ * `never` = nunca. Sin commits (o sin inspección todavía) no se puede.
+ */
+export function defaultWorktree(inspection: ProjectInspection | null, isolation: IsolationMode): boolean {
+  if (inspection === null || !inspection.hasCommits) return false
+  if (isolation === 'never') return false
+  if (isolation === 'always') return true
+  return inspection.liveAgentCount > 0
 }
 
 /**
  * Valores por defecto para un agente nuevo del proyecto. `agents` son los del proyecto en el store
- * (vivos y cerrados). Sin inspección todavía: Claude normal y sin worktree.
- * Modelo, esfuerzo y permisos no se fijan: se omiten y Claude Code usa los suyos.
+ * (vivos y cerrados); `prefs`, los predeterminados de la app (⚙ app → Agentes nuevos).
+ * Sin inspección todavía: Claude normal y sin worktree.
  */
 export function agentDefaults(
   inspection: ProjectInspection | null,
-  agents: Pick<AgentRecord, 'id' | 'title' | 'color'>[]
-): AgentDefaults {
+  agents: Pick<AgentRecord, 'id' | 'title' | 'color'>[],
+  prefs: AgentDefaults = DEFAULT_AGENT_DEFAULTS
+): NewAgentValues {
   return {
     title: nextAgentTitle(agents.map((a) => a.title)),
     kind: inspection?.orchestrator ? 'orchestrator' : 'claude',
-    worktree: inspection !== null && inspection.hasCommits && inspection.liveAgentCount > 0,
-    color: firstUnusedColor(agents.map((a) => agentColor(a)))
+    worktree: defaultWorktree(inspection, prefs.isolation),
+    color: firstUnusedColor(agents.map((a) => agentColor(a))),
+    model: prefs.model,
+    effort: prefs.effort,
+    permissionMode: prefs.permissionMode,
+    orchestrate: prefs.orchestrate
+  }
+}
+
+/** Petición de lanzamiento: modelo, esfuerzo y permisos solo si no son null. */
+export function launchRequest(projectPath: string, values: NewAgentValues): LaunchRequest {
+  return {
+    projectPath,
+    title: values.title,
+    kind: values.kind,
+    worktree: values.worktree,
+    color: values.color,
+    orchestrate: values.orchestrate,
+    ...(values.model ? { model: values.model } : {}),
+    ...(values.effort ? { effort: values.effort } : {}),
+    ...(values.permissionMode ? { permissionMode: values.permissionMode } : {})
   }
 }
 

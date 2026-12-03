@@ -52,9 +52,20 @@ interface AgentEditorProps {
   onDeleted?(): void
   /** Al crear: cancelar. */
   onCancelNew?(): void
+  /**
+   * Rellena el formulario con nombre, descripción, modelo e instrucciones de esta plantilla, sobre lo que
+   * haya en el archivo (el resto de campos se conserva). Se guarda con el flujo de siempre (diff).
+   */
+  prefill?: AgentTemplate
 }
 
 const NEW_META: EditorTextMeta = { eol: '\n', bom: false }
+
+function withPrefill(values: AgentFormValues, prefill: AgentTemplate | undefined): AgentFormValues {
+  if (!prefill) return values
+  const filled = agentFormFromData({ ...prefill.frontmatter } as Record<string, unknown>, prefill.body)
+  return { ...values, name: filled.name, description: filled.description, model: filled.model, body: filled.body }
+}
 
 /** Editor de un subagente: formulario del frontmatter + cuerpo, o la vista cruda del archivo. */
 export function AgentEditor(props: AgentEditorProps): React.JSX.Element {
@@ -153,7 +164,8 @@ function AgentForm({
   onDeleted,
   onCancelNew,
   onDirty,
-  onReload
+  onReload,
+  prefill
 }: AgentEditorProps & {
   currentFile: string | null
   original: Record<string, unknown>
@@ -166,7 +178,7 @@ function AgentForm({
   const requestSave = useSettingsStore((s) => s.requestSave)
   const isNew = currentFile === null
   const [initial] = useState(initialValues)
-  const [values, setValues] = useState(initialValues)
+  const [values, setValues] = useState(() => withPrefill(initialValues, prefill))
   const [fileName, setFileName] = useState(currentFile ?? fixedFile ?? agentFileFor(initialValues.name))
   const [fileTouched, setFileTouched] = useState(!isNew)
   const [errors, setErrors] = useState<string[]>([])

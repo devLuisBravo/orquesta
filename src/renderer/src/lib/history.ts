@@ -1,4 +1,5 @@
-// Agentes dormidos (se pueden reanudar) y archivados. Funciones puras sobre el historial de main.
+// Agentes dormidos (se pueden reanudar). Los archivados (`archivedAt`, versiones anteriores) no se muestran.
+// Funciones puras sobre el historial de main.
 import type { AgentInfo, AgentRecord } from '@shared/types'
 import { samePath } from './paths'
 
@@ -7,13 +8,6 @@ export function dormantOf(history: AgentRecord[], projectPath: string, windows: 
   return history
     .filter((r) => !r.archivedAt && samePath(r.projectPath, projectPath, windows))
     .sort((x, y) => y.createdAt.localeCompare(x.createdAt))
-}
-
-/** Archivados de un proyecto, del archivado más reciente al más antiguo. */
-export function archivedOf(history: AgentRecord[], projectPath: string, windows: boolean): AgentRecord[] {
-  return history
-    .filter((r) => r.archivedAt && samePath(r.projectPath, projectPath, windows))
-    .sort((x, y) => (y.archivedAt ?? '').localeCompare(x.archivedAt ?? ''))
 }
 
 /** Los que seguían vivos al cerrar la app y aún no se han reanudado ni archivado. */
@@ -28,7 +22,7 @@ export function dormantIds(history: AgentRecord[]): Set<string> {
 
 const CONVERSATION_GONE = 'la conversación ya no existe'
 
-/** Al reanudarlo, Claude no encontró la conversación: la tarjeta ofrece archivarlo. */
+/** Al reanudarlo, Claude no encontró la conversación: la tarjeta ofrece eliminarlo. */
 export function conversationGone(agent: AgentInfo): boolean {
   return (
     agent.runtime.status === 'error' &&

@@ -54,6 +54,34 @@
   --selection: #c9d6f5;
 }
 
+/* Tema intermedio: gris pizarra medio (referencia: GitHub «dark dimmed»). Colores de estado algo más
+   suaves que en el oscuro, con contraste suficiente sobre #22272e. */
+:root[data-theme='dim'] {
+  color-scheme: dark;
+  --color-bg: #22272e;
+  --color-panel: #272d35;
+  --color-raised: #2d333b;
+  --color-hover: #363d47;
+  --color-line: #3d444e;
+  --color-fg: #cdd5df;
+  --color-muted: #9ba6b4;
+  --color-dim: #7d8896;
+  --color-accent: #6cb6ff;
+  --color-danger: #f47067;
+  --color-warn: #daaa3f;
+
+  --color-status-idle: #8b949e;
+  --color-status-working: #6cb6ff;
+  --color-status-needs-input: #f69d50;
+  --color-status-done: #8ddb8c;
+  --color-status-closing: #636e7b;
+  --color-status-closed: #4a525d;
+  --color-status-error: #f47067;
+
+  --scrollbar: #4a525d;
+  --selection: #3a4a63;
+}
+
 :root {
   color-scheme: dark;
   --scrollbar: #2a3040;

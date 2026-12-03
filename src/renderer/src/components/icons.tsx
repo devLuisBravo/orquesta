@@ -158,3 +158,21 @@ export function MoonIcon({ className }: IconProps): React.JSX.Element {
     </svg>
   )
 }
+
+/** Papelera: eliminar de Orquesta. */
+export function TrashIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.8 6.5v4.5M9.2 6.5v4.5" />
+    </svg>
+  )
+}
+
+/** Bandeja: agentes de todos los proyectos. */
+export function InboxIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M2 9l1.8-5.5h8.4L14 9v3.5H2V9zM2 9h3.5l1 1.5h3l1-1.5H14" />
+    </svg>
+  )
+}

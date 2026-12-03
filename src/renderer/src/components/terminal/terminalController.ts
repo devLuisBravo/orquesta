@@ -68,13 +68,44 @@ export const TERMINAL_THEME_LIGHT: ITheme = {
   brightWhite: '#9ca3af'
 }
 
+/** Para el tema intermedio: fondo igual que `--color-bg` intermedio y ANSI tipo GitHub «dark dimmed». */
+export const TERMINAL_THEME_DIM: ITheme = {
+  background: '#22272e',
+  foreground: '#cdd5df',
+  cursor: '#6cb6ff',
+  cursorAccent: '#22272e',
+  selectionBackground: '#3a4a63',
+  black: '#545d68',
+  red: '#f47067',
+  green: '#6bc46d',
+  yellow: '#daaa3f',
+  blue: '#6cb6ff',
+  magenta: '#c39bf5',
+  cyan: '#56d4dd',
+  white: '#adbac7',
+  brightBlack: '#768390',
+  brightRed: '#ff938a',
+  brightGreen: '#8ddb8c',
+  brightYellow: '#eac55f',
+  brightBlue: '#96d0ff',
+  brightMagenta: '#dcbdfb',
+  brightCyan: '#96e6ec',
+  brightWhite: '#e6edf3'
+}
+
+const TERMINAL_THEMES: Record<ResolvedTheme, ITheme> = {
+  dark: TERMINAL_THEME,
+  dim: TERMINAL_THEME_DIM,
+  light: TERMINAL_THEME_LIGHT
+}
+
 /** Terminales vivas, para cambiarles el tema en caliente. */
 const controllers = new Set<TerminalController>()
 let currentTheme: ITheme = TERMINAL_THEME
 
 /** Aplica el tema a todas las terminales (y a las que se creen después). */
 export function setTerminalTheme(theme: ResolvedTheme): void {
-  const next = theme === 'light' ? TERMINAL_THEME_LIGHT : TERMINAL_THEME
+  const next = TERMINAL_THEMES[theme]
   if (next === currentTheme) return
   currentTheme = next
   for (const controller of controllers) controller.applyTheme(next)
