@@ -132,3 +132,20 @@ export function PowerIcon({ className }: IconProps): React.JSX.Element {
     </svg>
   )
 }
+
+export function PencilIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M10.5 3.5l2 2L6 12H4v-2l6.5-6.5zM9.5 4.5l2 2" />
+    </svg>
+  )
+}
+
+/** Tres puntos: «más opciones». */
+export function DotsIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M4 8h.01M8 8h.01M12 8h.01" strokeWidth={2.5} />
+    </svg>
+  )
+}

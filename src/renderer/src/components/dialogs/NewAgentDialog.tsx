@@ -8,7 +8,7 @@ import {
 import type { AgentColor, AgentKind, EffortLevel, PermissionMode, ProjectInspection } from '@shared/types'
 import { slugify, uniqueSlug, worktreeBranch } from '@shared/slug'
 import { agentsOfProject, useStore } from '@renderer/state/store'
-import { agentColor, firstUnusedColor } from '@renderer/lib/agentColors'
+import { agentDefaults, AGENT_TITLE_MAX } from '@renderer/lib/newAgent'
 import { errorMessage, getApi } from '@renderer/lib/api'
 import { getLastTerminalSize } from '@renderer/lib/terminalBus'
 import {
@@ -81,13 +81,14 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
   const [inspection, setInspection] = useState<ProjectInspection | null>(null)
   const [inspectError, setInspectError] = useState<string | null>(null)
 
-  const [title, setTitle] = useState('')
-  // Preselección: el primer color que no usa ningún agente del proyecto (se calcula al abrir).
-  const [color, setColor] = useState<AgentColor>(() => {
+  // Valores por defecto (los mismos que el lanzamiento con un clic), calculados al abrir.
+  const [projectAgents] = useState(() => {
     const state = useStore.getState()
-    const used = agentsOfProject(state.agents, projectPath, state.isWindows()).map((a) => agentColor(a.record))
-    return firstUnusedColor(used)
+    return agentsOfProject(state.agents, projectPath, state.isWindows()).map((a) => a.record)
   })
+  const [initial] = useState(() => agentDefaults(null, projectAgents))
+  const [title, setTitle] = useState(initial.title)
+  const [color, setColor] = useState<AgentColor>(initial.color)
   const [kind, setKind] = useState<AgentKind>('claude')
   const [worktree, setWorktree] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
@@ -105,8 +106,9 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
       .then((result) => {
         if (cancelled) return
         setInspection(result)
-        setKind(result.orchestrator ? 'orchestrator' : 'claude')
-        setWorktree(result.hasCommits && result.liveAgentCount > 0)
+        const defaults = agentDefaults(result, projectAgents)
+        setKind(defaults.kind)
+        setWorktree(defaults.worktree)
       })
       .catch((err: unknown) => {
         if (!cancelled) setInspectError(errorMessage(err))
@@ -114,7 +116,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
     return () => {
       cancelled = true
     }
-  }, [projectPath])
+  }, [projectPath, projectAgents])
 
   const slug = useMemo(
     () => uniqueSlug(slugify(title), inspection?.takenWorktreeSlugs ?? []),
@@ -175,11 +177,12 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
           <Field label="Título">
             <input
               autoFocus
+              onFocus={(e) => e.currentTarget.select()}
               className={fieldClass}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="p. ej. Revisión UI home"
-              maxLength={120}
+              maxLength={AGENT_TITLE_MAX}
               spellCheck={false}
             />
           </Field>

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { DevServerInfo, DevServerSuggestion } from '@shared/types'
 import { selectedLayout, useStore } from '@renderer/state/store'
 import { errorMessage, getApi } from '@renderer/lib/api'
@@ -97,6 +97,121 @@ function ServerItem({
   )
 }
 
+/**
+ * Proyecto sin servidores: detecta al abrir y ofrece «Levantar» con la primera propuesta (guarda, levanta
+ * y abre los logs). Si hay varias, se puede elegir otra; si no hay ninguna, «Añadir manualmente».
+ */
+function QuickStart({
+  projectPath,
+  detect,
+  onAddManually
+}: {
+  projectPath: string
+  detect: DetectState
+  onAddManually(): void
+}): React.JSX.Element {
+  const saveServer = useStore((s) => s.saveServer)
+  const startServer = useStore((s) => s.startServer)
+  const showServerLogs = useStore((s) => s.showServerLogs)
+  const [choice, setChoice] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const manual = (
+    <button
+      type="button"
+      onClick={onAddManually}
+      className="flex items-center justify-center gap-1 rounded border border-line py-1.5 text-muted hover:bg-hover hover:text-fg"
+    >
+      <PlusIcon className="size-3" />
+      Añadir manualmente
+    </button>
+  )
+
+  if (detect.status === 'idle' || detect.status === 'loading') {
+    return <p className="px-1 py-1 text-dim">Buscando cómo arrancar este proyecto…</p>
+  }
+  if (detect.status === 'error' || detect.suggestions.length === 0) {
+    return (
+      <div className="flex flex-col gap-2 px-1 py-1">
+        <p className="text-muted">No se detectó cómo arrancar este proyecto.</p>
+        {detect.status === 'error' && <p className="text-[11px] text-danger select-text">{detect.message}</p>}
+        {manual}
+      </div>
+    )
+  }
+
+  const suggestions = detect.suggestions
+  const picked = suggestions[Math.min(choice, suggestions.length - 1)]
+
+  async function launch(): Promise<void> {
+    setBusy(true)
+    setError(null)
+    try {
+      const info = await saveServer({
+        projectPath,
+        name: picked.name,
+        command: picked.command,
+        cwd: picked.cwd,
+        port: picked.port,
+        env: {}
+      })
+      await startServer(info.config.id)
+      showServerLogs(info.config.id)
+    } catch (err) {
+      // Solo puede fallar el guardado: los fallos al levantar ya van a `notice`.
+      setError(errorMessage(err))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5 px-1 py-1">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => void launch()}
+        className="rounded border border-accent/40 bg-accent/10 py-2 text-accent hover:bg-accent/20 disabled:opacity-50"
+        title="Guarda este comando como servidor del proyecto, lo levanta y abre sus logs"
+      >
+        {busy ? 'Levantando…' : 'Levantar'}
+      </button>
+      <code className="block text-center text-[11px] break-all text-dim select-text" title={picked.command}>
+        {picked.cwd ? `${picked.cwd} · ` : ''}
+        {picked.command} · {picked.source}
+        {picked.port !== null ? ` · :${picked.port}` : ''}
+      </code>
+      {suggestions.length > 1 && (
+        <label className="flex items-center justify-center gap-1.5 text-[11px] text-dim">
+          Otra opción…
+          <select
+            className="max-w-40 rounded border border-line bg-bg px-1 py-0.5 text-muted outline-none focus:border-accent/60"
+            value={choice}
+            disabled={busy}
+            onChange={(e) => setChoice(Number(e.target.value))}
+            aria-label="Otra opción para levantar"
+          >
+            {suggestions.map((s, i) => (
+              <option key={`${s.source}-${s.command}-${i}`} value={i}>
+                {s.cwd ? `${s.cwd} · ` : ''}
+                {s.command}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {error && <p className="text-[11px] text-danger select-text">{error}</p>}
+      <button
+        type="button"
+        onClick={onAddManually}
+        className="self-center rounded px-1.5 py-0.5 text-[11px] text-dim hover:bg-hover hover:text-fg"
+      >
+        Añadir manualmente
+      </button>
+    </div>
+  )
+}
+
 type DetectState =
   | { status: 'idle' }
   | { status: 'loading' }
@@ -127,12 +242,47 @@ export function ServerPanel({
     }
   }
 
+  // Sin servidores: se detecta al abrir la pestaña para ofrecer «Levantar» directamente.
+  const empty = servers.length === 0
+  // Mientras llega, `idle` se muestra como «Buscando…».
+  useEffect(() => {
+    if (!empty) return
+    let cancelled = false
+    getApi()
+      .servers.detect(projectPath)
+      .then((suggestions) => {
+        if (!cancelled) setDetect({ status: 'done', suggestions })
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setDetect({ status: 'error', message: errorMessage(err) })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [empty, projectPath])
+
+  const addManually = (): void => setForm({ values: emptyServerForm(), running: false })
+
+  if (empty) {
+    return (
+      <div className="flex flex-col gap-1.5 p-2">
+        <QuickStart projectPath={projectPath} detect={detect} onAddManually={addManually} />
+        {form && (
+          <ServerFormDialog
+            projectPath={projectPath}
+            projectName={projectName}
+            initial={form.values}
+            running={form.running}
+            onClose={() => setForm(null)}
+          />
+        )}
+      </div>
+    )
+  }
+
   return (
     <div className="flex flex-col gap-1.5 p-2">
-      {servers.length === 0 ? (
-        <p className="px-1 py-1 text-dim">Este proyecto no tiene servidores configurados.</p>
-      ) : (
-        servers.map((server) => (
+      {servers.map((server) => (
           <ServerItem
             key={server.config.id}
             server={server}
@@ -141,13 +291,12 @@ export function ServerPanel({
               setForm({ values: formFromConfig(server.config), running: isServerActive(server.runtime.status) })
             }
           />
-        ))
-      )}
+        ))}
 
       <div className="mt-1 flex gap-1.5">
         <button
           type="button"
-          onClick={() => setForm({ values: emptyServerForm(), running: false })}
+          onClick={addManually}
           className="flex flex-1 items-center justify-center gap-1 rounded border border-line py-1.5 text-muted hover:bg-hover hover:text-fg"
         >
           <PlusIcon className="size-3" />

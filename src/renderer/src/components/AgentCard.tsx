@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { AgentColor, AgentInfo } from '@shared/types'
 import { STATE_STYLE, stateLabel, visibleState } from '@renderer/lib/agentState'
 import { formatTokens, isAlive, tokensTooltip, visibleTokens } from '@renderer/lib/format'
@@ -11,11 +12,12 @@ import {
   LIMIT_SHARE_TOOLTIP
 } from '@renderer/lib/metrics'
 import { AGENT_COLOR_HEX, agentColor } from '@renderer/lib/agentColors'
-import { BranchIcon, SplitIcon } from './icons'
+import { BranchIcon, PencilIcon, SplitIcon } from './icons'
 import { StatusDot } from './StatusDot'
 import { SubagentList } from './SubagentList'
 import { AgentColorPicker } from './AgentColorPicker'
 import { EffortBars } from './EffortBars'
+import { TitleEditor } from './TitleEditor'
 
 interface AgentCardProps {
   agent: AgentInfo
@@ -27,6 +29,8 @@ interface AgentCardProps {
   onActivate(): void
   onOpenBeside(): void
   onColorChange(color: AgentColor): void
+  /** Vacío o igual: no cambia (lo filtra el store). */
+  onRename(title: string): void
 }
 
 interface MetricRowProps {
@@ -66,7 +70,8 @@ export function AgentCard({
   now,
   onActivate,
   onOpenBeside,
-  onColorChange
+  onColorChange,
+  onRename
 }: AgentCardProps): React.JSX.Element {
   const { runtime, record } = agent
   const state = visibleState(runtime)
@@ -79,32 +84,55 @@ export function AgentCard({
   const showModelRow = alive || runtime.model !== null || effort !== null || runtime.tokens !== null
   const showMetricRows = alive || context !== null || limitShare !== null
   const color = agentColor(record)
+  const [editing, setEditing] = useState(false)
+
+  const statusAndTitle = (
+    <>
+      <StatusDot state={state} title={label} />
+      {editing ? (
+        <TitleEditor
+          initial={record.title}
+          className="flex-1 py-0.5"
+          onCommit={(title) => {
+            setEditing(false)
+            onRename(title)
+          }}
+          onCancel={() => setEditing(false)}
+        />
+      ) : (
+        <span className="truncate text-fg" onDoubleClick={() => setEditing(true)}>
+          {record.title}
+        </span>
+      )}
+      {record.kind === 'orchestrator' && (
+        <span className="shrink-0 rounded bg-hover px-1 text-[10px] text-muted">orquestador</span>
+      )}
+    </>
+  )
 
   return (
     <div
-      className={`relative flex overflow-hidden rounded border ${
+      className={`group relative flex overflow-hidden rounded border ${
         active ? 'border-accent/40 bg-raised' : shown ? 'border-dim/60' : 'border-line hover:border-dim'
       } ${alive ? '' : 'opacity-60'}`}
     >
       <span className="w-1 shrink-0" style={{ backgroundColor: AGENT_COLOR_HEX[color] }} aria-hidden />
       <div className="min-w-0 flex-1">
+        {/* Al renombrar, la fila del título sale del botón: un campo de texto no puede ir dentro. */}
+        {editing && <div className="flex items-center gap-2 pt-2 pr-16 pl-2">{statusAndTitle}</div>}
         <button
           type="button"
           onClick={onActivate}
           aria-current={active ? 'true' : undefined}
-          className={`block w-full py-2 pr-2.5 pl-2 text-left ${active ? '' : 'hover:bg-hover'}`}
+          className={`block w-full pr-2.5 pb-2 pl-2 text-left ${editing ? 'pt-1' : 'pt-2'} ${
+            active ? '' : 'hover:bg-hover'
+          }`}
         >
           {/* 1. Estado y título (a la derecha, fuera del botón: color y «abrir al lado»). */}
-          <span className="flex items-center gap-2 pr-11">
-            <StatusDot state={state} title={label} />
-            <span className="truncate text-fg">{record.title}</span>
-            {record.kind === 'orchestrator' && (
-              <span className="shrink-0 rounded bg-hover px-1 text-[10px] text-muted">orquestador</span>
-            )}
-          </span>
+          {!editing && <span className="flex items-center gap-2 pr-16">{statusAndTitle}</span>}
 
           {/* 2. Estado con tiempo y rama. */}
-          <span className="mt-1 flex items-center gap-2 pl-4 text-[11px] text-dim">
+          <span className={`${editing ? '' : 'mt-1'} flex items-center gap-2 pl-4 text-[11px] text-dim`}>
             <span className={`shrink-0 ${STATE_STYLE[state].text}`}>{label}</span>
             {record.branch && (
               <span className="flex min-w-0 items-center gap-1" title={record.branch}>
@@ -160,6 +188,17 @@ ${LIMIT_SHARE_EMPTY_TOOLTIP}`}
       </div>
 
       <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5">
+        <button
+          type="button"
+          onClick={() => setEditing(true)}
+          className={`flex size-5 items-center justify-center rounded text-dim opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100 ${
+            editing ? 'invisible' : ''
+          }`}
+          title="Renombrar (o doble clic en el título)"
+          aria-label={`Renombrar: ${record.title}`}
+        >
+          <PencilIcon className="size-3" />
+        </button>
         <AgentColorPicker color={color} agentTitle={record.title} onChange={onColorChange} />
         <button
           type="button"
