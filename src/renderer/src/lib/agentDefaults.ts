@@ -27,6 +27,8 @@ export interface AgentDefaultsForm {
   maxSpawnDepth: string
   /** '' = heredan el modelo del agente. */
   subagentModel: string
+  /** «Resumen al terminar». */
+  summary: boolean
 }
 
 export function formFromDefaults(d: AgentDefaults): AgentDefaultsForm {
@@ -39,7 +41,8 @@ export function formFromDefaults(d: AgentDefaults): AgentDefaultsForm {
     instructions: d.instructions,
     maxConcurrentSubagents: d.maxConcurrentSubagents === null ? '' : String(d.maxConcurrentSubagents),
     maxSpawnDepth: d.maxSpawnDepth === null ? '' : String(d.maxSpawnDepth),
-    subagentModel: d.subagentModel ?? ''
+    subagentModel: d.subagentModel ?? '',
+    summary: d.summary
   }
 }
 
@@ -90,7 +93,8 @@ export function defaultsFromForm(form: AgentDefaultsForm): AgentDefaults {
     instructions: form.instructions.trim() === '' ? DEFAULT_ORCHESTRATOR_INSTRUCTIONS : form.instructions,
     maxConcurrentSubagents: intInRange(form.maxConcurrentSubagents, MAX_CONCURRENT_RANGE),
     maxSpawnDepth: intInRange(form.maxSpawnDepth, MAX_DEPTH_RANGE),
-    subagentModel: optionalModel(form.subagentModel)
+    subagentModel: optionalModel(form.subagentModel),
+    summary: form.summary
   }
 }
 

@@ -41,6 +41,16 @@ import {
   type SavedUi
 } from '@renderer/lib/uiMemory'
 import { dormantIds } from '@renderer/lib/history'
+import {
+  settleVoice,
+  startedNewTurn,
+  stopsVoice,
+  toggleVoice,
+  VOICE_IDLE,
+  VOICE_MAX_MS,
+  type VoiceState
+} from '@renderer/lib/voice'
+import { setAgentInputListener } from '@renderer/lib/terminalBus'
 import type { ShortcutAction } from '@renderer/lib/shortcuts'
 import type { ResolvedTheme } from '@renderer/lib/theme'
 
@@ -140,6 +150,10 @@ interface OrquestaState {
   settings: AppSettings
   /** Límites de 5 h y 7 d; null hasta la primera lectura. */
   limits: RateLimits | null
+  /** Agente que está grabando por voz (solo uno a la vez); null si ninguno. */
+  recordingAgentId: string | null
+  /** Epoch ms en que empezó a grabar. */
+  recordingSince: number | null
 
   init(): Promise<void>
   isWindows(): boolean
@@ -227,6 +241,12 @@ interface OrquestaState {
   runShortcut(action: ShortcutAction): void
   askConfirm(options: ConfirmOptions): Promise<boolean>
   resolveConfirm(ok: boolean): void
+  /** Micrófono de un agente vivo: empieza, para y envía, o cambia de agente. */
+  toggleVoice(agentId: string): Promise<void>
+  /** Vuelve a reposo sin tocar nada si pasaron 10 min o el agente que graba ya no está vivo. */
+  settleVoice(): void
+  /** Se escribió en la terminal de un agente: si es el que graba y se paró o canceló a mano, a reposo. */
+  noteTerminalInput(agentId: string, data: string): void
 }
 
 function applySpaces(state: SpacesState): Pick<OrquestaState, 'spaces' | 'activeSpaceId'> {
@@ -510,6 +530,8 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     confirm: null,
     settings: DEFAULT_APP_SETTINGS,
     limits: null,
+    recordingAgentId: null,
+    recordingSince: null,
 
     async init() {
       try {
@@ -1076,9 +1098,82 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       if (!pending) return
       set({ confirm: null })
       pending.resolve(ok)
+    },
+
+    async toggleVoice(agentId) {
+      const state = get()
+      const agent = state.agents.find((a) => a.record.id === agentId)
+      if (agent?.runtime.status !== 'running') return
+      const { next, steps } = toggleVoice(voiceOf(state), agentId, Date.now())
+      set(next)
+      scheduleVoiceReset(next)
+      try {
+        for (const step of steps) {
+          if (step.kind === 'wait') await new Promise((resolve) => setTimeout(resolve, step.ms))
+          // Un toque de Space con el cuadro vacío empieza o para el dictado (modo `tap`).
+          else getApi().agents.write(step.agentId, ' ')
+        }
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      }
+    },
+
+    settleVoice() {
+      const state = get()
+      const current = voiceOf(state)
+      const alive = new Set(state.agents.filter((a) => a.runtime.status === 'running').map((a) => a.record.id))
+      const next = settleVoice(current, alive, Date.now())
+      if (next !== current) set(next)
+    },
+
+    noteTerminalInput(agentId, data) {
+      if (get().recordingAgentId !== agentId || !stopsVoice(data)) return
+      set(VOICE_IDLE)
+      scheduleVoiceReset(VOICE_IDLE)
     }
   }
 })
+
+function voiceOf(state: Pick<OrquestaState, 'recordingAgentId' | 'recordingSince'>): VoiceState {
+  return { recordingAgentId: state.recordingAgentId, recordingSince: state.recordingSince }
+}
+
+let voiceTimer: ReturnType<typeof setTimeout> | null = null
+
+/** Claude para solo a los 10 min: el botón vuelve a reposo a la vez. */
+function scheduleVoiceReset(state: VoiceState): void {
+  if (voiceTimer !== null) clearTimeout(voiceTimer)
+  voiceTimer = null
+  if (state.recordingAgentId === null) return
+  voiceTimer = setTimeout(() => {
+    voiceTimer = null
+    useStore.getState().settleVoice()
+  }, VOICE_MAX_MS + 50)
+}
+
+/**
+ * El dictado se da por terminado si el agente que graba deja de estar vivo o desaparece, si se para o
+ * cancela a mano desde su terminal o si empieza un turno nuevo (el prompt ya se envió).
+ */
+export function connectVoice(): () => void {
+  setAgentInputListener((agentId, data) => useStore.getState().noteTerminalInput(agentId, data))
+  const unsubscribe = useStore.subscribe((state, prev) => {
+    const id = state.recordingAgentId
+    if (state.agents === prev.agents || id === null) return
+    const before = prev.agents.find((a) => a.record.id === id)?.runtime.activity
+    const now = state.agents.find((a) => a.record.id === id)?.runtime.activity
+    if (startedNewTurn(before, now)) {
+      useStore.setState(VOICE_IDLE)
+      scheduleVoiceReset(VOICE_IDLE)
+      return
+    }
+    state.settleVoice()
+  })
+  return () => {
+    setAgentInputListener(null)
+    unsubscribe()
+  }
+}
 
 /** Suscribe el store a las actualizaciones de agentes de main. Devuelve la baja. */
 export function connectAgentUpdates(): () => void {

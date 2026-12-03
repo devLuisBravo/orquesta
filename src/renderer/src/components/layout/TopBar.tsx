@@ -6,6 +6,9 @@ import { playSound } from '@renderer/lib/sounds'
 import { accountLabel, baseName } from '@renderer/lib/format'
 import { limitView } from '@renderer/lib/limits'
 import { trayAgents } from '@renderer/lib/tray'
+import { doneSummary } from '@renderer/lib/summary'
+import { isInstalling } from '@renderer/lib/updateInstall'
+import { VOICE_LANGUAGE_OPTIONS, voiceLanguageFromValue, voiceLanguageValue } from '@renderer/lib/voiceLanguage'
 import { formatElapsed, needsInputCount, STATE_STYLE, visibleState } from '@renderer/lib/agentState'
 import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { THEME_LABELS } from '@renderer/lib/theme'
@@ -13,6 +16,8 @@ import { isMacPlatform, shortcutList } from '@renderer/lib/shortcuts'
 import { BellIcon, GearIcon, InboxIcon, RobotIcon } from '../icons'
 import { StatusDot } from '../StatusDot'
 import { Popover } from '../Popover'
+import { inputClass } from '../settings/ui'
+import { UpdateActions } from '../UpdateBanner'
 import logoUrl from '@renderer/assets/logo.png'
 
 const NO_LIMITS_TOOLTIP =
@@ -83,6 +88,7 @@ function TrayPanel({ now, onPick }: { now: number; onPick(): void }): React.JSX.
       {list.map((agent) => {
         const state = visibleState(agent.runtime)
         const elapsed = formatElapsed(agent.runtime.activitySince, now)
+        const summary = doneSummary(agent.runtime)
         return (
           <li key={agent.record.id}>
             <button
@@ -103,6 +109,9 @@ function TrayPanel({ now, onPick }: { now: number; onPick(): void }): React.JSX.
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-fg">{agent.record.title}</span>
                 <span className="truncate text-[11px] text-dim">{baseName(agent.record.projectPath)}</span>
+                {summary && (
+                  <span className="line-clamp-2 text-[11px] text-muted">{summary}</span>
+                )}
               </span>
               <span className={`shrink-0 text-[11px] ${STATE_STYLE[state].text}`}>
                 {STATE_STYLE[state].label}
@@ -221,6 +230,7 @@ function UpdatesSection({ version }: { version: string }): React.JSX.Element {
   const check = useUpdateStore((s) => s.check)
   const status = checking ? 'Buscando…' : updateStatusText(result)
   const tone = result?.error && !checking ? 'text-warn' : result?.update && !checking ? 'text-accent' : 'text-muted'
+  const install = useUpdateStore((s) => s.install)
 
   return (
     <div className="flex flex-col gap-1.5 border-t border-line pt-3">
@@ -232,7 +242,7 @@ function UpdatesSection({ version }: { version: string }): React.JSX.Element {
       <div className="flex items-center gap-2">
         <button
           type="button"
-          disabled={checking}
+          disabled={checking || isInstalling(install)}
           onClick={() => void check()}
           className="shrink-0 rounded border border-line px-3 py-1.5 text-muted hover:bg-hover hover:text-fg disabled:opacity-50"
         >
@@ -240,7 +250,45 @@ function UpdatesSection({ version }: { version: string }): React.JSX.Element {
         </button>
         {status && <span className={`text-[11px] ${tone}`}>{status}</span>}
       </div>
+      {result?.update && !checking && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <UpdateActions primaryClass={panelPrimary} secondaryClass={panelSecondary} />
+        </div>
+      )}
+      {install.phase === 'error' && install.error && (
+        <span className="text-[11px] text-danger select-text">No se pudo actualizar: {install.error}</span>
+      )}
     </div>
+  )
+}
+
+const panelPrimary =
+  'rounded border border-accent bg-accent px-3 py-1.5 font-medium text-bg hover:bg-accent/85 disabled:cursor-default disabled:opacity-80 tabular-nums'
+const panelSecondary =
+  'rounded border border-line px-2.5 py-1.5 text-muted hover:bg-hover hover:text-fg disabled:opacity-50'
+
+function VoiceLanguagePicker(): React.JSX.Element {
+  const voiceLanguage = useStore((s) => s.settings.voiceLanguage)
+  const updateSettings = useStore((s) => s.updateSettings)
+  const value = voiceLanguageValue(voiceLanguage)
+  const known = VOICE_LANGUAGE_OPTIONS.some((o) => o.value === value)
+  return (
+    <label className="flex flex-col gap-1.5 border-t border-line pt-3">
+      <span className="section-label">Idioma del dictado</span>
+      <select
+        className={inputClass}
+        value={value}
+        onChange={(e) => updateSettings({ voiceLanguage: voiceLanguageFromValue(e.target.value) })}
+      >
+        {VOICE_LANGUAGE_OPTIONS.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+        {!known && <option value={value}>{value}</option>}
+      </select>
+      <span className="text-[11px] text-dim">También es el idioma en que te responden los agentes de Orquesta.</span>
+    </label>
   )
 }
 
@@ -303,6 +351,7 @@ function AppSettingsPanel({ onClose }: { onClose(): void }): React.JSX.Element {
           Modelo, permisos y orquestador…
         </button>
       </div>
+      <VoiceLanguagePicker />
       <UpdatesSection version={appInfo?.appVersion ?? ''} />
       <ThemePicker />
       <ShortcutHelp />

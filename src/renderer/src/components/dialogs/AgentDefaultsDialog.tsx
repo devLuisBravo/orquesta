@@ -127,6 +127,22 @@ function AgentDefaultsDialogContent(): React.JSX.Element {
             </div>
           </FieldGroup>
 
+          <label className="flex cursor-pointer items-start gap-2 rounded border border-line px-3 py-3">
+            <input
+              type="checkbox"
+              role="switch"
+              className="mt-0.5"
+              checked={form.summary}
+              onChange={(e) => update({ summary: e.target.checked })}
+            />
+            <span className="flex flex-col">
+              <span className="text-fg">Resumen al terminar</span>
+              <span className="text-[11px] text-dim">
+                El agente acaba sus respuestas con una línea de resumen que ves en su tarjeta.
+              </span>
+            </span>
+          </label>
+
           <div className="flex flex-col gap-3 rounded border border-line px-3 py-3">
             <label className="flex cursor-pointer items-start gap-2">
               <input

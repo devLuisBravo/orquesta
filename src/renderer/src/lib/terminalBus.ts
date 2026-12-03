@@ -54,6 +54,14 @@ export interface TerminalSource {
   subscribe(listener: DataListener): () => void
 }
 
+type AgentInputListener = (agentId: string, data: string) => void
+let agentInputListener: AgentInputListener | null = null
+
+/** Avisa de lo que se escribe en la terminal de un agente (el micrófono lo usa para volver a reposo). */
+export function setAgentInputListener(listener: AgentInputListener | null): void {
+  agentInputListener = listener
+}
+
 export function terminalSource(kind: TerminalSourceKind, id: string): TerminalSource {
   const api = getApi()
   if (kind === 'agent') {
@@ -61,7 +69,10 @@ export function terminalSource(kind: TerminalSourceKind, id: string): TerminalSo
       kind,
       id,
       getBuffer: () => api.agents.getBuffer(id),
-      write: (data) => api.agents.write(id, data),
+      write: (data) => {
+        api.agents.write(id, data)
+        agentInputListener?.(id, data)
+      },
       resize: (cols, rows) => api.agents.resize(id, cols, rows),
       subscribe: (listener) => agentBus.subscribe(id, listener)
     }

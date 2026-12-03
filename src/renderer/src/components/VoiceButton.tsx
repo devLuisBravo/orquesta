@@ -1,0 +1,45 @@
+import { useStore } from '@renderer/state/store'
+import { VOICE_TOOLTIP } from '@renderer/lib/voice'
+import { MicIcon } from './icons'
+
+interface VoiceButtonProps {
+  agentId: string
+  agentTitle: string
+  /** Tamaño del botón (clases de Tailwind). */
+  sizeClass?: string
+  /** Texto junto al icono (p. ej. en el popover del resumen). */
+  label?: string
+}
+
+/**
+ * 🎤 Dictado por voz de un agente vivo, sin tenerlo abierto: un clic empieza a grabar y otro para y envía.
+ * Solo se pinta con el agente en marcha.
+ */
+export function VoiceButton({ agentId, agentTitle, sizeClass = 'size-5', label }: VoiceButtonProps): React.JSX.Element | null {
+  const alive = useStore((s) => s.agents.find((a) => a.record.id === agentId)?.runtime.status === 'running')
+  const recording = useStore((s) => s.recordingAgentId === agentId)
+  const toggleVoice = useStore((s) => s.toggleVoice)
+  if (!alive) return null
+
+  const action = recording ? 'Parar y enviar el dictado' : 'Dictar'
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation()
+        void toggleVoice(agentId)
+      }}
+      aria-pressed={recording}
+      aria-label={`${action}: ${agentTitle}`}
+      title={recording ? 'Grabando: clic para parar y enviar' : VOICE_TOOLTIP}
+      className={`flex shrink-0 items-center justify-center gap-1 rounded ${label ? 'px-2 py-1' : sizeClass} ${
+        recording
+          ? 'voice-pulse bg-danger/20 text-danger hover:bg-danger/30'
+          : 'text-dim hover:bg-hover hover:text-fg'
+      }`}
+    >
+      <MicIcon className="size-3" />
+      {label && <span>{recording ? 'Parar y enviar' : label}</span>}
+    </button>
+  )
+}
