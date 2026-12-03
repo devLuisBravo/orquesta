@@ -4,9 +4,14 @@ import {
   type AgentInfo,
   type AppInfo,
   type AppSettings,
+  type ClaudeAuthStatus,
+  type DevServerConfigInput,
+  type DevServerInfo,
   type LaunchRequest,
   type Project,
   type RateLimits,
+  type SetupTask,
+  type SetupTaskInfo,
   type Space,
   type SpacesState
 } from '@shared/types'
@@ -15,6 +20,9 @@ import { baseName, isAlive } from '@renderer/lib/format'
 import { needsInputCount } from '@renderer/lib/agentState'
 import { drawBadge } from '@renderer/lib/badge'
 import { playSound } from '@renderer/lib/sounds'
+import { containerOf, detectWindows, isPathInside, samePath } from '@renderer/lib/paths'
+import { isServerActive } from '@renderer/lib/servers'
+import { getLastTerminalSize } from '@renderer/lib/terminalBus'
 
 export interface ConfirmOptions {
   title: string
@@ -27,11 +35,28 @@ interface ConfirmRequest extends ConfirmOptions {
   resolve: (ok: boolean) => void
 }
 
+/** Terminal de un proceso auxiliar que se ve en el centro en lugar del agente. */
+export interface CenterProc {
+  kind: 'server' | 'setup'
+  id: string
+}
+
+/** Tamaño con el que se arranca un proceso auxiliar; la terminal se ajusta al mostrarse. */
+const DEFAULT_PROC_SIZE = { cols: 120, rows: 30 }
+
+function procSize(): { cols: number; rows: number } {
+  return getLastTerminalSize() ?? DEFAULT_PROC_SIZE
+}
+
 interface OrquestaState {
   appInfo: AppInfo | null
   initialized: boolean
   /** Aviso global (errores de IPC fuera de un diálogo). */
   notice: string | null
+  /** Sesión de Claude (`claude auth status`); null hasta la primera comprobación. */
+  authStatus: ClaudeAuthStatus | null
+  /** Última tarea de bienvenida de cada tipo (instalar, iniciar sesión). */
+  setupTasks: Partial<Record<SetupTask, SetupTaskInfo>>
 
   spaces: Space[]
   activeSpaceId: string | null
@@ -42,34 +67,68 @@ interface OrquestaState {
 
   /** Agentes de esta sesión (vivos y cerrados no descartados), en orden de apertura. */
   agents: AgentInfo[]
+  /** Agente que se ve en el centro: siempre uno del proyecto seleccionado (o ninguno). */
   activeAgentId: string | null
+  /** Último agente visto en cada proyecto (clave: ruta del proyecto). */
+  lastAgentByProject: Record<string, string>
+  /** Si no es null, el centro muestra esta terminal (logs de un servidor o tarea de bienvenida). */
+  centerProc: CenterProc | null
+
+  /** Servidores de desarrollo de todos los proyectos. */
+  servers: DevServerInfo[]
+  /** Servidores cuya terminal ya se ha montado (siguen montadas para no perder salida). */
+  openedServerIds: string[]
 
   /** Ruta del proyecto para el que está abierto el diálogo de nuevo agente. */
   newAgentFor: string | null
   confirm: ConfirmRequest | null
 
-  /** Ajustes de la app (sonido, volumen, coste). Hasta cargarlos, los valores por defecto. */
+  /** Ajustes de la app (sonido y volumen). Hasta cargarlos, los valores por defecto. */
   settings: AppSettings
   /** Límites de 5 h y 7 d; null hasta la primera lectura. */
   limits: RateLimits | null
 
   init(): Promise<void>
+  isWindows(): boolean
   /** Cambio inmediato en la interfaz; se guarda en main con un pequeño retardo (el volumen va a saltos). */
   updateSettings(patch: Partial<AppSettings>): void
   setLimits(limits: RateLimits): void
   setNotice(notice: string | null): void
 
+  recheckClaude(): Promise<void>
+  refreshAuth(): Promise<void>
+  /** Lanza una tarea de bienvenida; con `showInCenter`, su terminal pasa al centro. */
+  runSetup(task: SetupTask, showInCenter: boolean): Promise<void>
+  upsertSetupTask(info: SetupTaskInfo): void
+
   addSpace(): Promise<void>
   removeSpace(space: Space): Promise<void>
   setActiveSpace(spaceId: string): Promise<void>
   loadProjects(): Promise<void>
+  /** Selecciona el proyecto y vuelve a su último agente visto (o al primero vivo). */
   selectProject(path: string): void
 
   upsertAgent(info: AgentInfo): void
+  /** Muestra el agente: selecciona su proyecto y, si es de otro space, cambia de space. */
   activateAgent(agentId: string): void
   launchAgent(request: LaunchRequest): Promise<AgentInfo>
-  /** × de la pestaña: confirma y cierra si está vivo; si ya está cerrado, lo descarta. */
+  /** Confirma y cierra si está vivo; si ya está cerrado, lo descarta. */
   closeOrDismissAgent(agentId: string): Promise<void>
+
+  showProc(proc: CenterProc): void
+  backToAgent(): void
+
+  upsertServer(info: DevServerInfo): void
+  forgetServer(serverId: string): void
+  /** Levanta; si el puerto está ocupado, pregunta y repite con `force`. */
+  startServer(serverId: string): Promise<void>
+  stopServer(serverId: string): Promise<void>
+  restartServer(serverId: string): Promise<void>
+  openServer(serverId: string): Promise<void>
+  deleteServer(serverId: string): Promise<void>
+  /** Lanza el error de main para que lo muestre el formulario. */
+  saveServer(input: DevServerConfigInput): Promise<DevServerInfo>
+  showServerLogs(serverId: string): void
 
   openNewAgent(projectPath: string): void
   closeNewAgent(): void
@@ -81,10 +140,41 @@ function applySpaces(state: SpacesState): Pick<OrquestaState, 'spaces' | 'active
   return { spaces: state.spaces, activeSpaceId: state.activeSpaceId }
 }
 
+/** Agentes de un proyecto, en orden de apertura. */
+export function agentsOfProject(agents: AgentInfo[], projectPath: string, windows: boolean): AgentInfo[] {
+  return agents.filter((a) => samePath(a.record.projectPath, projectPath, windows))
+}
+
+/** Agente que se ve al entrar en un proyecto: el último visto, el primero vivo o el primero. */
+function pickAgentFor(
+  state: Pick<OrquestaState, 'agents' | 'lastAgentByProject'>,
+  projectPath: string | null,
+  windows: boolean
+): string | null {
+  if (!projectPath) return null
+  const inProject = agentsOfProject(state.agents, projectPath, windows)
+  const last = state.lastAgentByProject[projectPath]
+  if (last && inProject.some((a) => a.record.id === last)) return last
+  const firstLive = inProject.find((a) => isAlive(a.runtime.status)) ?? inProject[0]
+  return firstLive?.record.id ?? null
+}
+
+/** Mezcla una lista con lo que ya llegó por eventos (gana lo llegado por eventos, que es más reciente). */
+function mergeById<T>(list: T[], known: T[], idOf: (item: T) => string): T[] {
+  const byId = new Map(known.map((item) => [idOf(item), item]))
+  const merged = list.map((item) => byId.get(idOf(item)) ?? item)
+  for (const item of known) {
+    if (!merged.some((m) => idOf(m) === idOf(item))) merged.push(item)
+  }
+  return merged
+}
+
 export const useStore = create<OrquestaState>()((set, get) => ({
   appInfo: null,
   initialized: false,
   notice: null,
+  authStatus: null,
+  setupTasks: {},
   spaces: [],
   activeSpaceId: null,
   projects: [],
@@ -93,6 +183,10 @@ export const useStore = create<OrquestaState>()((set, get) => ({
   selectedProjectPath: null,
   agents: [],
   activeAgentId: null,
+  lastAgentByProject: {},
+  centerProc: null,
+  servers: [],
+  openedServerIds: [],
   newAgentFor: null,
   confirm: null,
   settings: DEFAULT_APP_SETTINGS,
@@ -106,26 +200,33 @@ export const useStore = create<OrquestaState>()((set, get) => ({
         api.spaces.list(),
         api.agents.list()
       ])
-      // Las actualizaciones llegadas antes que la lista (vía onUpdate) se conservan: gana la más reciente.
-      const known = new Map(get().agents.map((a) => [a.record.id, a]))
-      const merged = agents.map((a) => known.get(a.record.id) ?? a)
-      for (const a of known.values()) {
-        if (!merged.some((m) => m.record.id === a.record.id)) merged.push(a)
-      }
-      const firstLive = merged.find((a) => isAlive(a.runtime.status)) ?? merged[0] ?? null
+      const merged = mergeById(agents, get().agents, (a) => a.record.id)
+      const windows = detectWindows(appInfo.platform)
+      const activeSpace = spaces.spaces.find((s) => s.id === spaces.activeSpaceId)
+      // Se empieza en un agente vivo del space activo, si lo hay.
+      const candidate = activeSpace
+        ? merged.find(
+            (a) => isAlive(a.runtime.status) && isPathInside(a.record.projectPath, activeSpace.path, windows)
+          )
+        : undefined
       set({
         appInfo,
         ...applySpaces(spaces),
         agents: merged,
-        activeAgentId: get().activeAgentId ?? firstLive?.record.id ?? null,
-        selectedProjectPath: get().selectedProjectPath ?? firstLive?.record.projectPath ?? null,
+        activeAgentId: get().activeAgentId ?? candidate?.record.id ?? null,
+        selectedProjectPath: get().selectedProjectPath ?? candidate?.record.projectPath ?? null,
         initialized: true
       })
       await get().loadProjects()
     } catch (err) {
       set({ notice: errorMessage(err), initialized: true })
     }
-    await loadPreferences()
+    // Aparte: un fallo aquí no impide abrir los agentes.
+    await Promise.all([loadPreferences(), loadServers(), get().refreshAuth()])
+  },
+
+  isWindows() {
+    return detectWindows(get().appInfo?.platform)
   },
 
   updateSettings(patch) {
@@ -141,6 +242,43 @@ export const useStore = create<OrquestaState>()((set, get) => ({
 
   setNotice(notice) {
     set({ notice })
+  },
+
+  async recheckClaude() {
+    try {
+      set({ appInfo: await getApi().claude.recheck() })
+    } catch (err) {
+      set({ notice: errorMessage(err) })
+    }
+    await get().refreshAuth()
+  },
+
+  async refreshAuth() {
+    try {
+      set({ authStatus: await getApi().claude.authStatus() })
+    } catch {
+      set({ authStatus: { loggedIn: null, method: null, email: null, plan: null, orgName: null } })
+    }
+  },
+
+  async runSetup(task, showInCenter) {
+    try {
+      const { cols, rows } = procSize()
+      const info = await getApi().setup.run(task, cols, rows)
+      get().upsertSetupTask(info)
+      if (showInCenter) set({ centerProc: { kind: 'setup', id: info.id } })
+    } catch (err) {
+      set({ notice: errorMessage(err) })
+    }
+  },
+
+  upsertSetupTask(info) {
+    set((state) => {
+      const prev = state.setupTasks[info.task]
+      // La respuesta de `run` puede llegar después del aviso de que ya terminó: no se retrocede.
+      if (prev && prev.id === info.id && prev.status === 'exited' && info.status === 'running') return {}
+      return { setupTasks: { ...state.setupTasks, [info.task]: info } }
+    })
   },
 
   async addSpace() {
@@ -196,12 +334,20 @@ export const useStore = create<OrquestaState>()((set, get) => ({
       const projects = await getApi().spaces.scan(spaceId)
       // Si mientras tanto cambió el space activo, esta respuesta ya no vale.
       if (get().activeSpaceId !== spaceId) return
+      const windows = get().isWindows()
+      const space = get().spaces.find((s) => s.id === spaceId)
       const selected = get().selectedProjectPath
-      set({
-        projects,
-        projectsLoading: false,
-        selectedProjectPath: selected ?? projects[0]?.path ?? null
-      })
+      // La selección se conserva si es de este space (p. ej. al activar un agente de otro space).
+      const keep = selected !== null && space !== undefined && isPathInside(selected, space.path, windows)
+      set({ projects, projectsLoading: false })
+      if (keep) {
+        const active = get().agents.find((a) => a.record.id === get().activeAgentId)
+        if (!active || !samePath(active.record.projectPath, selected, windows)) get().selectProject(selected)
+      } else if (projects[0]) {
+        get().selectProject(projects[0].path)
+      } else {
+        set({ selectedProjectPath: null, activeAgentId: null })
+      }
     } catch (err) {
       if (get().activeSpaceId !== spaceId) return
       set({ projects: [], projectsLoading: false, projectsError: errorMessage(err) })
@@ -209,29 +355,50 @@ export const useStore = create<OrquestaState>()((set, get) => ({
   },
 
   selectProject(path) {
-    set({ selectedProjectPath: path })
+    set((state) => ({
+      selectedProjectPath: path,
+      activeAgentId: pickAgentFor(state, path, get().isWindows()),
+      centerProc: null
+    }))
   },
 
   upsertAgent(info) {
     set((state) => {
       const index = state.agents.findIndex((a) => a.record.id === info.record.id)
-      if (index === -1) return { agents: [...state.agents, info] }
-      const agents = state.agents.slice()
-      agents[index] = info
-      return { agents }
+      if (index !== -1) {
+        const agents = state.agents.slice()
+        agents[index] = info
+        return { agents }
+      }
+      const agents = [...state.agents, info]
+      // Un agente nuevo del proyecto que se ve, sin otro activo: pasa a verse.
+      const show =
+        state.activeAgentId === null &&
+        state.selectedProjectPath !== null &&
+        samePath(info.record.projectPath, state.selectedProjectPath, get().isWindows())
+      return show ? { agents, activeAgentId: info.record.id } : { agents }
     })
   },
 
   activateAgent(agentId) {
-    const agent = get().agents.find((a) => a.record.id === agentId)
+    const state = get()
+    const agent = state.agents.find((a) => a.record.id === agentId)
     if (!agent) return
-    set({ activeAgentId: agentId, selectedProjectPath: agent.record.projectPath })
+    const { projectPath } = agent.record
+    set({
+      activeAgentId: agentId,
+      selectedProjectPath: projectPath,
+      centerProc: null,
+      lastAgentByProject: { ...state.lastAgentByProject, [projectPath]: agentId }
+    })
+    const space = containerOf(state.spaces, projectPath, state.isWindows())
+    if (space && space.id !== state.activeSpaceId) void get().setActiveSpace(space.id)
   },
 
   async launchAgent(request) {
     const info = await getApi().agents.launch(request)
     get().upsertAgent(info)
-    set({ activeAgentId: info.record.id, selectedProjectPath: info.record.projectPath })
+    get().activateAgent(info.record.id)
     return info
   },
 
@@ -261,22 +428,136 @@ export const useStore = create<OrquestaState>()((set, get) => ({
     try {
       await api.agents.dismiss(agentId)
       set((state) => {
-        const index = state.agents.findIndex((a) => a.record.id === agentId)
         const agents = state.agents.filter((a) => a.record.id !== agentId)
-        let activeAgentId = state.activeAgentId
-        if (activeAgentId === agentId) {
-          const neighbor = agents[Math.min(index, agents.length - 1)]
-          activeAgentId = neighbor?.record.id ?? null
-        }
-        return { agents, activeAgentId }
+        const lastAgentByProject = Object.fromEntries(
+          Object.entries(state.lastAgentByProject).filter(([, id]) => id !== agentId)
+        )
+        const activeAgentId =
+          state.activeAgentId === agentId
+            ? pickAgentFor({ agents, lastAgentByProject }, state.selectedProjectPath, get().isWindows())
+            : state.activeAgentId
+        return { agents, lastAgentByProject, activeAgentId }
       })
     } catch (err) {
       set({ notice: errorMessage(err) })
     }
   },
 
+  showProc(proc) {
+    set({ centerProc: proc })
+  },
+
+  backToAgent() {
+    set({ centerProc: null })
+  },
+
+  upsertServer(info) {
+    set((state) => {
+      const id = info.config.id
+      const index = state.servers.findIndex((s) => s.config.id === id)
+      const servers = index === -1 ? [...state.servers, info] : state.servers.slice()
+      if (index !== -1) servers[index] = info
+      const opened =
+        isServerActive(info.runtime.status) && !state.openedServerIds.includes(id)
+          ? [...state.openedServerIds, id]
+          : state.openedServerIds
+      return { servers, openedServerIds: opened }
+    })
+  },
+
+  forgetServer(serverId) {
+    set((state) => ({
+      servers: state.servers.filter((s) => s.config.id !== serverId),
+      openedServerIds: state.openedServerIds.filter((id) => id !== serverId),
+      centerProc:
+        state.centerProc?.kind === 'server' && state.centerProc.id === serverId ? null : state.centerProc
+    }))
+  },
+
+  async startServer(serverId) {
+    const api = getApi()
+    try {
+      const { cols, rows } = procSize()
+      let result = await api.servers.start(serverId, false, cols, rows)
+      if (!result.started) {
+        const ok = await get().askConfirm({
+          title: 'Puerto en uso',
+          message: `El puerto ${result.port} ya está en uso. ¿Levantar igualmente?`,
+          confirmLabel: 'Levantar igualmente'
+        })
+        if (!ok) return
+        result = await api.servers.start(serverId, true, cols, rows)
+      }
+      if (result.started) get().upsertServer(result.info)
+    } catch (err) {
+      set({ notice: errorMessage(err) })
+    }
+  },
+
+  async stopServer(serverId) {
+    try {
+      get().upsertServer(await getApi().servers.stop(serverId))
+    } catch (err) {
+      set({ notice: errorMessage(err) })
+    }
+  },
+
+  async restartServer(serverId) {
+    try {
+      const { cols, rows } = procSize()
+      get().upsertServer(await getApi().servers.restart(serverId, cols, rows))
+    } catch (err) {
+      set({ notice: errorMessage(err) })
+    }
+  },
+
+  async openServer(serverId) {
+    try {
+      await getApi().servers.open(serverId)
+    } catch (err) {
+      set({ notice: errorMessage(err) })
+    }
+  },
+
+  async deleteServer(serverId) {
+    const server = get().servers.find((s) => s.config.id === serverId)
+    if (!server) return
+    const running = isServerActive(server.runtime.status)
+    const ok = await get().askConfirm({
+      title: 'Borrar servidor',
+      message: `Se borrará "${server.config.name}" de la configuración de Orquesta.${
+        running ? ' Antes se parará.' : ''
+      } El repo no se toca.`,
+      confirmLabel: 'Borrar',
+      danger: true
+    })
+    if (!ok) return
+    try {
+      await getApi().servers.remove(serverId)
+      get().forgetServer(serverId)
+    } catch (err) {
+      set({ notice: errorMessage(err) })
+    }
+  },
+
+  async saveServer(input) {
+    const info = await getApi().servers.save(input)
+    get().upsertServer(info)
+    return info
+  },
+
+  showServerLogs(serverId) {
+    set((state) => ({
+      centerProc: { kind: 'server', id: serverId },
+      openedServerIds: state.openedServerIds.includes(serverId)
+        ? state.openedServerIds
+        : [...state.openedServerIds, serverId]
+    }))
+  },
+
   openNewAgent(projectPath) {
-    set({ newAgentFor: projectPath, selectedProjectPath: projectPath })
+    set({ newAgentFor: projectPath })
+    if (projectPath !== get().selectedProjectPath) get().selectProject(projectPath)
   },
 
   closeNewAgent() {
@@ -299,9 +580,42 @@ export const useStore = create<OrquestaState>()((set, get) => ({
   }
 }))
 
+/** Recuerda el último agente visto de cada proyecto (también al cambiar con las tarjetas o al lanzar). */
+useStore.subscribe((state, prev) => {
+  if (state.activeAgentId === prev.activeAgentId || state.activeAgentId === null) return
+  const agent = state.agents.find((a) => a.record.id === state.activeAgentId)
+  if (!agent) return
+  const { projectPath } = agent.record
+  if (state.lastAgentByProject[projectPath] === agent.record.id) return
+  useStore.setState({ lastAgentByProject: { ...state.lastAgentByProject, [projectPath]: agent.record.id } })
+})
+
 /** Suscribe el store a las actualizaciones de agentes de main. Devuelve la baja. */
 export function connectAgentUpdates(): () => void {
   return getApi().agents.onUpdate((info) => useStore.getState().upsertAgent(info))
+}
+
+export function connectServerUpdates(): () => void {
+  const api = getApi()
+  const offUpdate = api.servers.onUpdate((info) => useStore.getState().upsertServer(info))
+  const offRemoved = api.servers.onRemoved((id) => useStore.getState().forgetServer(id))
+  return () => {
+    offUpdate()
+    offRemoved()
+  }
+}
+
+/** Tareas de bienvenida: al terminar, se vuelve a buscar `claude` o a comprobar la sesión. */
+export function connectSetupUpdates(): () => void {
+  return getApi().setup.onUpdate((info) => {
+    const store = useStore.getState()
+    const prev = store.setupTasks[info.task]
+    store.upsertSetupTask(info)
+    const justExited = info.status === 'exited' && !(prev?.id === info.id && prev.status === 'exited')
+    if (!justExited) return
+    if (info.task === 'install-claude') void store.recheckClaude()
+    else void store.refreshAuth()
+  })
 }
 
 let pendingSettings: Partial<AppSettings> = {}
@@ -333,6 +647,21 @@ async function loadPreferences(): Promise<void> {
   }
 }
 
+async function loadServers(): Promise<void> {
+  try {
+    const list = await getApi().servers.list()
+    const { servers, openedServerIds } = useStore.getState()
+    const merged = mergeById(list, servers, (s) => s.config.id)
+    const active = merged.filter((s) => isServerActive(s.runtime.status)).map((s) => s.config.id)
+    useStore.setState({
+      servers: merged,
+      openedServerIds: [...new Set([...openedServerIds, ...active])]
+    })
+  } catch (err) {
+    useStore.getState().setNotice(`No se pudieron cargar los servidores: ${errorMessage(err)}`)
+  }
+}
+
 /** Avisos de main: suenan si el sonido está activado. */
 export function connectAlerts(): () => void {
   return getApi().agents.onAlert((alert) => {
@@ -345,7 +674,7 @@ export function connectLimits(): () => void {
   return getApi().limits.onUpdate((limits) => useStore.getState().setLimits(limits))
 }
 
-/** Clic en una notificación del sistema: activa esa pestaña y selecciona su proyecto. */
+/** Clic en una notificación del sistema: muestra ese agente (cambia de proyecto y de space si hace falta). */
 export function connectFocusRequests(): () => void {
   return getApi().agents.onFocusRequest((agentId) => useStore.getState().activateAgent(agentId))
 }

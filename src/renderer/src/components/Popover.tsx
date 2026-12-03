@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 interface PopoverProps {
   /** Contenido del botón que abre el popover. */
@@ -7,18 +8,47 @@ interface PopoverProps {
   /** Nombre accesible del panel. */
   label: string
   children: React.ReactNode
+  /**
+   * `below` (por defecto): debajo del botón, alineado a la derecha.
+   * `left`: a la izquierda del botón, en una capa fija (no lo recorta un contenedor con scroll).
+   */
+  side?: 'below' | 'left'
+  /** Sustituye las clases del botón. */
+  triggerClassName?: string
+  /** Sustituye ancho y relleno del panel (por defecto `w-64 p-3`). */
+  panelClassName?: string
+  /** Etiqueta accesible del botón si su contenido no basta. */
+  triggerAriaLabel?: string
 }
 
-/** Botón con un panel desplegable alineado a la derecha. Se cierra con Esc o con un clic fuera. */
-export function Popover({ trigger, triggerTitle, label, children }: PopoverProps): React.JSX.Element {
+const PANEL_BASE = 'rounded-md border border-line bg-panel text-fg shadow-2xl shadow-black/60'
+const LEFT_PANEL_MAX_HEIGHT = 380
+const MARGIN = 8
+
+/** Botón con un panel desplegable. Se cierra con Esc o con un clic fuera. */
+export function Popover({
+  trigger,
+  triggerTitle,
+  label,
+  children,
+  side = 'below',
+  triggerClassName,
+  panelClassName = 'w-64 p-3',
+  triggerAriaLabel
+}: PopoverProps): React.JSX.Element {
   const [open, setOpen] = useState(false)
+  const [position, setPosition] = useState<{ top: number; right: number } | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (!open) return
+    const inside = (target: EventTarget | null): boolean =>
+      target instanceof Node &&
+      ((rootRef.current?.contains(target) ?? false) || (panelRef.current?.contains(target) ?? false))
     const onMouseDown = (e: MouseEvent): void => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false)
+      if (!inside(e.target)) setOpen(false)
     }
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
@@ -26,13 +56,57 @@ export function Popover({ trigger, triggerTitle, label, children }: PopoverProps
         buttonRef.current?.focus()
       }
     }
+    // En la capa fija, un scroll fuera del panel la dejaría descolocada: se cierra.
+    const onScroll = (e: Event): void => {
+      if (side === 'left' && !inside(e.target)) setOpen(false)
+    }
+    const onResize = (): void => setOpen(false)
     document.addEventListener('mousedown', onMouseDown)
     document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('scroll', onScroll, true)
+    window.addEventListener('resize', onResize)
     return () => {
       document.removeEventListener('mousedown', onMouseDown)
       document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', onResize)
     }
-  }, [open])
+  }, [open, side])
+
+  function toggle(): void {
+    if (!open && side === 'left' && buttonRef.current) {
+      const rect = buttonRef.current.getBoundingClientRect()
+      const top = Math.max(MARGIN, Math.min(rect.top, window.innerHeight - LEFT_PANEL_MAX_HEIGHT - MARGIN))
+      setPosition({ top, right: window.innerWidth - rect.left + MARGIN })
+    }
+    setOpen((v) => !v)
+  }
+
+  const panel =
+    side === 'left' ? (
+      position &&
+      createPortal(
+        <div
+          ref={panelRef}
+          role="dialog"
+          aria-label={label}
+          className={`fixed z-40 flex flex-col overflow-hidden ${PANEL_BASE} ${panelClassName}`}
+          style={{ top: position.top, right: position.right, maxHeight: LEFT_PANEL_MAX_HEIGHT }}
+        >
+          {children}
+        </div>,
+        document.body
+      )
+    ) : (
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-label={label}
+        className={`absolute top-full right-0 z-40 mt-1 ${PANEL_BASE} ${panelClassName}`}
+      >
+        {children}
+      </div>
+    )
 
   return (
     <div ref={rootRef} className="relative">
@@ -41,23 +115,17 @@ export function Popover({ trigger, triggerTitle, label, children }: PopoverProps
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className={`flex items-center gap-1.5 rounded px-2 py-1 hover:bg-hover hover:text-fg ${
-          open ? 'bg-hover text-fg' : ''
-        }`}
+        aria-label={triggerAriaLabel}
+        onClick={toggle}
+        className={
+          triggerClassName ??
+          `flex items-center gap-1.5 rounded px-2 py-1 hover:bg-hover hover:text-fg ${open ? 'bg-hover text-fg' : ''}`
+        }
         title={triggerTitle}
       >
         {trigger}
       </button>
-      {open && (
-        <div
-          role="dialog"
-          aria-label={label}
-          className="absolute top-full right-0 z-40 mt-1 w-64 rounded-md border border-line bg-panel p-3 text-fg shadow-2xl shadow-black/60"
-        >
-          {children}
-        </div>
-      )}
+      {open && panel}
     </div>
   )
 }

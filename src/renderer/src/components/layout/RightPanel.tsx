@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { useStore } from '@renderer/state/store'
+import { agentsOfProject, useStore } from '@renderer/state/store'
 import { baseName } from '@renderer/lib/format'
 import { useNow } from '@renderer/lib/clock'
 import { GearIcon, PlusIcon } from '../icons'
 import { AgentCard } from '../AgentCard'
+import { ServerPanel } from '../ServerPanel'
 
 type PanelTab = 'agents' | 'server' | 'settings'
 
@@ -38,11 +39,12 @@ export function RightPanel(): React.JSX.Element {
   const activeAgentId = useStore((s) => s.activeAgentId)
   const activateAgent = useStore((s) => s.activateAgent)
   const openNewAgent = useStore((s) => s.openNewAgent)
+  const windows = useStore((s) => s.isWindows())
   const now = useNow()
 
   const project = projects.find((p) => p.path === selectedProjectPath)
   const projectName = project?.name ?? (selectedProjectPath ? baseName(selectedProjectPath) : null)
-  const agents = allAgents.filter((a) => a.record.projectPath === selectedProjectPath)
+  const agents = selectedProjectPath ? agentsOfProject(allAgents, selectedProjectPath, windows) : []
 
   return (
     <aside className="flex w-72 shrink-0 flex-col border-l border-line bg-panel">
@@ -74,9 +76,16 @@ export function RightPanel(): React.JSX.Element {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {tab === 'server' && (
-          <Placeholder phase={3} text="Arrancar y parar el servidor de desarrollo del proyecto." />
-        )}
+        {tab === 'server' &&
+          (selectedProjectPath ? (
+            <ServerPanel
+              key={selectedProjectPath}
+              projectPath={selectedProjectPath}
+              projectName={projectName ?? baseName(selectedProjectPath)}
+            />
+          ) : (
+            <p className="p-3 text-dim">Elige un proyecto en la columna izquierda.</p>
+          ))}
         {tab === 'settings' && (
           <Placeholder phase={4} text="CLAUDE.md, settings, agentes, skills y MCP del repo." />
         )}

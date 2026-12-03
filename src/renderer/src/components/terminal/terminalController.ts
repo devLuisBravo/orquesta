@@ -6,7 +6,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import type { AgentDataEvent } from '@shared/types'
 import { getApi } from '@renderer/lib/api'
-import { setLastTerminalSize, subscribeAgentData } from '@renderer/lib/terminalBus'
+import { setLastTerminalSize, type TerminalSource } from '@renderer/lib/terminalBus'
 
 const RESIZE_DEBOUNCE_MS = 80
 /** Pausa entre `cols-1` y `cols` para que el TUI vea dos cambios de tamaño y se redibuje entero. */
@@ -37,8 +37,8 @@ export const TERMINAL_THEME: ITheme = {
 }
 
 /**
- * Una instancia de xterm por agente. Vive mientras el agente esté en la lista: cambiar de pestaña
- * solo cambia `setVisible`, nunca la destruye.
+ * Una instancia de xterm por fuente (agente o proceso auxiliar). Vive mientras la fuente exista:
+ * cambiar lo que se ve solo cambia `setVisible`, nunca la destruye.
  */
 export class TerminalController {
   private readonly term: Terminal
@@ -69,7 +69,7 @@ export class TerminalController {
   private showFrame: number | null = null
 
   constructor(
-    private readonly agentId: string,
+    private readonly source: TerminalSource,
     container: HTMLElement
   ) {
     const api = getApi()
@@ -100,15 +100,15 @@ export class TerminalController {
 
     this.disposeInput = [
       this.term.onData((data) => {
-        if (this.inputEnabled) api.agents.write(this.agentId, data)
+        if (this.inputEnabled) this.source.write(data)
       }),
       this.term.onBinary((data) => {
-        if (this.inputEnabled) api.agents.write(this.agentId, data)
+        if (this.inputEnabled) this.source.write(data)
       })
     ]
 
     // Primero la suscripción (encolando), luego el snapshot: así no se pierde ni se duplica nada.
-    this.unsubscribeData = subscribeAgentData(agentId, (event) => this.handleData(event))
+    this.unsubscribeData = source.subscribe((event) => this.handleData(event))
     void this.replay()
 
     this.resizeObserver = new ResizeObserver(() => this.scheduleFit())
@@ -175,9 +175,9 @@ export class TerminalController {
   private async replay(): Promise<void> {
     let snapshot: { data: string; seq: number } = { data: '', seq: -1 }
     try {
-      snapshot = await getApi().agents.getBuffer(this.agentId)
+      snapshot = await this.source.getBuffer()
     } catch {
-      // Sin buffer (agente ya descartado en main, por ejemplo): se sigue con lo que llegue.
+      // Sin buffer (agente o proceso ya descartado en main, por ejemplo): se sigue con lo que llegue.
     }
     if (this.disposed) return
 
@@ -213,7 +213,7 @@ export class TerminalController {
     }, RESIZE_DEBOUNCE_MS)
   }
 
-  /** fit → `agents.resize`. Las pestañas ocultas no se ajustan. */
+  /** fit → resize de la fuente. Las terminales ocultas no se ajustan. */
   private fitAndResize(force: boolean): void {
     if (!this.visible || this.disposed) return
     const proposed = this.fit.proposeDimensions()
@@ -222,19 +222,18 @@ export class TerminalController {
 
     this.fit.fit()
     const { cols, rows } = this.term
-    setLastTerminalSize(cols, rows)
+    if (this.source.kind === 'agent') setLastTerminalSize(cols, rows)
     if (!this.inputEnabled) return
 
-    const api = getApi()
     if (this.needsRedraw && this.ready) {
       // Resize de ida y vuelta para que el TUI de Claude redibuje la pantalla tras repetir el buffer.
       this.needsRedraw = false
-      api.agents.resize(this.agentId, Math.max(cols - 1, 1), rows)
+      this.source.resize(Math.max(cols - 1, 1), rows)
       if (this.redrawTimer) clearTimeout(this.redrawTimer)
       this.redrawTimer = setTimeout(() => {
         this.redrawTimer = null
         if (this.disposed) return
-        api.agents.resize(this.agentId, this.term.cols, this.term.rows)
+        this.source.resize(this.term.cols, this.term.rows)
         this.lastSent = { cols: this.term.cols, rows: this.term.rows }
       }, REDRAW_GAP_MS)
       return
@@ -242,13 +241,13 @@ export class TerminalController {
 
     const changed = !this.lastSent || this.lastSent.cols !== cols || this.lastSent.rows !== rows
     if (!force && !changed) return
-    api.agents.resize(this.agentId, cols, rows)
+    this.source.resize(cols, rows)
     this.lastSent = { cols, rows }
   }
 
   /**
    * Devuelve false para que xterm no procese la tecla.
-   * - Shift+Enter → `ESC CR` (Claude Code lo trata como salto de línea).
+   * - Shift+Enter → `ESC CR` (Claude Code lo trata como salto de línea). Solo en agentes.
    * - Ctrl+C con selección → copia; sin selección pasa `^C`.
    * - Ctrl+V → pega una sola vez desde el portapapeles de main.
    */
@@ -256,10 +255,12 @@ export class TerminalController {
     const api = getApi()
     const ctrlOnly = event.ctrlKey && !event.altKey && !event.metaKey
 
-    if (event.key === 'Enter' && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    const shiftEnter =
+      event.key === 'Enter' && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey
+    if (shiftEnter && this.source.kind === 'agent') {
       if (event.type === 'keydown') {
         event.preventDefault()
-        if (this.inputEnabled) api.agents.write(this.agentId, '\x1b\r')
+        if (this.inputEnabled) this.source.write('\x1b\r')
       }
       return false
     }

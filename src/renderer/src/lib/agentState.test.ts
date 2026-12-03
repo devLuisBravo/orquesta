@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentActivity, AgentStatus } from '@shared/types'
 import { formatElapsed, mostUrgentState, needsInputCount, stateLabel, visibleState } from './agentState'
-import { errorBanner, formatContext, formatCost, formatTokens, visibleTokens } from './format'
+import { accountLabel, errorBanner, formatTokens, installCommand, visibleTokens } from './format'
 
 const rt = (status: AgentStatus, activity: AgentActivity = 'idle') => ({ status, activity })
 
@@ -57,7 +57,7 @@ describe('formatElapsed / stateLabel', () => {
   })
 })
 
-describe('tokens, coste y contexto', () => {
+describe('tokens', () => {
   it('visibles = entrada + caché escrita + salida (sin caché leída)', () => {
     expect(visibleTokens({ input: 100, output: 50, cacheCreation: 1000, cacheRead: 99_999 })).toBe(1150)
   })
@@ -66,8 +66,6 @@ describe('tokens, coste y contexto', () => {
     expect(formatTokens(999)).toBe('999 t')
     expect(formatTokens(12_345)).toBe('12,3k t')
     expect(formatTokens(2_500_000)).toBe('2,5M t')
-    expect(formatCost(0.1234)).toBe('~0,12 $ est.')
-    expect(formatContext(41.6)).toBe('ctx 42%')
   })
 })
 
@@ -76,5 +74,18 @@ describe('errorBanner', () => {
     expect(errorBanner(-1, 'claude terminó con código -1.')).toBe('El agente terminó con error: claude terminó con código -1.')
     expect(errorBanner(2, null)).toBe('El agente terminó con error (código 2).')
     expect(errorBanner(null, '  ')).toBe('El agente terminó con error.')
+  })
+})
+
+describe('cuenta e instalación', () => {
+  it('accountLabel', () => {
+    const base = { email: null, plan: null, orgName: null, method: null }
+    expect(accountLabel({ ...base, email: 'a@b.es', plan: 'max' })).toBe('a@b.es · max')
+    expect(accountLabel({ ...base, method: 'api_key' })).toBe('api_key')
+  })
+
+  it('installCommand según plataforma', () => {
+    expect(installCommand('win32')).toBe('irm https://claude.ai/install.ps1 | iex')
+    expect(installCommand('darwin')).toBe('curl -fsSL https://claude.ai/install.sh | bash')
   })
 })
