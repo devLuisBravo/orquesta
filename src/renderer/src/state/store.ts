@@ -27,6 +27,7 @@ import { isServerActive } from '@renderer/lib/servers'
 import { getLastTerminalSize } from '@renderer/lib/terminalBus'
 import * as panes from '@renderer/lib/panes'
 import { agentDefaults, launchRequest, renamedTitle } from '@renderer/lib/newAgent'
+import { agentColor } from '@renderer/lib/agentColors'
 import { useSettingsStore } from './settingsStore'
 import { EMPTY_LAYOUT, focusedPane, samePane, type Pane, type PaneLayout } from '@renderer/lib/panes'
 import {
@@ -41,6 +42,7 @@ import {
   type SavedUi
 } from '@renderer/lib/uiMemory'
 import { dormantIds } from '@renderer/lib/history'
+import { markUsed, projectToOpen, trimUsedAt, type UsedAt } from '@renderer/lib/recent'
 import {
   settleVoice,
   startedNewTurn,
@@ -94,6 +96,11 @@ interface OrquestaState {
   projectsLoading: boolean
   projectsError: string | null
   selectedProjectPath: string | null
+  /**
+   * Último uso de cada proyecto (epoch ms; clave: `normalizePath` de la ruta). Cuenta lanzar o reanudar
+   * un agente y que uno se ponga a trabajar; seleccionar el proyecto no. Ordena la barra izquierda.
+   */
+  projectUsedAt: UsedAt
 
   /** Agentes de esta sesión (vivos y cerrados no descartados), en orden de apertura. */
   agents: AgentInfo[]
@@ -474,6 +481,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
           : projectPath
       const item: Pane = { kind: 'agent', id: info.record.id }
       return {
+        projectUsedAt: markUsed(state.projectUsedAt, projectPath, windows, Date.now()),
         history: state.history.filter((r) => r.id !== info.record.id),
         agents: [...state.agents.filter((a) => a.record.id !== info.record.id), info],
         selectedProjectPath,
@@ -508,6 +516,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     projectsLoading: false,
     projectsError: null,
     selectedProjectPath: null,
+    projectUsedAt: savedUi?.projectUsedAt ?? {},
     agents: [],
     activeAgentId: null,
     lastAgentByProject: {},
@@ -688,8 +697,11 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         set({ projects, projectsLoading: false })
         // Si se conserva, sus paneles siguen como estaban (`syncPanes` muestra un agente si no hay ninguno).
         if (keep) return
-        if (projects[0]) {
-          get().selectProject(projects[0].path)
+        // Si no, el proyecto en el que estabas trabajando (no el primero de la lista).
+        const state = get()
+        const target = projectToOpen(projects, state.projectUsedAt, state.agents, windows)
+        if (target) {
+          get().selectProject(target.path)
         } else {
           set({ selectedProjectPath: null })
         }
@@ -709,7 +721,14 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         const index = state.agents.findIndex((a) => a.record.id === info.record.id)
         if (index !== -1) {
           const agents = state.agents.slice()
+          const before = agents[index].runtime.activity
           agents[index] = info
+          // Se puso a trabajar (le escribiste, dictaste o aprobaste un permiso): cuenta como uso.
+          if (before !== 'working' && info.runtime.activity === 'working') {
+            const windows = detectWindows(state.appInfo?.platform)
+            const projectUsedAt = markUsed(state.projectUsedAt, info.record.projectPath, windows, Date.now())
+            return { agents, projectUsedAt }
+          }
           return { agents }
         }
         // Si es del proyecto que se ve y este no tiene paneles, `syncPanes` lo muestra.
@@ -755,6 +774,14 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     async launchAgent(request) {
       const info = await getApi().agents.launch(request)
       get().upsertAgent(info)
+      set((state) => ({
+        projectUsedAt: markUsed(
+          state.projectUsedAt,
+          info.record.projectPath,
+          detectWindows(state.appInfo?.platform),
+          Date.now()
+        )
+      }))
       // Para trabajar con varios a la vez: el agente nuevo se abre al lado (con 6 paneles, en el del foco).
       closeSettingsOf(info.record.projectPath)
       updateItemLayout({ kind: 'agent', id: info.record.id }, panes.openBeside)
@@ -769,7 +796,11 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         const inspection = await getApi().projects.inspect(projectPath)
         const state = get()
         const records = agentsOfProject(state.agents, projectPath, state.isWindows()).map((a) => a.record)
-        const defaults = agentDefaults(inspection, records, state.settings.agentDefaults)
+        // Colores de los agentes vivos de otros proyectos: el nuevo evita también esos.
+        const usedElsewhere = state.agents
+          .filter((a) => isAlive(a.runtime.status) && !records.some((r) => r.id === a.record.id))
+          .map((a) => agentColor(a.record))
+        const defaults = agentDefaults(inspection, records, state.settings.agentDefaults, usedElsewhere)
         const size = getLastTerminalSize()
         await get().launchAgent({
           ...launchRequest(projectPath, defaults),
@@ -1320,7 +1351,7 @@ function savedLayouts(state: OrquestaState): Record<string, SavedLayout> {
   return layouts
 }
 
-/** Guarda en `localStorage` el proyecto, la pestaña y los paneles (con un pequeño retardo). */
+/** Guarda en `localStorage` el proyecto, la pestaña, los paneles y el último uso (con un pequeño retardo). */
 export function connectUiMemory(): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null
   const save = (): void => {
@@ -1329,7 +1360,8 @@ export function connectUiMemory(): () => void {
     const ui: SavedUi = {
       selectedProjectPath: state.selectedProjectPath,
       rightTab: state.rightTab,
-      layouts: savedLayouts(state)
+      layouts: savedLayouts(state),
+      projectUsedAt: trimUsedAt(state.projectUsedAt)
     }
     try {
       localStorage.setItem(UI_STORAGE_KEY, JSON.stringify(ui))
@@ -1343,7 +1375,8 @@ export function connectUiMemory(): () => void {
       state.selectedProjectPath === prev.selectedProjectPath &&
       state.rightTab === prev.rightTab &&
       state.paneLayouts === prev.paneLayouts &&
-      state.paneMemory === prev.paneMemory
+      state.paneMemory === prev.paneMemory &&
+      state.projectUsedAt === prev.projectUsedAt
     ) {
       return
     }

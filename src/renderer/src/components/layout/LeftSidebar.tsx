@@ -1,7 +1,9 @@
+import { useMemo } from 'react'
 import type { AgentInfo, DevServerInfo } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { mostUrgentState, STATE_STYLE, visibleState, type VisibleState } from '@renderer/lib/agentState'
-import { samePath } from '@renderer/lib/paths'
+import { containerOf, samePath } from '@renderer/lib/paths'
+import { sortProjectsByUse, sortSpacesByUse } from '@renderer/lib/recent'
 import { projectServerState, SERVER_STYLE, type ProjectServerState } from '@renderer/lib/servers'
 import { CloseIcon, FolderIcon, PlusIcon } from '../icons'
 import { StatusDot } from '../StatusDot'
@@ -50,6 +52,30 @@ function EmptyDot(): React.JSX.Element {
   return <span className="inline-block size-2 shrink-0 rounded-full border border-status-closed" />
 }
 
+/** Punto con el estado más urgente de un grupo de agentes (o vacío si no hay ninguno). */
+function GroupDot({ agents }: { agents: AgentInfo[] }): React.JSX.Element {
+  const state = groupState(agents)
+  return state ? (
+    <StatusDot state={state} title={`Agente más urgente: ${STATE_STYLE[state].label}`} />
+  ) : (
+    <EmptyDot />
+  )
+}
+
+/** Contador naranja de agentes que te necesitan; nada si no hay ninguno. */
+function NeedsYouBadge({ agents, className = '' }: { agents: AgentInfo[]; className?: string }): React.JSX.Element | null {
+  const count = agents.filter((a) => visibleState(a.runtime) === 'needs-input').length
+  if (count === 0) return null
+  return (
+    <span
+      className={`shrink-0 rounded-full bg-status-needs-input/15 px-1.5 text-[10px] leading-4 text-status-needs-input ${className}`}
+      title={`${count} ${count === 1 ? 'agente te necesita' : 'agentes te necesitan'}`}
+    >
+      {count}
+    </span>
+  )
+}
+
 export function LeftSidebar(): React.JSX.Element {
   const spaces = useStore((s) => s.spaces)
   const activeSpaceId = useStore((s) => s.activeSpaceId)
@@ -64,6 +90,29 @@ export function LeftSidebar(): React.JSX.Element {
   const removeSpace = useStore((s) => s.removeSpace)
   const setActiveSpace = useStore((s) => s.setActiveSpace)
   const selectProject = useStore((s) => s.selectProject)
+  const projectUsedAt = useStore((s) => s.projectUsedAt)
+
+  // El store guarda el orden original; aquí se pinta por último uso (más reciente arriba).
+  const sortedSpaces = useMemo(
+    () => sortSpacesByUse(spaces, projectUsedAt, windows),
+    [spaces, projectUsedAt, windows]
+  )
+  const sortedProjects = useMemo(
+    () => sortProjectsByUse(projects, projectUsedAt, windows),
+    [projects, projectUsedAt, windows]
+  )
+  /** Agentes de cada space: cada uno en el space más interior que contiene su proyecto. */
+  const agentsBySpace = useMemo(() => {
+    const bySpace = new Map<string, AgentInfo[]>()
+    for (const agent of agents) {
+      const space = containerOf(spaces, agent.record.projectPath, windows)
+      if (!space) continue
+      const list = bySpace.get(space.id)
+      if (list) list.push(agent)
+      else bySpace.set(space.id, [agent])
+    }
+    return bySpace
+  }, [agents, spaces, windows])
 
   return (
     <aside className="flex w-60 shrink-0 flex-col overflow-hidden border-r border-line bg-panel">
@@ -92,8 +141,9 @@ export function LeftSidebar(): React.JSX.Element {
           </button>
         ) : (
           <ul>
-            {spaces.map((space) => {
+            {sortedSpaces.map((space) => {
               const active = space.id === activeSpaceId
+              const spaceAgents = agentsBySpace.get(space.id) ?? []
               return (
                 <li key={space.id} className="group relative">
                   <button
@@ -105,8 +155,11 @@ export function LeftSidebar(): React.JSX.Element {
                     title={space.path}
                     aria-current={active ? 'true' : undefined}
                   >
+                    <GroupDot agents={spaceAgents} />
                     <FolderIcon className={`size-3.5 shrink-0 ${active ? 'text-accent' : ''}`} />
                     <span className="truncate">{space.name}</span>
+                    {/* El `pr-8` del botón deja sitio a la X de quitar: no se solapan. */}
+                    <NeedsYouBadge agents={spaceAgents} className="ml-auto" />
                   </button>
                   <button
                     type="button"
@@ -136,11 +189,9 @@ export function LeftSidebar(): React.JSX.Element {
           <p className="px-3 text-dim">No hay repos git en este space.</p>
         ) : (
           <ul>
-            {projects.map((project) => {
+            {sortedProjects.map((project) => {
               const selected = project.path === selectedProjectPath
               const projectAgents = agents.filter((a) => samePath(a.record.projectPath, project.path, windows))
-              const state = groupState(projectAgents)
-              const needsYou = projectAgents.filter((a) => visibleState(a.runtime) === 'needs-input').length
               const projectServers = servers.filter((s) => samePath(s.config.projectPath, project.path, windows))
               return (
                 <li key={project.path}>
@@ -152,22 +203,11 @@ export function LeftSidebar(): React.JSX.Element {
                     }`}
                     title={project.path}
                   >
-                    {state ? (
-                      <StatusDot state={state} title={`Agente más urgente: ${STATE_STYLE[state].label}`} />
-                    ) : (
-                      <EmptyDot />
-                    )}
+                    <GroupDot agents={projectAgents} />
                     <span className="truncate">{project.name}</span>
                     {project.isSpaceRoot && <span className="text-[10px] text-dim">raíz</span>}
                     <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                      {needsYou > 0 && (
-                        <span
-                          className="rounded-full bg-status-needs-input/15 px-1.5 text-[10px] leading-4 text-status-needs-input"
-                          title={`${needsYou} ${needsYou === 1 ? 'agente te necesita' : 'agentes te necesitan'}`}
-                        >
-                          {needsYou}
-                        </span>
-                      )}
+                      <NeedsYouBadge agents={projectAgents} />
                       <ServerDot servers={projectServers} />
                     </span>
                   </button>
