@@ -1,0 +1,174 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ProcDataEvent, SetupTaskInfo } from '@shared/types'
+import type { PtyExitEvent, PtyProcess, PtySpawnOptions } from '../pty/ptyFactory'
+import { ProcRunner } from './procRunner'
+import { NO_CLAUDE_FOR_LOGIN, SetupManager, setupCommand } from './setupTasks'
+
+class FakePty implements PtyProcess {
+  static nextPid = 1000
+  readonly pid = FakePty.nextPid++
+  written: string[] = []
+  resizes: [number, number][] = []
+  killed = 0
+  private dataListeners: ((d: string) => void)[] = []
+  private exitListeners: ((e: PtyExitEvent) => void)[] = []
+  constructor(readonly options: PtySpawnOptions) {}
+  onData(l: (d: string) => void) {
+    this.dataListeners.push(l)
+    return { dispose: () => undefined }
+  }
+  onExit(l: (e: PtyExitEvent) => void) {
+    this.exitListeners.push(l)
+    return { dispose: () => undefined }
+  }
+  write(data: string): void {
+    this.written.push(data)
+  }
+  resize(cols: number, rows: number): void {
+    this.resizes.push([cols, rows])
+  }
+  kill(): void {
+    this.killed++
+  }
+  emit(data: string): void {
+    for (const l of this.dataListeners) l(data)
+  }
+  exit(exitCode: number): void {
+    for (const l of this.exitListeners) l({ exitCode })
+  }
+}
+
+function runner(bufferMaxChars = 100) {
+  const ptys: FakePty[] = []
+  const data: ProcDataEvent[] = []
+  const procs = new ProcRunner({
+    ptyFactory: (o) => {
+      const p = new FakePty(o)
+      ptys.push(p)
+      return p
+    },
+    emitData: (e) => data.push(e),
+    options: { bufferMaxChars }
+  })
+  return { procs, ptys, data }
+}
+
+const SPAWN = { file: 'x', args: [], cwd: '/', env: {}, cols: 80, rows: 24 }
+const ID = 'aaaaaaaa-2222-4333-8444-555555555555'
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('ProcRunner', () => {
+  it('agrupa la salida en ~10 ms con seq creciente, buffer con tope y seq que sigue tras reiniciar', () => {
+    const { procs, ptys, data } = runner(10)
+    const raw: string[] = []
+    const exits: (number | null)[] = []
+    procs.start(ID, SPAWN, { onData: (d) => raw.push(d), onExit: (c) => exits.push(c) })
+    const pty = ptys[0] as FakePty
+    pty.emit('hola ')
+    pty.emit('mundo')
+    expect(data).toEqual([])
+    vi.advanceTimersByTime(10)
+    expect(data).toEqual([{ id: ID, data: 'hola mundo', seq: 1 }])
+    expect(raw).toEqual(['hola ', 'mundo'])
+    pty.emit('123')
+    // getBuffer emite antes lo pendiente: el seq cubre todo lo devuelto.
+    expect(procs.getBuffer(ID)).toEqual({ data: 'a mundo123', seq: 2 })
+    expect(() => procs.start(ID, SPAWN, { onExit: () => undefined })).toThrow('ya está en marcha')
+
+    procs.write(ID, 'x')
+    procs.resize(ID, 100, 30)
+    expect(pty.written).toEqual(['x'])
+    expect(pty.resizes).toEqual([[100, 30]])
+    expect(procs.pid(ID)).toBe(pty.pid)
+
+    pty.emit('fin')
+    pty.exit(3)
+    expect(exits).toEqual([3])
+    expect(procs.isRunning(ID)).toBe(false)
+    expect(data[data.length - 1]).toEqual({ id: ID, data: 'fin', seq: 3 })
+    procs.write(ID, 'no llega')
+    expect(pty.written).toEqual(['x'])
+
+    procs.start(ID, SPAWN, { onExit: () => undefined })
+    ;(ptys[1] as FakePty).emit('otra')
+    vi.advanceTimersByTime(10)
+    expect(data[data.length - 1]).toEqual({ id: ID, data: 'otra', seq: 4 })
+    expect(procs.getBuffer('otro-id')).toEqual({ data: '', seq: 0 })
+  })
+
+  it('waitExit, kill y abandon', async () => {
+    const { procs, ptys } = runner()
+    const exits: (number | null)[] = []
+    procs.start(ID, SPAWN, { onExit: (c) => exits.push(c) })
+    const waiting = procs.waitExit(ID, 1000)
+    vi.advanceTimersByTime(1000)
+    expect(await waiting).toBe(false)
+    procs.kill(ID)
+    expect((ptys[0] as FakePty).killed).toBe(1)
+    procs.abandon(ID)
+    expect(exits).toEqual([null])
+    expect(await procs.waitExit(ID, 1000)).toBe(true)
+    // Un exit tardío del PTY abandonado se ignora.
+    ;(ptys[0] as FakePty).exit(0)
+    expect(exits).toEqual([null])
+  })
+})
+
+describe('tareas de la bienvenida', () => {
+  it('comandos fijos por plataforma', () => {
+    expect(setupCommand('install-claude', 'win32', null)).toEqual({
+      file: 'powershell.exe',
+      args: '-NoProfile -ExecutionPolicy Bypass -Command "irm https://claude.ai/install.ps1 | iex"'
+    })
+    expect(setupCommand('install-claude', 'darwin', null)).toEqual({
+      file: '/bin/bash',
+      args: ['-lc', 'curl -fsSL https://claude.ai/install.sh | bash']
+    })
+    expect(setupCommand('login', 'linux', '/home/l/.local/bin/claude')).toEqual({
+      file: '/home/l/.local/bin/claude',
+      args: ['auth', 'login']
+    })
+    expect(setupCommand('login', 'win32', 'C:\\x\\claude.exe')).toEqual({ file: 'C:\\x\\claude.exe', args: 'auth login' })
+    const cmd = setupCommand('login', 'win32', 'C:\\npm\\claude.cmd', 'C:\\Windows\\cmd.exe')
+    expect(cmd.file).toBe('C:\\Windows\\cmd.exe')
+    expect(cmd.args).toMatch(/^\/d \/s \/c "/)
+    expect(() => setupCommand('login', 'win32', null)).toThrow(NO_CLAUDE_FOR_LOGIN)
+  })
+
+  it('lanza en la carpeta del usuario con el entorno limpio, avisa al empezar y al salir, y no duplica', async () => {
+    const { procs, ptys } = runner()
+    const updates: SetupTaskInfo[] = []
+    let n = 0
+    const setup = new SetupManager({
+      procs,
+      platform: 'linux',
+      homeDir: '/home/l',
+      getEnv: async () => ({ PATH: '/usr/bin', ORQUESTA_TOKEN: 'x', CLAUDECODE: '1' }),
+      getClaudePath: async () => null,
+      emitUpdate: (i) => updates.push(i),
+      newId: () => `id-${++n}`
+    })
+    const [a, b] = await Promise.all([setup.run('install-claude', 80, 24), setup.run('install-claude', 80, 24)])
+    expect(a).toEqual({ id: 'id-1', task: 'install-claude', status: 'running', exitCode: null })
+    expect(b).toEqual(a)
+    expect(ptys).toHaveLength(1)
+    const pty = ptys[0] as FakePty
+    expect(pty.options).toMatchObject({ file: '/bin/bash', cwd: '/home/l', cols: 80, rows: 24 })
+    expect(pty.options.env['ORQUESTA_TOKEN']).toBeUndefined()
+    expect(pty.options.env['CLAUDECODE']).toBeUndefined()
+    expect(await setup.run('install-claude', 80, 24)).toEqual(a)
+
+    pty.exit(0)
+    expect(updates).toEqual([a, { ...a, status: 'exited', exitCode: 0 }])
+    // Terminada: otra ejecución es un proceso nuevo.
+    expect((await setup.run('install-claude', 80, 24)).id).toBe('id-2')
+
+    await expect(setup.run('login', 80, 24)).rejects.toThrow(NO_CLAUDE_FOR_LOGIN)
+  })
+})

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { RateLimits } from '@shared/types'
 import type { AgentHookEvent, AgentStatusUpdate } from '../agents/agentManager'
+import { LimitShare } from '../stats/limitShare'
 import { RateLimitsState } from '../stats/rateLimits'
 import { createHookRouter } from './hookRouter'
 import { parseStatusPayload } from './payload'
@@ -15,21 +16,25 @@ function setup() {
   const tracked: [string, string][] = []
   const refreshed: string[] = []
   const emitted: RateLimits[] = []
+  const shares: [string, number | null][] = []
   const rateLimits = new RateLimitsState(() => NOW)
+  const limitShare = new LimitShare()
   const router = createHookRouter({
     agents: {
       resolveAgentId: (header, sessionId) => (header === AGENT || sessionId === SESSION ? AGENT : null),
       applyHook: (id, hook) => hooks.push([id, hook]),
-      applyStatus: (id, status) => statuses.push([id, status])
+      applyStatus: (id, status) => statuses.push([id, status]),
+      setLimitShare: (id, percent) => shares.push([id, percent])
     },
     usage: {
       track: (id, path) => tracked.push([id, path]),
       refresh: (id) => refreshed.push(id)
     },
     rateLimits,
+    limitShare,
     emitRateLimits: (l) => emitted.push(l)
   })
-  return { router, hooks, statuses, tracked, refreshed, emitted, rateLimits }
+  return { router, hooks, statuses, tracked, refreshed, emitted, rateLimits, shares }
 }
 
 describe('createHookRouter', () => {
@@ -40,7 +45,25 @@ describe('createHookRouter', () => {
       body: { session_id: SESSION, transcript_path: '/p/s.jsonl', agent_id: 'agent-1', extra: { x: 1 } }
     })
     expect(t.hooks).toEqual([
-      [AGENT, { event: 'Stop', sessionId: SESSION, agentId: 'agent-1', notificationType: null, toolName: null, reason: null }]
+      [
+        AGENT,
+        {
+          event: 'Stop',
+          sessionId: SESSION,
+          agentId: 'agent-1',
+          notificationType: null,
+          toolName: null,
+          reason: null,
+          agentType: null,
+          transcriptPath: '/p/s.jsonl',
+          agentTranscriptPath: null,
+          lastAssistantMessage: null,
+          toolUseId: null,
+          toolSummary: null,
+          agentToolInput: null,
+          agentToolResponseId: null
+        }
+      ]
     ])
     expect(t.tracked).toEqual([[AGENT, '/p/s.jsonl']])
     expect(t.refreshed).toEqual([AGENT])
@@ -84,6 +107,43 @@ describe('createHookRouter', () => {
         updatedAt: new Date(NOW).toISOString()
       }
     ])
+  })
+
+  it('status: reparte la subida del 5 h entre los agentes con coste y la vuelca al agente', () => {
+    const t = setup()
+    const resetsAt = NOW / 1000 + 3600
+    const status = (cost: number, used: number) => ({
+      session_id: SESSION,
+      cost: { total_cost_usd: cost },
+      rate_limits: { five_hour: { used_percentage: used, resets_at: resetsAt } }
+    })
+    t.router.onStatus({ agentHeader: AGENT, body: status(0.1, 10) }) // base
+    t.router.onStatus({ agentHeader: AGENT, body: status(0.3, 12.5) })
+    expect(t.shares).toEqual([[AGENT, 2.5]])
+    // Sin rate_limits: el coste se acumula, pero no se reparte nada.
+    t.router.onStatus({ agentHeader: AGENT, body: { session_id: SESSION, cost: { total_cost_usd: 0.5 } } })
+    expect(t.shares).toHaveLength(1)
+    t.router.onStatus({ agentHeader: AGENT, body: status(0.5, 14) })
+    expect(t.shares).toEqual([
+      [AGENT, 2.5],
+      [AGENT, 4]
+    ])
+  })
+
+  it('hook: datos de subagente y resumen de la herramienta', () => {
+    const t = setup()
+    t.router.onHook('PreToolUse', {
+      agentHeader: AGENT,
+      body: {
+        session_id: SESSION,
+        agent_id: 'a1b2',
+        agent_type: 'Explore',
+        tool_name: 'Bash',
+        tool_use_id: 'toolu_1',
+        tool_input: { command: 'npm test\necho fin' }
+      }
+    })
+    expect(t.hooks[0]?.[1]).toMatchObject({ agentId: 'a1b2', agentType: 'Explore', toolUseId: 'toolu_1', toolSummary: 'Bash npm test' })
   })
 
   it('status sin rate_limits no toca los límites', () => {

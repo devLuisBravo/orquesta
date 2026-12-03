@@ -95,6 +95,47 @@ export const windowsProcessOps: ProcessTreeOps = {
   }
 }
 
+/**
+ * Salida de `ps -A -o pid= -o ppid= -o lstart= -o comm=` (con `LC_ALL=C`):
+ * `  123     1 Tue Dec  3 10:00:00 2026 /usr/bin/node`. `lstart` pasa a ISO para comparar fechas.
+ */
+export function parseUnixProcessList(stdout: string): ProcInfo[] {
+  const out: ProcInfo[] = []
+  const re = /^\s*(\d+)\s+(\d+)\s+(\w{3}\s+\w{3}\s+\d{1,2}\s+\d{1,2}:\d{2}:\d{2}\s+\d{4})\s+(.*)$/
+  for (const line of stdout.split(/\r?\n/)) {
+    const m = re.exec(line)
+    if (!m) continue
+    const ms = Date.parse((m[3] as string).replace(/\s+/g, ' '))
+    out.push({
+      pid: Number(m[1]),
+      ppid: Number(m[2]),
+      created: Number.isNaN(ms) ? '' : new Date(ms).toISOString(),
+      name: (m[4] as string).trim()
+    })
+  }
+  return out
+}
+
+export const unixProcessOps: ProcessTreeOps = {
+  list: () =>
+    new Promise((resolve, reject) => {
+      execFile(
+        'ps',
+        ['-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'lstart=', '-o', 'comm='],
+        {
+          timeout: PS_TIMEOUT_MS,
+          encoding: 'utf8',
+          maxBuffer: 32 * 1024 * 1024,
+          env: { ...process.env, LC_ALL: 'C', LANG: 'C' }
+        },
+        (error, stdout) => (error ? reject(error) : resolve(parseUnixProcessList(stdout)))
+      )
+    }),
+  kill: (pid) => {
+    process.kill(pid, 'SIGKILL')
+  }
+}
+
 export async function snapshotTree(ops: ProcessTreeOps, rootPid: number): Promise<ProcInfo[]> {
   return descendantsOf(await ops.list(), rootPid)
 }

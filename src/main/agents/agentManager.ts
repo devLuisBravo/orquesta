@@ -12,6 +12,7 @@ import type {
   AgentWorktree,
   EffortLevel,
   PermissionMode,
+  SubagentPeek,
   TokenUsage
 } from '@shared/types'
 import { worktreeBranch } from '@shared/slug'
@@ -22,6 +23,8 @@ import type { ActivityState, HookEventName } from './activity'
 import { buildClaudeArgs, buildSpawnCommand } from './buildArgs'
 import type { ProcInfo, ProcessTreeOps } from './processTree'
 import { reapSurvivors, snapshotTree } from './processTree'
+import { SubagentTracker } from './subagents'
+import type { SubagentFiles, SubagentHookInput } from './subagents'
 
 export interface AgentManagerOptions {
   batchMs: number
@@ -31,6 +34,8 @@ export interface AgentManagerOptions {
   /** Espera extra al `exit` tras `pty.kill()`; si no llega, se da por cerrado. */
   killGraceMs: number
   worktreePollMs: number
+  /** Como mucho un `agentUpdate` por subagentes cada `subagentEmitMs` (4 por segundo). */
+  subagentEmitMs: number
 }
 
 export const DEFAULT_AGENT_OPTIONS: AgentManagerOptions = {
@@ -39,7 +44,8 @@ export const DEFAULT_AGENT_OPTIONS: AgentManagerOptions = {
   ctrlCGapMs: 150,
   closeTimeoutMs: 3000,
   killGraceMs: 2000,
-  worktreePollMs: 1000
+  worktreePollMs: 1000,
+  subagentEmitMs: 250
 }
 
 export interface AgentManagerDeps {
@@ -59,6 +65,8 @@ export interface AgentManagerDeps {
   currentBranch(dir: string): Promise<string | null>
   /** Solo Windows: foto del árbol de procesos y kill de huérfanos. */
   processOps?: ProcessTreeOps | null
+  /** Lectura de `.meta.json` y `.jsonl` de los subagentes (solo dentro de `projects`). */
+  subagentFiles?: SubagentFiles | null
   newId?: () => string
   now?: () => Date
   options?: Partial<AgentManagerOptions>
@@ -91,8 +99,8 @@ export interface AgentSessionHooks {
   port: number
 }
 
-/** Evento de hook ya interpretado (ver `hooks/payload.ts`). */
-export interface AgentHookEvent {
+/** Evento de hook ya interpretado (ver `hooks/payload.ts`). Los campos opcionales son para los subagentes. */
+export interface AgentHookEvent extends Partial<Omit<SubagentHookInput, 'event' | 'agentId' | 'toolName'>> {
   event: HookEventName
   sessionId: string | null
   agentId: string | null
@@ -124,6 +132,9 @@ interface AgentEntry {
   resolveExited: () => void
   worktreeTimer: NodeJS.Timeout | null
   activityState: ActivityState
+  subagents: SubagentTracker
+  subagentTimer: NodeJS.Timeout | null
+  lastSubagentEmit: number
 }
 
 /**
@@ -234,7 +245,15 @@ export class AgentManager {
       exited,
       resolveExited,
       worktreeTimer: null,
-      activityState: { ...INITIAL_ACTIVITY }
+      activityState: { ...INITIAL_ACTIVITY },
+      subagents: new SubagentTracker({
+        agentName: plan.agentName,
+        files: this.deps.subagentFiles ?? null,
+        now: this.now,
+        onAsyncChange: () => this.scheduleSubagentEmit(entry)
+      }),
+      subagentTimer: null,
+      lastSubagentEmit: Number.NEGATIVE_INFINITY
     }
     this.agents.set(id, entry)
 
@@ -312,6 +331,7 @@ export class AgentManager {
       throw new Error('Cierra el agente antes de quitar su pestaña.')
     }
     this.stopWorktreeWatch(e)
+    this.stopSubagentEmit(e)
     this.agents.delete(id)
     this.deps.onRemoved?.(id)
   }
@@ -343,8 +363,60 @@ export class AgentManager {
       reason: hook.reason
     })
     const activityChanged = this.setActivity(e, state)
+    const subagentsChanged = e.subagents.apply({
+      event: hook.event,
+      agentId: hook.agentId,
+      agentType: hook.agentType ?? null,
+      transcriptPath: hook.transcriptPath ?? null,
+      agentTranscriptPath: hook.agentTranscriptPath ?? null,
+      lastAssistantMessage: hook.lastAssistantMessage ?? null,
+      toolName: hook.toolName,
+      toolUseId: hook.toolUseId ?? null,
+      toolSummary: hook.toolSummary ?? null,
+      agentToolInput: hook.agentToolInput ?? null,
+      agentToolResponseId: hook.agentToolResponseId ?? null
+    })
     if (activityChanged || sessionChanged) this.deps.emitUpdate(this.info(e))
+    else if (subagentsChanged) this.scheduleSubagentEmit(e)
     if (alert) this.alert(e, alert)
+  }
+
+  /** Últimas acciones y último mensaje de un subagente. */
+  async peekSubagent(id: string, subagentId: string): Promise<SubagentPeek> {
+    const e = this.require(id)
+    const data = await e.subagents.peek(subagentId)
+    if (!data) throw new Error('Ese subagente no existe.')
+    return { agentId: id, ...data }
+  }
+
+  /** Parte estimada del límite de 5 h (ver `stats/limitShare.ts`). */
+  setLimitShare(id: string, percent: number | null): void {
+    const e = this.agents.get(id)
+    if (!e || e.runtime.limitSharePercent === percent) return
+    e.runtime.limitSharePercent = percent
+    this.deps.emitUpdate(this.info(e))
+  }
+
+  /** Cambios de subagentes: como mucho un `agentUpdate` cada `subagentEmitMs`, sin perder el último estado. */
+  private scheduleSubagentEmit(e: AgentEntry): void {
+    if (e.subagentTimer || this.agents.get(e.record.id) !== e) return
+    const wait = e.lastSubagentEmit + this.opts.subagentEmitMs - Date.now()
+    if (wait <= 0) {
+      e.lastSubagentEmit = Date.now()
+      this.deps.emitUpdate(this.info(e))
+      return
+    }
+    e.subagentTimer = setTimeout(() => {
+      e.subagentTimer = null
+      if (this.agents.get(e.record.id) !== e) return
+      e.lastSubagentEmit = Date.now()
+      this.deps.emitUpdate(this.info(e))
+    }, wait)
+  }
+
+  private stopSubagentEmit(e: AgentEntry): void {
+    if (e.subagentTimer) clearTimeout(e.subagentTimer)
+    e.subagentTimer = null
   }
 
   /** Aplica los datos de la status line (modelo, % de contexto y coste). */
@@ -543,6 +615,9 @@ export class AgentManager {
     this.flush(e)
     e.pty = null
     this.stopWorktreeWatch(e)
+    // El estado final (con los subagentes interrumpidos) sale en el agentUpdate de setStatus.
+    e.subagents.interruptRunning()
+    this.stopSubagentEmit(e)
     e.runtime.exitCode = exitCode
     const { state, alert } = nextActivity(e.activityState, { type: 'exit', exitCode, closedByUs: e.closedByUs })
     this.setActivity(e, state)
@@ -607,7 +682,7 @@ export class AgentManager {
       runtime: {
         ...e.runtime,
         tokens: e.runtime.tokens ? { ...e.runtime.tokens } : null,
-        subagents: e.runtime.subagents.map((s) => ({ ...s }))
+        subagents: e.subagents.list()
       }
     }
   }

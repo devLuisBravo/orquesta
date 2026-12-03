@@ -1,14 +1,17 @@
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, session } from 'electron'
+import { app, BrowserWindow, dialog, session, shell } from 'electron'
+import treeKill from 'tree-kill'
 import { EVENT } from '@shared/ipc'
 import type { EventContract } from '@shared/ipc'
-import type { AppInfo } from '@shared/types'
-import { AgentManager } from './agents/agentManager'
+import type { AppInfo, ClaudeAuthStatus } from '@shared/types'
+import { AgentManager, buildPtyEnv } from './agents/agentManager'
 import type { AgentSessionHooks } from './agents/agentManager'
-import { windowsProcessOps } from './agents/processTree'
+import { unixProcessOps, windowsProcessOps } from './agents/processTree'
+import { createSubagentFiles } from './agents/subagents'
 import { currentBranch } from './agents/worktree'
+import { claudeAuthStatus, UNKNOWN_AUTH } from './env/claudeAuth'
 import { claudeVersion, findClaude } from './env/claudeBin'
 import { cleanEnv, resolveShellEnv } from './env/shellEnv'
 import type { Env } from './env/shellEnv'
@@ -17,7 +20,12 @@ import { HookServer } from './hooks/hookServer'
 import { findNode, writeSessionFiles } from './hooks/sessionSettings'
 import { registerIpc } from './ipc'
 import { appUserModelId, Notifier } from './notify'
+import { ProcRunner } from './procs/procRunner'
+import { SetupManager } from './procs/setupTasks'
 import { nodePtyFactory } from './pty/ptyFactory'
+import { ServerManager, STOP_ALL_TIMEOUT_MS } from './servers/serverManager'
+import { findRegisteredRepo } from './spaces/scanRepos'
+import { LimitShare } from './stats/limitShare'
 import { RateLimitsState } from './stats/rateLimits'
 import { claudeProjectsDir, UsageTracker } from './stats/transcriptUsage'
 import { AppStore } from './store/appStore'
@@ -55,6 +63,18 @@ function getAppInfo(): Promise<AppInfo> {
   return appInfoPromise
 }
 
+/** Vacía la caché y vuelve a buscar `claude` (también en `~/.local/bin`), p. ej. tras instalarlo. */
+function recheckClaude(): Promise<AppInfo> {
+  appInfoPromise = null
+  return getAppInfo()
+}
+
+async function getClaudeAuthStatus(): Promise<ClaudeAuthStatus> {
+  const { claudePath } = await getAppInfo()
+  if (!claudePath) return { ...UNKNOWN_AUTH }
+  return claudeAuthStatus(claudePath, buildPtyEnv(await envPromise))
+}
+
 function send<C extends keyof EventContract>(channel: C, payload: EventContract[C]): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload)
 }
@@ -71,6 +91,7 @@ const usage = new UsageTracker({
   onUpdate: (agentId, tokens) => manager.setTokens(agentId, tokens)
 })
 const rateLimits = new RateLimitsState()
+const limitShare = new LimitShare()
 
 const manager: AgentManager = new AgentManager({
   ptyFactory: nodePtyFactory,
@@ -86,7 +107,10 @@ const manager: AgentManager = new AgentManager({
       console.error('[notify] No se pudo mostrar el aviso:', error)
     }
   },
-  onRemoved: (id) => usage.forget(id),
+  onRemoved: (id) => {
+    usage.forget(id)
+    limitShare.forget(id)
+  },
   pathExists: async (path) => {
     try {
       await fs.stat(path)
@@ -96,14 +120,59 @@ const manager: AgentManager = new AgentManager({
     }
   },
   currentBranch: async (dir) => currentBranch(dir, await envPromise),
-  processOps: process.platform === 'win32' ? windowsProcessOps : null
+  processOps: process.platform === 'win32' ? windowsProcessOps : null,
+  subagentFiles: createSubagentFiles(() => projectsDir)
 })
+
+const procs = new ProcRunner({
+  ptyFactory: nodePtyFactory,
+  emitData: (event) => send(EVENT.procData, event)
+})
+
+const setup = new SetupManager({
+  procs,
+  platform: process.platform,
+  homeDir: homedir(),
+  getEnv: () => envPromise,
+  getClaudePath: async () => (await getAppInfo()).claudePath,
+  emitUpdate: (info) => send(EVENT.setupUpdate, info)
+})
+
+const servers = new ServerManager({
+  procs,
+  platform: process.platform,
+  getServers: () => store.getServers(),
+  setServers: (list) => store.setServers(list),
+  findRepo: (projectPath) => findRegisteredRepo(projectPath, store.getSpaces()),
+  getEnv: () => envPromise,
+  emitUpdate: (info) => send(EVENT.serverUpdate, info),
+  emitRemoved: (id) => send(EVENT.serverRemoved, id),
+  openExternal: (url) => shell.openExternal(url),
+  processOps: process.platform === 'win32' ? windowsProcessOps : unixProcessOps,
+  treeKill: (pid) =>
+    new Promise<void>((resolve, reject) => treeKill(pid, (error) => (error ? reject(error) : resolve())))
+})
+
+/** Agentes y servidores en paralelo, con el tope total de los servidores. */
+async function closeEverything(): Promise<void> {
+  await Promise.allSettled([manager.closeAll(), servers.stopAll(STOP_ALL_TIMEOUT_MS)])
+}
+
+const hasLiveWork = (): boolean => manager.hasLiveAgents() || servers.liveCount() > 0
+
+function liveWorkMessage(agents: number, serverCount: number): string {
+  const a = agents === 1 ? '1 agente' : `${agents} agentes`
+  const s = serverCount === 1 ? '1 servidor' : `${serverCount} servidores`
+  if (agents > 0 && serverCount > 0) return `Hay ${a} y ${s} en marcha.`
+  return `Hay ${agents > 0 ? a : s} en marcha.`
+}
 
 const hookServer = new HookServer(
   createHookRouter({
     agents: manager,
     usage,
     rateLimits,
+    limitShare,
     emitRateLimits: (limits) => send(EVENT.rateLimits, limits)
   })
 )
@@ -151,19 +220,20 @@ app.on('web-contents-created', (_event, contents) => {
 
 async function confirmAndCloseAgents(win: BrowserWindow): Promise<boolean> {
   const live = manager.liveAgents().length
+  const liveServers = servers.liveCount()
   const { response } = await dialog.showMessageBox(win, {
     type: 'warning',
     title: 'Salir de Orquesta',
-    message: live === 1 ? 'Hay 1 agente en marcha.' : `Hay ${live} agentes en marcha.`,
+    message: liveWorkMessage(live, liveServers),
     detail:
-      'Si sales, se cerrarán todos: primero se intenta una salida limpia y, si no responden, se terminan. Los worktrees se conservan.',
-    buttons: ['Cerrar agentes y salir', 'Cancelar'],
+      'Si sales, se cerrará todo: primero se intenta una salida limpia y, si no responden, se terminan. Los worktrees se conservan.',
+    buttons: [live > 0 ? 'Cerrar agentes y salir' : 'Parar servidores y salir', 'Cancelar'],
     defaultId: 1,
     cancelId: 1,
     noLink: true
   })
   if (response !== 0) return false
-  await manager.closeAll()
+  await closeEverything()
   return true
 }
 
@@ -195,7 +265,7 @@ function createWindow(): void {
 
   let confirming = false
   win.on('close', (event) => {
-    if (quitting || !manager.hasLiveAgents()) return
+    if (quitting || !hasLiveWork()) return
     event.preventDefault()
     if (confirming) return
     confirming = true
@@ -249,7 +319,12 @@ if (!app.requestSingleInstanceLock()) {
       homeDir: homedir(),
       getSessionHooks,
       getRateLimits: () => rateLimits.get(),
-      setBadge: (count, pngDataUrl) => notifier.setBadge(count, pngDataUrl)
+      setBadge: (count, pngDataUrl) => notifier.setBadge(count, pngDataUrl),
+      recheckClaude,
+      claudeAuthStatus: getClaudeAuthStatus,
+      setup,
+      servers,
+      procs
     })
     void getAppInfo()
     void getSessionHooks()
@@ -268,8 +343,11 @@ if (!app.requestSingleInstanceLock()) {
     event.preventDefault()
     usage.dispose()
     void hookServer.stop()
-    store
-      .flush()
+    // Si se sale sin pasar por la confirmación de la ventana, no pueden quedar agentes ni servidores vivos.
+    const closing = hasLiveWork() ? closeEverything() : Promise.resolve()
+    closing
+      .catch((error) => console.error('[app] Error al cerrar agentes y servidores:', error))
+      .then(() => store.flush())
       .catch((error) => console.error('[app] No se pudo guardar al salir:', error))
       .finally(() => {
         flushed = true
