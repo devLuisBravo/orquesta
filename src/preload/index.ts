@@ -31,7 +31,16 @@ function subscribe<C extends keyof EventContract>(
 
 const api: OrquestaApi = {
   app: {
-    info: () => invoke(INVOKE.appInfo)
+    info: () => invoke(INVOKE.appInfo),
+    setBadge: (count, pngDataUrl) => invoke(INVOKE.setBadge, count, pngDataUrl)
+  },
+  settings: {
+    get: () => invoke(INVOKE.settingsGet),
+    set: (patch) => invoke(INVOKE.settingsSet, patch)
+  },
+  limits: {
+    get: () => invoke(INVOKE.rateLimitsGet),
+    onUpdate: (listener) => subscribe(EVENT.rateLimits, listener)
   },
   spaces: {
     list: () => invoke(INVOKE.spacesList),
@@ -52,7 +61,9 @@ const api: OrquestaApi = {
     write: (agentId, data) => send(SEND.agentWrite, agentId, data),
     resize: (agentId, cols, rows) => send(SEND.agentResize, agentId, cols, rows),
     onData: (listener) => subscribe(EVENT.agentData, listener),
-    onUpdate: (listener) => subscribe(EVENT.agentUpdate, listener)
+    onUpdate: (listener) => subscribe(EVENT.agentUpdate, listener),
+    onAlert: (listener) => subscribe(EVENT.agentAlert, listener),
+    onFocusRequest: (listener) => subscribe(EVENT.focusAgent, listener)
   },
   clipboard: {
     readText: () => invoke(INVOKE.clipboardRead),
