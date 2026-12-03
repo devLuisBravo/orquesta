@@ -11,6 +11,7 @@ import {
   useStore
 } from '@renderer/state/store'
 import { connectShortcuts, connectTheme } from '@renderer/state/connect'
+import { connectUpdates } from '@renderer/state/updateStore'
 import { errorMessage } from '@renderer/lib/api'
 import { TopBar } from '@renderer/components/layout/TopBar'
 import { LeftSidebar } from '@renderer/components/layout/LeftSidebar'
@@ -21,6 +22,7 @@ import { ConfirmDialog } from '@renderer/components/dialogs/ConfirmDialog'
 import { ClaudeBanners } from '@renderer/components/ClaudeBanners'
 import { WelcomeScreen } from '@renderer/components/WelcomeScreen'
 import { LastSessionBanner } from '@renderer/components/LastSessionBanner'
+import { UpdateBanner } from '@renderer/components/UpdateBanner'
 import { ArchiveDialog } from '@renderer/components/dialogs/ArchiveDialog'
 import { RestartAgentsDialog } from '@renderer/components/settings/RestartAgentsDialog'
 
@@ -43,7 +45,8 @@ export default function App(): React.JSX.Element {
         connectSetupUpdates,
         connectUiMemory,
         connectTheme,
-        connectShortcuts
+        connectShortcuts,
+        connectUpdates
       ]) {
         disconnects.push(connect())
       }
@@ -61,6 +64,7 @@ export default function App(): React.JSX.Element {
       <TopBar />
       {initialized && !welcome && <ClaudeBanners />}
       {initialized && !welcome && <LastSessionBanner />}
+      {initialized && <UpdateBanner />}
       <div className="flex min-h-0 flex-1">
         <LeftSidebar />
         {welcome ? <WelcomeScreen /> : <CenterView />}

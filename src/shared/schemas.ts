@@ -26,6 +26,7 @@ import {
   type DevServerConfigInput,
   type LaunchRequest,
   SETUP_TASKS,
+  UPDATE_OPEN_KINDS,
   type Space
 } from './types'
 
@@ -116,7 +117,8 @@ export const AgentRecordSchema: z.ZodType<AgentRecord> = z.object({
 export const AppSettingsSchema: z.ZodType<AppSettings> = z.object({
   soundEnabled: z.boolean(),
   volume: z.number().min(0).max(1),
-  theme: z.enum(APP_THEMES)
+  theme: z.enum(APP_THEMES),
+  checkUpdates: z.boolean()
 })
 
 /** Cambio parcial de ajustes: solo claves conocidas. */
@@ -124,7 +126,8 @@ export const AppSettingsPatchSchema: z.ZodType<Partial<AppSettings>> = z
   .object({
     soundEnabled: z.boolean().optional(),
     volume: z.number().min(0).max(1).optional(),
-    theme: z.enum(APP_THEMES).optional()
+    theme: z.enum(APP_THEMES).optional(),
+    checkUpdates: z.boolean().optional()
   })
   .strict()
 
@@ -410,7 +413,9 @@ export const invokeArgSchemas: InvokeArgSchemas = {
   [INVOKE.configRead]: z.tuple([PathSchema, ConfigFileRefSchema]),
   [INVOKE.configPreview]: z.tuple([PathSchema, ConfigEditSchema]),
   [INVOKE.configApply]: z.tuple([PathSchema, ConfigEditSchema, BaseHashesSchema]),
-  [INVOKE.configWatch]: z.tuple([PathSchema.nullable()])
+  [INVOKE.configWatch]: z.tuple([PathSchema.nullable()]),
+  [INVOKE.updatesCheck]: z.tuple([]),
+  [INVOKE.updatesOpen]: z.tuple([z.enum(UPDATE_OPEN_KINDS)])
 }
 
 type SendArgSchemas = {

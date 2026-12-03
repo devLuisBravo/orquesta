@@ -1,4 +1,4 @@
-import { existsSync, promises as fs } from 'node:fs'
+import { existsSync, promises as fs, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, nativeTheme, session, shell } from 'electron'
@@ -33,6 +33,7 @@ import { LimitShare } from './stats/limitShare'
 import { RateLimitsState } from './stats/rateLimits'
 import { claudeProjectsDir, UsageTracker } from './stats/transcriptUsage'
 import { AppStore } from './store/appStore'
+import { parseReleasesRepo, UpdateChecker } from './updates/updateChecker'
 
 let mainWindow: BrowserWindow | null = null
 let quitting = false
@@ -174,6 +175,26 @@ const config = new ConfigService({
   getDisabledHooks: () => store.getDisabledHooks(),
   setDisabledHooks: (list) => store.setDisabledHooks(list),
   forbiddenDirs: [join(homedir(), '.claude'), ...(process.env['CLAUDE_CONFIG_DIR'] ? [process.env['CLAUDE_CONFIG_DIR']] : [])]
+})
+
+/** `orquesta.releasesRepo` del package.json de la app (va en el asar). null = sin aviso de versiones. */
+function readReleasesRepo(): string | null {
+  try {
+    return parseReleasesRepo(JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')))
+  } catch (error) {
+    console.warn('[updates] No se pudo leer package.json:', error)
+    return null
+  }
+}
+
+const updates = new UpdateChecker({
+  releasesRepo: readReleasesRepo(),
+  currentVersion: app.getVersion(),
+  platform: process.platform,
+  fetch: (url, init) => fetch(url, init),
+  isAutoEnabled: () => store.getSettings().checkUpdates,
+  emitAvailable: (result) => send(EVENT.updateAvailable, result),
+  openExternal: (url) => shell.openExternal(url)
 })
 
 /** Cierre de la app: agentes y servidores en paralelo, con el tope total de los servidores. */
@@ -381,11 +402,13 @@ if (!app.requestSingleInstanceLock()) {
       servers,
       procs,
       config,
-      configWatcher
+      configWatcher,
+      updates
     })
     void getAppInfo()
     void getSessionHooks()
     createWindow()
+    updates.start()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })
@@ -399,6 +422,7 @@ if (!app.requestSingleInstanceLock()) {
     if (flushed) return
     event.preventDefault()
     usage.dispose()
+    updates.stop()
     void hookServer.stop()
     void configWatcher.close()
     // Si se sale sin pasar por la confirmación de la ventana, no pueden quedar agentes ni servidores vivos.

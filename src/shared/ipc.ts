@@ -34,6 +34,8 @@ import type {
   Space,
   SpacesState,
   SubagentPeek,
+  UpdateCheckResult,
+  UpdateOpenKind,
   WorktreeStatus
 } from './types'
 
@@ -121,7 +123,11 @@ export const INVOKE = {
   /** Escribe (atómico) si valida y si los archivos no cambiaron desde `baseHashes`. */
   configApply: 'config:apply',
   /** Vigila los archivos de configuración de un proyecto (uno a la vez; null = ninguno). */
-  configWatch: 'config:watch'
+  configWatch: 'config:watch',
+  /** Comprueba ahora si hay versión nueva (aunque `checkUpdates` esté desactivado). */
+  updatesCheck: 'updates:check',
+  /** Abre la descarga o la página de la última comprobación; la URL la pone main. */
+  updatesOpen: 'updates:open'
 } as const
 
 /** Canales renderer → main sin respuesta (`ipcRenderer.send` / `ipcMain.on`). */
@@ -148,7 +154,9 @@ export const EVENT = {
   /** Un servidor se borró de la configuración. */
   serverRemoved: 'server:removed',
   setupUpdate: 'setup:update',
-  configChanged: 'config:changed'
+  configChanged: 'config:changed',
+  /** Hay una versión nueva (como mucho una vez por versión y por arranque). */
+  updateAvailable: 'update:available'
 } as const
 
 type Values<T> = T[keyof T]
@@ -211,6 +219,8 @@ export interface InvokeContract {
     result: ProjectConfigOverview
   }
   [INVOKE.configWatch]: { args: [projectPath: string | null]; result: void }
+  [INVOKE.updatesCheck]: { args: []; result: UpdateCheckResult }
+  [INVOKE.updatesOpen]: { args: [kind: UpdateOpenKind]; result: void }
 }
 
 export interface SendContract {
@@ -231,6 +241,7 @@ export interface EventContract {
   [EVENT.serverRemoved]: string
   [EVENT.setupUpdate]: SetupTaskInfo
   [EVENT.configChanged]: ConfigChangedEvent
+  [EVENT.updateAvailable]: UpdateCheckResult
 }
 
 /**
@@ -332,5 +343,11 @@ export interface OrquestaApi {
   }
   shell: {
     openExternal(url: string): Promise<void>
+  }
+  /** Aviso de versión nueva vía GitHub Releases. */
+  updates: {
+    check(): Promise<UpdateCheckResult>
+    open(kind: UpdateOpenKind): Promise<void>
+    onAvailable(listener: (result: UpdateCheckResult) => void): () => void
   }
 }
