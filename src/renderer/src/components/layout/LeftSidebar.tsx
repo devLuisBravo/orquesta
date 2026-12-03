@@ -7,6 +7,7 @@ import { sortProjectsByUse, sortSpacesByUse } from '@renderer/lib/recent'
 import { projectServerState, SERVER_STYLE, type ProjectServerState } from '@renderer/lib/servers'
 import { CloseIcon, FolderIcon, PlusIcon } from '../icons'
 import { StatusDot } from '../StatusDot'
+import { AgentsMiniList } from '../AgentsMiniList'
 
 /** Estado más urgente de un grupo de agentes: naranja > rojo > azul > verde > gris. */
 function groupState(agents: AgentInfo[]): VisibleState | null {
@@ -217,6 +218,8 @@ export function LeftSidebar(): React.JSX.Element {
           </ul>
         )}
       </div>
+
+      <AgentsMiniList />
     </aside>
   )
 }
