@@ -24,9 +24,9 @@ describe('formatLimitShare', () => {
   })
 
   it('entero desde 1, un decimal en español por debajo', () => {
-    expect(formatLimitShare(4.4)).toBe('~4 % de 5h')
-    expect(formatLimitShare(1)).toBe('~1 % de 5h')
-    expect(formatLimitShare(0.42)).toBe('~0,4 % de 5h')
-    expect(formatLimitShare(0)).toBe('~0 % de 5h')
+    expect(formatLimitShare(4.4)).toBe('~4 %')
+    expect(formatLimitShare(1)).toBe('~1 %')
+    expect(formatLimitShare(0.42)).toBe('~0,4 %')
+    expect(formatLimitShare(0)).toBe('~0 %')
   })
 })

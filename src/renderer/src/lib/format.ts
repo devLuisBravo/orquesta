@@ -46,13 +46,13 @@ export function visibleTokens(tokens: TokenUsage): number {
   return tokens.input + tokens.cacheCreation + tokens.output
 }
 
-/** "850 t", "12,3k t", "1,2M t". */
-export function formatTokens(count: number): string {
-  if (count < 1000) return `${count} t`
+/** "850 t", "12,3k t", "1,2M t". Con `unit = 'tokens'`: "87,9k tokens". */
+export function formatTokens(count: number, unit = 't'): string {
+  if (count < 1000) return `${count} ${unit}`
   if (count < 1_000_000) {
-    return `${(count / 1000).toLocaleString(LOCALE, { maximumFractionDigits: 1 })}k t`
+    return `${(count / 1000).toLocaleString(LOCALE, { maximumFractionDigits: 1 })}k ${unit}`
   }
-  return `${(count / 1_000_000).toLocaleString(LOCALE, { maximumFractionDigits: 1 })}M t`
+  return `${(count / 1_000_000).toLocaleString(LOCALE, { maximumFractionDigits: 1 })}M ${unit}`
 }
 
 function formatInt(n: number): string {

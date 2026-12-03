@@ -12,6 +12,7 @@ import { paneIndex, paneRects, type CellRect, type Pane } from '@renderer/lib/pa
 import { BranchIcon, CloseIcon, MaximizeIcon, PlusIcon, PowerIcon, RestoreIcon } from '../icons'
 import { StatusDot } from '../StatusDot'
 import { AgentColorPicker } from '../AgentColorPicker'
+import { EffortBars } from '../EffortBars'
 import { TerminalView } from '../terminal/TerminalView'
 import { SettingsView } from '../settings/SettingsView'
 
@@ -153,6 +154,7 @@ function AgentPaneHeader({
       <span className={`min-w-12 truncate text-fg ${alive ? '' : 'opacity-70'}`} title={record.title}>
         {record.title}
       </span>
+      <EffortBars level={runtime.effort ?? record.effort ?? null} size="sm" />
       <span className={`hidden shrink-0 text-[11px] @2xs:inline ${STATE_STYLE[state].text}`}>{label}</span>
       {record.branch && (
         <span className="hidden min-w-0 items-center gap-1 text-[11px] text-dim @md:flex" title={record.branch}>
