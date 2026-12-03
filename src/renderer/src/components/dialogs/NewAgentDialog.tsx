@@ -1,0 +1,360 @@
+import { useEffect, useMemo, useState } from 'react'
+import {
+  EFFORT_LEVELS,
+  MODEL_ALIASES,
+  PERMISSION_MODES,
+  WORKTREE_NO_COMMITS_MESSAGE
+} from '@shared/types'
+import type { AgentKind, EffortLevel, PermissionMode, ProjectInspection } from '@shared/types'
+import { slugify, uniqueSlug, worktreeBranch } from '@shared/slug'
+import { useStore } from '@renderer/state/store'
+import { errorMessage, getApi } from '@renderer/lib/api'
+import { getLastTerminalSize } from '@renderer/lib/terminalBus'
+import {
+  BASE_SOURCE_LABELS,
+  baseName,
+  EFFORT_LABELS,
+  PERMISSION_LABELS
+} from '@renderer/lib/format'
+import { BranchIcon, ChevronIcon } from '../icons'
+import { buttonClass, Modal } from './Modal'
+
+const CUSTOM_MODEL = '__custom__'
+
+const fieldClass =
+  'w-full rounded border border-line bg-bg px-2 py-1.5 text-fg outline-none placeholder:text-dim focus:border-accent/60'
+
+function Field({ label, children }: { label: string; children: React.ReactNode }): React.JSX.Element {
+  return (
+    <label className="flex flex-col gap-1">
+      <span className="text-[11px] text-muted">{label}</span>
+      {children}
+    </label>
+  )
+}
+
+function KindOption({
+  checked,
+  disabled,
+  onSelect,
+  title,
+  hint
+}: {
+  checked: boolean
+  disabled?: boolean
+  onSelect(): void
+  title: string
+  hint: string
+}): React.JSX.Element {
+  return (
+    <label
+      className={`flex flex-1 cursor-pointer items-start gap-2 rounded border px-2.5 py-2 ${
+        checked ? 'border-accent/50 bg-accent/10' : 'border-line hover:bg-hover'
+      } ${disabled ? 'cursor-not-allowed opacity-45 hover:bg-transparent' : ''}`}
+    >
+      <input
+        type="radio"
+        name="agent-kind"
+        className="mt-0.5 accent-[#7aa2f7]"
+        checked={checked}
+        disabled={disabled}
+        onChange={onSelect}
+      />
+      <span className="flex min-w-0 flex-col">
+        <span className="text-fg">{title}</span>
+        <span className="truncate text-[11px] text-dim" title={hint}>
+          {hint}
+        </span>
+      </span>
+    </label>
+  )
+}
+
+export function NewAgentDialog({ projectPath }: { projectPath: string }): React.JSX.Element {
+  const closeNewAgent = useStore((s) => s.closeNewAgent)
+  const launchAgent = useStore((s) => s.launchAgent)
+  const project = useStore((s) => s.projects.find((p) => p.path === projectPath))
+  const projectName = project?.name ?? baseName(projectPath)
+
+  const [inspection, setInspection] = useState<ProjectInspection | null>(null)
+  const [inspectError, setInspectError] = useState<string | null>(null)
+
+  const [title, setTitle] = useState('')
+  const [kind, setKind] = useState<AgentKind>('claude')
+  const [worktree, setWorktree] = useState(false)
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  const [modelChoice, setModelChoice] = useState('')
+  const [customModel, setCustomModel] = useState('')
+  const [effort, setEffort] = useState<EffortLevel | ''>('')
+  const [permissionMode, setPermissionMode] = useState<PermissionMode | ''>('')
+  const [launching, setLaunching] = useState(false)
+  const [launchError, setLaunchError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    getApi()
+      .projects.inspect(projectPath)
+      .then((result) => {
+        if (cancelled) return
+        setInspection(result)
+        setKind(result.orchestrator ? 'orchestrator' : 'claude')
+        setWorktree(result.hasCommits && result.liveAgentCount > 0)
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setInspectError(errorMessage(err))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [projectPath])
+
+  const slug = useMemo(
+    () => uniqueSlug(slugify(title), inspection?.takenWorktreeSlugs ?? []),
+    [title, inspection]
+  )
+
+  const model = modelChoice === CUSTOM_MODEL ? customModel.trim() : modelChoice
+  const canWorktree = inspection?.hasCommits ?? false
+  const canLaunch =
+    inspection !== null &&
+    title.trim() !== '' &&
+    !launching &&
+    !(modelChoice === CUSTOM_MODEL && model === '')
+
+  async function launch(): Promise<void> {
+    if (!canLaunch) return
+    setLaunching(true)
+    setLaunchError(null)
+    const size = getLastTerminalSize()
+    try {
+      await launchAgent({
+        projectPath,
+        title: title.trim(),
+        kind,
+        worktree: worktree && canWorktree,
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
+        ...(permissionMode ? { permissionMode } : {}),
+        ...(size ? { cols: size.cols, rows: size.rows } : {})
+      })
+      closeNewAgent()
+    } catch (err) {
+      setLaunchError(errorMessage(err))
+      setLaunching(false)
+    }
+  }
+
+  const advancedSummary = [
+    model ? `modelo ${model}` : null,
+    effort ? `esfuerzo ${EFFORT_LABELS[effort].toLowerCase()}` : null,
+    permissionMode ? PERMISSION_LABELS[permissionMode].split(' (')[0].toLowerCase() : null
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+  const base = inspection?.worktreeBase
+
+  return (
+    <Modal title="Nuevo agente" subtitle={`${projectName} · ${projectPath}`} onClose={closeNewAgent}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          void launch()
+        }}
+      >
+        <div className="flex flex-col gap-4 px-4 py-4">
+          <Field label="Título">
+            <input
+              autoFocus
+              className={fieldClass}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="p. ej. Revisión UI home"
+              maxLength={120}
+              spellCheck={false}
+            />
+          </Field>
+
+          {inspectError ? (
+            <p className="rounded border border-danger/30 bg-danger/10 px-2.5 py-2 text-danger">
+              No se pudo inspeccionar el repo: {inspectError}
+            </p>
+          ) : !inspection ? (
+            <p className="text-dim">Inspeccionando el repo…</p>
+          ) : (
+            <>
+              <div className="flex flex-col gap-1">
+                <span className="text-[11px] text-muted">Tipo</span>
+                <div className="flex gap-2">
+                  <KindOption
+                    checked={kind === 'orchestrator'}
+                    disabled={!inspection.orchestrator}
+                    onSelect={() => setKind('orchestrator')}
+                    title="Orquestador"
+                    hint={
+                      inspection.orchestrator
+                        ? `--agent ${inspection.orchestrator.agentName}`
+                        : 'Sin .claude/agents/orquestador.md'
+                    }
+                  />
+                  <KindOption
+                    checked={kind === 'claude'}
+                    onSelect={() => setKind('claude')}
+                    title="Claude normal"
+                    hint="Sesión estándar"
+                  />
+                </div>
+              </div>
+
+              <div
+                className={`flex flex-col gap-2 rounded border border-line px-2.5 py-2 ${
+                  canWorktree ? '' : 'opacity-70'
+                }`}
+              >
+                <label
+                  className={`flex items-center gap-2 ${canWorktree ? 'cursor-pointer' : 'cursor-not-allowed'}`}
+                >
+                  <input
+                    type="checkbox"
+                    className="accent-[#7aa2f7]"
+                    checked={worktree && canWorktree}
+                    disabled={!canWorktree}
+                    onChange={(e) => setWorktree(e.target.checked)}
+                  />
+                  <span className="text-fg">Aislar en worktree</span>
+                  {inspection.liveAgentCount > 0 && (
+                    <span className="text-[11px] text-dim">
+                      ({inspection.liveAgentCount} agente{inspection.liveAgentCount === 1 ? '' : 's'} vivo
+                      {inspection.liveAgentCount === 1 ? '' : 's'} en este repo)
+                    </span>
+                  )}
+                </label>
+
+                {!canWorktree ? (
+                  <p className="text-[11px] leading-relaxed text-warn">{WORKTREE_NO_COMMITS_MESSAGE}</p>
+                ) : (
+                  <div
+                    className={`flex flex-col gap-1 pl-5 text-[11px] ${worktree ? 'text-muted' : 'text-dim'}`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <BranchIcon className="size-3 shrink-0" />
+                      <span className="truncate text-fg">{worktreeBranch(slug)}</span>
+                      <span className="truncate text-dim">en .claude/worktrees/{slug}</span>
+                    </div>
+                    {base && (
+                      <div>
+                        Rama base: <span className="text-fg">{base.ref ?? 'HEAD'}</span>{' '}
+                        <span className="text-dim">
+                          (worktree.baseRef = {base.mode}, {BASE_SOURCE_LABELS[base.modeSource]})
+                        </span>
+                      </div>
+                    )}
+                    {base?.fellBackToLocal && (
+                      <div className="text-warn">
+                        No se pudo resolver origin/HEAD: saldrá de la rama local actual.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvanced((v) => !v)}
+                  className="flex items-center gap-1.5 self-start text-muted hover:text-fg"
+                  aria-expanded={showAdvanced}
+                >
+                  <ChevronIcon className={`size-3 transition-transform ${showAdvanced ? 'rotate-90' : ''}`} />
+                  Opciones
+                  {!showAdvanced && advancedSummary && (
+                    <span className="text-[11px] text-dim">· {advancedSummary}</span>
+                  )}
+                </button>
+
+                {showAdvanced && (
+                  <div className="grid grid-cols-2 gap-3 pl-4">
+                    <Field label="Modelo">
+                      <select
+                        className={fieldClass}
+                        value={modelChoice}
+                        onChange={(e) => setModelChoice(e.target.value)}
+                      >
+                        <option value="">Por defecto</option>
+                        {MODEL_ALIASES.map((alias) => (
+                          <option key={alias} value={alias}>
+                            {alias}
+                          </option>
+                        ))}
+                        <option value={CUSTOM_MODEL}>Otro (ID completo)…</option>
+                      </select>
+                    </Field>
+                    <Field label="Esfuerzo">
+                      <select
+                        className={fieldClass}
+                        value={effort}
+                        onChange={(e) => setEffort(e.target.value as EffortLevel | '')}
+                      >
+                        <option value="">Por defecto</option>
+                        {EFFORT_LEVELS.map((level) => (
+                          <option key={level} value={level}>
+                            {EFFORT_LABELS[level]}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    {modelChoice === CUSTOM_MODEL && (
+                      <div className="col-span-2">
+                        <Field label="ID del modelo">
+                          <input
+                            className={fieldClass}
+                            value={customModel}
+                            onChange={(e) => setCustomModel(e.target.value)}
+                            placeholder="p. ej. claude-opus-5-5"
+                            spellCheck={false}
+                          />
+                        </Field>
+                      </div>
+                    )}
+                    <div className="col-span-2">
+                      <Field label="Modo de permisos">
+                        <select
+                          className={fieldClass}
+                          value={permissionMode}
+                          onChange={(e) => setPermissionMode(e.target.value as PermissionMode | '')}
+                        >
+                          <option value="">Por defecto (según los settings del repo)</option>
+                          {PERMISSION_MODES.map((mode) => (
+                            <option key={mode} value={mode}>
+                              {PERMISSION_LABELS[mode]}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {launchError && (
+            <p className="rounded border border-danger/30 bg-danger/10 px-2.5 py-2 text-danger select-text">
+              {launchError}
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-line px-4 py-3">
+          <span className="mr-auto text-[11px] text-dim">Enter lanza · Esc cierra</span>
+          <button type="button" className={buttonClass.ghost} onClick={closeNewAgent}>
+            Cancelar
+          </button>
+          <button type="submit" className={buttonClass.primary} disabled={!canLaunch}>
+            {launching ? 'Lanzando…' : 'Lanzar'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}

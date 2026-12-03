@@ -1,0 +1,296 @@
+import { Terminal } from '@xterm/xterm'
+import type { ITheme } from '@xterm/xterm'
+import { FitAddon } from '@xterm/addon-fit'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { WebLinksAddon } from '@xterm/addon-web-links'
+import { WebglAddon } from '@xterm/addon-webgl'
+import type { AgentDataEvent } from '@shared/types'
+import { getApi } from '@renderer/lib/api'
+import { setLastTerminalSize, subscribeAgentData } from '@renderer/lib/terminalBus'
+
+const RESIZE_DEBOUNCE_MS = 80
+/** Pausa entre `cols-1` y `cols` para que el TUI vea dos cambios de tamaño y se redibuje entero. */
+const REDRAW_GAP_MS = 60
+
+export const TERMINAL_THEME: ITheme = {
+  background: '#0b0d12',
+  foreground: '#d7dce5',
+  cursor: '#c0caf5',
+  cursorAccent: '#0b0d12',
+  selectionBackground: '#2e3a55',
+  black: '#1a1e27',
+  red: '#f7768e',
+  green: '#9ece6a',
+  yellow: '#e0af68',
+  blue: '#7aa2f7',
+  magenta: '#bb9af7',
+  cyan: '#7dcfff',
+  white: '#c0caf5',
+  brightBlack: '#545c70',
+  brightRed: '#ff8fa3',
+  brightGreen: '#b3e083',
+  brightYellow: '#f0c788',
+  brightBlue: '#94b6ff',
+  brightMagenta: '#ccb0ff',
+  brightCyan: '#a0dcff',
+  brightWhite: '#e6ebf5'
+}
+
+/**
+ * Una instancia de xterm por agente. Vive mientras el agente esté en la lista: cambiar de pestaña
+ * solo cambia `setVisible`, nunca la destruye.
+ */
+export class TerminalController {
+  private readonly term: Terminal
+  private readonly fit = new FitAddon()
+  private webgl: WebglAddon | null = null
+  private readonly resizeObserver: ResizeObserver
+  private readonly unsubscribeData: () => void
+  private readonly disposeInput: { dispose(): void }[]
+
+  private visible = false
+  private inputEnabled = true
+  private disposed = false
+  /**
+   * Congelado al empezar un cierre pedido por el usuario: se descarta la salida que llegue después.
+   * Claude dibuja en la pantalla alternativa; al salir vuelve a la principal (vacía) y ConPTY la limpia,
+   * así que sin congelar el terminal quedaría en blanco en vez de mostrar la última pantalla.
+   */
+  private frozen = false
+  /** Hasta que se escribe el snapshot, los eventos se encolan. */
+  private ready = false
+  private queue: AgentDataEvent[] = []
+  private lastSeq = -1
+  /** Tras repetir un buffer hay que forzar que el TUI se redibuje (en cuanto el terminal se vea). */
+  private needsRedraw = false
+  private lastSent: { cols: number; rows: number } | null = null
+  private resizeTimer: ReturnType<typeof setTimeout> | null = null
+  private redrawTimer: ReturnType<typeof setTimeout> | null = null
+  private showFrame: number | null = null
+
+  constructor(
+    private readonly agentId: string,
+    container: HTMLElement
+  ) {
+    const api = getApi()
+    this.term = new Terminal({
+      allowProposedApi: true,
+      fontFamily: "'Cascadia Mono', 'JetBrains Mono', Consolas, monospace",
+      fontSize: 13,
+      lineHeight: 1.15,
+      cursorBlink: true,
+      scrollback: 10000,
+      theme: TERMINAL_THEME,
+      macOptionIsMeta: true
+    })
+
+    this.term.loadAddon(this.fit)
+    this.term.loadAddon(new Unicode11Addon())
+    this.term.unicode.activeVersion = '11'
+    this.term.loadAddon(
+      new WebLinksAddon((event, uri) => {
+        event.preventDefault()
+        void api.shell.openExternal(uri).catch(() => undefined)
+      })
+    )
+
+    this.term.open(container)
+    this.loadWebgl()
+    this.term.attachCustomKeyEventHandler((event) => this.handleKey(event))
+
+    this.disposeInput = [
+      this.term.onData((data) => {
+        if (this.inputEnabled) api.agents.write(this.agentId, data)
+      }),
+      this.term.onBinary((data) => {
+        if (this.inputEnabled) api.agents.write(this.agentId, data)
+      })
+    ]
+
+    // Primero la suscripción (encolando), luego el snapshot: así no se pierde ni se duplica nada.
+    this.unsubscribeData = subscribeAgentData(agentId, (event) => this.handleData(event))
+    void this.replay()
+
+    this.resizeObserver = new ResizeObserver(() => this.scheduleFit())
+    this.resizeObserver.observe(container)
+  }
+
+  setVisible(visible: boolean): void {
+    const wasHidden = !this.visible
+    this.visible = visible
+    if (!visible || !wasHidden || this.disposed) return
+    // Al mostrar una pestaña oculta: siempre fit + resize (en el siguiente frame, ya con el layout hecho).
+    if (this.showFrame !== null) cancelAnimationFrame(this.showFrame)
+    this.showFrame = requestAnimationFrame(() => {
+      this.showFrame = null
+      this.fitAndResize(true)
+      this.term.refresh(0, this.term.rows - 1)
+      this.term.focus()
+    })
+  }
+
+  setInputEnabled(enabled: boolean): void {
+    this.inputEnabled = enabled
+    this.term.options.disableStdin = !enabled
+    this.term.options.cursorBlink = enabled
+  }
+
+  /** Deja de pintar la salida del agente (definitivo). Ver `frozen`. */
+  freeze(): void {
+    this.frozen = true
+  }
+
+  focus(): void {
+    this.term.focus()
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.resizeObserver.disconnect()
+    this.unsubscribeData()
+    if (this.resizeTimer) clearTimeout(this.resizeTimer)
+    if (this.redrawTimer) clearTimeout(this.redrawTimer)
+    if (this.showFrame !== null) cancelAnimationFrame(this.showFrame)
+    for (const d of this.disposeInput) d.dispose()
+    this.webgl?.dispose()
+    this.webgl = null
+    this.term.dispose()
+  }
+
+  private loadWebgl(): void {
+    try {
+      const webgl = new WebglAddon()
+      // Si se pierde el contexto (p. ej. demasiados WebGL abiertos), xterm vuelve al render DOM.
+      webgl.onContextLoss(() => {
+        webgl.dispose()
+        if (this.webgl === webgl) this.webgl = null
+      })
+      this.term.loadAddon(webgl)
+      this.webgl = webgl
+    } catch {
+      this.webgl = null
+    }
+  }
+
+  private async replay(): Promise<void> {
+    let snapshot: { data: string; seq: number } = { data: '', seq: -1 }
+    try {
+      snapshot = await getApi().agents.getBuffer(this.agentId)
+    } catch {
+      // Sin buffer (agente ya descartado en main, por ejemplo): se sigue con lo que llegue.
+    }
+    if (this.disposed) return
+
+    if (snapshot.data) this.term.write(snapshot.data)
+    this.lastSeq = snapshot.seq
+    this.ready = true
+    const pending = this.queue
+    this.queue = []
+    for (const event of pending) this.handleData(event)
+
+    if (snapshot.data) {
+      this.needsRedraw = true
+      if (this.visible) this.fitAndResize(true)
+    }
+  }
+
+  private handleData(event: AgentDataEvent): void {
+    if (!this.ready) {
+      this.queue.push(event)
+      return
+    }
+    if (event.seq <= this.lastSeq) return
+    this.lastSeq = event.seq
+    if (this.frozen) return
+    this.term.write(event.data)
+  }
+
+  private scheduleFit(): void {
+    if (this.resizeTimer) clearTimeout(this.resizeTimer)
+    this.resizeTimer = setTimeout(() => {
+      this.resizeTimer = null
+      this.fitAndResize(false)
+    }, RESIZE_DEBOUNCE_MS)
+  }
+
+  /** fit → `agents.resize`. Las pestañas ocultas no se ajustan. */
+  private fitAndResize(force: boolean): void {
+    if (!this.visible || this.disposed) return
+    const proposed = this.fit.proposeDimensions()
+    if (!proposed || !Number.isFinite(proposed.cols) || !Number.isFinite(proposed.rows)) return
+    if (proposed.cols < 2 || proposed.rows < 1) return
+
+    this.fit.fit()
+    const { cols, rows } = this.term
+    setLastTerminalSize(cols, rows)
+    if (!this.inputEnabled) return
+
+    const api = getApi()
+    if (this.needsRedraw && this.ready) {
+      // Resize de ida y vuelta para que el TUI de Claude redibuje la pantalla tras repetir el buffer.
+      this.needsRedraw = false
+      api.agents.resize(this.agentId, Math.max(cols - 1, 1), rows)
+      if (this.redrawTimer) clearTimeout(this.redrawTimer)
+      this.redrawTimer = setTimeout(() => {
+        this.redrawTimer = null
+        if (this.disposed) return
+        api.agents.resize(this.agentId, this.term.cols, this.term.rows)
+        this.lastSent = { cols: this.term.cols, rows: this.term.rows }
+      }, REDRAW_GAP_MS)
+      return
+    }
+
+    const changed = !this.lastSent || this.lastSent.cols !== cols || this.lastSent.rows !== rows
+    if (!force && !changed) return
+    api.agents.resize(this.agentId, cols, rows)
+    this.lastSent = { cols, rows }
+  }
+
+  /**
+   * Devuelve false para que xterm no procese la tecla.
+   * - Shift+Enter → `ESC CR` (Claude Code lo trata como salto de línea).
+   * - Ctrl+C con selección → copia; sin selección pasa `^C`.
+   * - Ctrl+V → pega una sola vez desde el portapapeles de main.
+   */
+  private handleKey(event: KeyboardEvent): boolean {
+    const api = getApi()
+    const ctrlOnly = event.ctrlKey && !event.altKey && !event.metaKey
+
+    if (event.key === 'Enter' && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      if (event.type === 'keydown') {
+        event.preventDefault()
+        if (this.inputEnabled) api.agents.write(this.agentId, '\x1b\r')
+      }
+      return false
+    }
+
+    if (ctrlOnly && !event.shiftKey && (event.key === 'c' || event.key === 'C')) {
+      if (!this.term.hasSelection()) return true
+      if (event.type === 'keydown') {
+        event.preventDefault()
+        const text = this.term.getSelection()
+        this.term.clearSelection()
+        void api.clipboard.writeText(text).catch(() => undefined)
+      }
+      return false
+    }
+
+    if (ctrlOnly && !event.shiftKey && (event.key === 'v' || event.key === 'V')) {
+      if (event.type === 'keydown') {
+        // preventDefault evita el evento `paste` nativo del textarea de xterm (si no, pegaría dos veces).
+        event.preventDefault()
+        if (this.inputEnabled) {
+          void api.clipboard
+            .readText()
+            .then((text) => {
+              if (text && !this.disposed) this.term.paste(text)
+            })
+            .catch(() => undefined)
+        }
+      }
+      return false
+    }
+
+    return true
+  }
+}
