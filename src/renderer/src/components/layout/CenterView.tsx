@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import type { AgentInfo, DevServerInfo, SetupTaskInfo } from '@shared/types'
+import { useShallow } from 'zustand/react/shallow'
+import type { AgentInfo, AgentStatus, DevServerInfo, SetupTaskInfo } from '@shared/types'
 import { selectedLayout, useStore } from '@renderer/state/store'
 import { useSettingsStore } from '@renderer/state/settingsStore'
 import { errorBanner, isAlive } from '@renderer/lib/format'
@@ -240,7 +241,7 @@ function ServerPaneHeader({
       style={{ height: HEADER_HEIGHT }}
     >
       <span
-        className={`inline-block size-2 shrink-0 rounded-full ${style.dot} ${style.pulse ? 'status-pulse' : ''}`}
+        className={`inline-block size-2 shrink-0 rounded-full ${style.dot}`}
         title={style.label}
       />
       <span className="min-w-0 truncate text-fg">
@@ -296,7 +297,7 @@ function SetupHeader({ info }: { info: SetupTaskInfo }): React.JSX.Element {
     <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
       <span
         className={`inline-block size-2 shrink-0 rounded-full ${
-          running ? 'status-pulse bg-status-working' : 'bg-status-done'
+          running ? 'bg-status-working' : 'bg-status-done'
         }`}
       />
       <span className="truncate text-fg">{SETUP_TASK_LABEL[info.task]}</span>
@@ -327,21 +328,31 @@ function Notice(): React.JSX.Element | null {
   )
 }
 
-/** Lo que muestra un panel, ya resuelto; null si su agente o servidor ya no existe. */
-type ResolvedPane = { kind: 'agent'; agent: AgentInfo } | { kind: 'server'; server: DevServerInfo }
+/**
+ * Lo que muestra un panel, ya resuelto; null si su agente o servidor ya no existe. Del agente solo el id y
+ * el estado del proceso (decide si hay aviso): el panel se suscribe a su agente, así la rejilla no se
+ * repinta con cada `agentUpdate`.
+ */
+type ResolvedPane = { kind: 'agent'; id: string; status: AgentStatus } | { kind: 'server'; server: DevServerInfo }
 
-function resolvePane(pane: Pane, agents: AgentInfo[], servers: DevServerInfo[]): ResolvedPane | null {
+function resolvePane(
+  pane: Pane,
+  agentIds: string[],
+  agentStatuses: AgentStatus[],
+  servers: DevServerInfo[]
+): ResolvedPane | null {
   if (pane.kind === 'agent') {
-    const agent = agents.find((a) => a.record.id === pane.id)
-    return agent ? { kind: 'agent', agent } : null
+    const index = agentIds.indexOf(pane.id)
+    const status = agentStatuses[index]
+    return index !== -1 && status ? { kind: 'agent', id: pane.id, status } : null
   }
   const server = servers.find((s) => s.config.id === pane.id)
   return server ? { kind: 'server', server } : null
 }
 
 function headerHeight(resolved: ResolvedPane): number {
-  const banner =
-    resolved.kind === 'agent' ? agentBanner(resolved.agent) !== null : Boolean(resolved.server.runtime.errorMessage)
+  // Igual que `agentBanner`: hay aviso si el agente no está vivo.
+  const banner = resolved.kind === 'agent' ? !isAlive(resolved.status) : Boolean(resolved.server.runtime.errorMessage)
   return HEADER_HEIGHT + (banner ? BANNER_HEIGHT : 0)
 }
 
@@ -359,20 +370,23 @@ function PaneFrame({
   focused: boolean
   maximized: boolean
   closable: boolean
-}): React.JSX.Element {
+}): React.JSX.Element | null {
   const focusPane = useStore((s) => s.focusPane)
-  const title = resolved.kind === 'agent' ? resolved.agent.record.title : `Servidor ${resolved.server.config.name}`
+  const agent = useStore((s) =>
+    resolved.kind === 'agent' ? (s.agents.find((a) => a.record.id === resolved.id) ?? null) : null
+  )
+  if (resolved.kind === 'agent' && !agent) return null
+  const title = agent ? agent.record.title : resolved.kind === 'server' ? `Servidor ${resolved.server.config.name}` : ''
   const controls: PaneControlsProps = { index, maximized, closable, title }
-  const color = resolved.kind === 'agent' ? agentColor(resolved.agent.record) : null
+  const color = agent ? agentColor(agent.record) : null
   const borderColor = color
     ? agentColorMix(color, focused ? 0.85 : 0.3)
     : focused
       ? 'var(--color-accent)'
       : 'var(--color-line)'
-  const banner =
-    resolved.kind === 'agent'
-      ? agentBanner(resolved.agent)
-      : resolved.server.runtime.errorMessage
+  const banner = agent
+    ? agentBanner(agent)
+    : resolved.kind === 'server' && resolved.server.runtime.errorMessage
         ? { text: resolved.server.runtime.errorMessage, error: true }
         : null
 
@@ -383,10 +397,10 @@ function PaneFrame({
       style={{ ...rectStyle(rect, FRAME_INSET), border: `${PANE_BORDER}px solid ${borderColor}` }}
       onMouseDown={() => focusPane(index)}
     >
-      {resolved.kind === 'agent' ? (
-        <AgentPaneHeader agent={resolved.agent} focused={focused} controls={controls} />
+      {agent ? (
+        <AgentPaneHeader agent={agent} focused={focused} controls={controls} />
       ) : (
-        <ServerPaneHeader server={resolved.server} focused={focused} controls={controls} />
+        resolved.kind === 'server' && <ServerPaneHeader server={resolved.server} focused={focused} controls={controls} />
       )}
       {banner && <Banner text={banner.text} error={banner.error} />}
     </section>
@@ -400,7 +414,9 @@ function PaneFrame({
  * terminal de una tarea de bienvenida.
  */
 export function CenterView(): React.JSX.Element {
-  const agents = useStore((s) => s.agents)
+  // Ids y estado del proceso (alineados por índice): lo único de los agentes que necesita la rejilla.
+  const agentIds = useStore(useShallow((s) => s.agents.map((a) => a.record.id)))
+  const agentStatuses = useStore(useShallow((s) => s.agents.map((a) => a.runtime.status)))
   const centerProc = useStore((s) => s.centerProc)
   const servers = useStore((s) => s.servers)
   const openedServerIds = useStore((s) => s.openedServerIds)
@@ -418,7 +434,7 @@ export function CenterView(): React.JSX.Element {
   const covered = viewedSetup !== null || showSettings
   const mountedServers = servers.filter((s) => openedServerIds.includes(s.config.id))
 
-  const resolved = layout.panes.map((pane) => resolvePane(pane, agents, servers))
+  const resolved = layout.panes.map((pane) => resolvePane(pane, agentIds, agentStatuses, servers))
   const rects = paneRects(layout.panes.length, layout.maximized)
   const single = layout.panes.length === 1
 
@@ -456,19 +472,20 @@ export function CenterView(): React.JSX.Element {
           )
         })}
 
-        {agents.map((agent) => {
-          const place = placement({ kind: 'agent', id: agent.record.id })
+        {agentIds.map((id, i) => {
+          const place = placement({ kind: 'agent', id })
+          const status = agentStatuses[i]
           return (
             <TerminalView
-              key={`agent:${agent.record.id}:${terminalEpoch[agent.record.id] ?? 0}`}
+              key={`agent:${id}:${terminalEpoch[id] ?? 0}`}
               kind="agent"
-              id={agent.record.id}
+              id={id}
               visible={place !== null}
               rect={place?.style}
               focused={place !== null && place.index === layout.focused}
               onActivate={place ? () => focusPane(place.index) : undefined}
-              alive={agent.runtime.status === 'running'}
-              closing={agent.runtime.status === 'closing'}
+              alive={status === 'running'}
+              closing={status === 'closing'}
             />
           )
         })}

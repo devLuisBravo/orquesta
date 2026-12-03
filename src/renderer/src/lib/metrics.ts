@@ -31,11 +31,14 @@ export const LIMIT_SHARE_TOOLTIP =
 
 export const LIMIT_SHARE_EMPTY_TOOLTIP = 'Aún no se ha movido el % de 5 h desde que empezó este agente'
 
+/** Creado una vez: `toLocaleString` con locale crea un formateador en cada llamada. */
+const ONE_DECIMAL = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 1 })
+
 /** "~4 %"; con un decimal por debajo de 1 ("~0,4 %"). null si no hay dato. */
 export function formatLimitShare(percent: number | null): string | null {
   if (percent === null || !Number.isFinite(percent)) return null
   const value = Math.max(0, percent)
   const text =
-    value < 1 ? value.toLocaleString('es-ES', { maximumFractionDigits: 1 }) : String(Math.round(value))
+    value < 1 ? ONE_DECIMAL.format(value) : String(Math.round(value))
   return `~${text} %`
 }

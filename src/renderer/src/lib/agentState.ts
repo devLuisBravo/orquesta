@@ -22,31 +22,19 @@ export interface VisibleStateStyle {
   /** Color del texto de la etiqueta. */
   text: string
   label: string
-  /** Pulso suave (solo trabajando); se desactiva con `prefers-reduced-motion`. */
-  pulse: boolean
 }
 
 export const STATE_STYLE: Record<VisibleState, VisibleStateStyle> = {
-  idle: { dot: 'bg-status-idle', text: 'text-muted', label: 'en espera', pulse: false },
-  working: { dot: 'bg-status-working', text: 'text-status-working', label: 'trabajando', pulse: true },
+  idle: { dot: 'bg-status-idle', text: 'text-muted', label: 'en espera' },
+  working: { dot: 'bg-status-working', text: 'text-status-working', label: 'trabajando' },
   // Hueco: terminó su turno pero volverá a trabajar solo (tareas en segundo plano, programadas o /goal).
-  waiting: {
-    dot: 'border-[1.5px] border-status-working',
-    text: 'text-status-working',
-    label: 'esperando',
-    pulse: false
-  },
-  'needs-input': {
-    dot: 'bg-status-needs-input',
-    text: 'text-status-needs-input',
-    label: 'te necesita',
-    pulse: false
-  },
-  done: { dot: 'bg-status-done', text: 'text-status-done', label: 'terminado', pulse: false },
-  seen: { dot: 'bg-status-done/40', text: 'text-status-done/60', label: 'visto', pulse: false },
-  failed: { dot: 'bg-status-error', text: 'text-status-error', label: 'error', pulse: false },
-  closing: { dot: 'bg-status-closing', text: 'text-muted', label: 'cerrando…', pulse: false },
-  closed: { dot: 'bg-status-closed', text: 'text-dim', label: 'cerrado', pulse: false }
+  waiting: { dot: 'border-[1.5px] border-status-working', text: 'text-status-working', label: 'esperando' },
+  'needs-input': { dot: 'bg-status-needs-input', text: 'text-status-needs-input', label: 'te necesita' },
+  done: { dot: 'bg-status-done', text: 'text-status-done', label: 'terminado' },
+  seen: { dot: 'bg-status-done/40', text: 'text-status-done/60', label: 'visto' },
+  failed: { dot: 'bg-status-error', text: 'text-status-error', label: 'error' },
+  closing: { dot: 'bg-status-closing', text: 'text-muted', label: 'cerrando…' },
+  closed: { dot: 'bg-status-closed', text: 'text-dim', label: 'cerrado' }
 }
 
 type RuntimeLike = Pick<AgentRuntimeState, 'status' | 'activity'>

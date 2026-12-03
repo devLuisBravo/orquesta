@@ -1,3 +1,5 @@
+import { memo } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { agentsOfProject, selectedLayout, useStore } from '@renderer/state/store'
 import { baseName } from '@renderer/lib/format'
 import { containerOf } from '@renderer/lib/paths'
@@ -21,26 +23,56 @@ function PickProject(): React.JSX.Element {
   return <p className="p-3 text-dim">Elige un repositorio en la columna izquierda.</p>
 }
 
-export function RightPanel(): React.JSX.Element {
-  const tab = useStore((s) => s.rightTab)
-  const setTab = useStore((s) => s.setRightTab)
-  const selectedProjectPath = useStore((s) => s.selectedProjectPath)
-  const projects = useStore((s) => s.projects)
-  const allAgents = useStore((s) => s.agents)
-  const activeAgentId = useStore((s) => s.activeAgentId)
-  const layout = useStore(selectedLayout)
+/** Tarjeta de un agente: se suscribe solo a lo suyo, así un `agentUpdate` de otro agente no la repinta. */
+const AgentCardItem = memo(function AgentCardItem({
+  agentId,
+  multiple
+}: {
+  agentId: string
+  /** Hay más de un agente en el proyecto («abrir al lado»). */
+  multiple: boolean
+}): React.JSX.Element | null {
+  const agent = useStore((s) => s.agents.find((a) => a.record.id === agentId))
+  const active = useStore((s) => s.activeAgentId === agentId)
+  const shown = useStore((s) => selectedLayout(s).panes.some((p) => p.kind === 'agent' && p.id === agentId))
   const showInFocused = useStore((s) => s.showInFocused)
   const openBeside = useStore((s) => s.openBeside)
   const setAgentColor = useStore((s) => s.setAgentColor)
   const renameAgent = useStore((s) => s.renameAgent)
   const requestDelete = useStore((s) => s.requestDelete)
-  const windows = useStore((s) => s.isWindows())
-  const spaces = useStore((s) => s.spaces)
   const now = useNow()
+  if (!agent) return null
+  return (
+    <AgentCard
+      agent={agent}
+      active={active}
+      shown={shown}
+      now={now}
+      onActivate={() => showInFocused({ kind: 'agent', id: agentId })}
+      onOpenBeside={multiple ? () => openBeside({ kind: 'agent', id: agentId }) : undefined}
+      onColorChange={(color) => void setAgentColor(agentId, color)}
+      onRename={(title) => void renameAgent(agentId, title)}
+      onDelete={conversationGone(agent) ? () => requestDelete(agentId) : undefined}
+    />
+  )
+})
+
+export function RightPanel(): React.JSX.Element {
+  const tab = useStore((s) => s.rightTab)
+  const setTab = useStore((s) => s.setRightTab)
+  const selectedProjectPath = useStore((s) => s.selectedProjectPath)
+  const projects = useStore((s) => s.projects)
+  const windows = useStore((s) => s.isWindows())
+  // Solo los ids (en orden de apertura): cada tarjeta se suscribe a su agente.
+  const agentIds = useStore(
+    useShallow((s) =>
+      s.selectedProjectPath ? agentsOfProject(s.agents, s.selectedProjectPath, windows).map((a) => a.record.id) : []
+    )
+  )
+  const spaces = useStore((s) => s.spaces)
 
   const project = projects.find((p) => p.path === selectedProjectPath)
   const projectName = project?.name ?? (selectedProjectPath ? baseName(selectedProjectPath) : null)
-  const agents = selectedProjectPath ? agentsOfProject(allAgents, selectedProjectPath, windows) : []
   // Space más interior que contiene el proyecto: «self / orquesta», con el space atenuado.
   const space = selectedProjectPath ? containerOf(spaces, selectedProjectPath, windows) : null
 
@@ -104,25 +136,13 @@ export function RightPanel(): React.JSX.Element {
             <PickProject />
           ) : (
             <>
-              {agents.length === 0 ? (
+              {agentIds.length === 0 ? (
                 <p className="p-3 text-dim">Este repositorio no tiene agentes abiertos.</p>
               ) : (
                 <ul className="flex flex-col gap-1.5 p-2">
-                  {agents.map((agent) => (
-                    <li key={agent.record.id} data-agent-id={agent.record.id}>
-                      <AgentCard
-                        agent={agent}
-                        active={agent.record.id === activeAgentId}
-                        shown={layout.panes.some((p) => p.kind === 'agent' && p.id === agent.record.id)}
-                        now={now}
-                        onActivate={() => showInFocused({ kind: 'agent', id: agent.record.id })}
-                        onOpenBeside={
-                          agents.length > 1 ? () => openBeside({ kind: 'agent', id: agent.record.id }) : undefined
-                        }
-                        onColorChange={(color) => void setAgentColor(agent.record.id, color)}
-                        onRename={(title) => void renameAgent(agent.record.id, title)}
-                        onDelete={conversationGone(agent) ? () => requestDelete(agent.record.id) : undefined}
-                      />
+                  {agentIds.map((id) => (
+                    <li key={id} data-agent-id={id}>
+                      <AgentCardItem agentId={id} multiple={agentIds.length > 1} />
                     </li>
                   ))}
                 </ul>

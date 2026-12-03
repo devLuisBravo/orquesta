@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '@renderer/state/store'
 import { lastSessionAgents } from '@renderer/lib/history'
 import { CloseIcon } from './icons'
@@ -7,13 +8,13 @@ const bannerButton = 'rounded border border-accent/40 px-2 py-0.5 hover:bg-accen
 /** Al abrir: agentes que seguían vivos cuando se cerró la app. Se pueden reanudar todos de una vez. */
 export function LastSessionBanner(): React.JSX.Element | null {
   const history = useStore((s) => s.history)
-  const agents = useStore((s) => s.agents)
+  const agentIds = useStore(useShallow((s) => s.agents.map((a) => a.record.id)))
   const dismissed = useStore((s) => s.lastSessionDismissed)
   const resuming = useStore((s) => s.resuming.length > 0)
   const resumeAgents = useStore((s) => s.resumeAgents)
   const dismissLastSession = useStore((s) => s.dismissLastSession)
 
-  const sessionIds = new Set(agents.map((a) => a.record.id))
+  const sessionIds = new Set(agentIds)
   const pending = lastSessionAgents(history).filter((r) => !sessionIds.has(r.id))
   if (dismissed || pending.length === 0) return null
   const n = pending.length

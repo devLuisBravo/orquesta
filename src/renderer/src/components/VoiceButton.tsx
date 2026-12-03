@@ -34,7 +34,7 @@ export function VoiceButton({ agentId, agentTitle, sizeClass = 'size-5', label }
       title={recording ? 'Grabando: clic para parar y enviar' : VOICE_TOOLTIP}
       className={`flex shrink-0 items-center justify-center gap-1 rounded ${label ? 'px-2 py-1' : sizeClass} ${
         recording
-          ? 'voice-pulse bg-danger/20 text-danger hover:bg-danger/30'
+          ? 'bg-danger/20 text-danger ring-1 ring-danger/60 hover:bg-danger/30'
           : 'text-dim hover:bg-hover hover:text-fg'
       }`}
     >

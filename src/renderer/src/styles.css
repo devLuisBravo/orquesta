@@ -136,50 +136,6 @@ textarea {
   outline-offset: 1px;
 }
 
-/* Pulso suave del estado "trabajando". */
-@keyframes status-pulse {
-  0%,
-  100% {
-    opacity: 1;
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-status-working) 55%, transparent);
-  }
-  50% {
-    opacity: 0.55;
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-status-working) 0%, transparent);
-  }
-}
-
-.status-pulse {
-  animation: status-pulse 1.8s ease-in-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .status-pulse {
-    animation: none;
-  }
-}
-
-/* Micrófono grabando: rojo con un pulso suave. */
-@keyframes voice-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-danger) 55%, transparent);
-  }
-  50% {
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-danger) 0%, transparent);
-  }
-}
-
-.voice-pulse {
-  animation: voice-pulse 1.6s ease-in-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .voice-pulse {
-    animation: none;
-  }
-}
-
 /* Deslizador de volumen */
 input[type='range'].volume {
   accent-color: var(--color-accent);

@@ -211,6 +211,10 @@ export class TerminalController {
     this.showFrame = requestAnimationFrame(() => {
       this.showFrame = null
       if (this.disposed) return
+      // Si xterm se quedó sin medida de celda válida mientras no se veía, `resize` con el mismo tamaño la
+      // vuelve a medir (si no, `fit` no propondría nada hasta su IntersectionObserver). No cambia cols/rows
+      // ni avisa al PTY.
+      this.term.resize(this.term.cols, this.term.rows)
       this.fitAndResize(true)
       this.term.refresh(0, this.term.rows - 1)
     })

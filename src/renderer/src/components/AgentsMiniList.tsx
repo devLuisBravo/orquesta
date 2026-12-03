@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
+import type { AgentInfo } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { useNow } from '@renderer/lib/clock'
 import { baseName } from '@renderer/lib/format'
 import { agentPlace, trayAgents } from '@renderer/lib/tray'
 import { doneSummary } from '@renderer/lib/summary'
 import { displayState, needsInputCount, stateElapsed, stateLabel, STATE_STYLE } from '@renderer/lib/agentState'
+import type { VisibleState } from '@renderer/lib/agentState'
 import { isMacPlatform, nextPendingKeys } from '@renderer/lib/shortcuts'
 import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { ChevronIcon } from './icons'
@@ -28,6 +30,47 @@ function saveCollapsed(collapsed: boolean): void {
   }
 }
 
+/** Una línea de la lista. Memo: con props iguales (el agente no cambió), no se repinta. */
+const MiniRow = memo(function MiniRow({
+  agent,
+  state,
+  elapsed,
+  title,
+  active
+}: {
+  agent: AgentInfo
+  state: VisibleState
+  elapsed: string | null
+  title: string
+  active: boolean
+}): React.JSX.Element {
+  const activateAgent = useStore((s) => s.activateAgent)
+  const { record } = agent
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => activateAgent(record.id)}
+        className={`flex h-6 w-full items-center gap-2 pr-3 pl-2 text-left ${
+          active ? 'bg-raised text-fg' : 'text-muted hover:bg-hover hover:text-fg'
+        }`}
+        title={title}
+        aria-current={active ? 'true' : undefined}
+      >
+        <span
+          className="h-3.5 w-0.5 shrink-0 rounded-full"
+          style={{ backgroundColor: agentColorVar(agentColor(record)) }}
+          aria-hidden
+        />
+        <StatusDot state={state} />
+        <span className="min-w-0 truncate">{record.title}</span>
+        <span className="min-w-0 flex-1 truncate text-[11px] text-dim">{baseName(record.projectPath)}</span>
+        {elapsed && <span className={`shrink-0 text-[10px] tabular-nums ${STATE_STYLE[state].text}`}>{elapsed}</span>}
+      </button>
+    </li>
+  )
+})
+
 /**
  * Todos los agentes vivos de todos los spaces y proyectos, una línea cada uno y del más urgente al
  * menos, para ver de un vistazo cómo van y saltar a cualquiera.
@@ -39,7 +82,6 @@ export function AgentsMiniList(): React.JSX.Element {
   const activeAgentId = useStore((s) => s.activeAgentId)
   const seenDone = useStore((s) => s.seenDone)
   const mac = useStore((s) => (s.appInfo ? s.appInfo.platform === 'darwin' : isMacPlatform()))
-  const activateAgent = useStore((s) => s.activateAgent)
   const now = useNow()
   const [collapsed, setCollapsed] = useState(readCollapsed)
 
@@ -85,7 +127,6 @@ export function AgentsMiniList(): React.JSX.Element {
               const state = displayState(agent, seenDone)
               const elapsed = stateElapsed(state, runtime, now)
               const summary = doneSummary(runtime)
-              const active = record.id === activeAgentId
               const title = [
                 record.title,
                 agentPlace(record.projectPath, spaces, windows),
@@ -95,29 +136,14 @@ export function AgentsMiniList(): React.JSX.Element {
                 .filter(Boolean)
                 .join('\n')
               return (
-                <li key={record.id}>
-                  <button
-                    type="button"
-                    onClick={() => activateAgent(record.id)}
-                    className={`flex h-6 w-full items-center gap-2 pr-3 pl-2 text-left ${
-                      active ? 'bg-raised text-fg' : 'text-muted hover:bg-hover hover:text-fg'
-                    }`}
-                    title={title}
-                    aria-current={active ? 'true' : undefined}
-                  >
-                    <span
-                      className="h-3.5 w-0.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: agentColorVar(agentColor(record)) }}
-                      aria-hidden
-                    />
-                    <StatusDot state={state} />
-                    <span className="min-w-0 truncate">{record.title}</span>
-                    <span className="min-w-0 flex-1 truncate text-[11px] text-dim">{baseName(record.projectPath)}</span>
-                    {elapsed && (
-                      <span className={`shrink-0 text-[10px] tabular-nums ${STATE_STYLE[state].text}`}>{elapsed}</span>
-                    )}
-                  </button>
-                </li>
+                <MiniRow
+                  key={record.id}
+                  agent={agent}
+                  state={state}
+                  elapsed={elapsed}
+                  title={title}
+                  active={record.id === activeAgentId}
+                />
               )
             })}
           </ul>

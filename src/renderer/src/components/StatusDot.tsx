@@ -4,7 +4,7 @@ export function StatusDot({ state, title }: { state: VisibleState; title?: strin
   const style = STATE_STYLE[state]
   return (
     <span
-      className={`inline-block size-2 shrink-0 rounded-full ${style.dot} ${style.pulse ? 'status-pulse' : ''}`}
+      className={`inline-block size-2 shrink-0 rounded-full ${style.dot}`}
       title={title ?? style.label}
     />
   )
