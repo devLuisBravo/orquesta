@@ -1,0 +1,16 @@
+node_modules/
+out/
+dist/
+release/
+coverage/
+*.log
+.DS_Store
+Thumbs.db
+
+# Secretos y configuración local
+.env
+.env.*
+*.local.json
+*.local.md
+.claude/settings.local.json
+.claude/worktrees/
