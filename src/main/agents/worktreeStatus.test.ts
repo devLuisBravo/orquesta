@@ -4,7 +4,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AgentWorktree } from '@shared/types'
-import { claudeLockPid, getWorktreeStatus, isPidAlive, NO_WORKTREE_STATUS, removeWorktree } from './worktreeStatus'
+import {
+  claudeLockPid,
+  getWorktreeStatus,
+  isPidAlive,
+  NO_WORKTREE_STATUS,
+  parseStatusLines,
+  removalBlocker,
+  removeWorktree
+} from './worktreeStatus'
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
@@ -74,7 +82,9 @@ describe('getWorktreeStatus', () => {
       path: wt.path,
       branch: 'worktree-limpio',
       uncommitted: [],
-      unpushed: 0
+      unpushed: 0,
+      checked: true,
+      ignored: []
     })
   })
 
@@ -203,5 +213,71 @@ describe('removeWorktree: bloqueos de git worktree lock', () => {
     expect(claudeLockPid('claude session agente-2-2 (pid 27944)')).toBe(27944)
     expect(claudeLockPid('mío')).toBeNull()
     expect(claudeLockPid('')).toBeNull()
+  })
+})
+
+describe('worktree: archivos ignorados, comprobación y HEAD desacoplado', () => {
+  async function ignoreInRepo(): Promise<void> {
+    // `info/exclude` es común a todos los worktrees del repo.
+    const exclude = join(repo, '.git', 'info', 'exclude')
+    await fs.mkdir(join(exclude, '..'), { recursive: true })
+    await fs.writeFile(exclude, '.env\n*.log\nnode_modules/\ndist/\n', 'utf8')
+  }
+
+  it('ignorados que importan bloquean sin force (sin node_modules ni dist); con force se borra', async () => {
+    await ignoreInRepo()
+    const wt = addWorktree(repo, 'ignorados')
+    await fs.writeFile(join(wt.path, '.env'), 'SECRET=1', 'utf8')
+    await fs.writeFile(join(wt.path, 'debug.log'), 'x', 'utf8')
+    await fs.mkdir(join(wt.path, 'node_modules', 'p'), { recursive: true })
+    await fs.writeFile(join(wt.path, 'node_modules', 'p', 'index.js'), 'x', 'utf8')
+    await fs.mkdir(join(wt.path, 'pkg', 'dist'), { recursive: true })
+    await fs.writeFile(join(wt.path, 'pkg', 'dist', 'a.js'), 'x', 'utf8')
+    // Un .env dentro de una carpeta sin nada más que lo ignorado: se lista él, no la carpeta.
+    await fs.writeFile(join(wt.path, 'pkg', '.env'), 'SECRET=2', 'utf8')
+    const status = await getWorktreeStatus(repo, wt)
+    expect(status).toMatchObject({ checked: true, uncommitted: [], ignored: ['.env', 'debug.log', 'pkg/.env'] })
+    await expect(removeWorktree(repo, wt, false)).rejects.toThrow(
+      '3 archivos ignorados por git que también se borrarían: .env, debug.log, pkg/.env'
+    )
+    expect(await exists(join(wt.path, '.env'))).toBe(true)
+    await removeWorktree(repo, wt, true)
+    expect(await exists(wt.path)).toBe(false)
+  })
+
+  it('solo carpetas que se regeneran: se borra sin force', async () => {
+    await ignoreInRepo()
+    const wt = addWorktree(repo, 'regenerable')
+    await fs.mkdir(join(wt.path, 'node_modules'), { recursive: true })
+    await fs.writeFile(join(wt.path, 'node_modules', 'x.js'), 'x', 'utf8')
+    expect((await getWorktreeStatus(repo, wt)).ignored).toEqual([])
+    await removeWorktree(repo, wt, false)
+    expect(await exists(wt.path)).toBe(false)
+  })
+
+  it('una carpeta que no es un checkout: checked false', async () => {
+    const path = join(repo, '.claude', 'worktrees', 'no-checkout')
+    await fs.mkdir(path, { recursive: true })
+    expect(await getWorktreeStatus(repo, { slug: 'no-checkout', path, baseRef: null })).toMatchObject({
+      exists: true,
+      checked: false
+    })
+  })
+
+  it('removalBlocker: sin comprobar, o HEAD desacoplado sin saber los commits, bloquea', () => {
+    const base = { hasRemotes: true, rootBranch: null }
+    const status = { ...NO_WORKTREE_STATUS, exists: true, path: '/w', branch: 'worktree-x', unpushed: 0 }
+    expect(removalBlocker({ ...base, status })).toBeNull()
+    expect(removalBlocker({ ...base, status: { ...status, checked: false } })).toContain('No se pudo comprobar')
+    expect(removalBlocker({ ...base, status: { ...status, branch: 'HEAD', unpushed: null } })).toContain(
+      'HEAD desacoplado'
+    )
+    // En una rama, no saber los commits no bloquea: la rama los conserva.
+    expect(removalBlocker({ ...base, status: { ...status, unpushed: null } })).toBeNull()
+  })
+
+  it('parseStatusLines: separa ignorados, desentrecomilla y quita lo regenerable', () => {
+    const out = ' M a.txt\n?? b.txt\n!! .env\n!! "se\\303\\261al.key"\n!! node_modules/\n!! app/.next/\n'
+    expect(parseStatusLines(out)).toEqual({ uncommitted: [' M a.txt', '?? b.txt'], ignored: ['.env', 'señal.key'] })
   })
 })

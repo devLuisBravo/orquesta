@@ -20,7 +20,10 @@ export interface AgentHistoryDeps {
 }
 
 export class AgentHistory {
-  private readonly resuming = new Set<string>()
+  /** Reanudaciones en curso: id → ruta de su worktree (null si no tiene o aún no se sabe). */
+  private readonly resuming = new Map<string, string | null>()
+  /** Rutas de worktrees que se están borrando. */
+  private readonly removing = new Set<string>()
   private readonly now: () => Date
 
   constructor(private readonly deps: AgentHistoryDeps) {
@@ -38,10 +41,15 @@ export class AgentHistory {
   /** `claude --resume` del agente (de otra ejecución o de esta sesión ya cerrado). */
   async resume(id: string, cols: number, rows: number): Promise<AgentInfo> {
     if (this.resuming.has(id)) throw new Error('Ese agente ya se está reanudando.')
-    this.resuming.add(id)
+    this.resuming.set(id, null)
     try {
       this.assertNotLive(id, 'Ese agente ya está en marcha.')
       const record = this.requireRecord(id)
+      const wtPath = record.worktree?.path ?? null
+      if (wtPath !== null) {
+        if (this.isBeingRemoved(wtPath)) throw new Error('Se está borrando el worktree de este agente.')
+        this.resuming.set(id, wtPath)
+      }
       const claudePath = await this.deps.getClaudePath()
       if (!claudePath) throw new Error('No se encontró el ejecutable de claude. Instala Claude Code y reinicia Orquesta.')
       if (!(await this.deps.pathExists(record.projectPath))) throw new Error('La carpeta del proyecto ya no existe.')
@@ -107,7 +115,19 @@ export class AgentHistory {
     if (!worktree) throw new Error('Ese agente no tiene worktree.')
     const others = this.deps.manager.liveAgents((r) => !!r.worktree && samePath(r.worktree.path, worktree.path))
     if (others.length > 0) throw new Error('Hay un agente en marcha en ese worktree.')
-    return removeWorktree(record.projectPath, worktree, force, await this.deps.getEnv())
+    const resumingHere = [...this.resuming.values()].some((p) => p !== null && samePath(p, worktree.path))
+    if (resumingHere) throw new Error('Se está reanudando un agente en ese worktree.')
+    if (this.isBeingRemoved(worktree.path)) throw new Error('Ya se está borrando ese worktree.')
+    this.removing.add(worktree.path)
+    try {
+      return await removeWorktree(record.projectPath, worktree, force, await this.deps.getEnv())
+    } finally {
+      this.removing.delete(worktree.path)
+    }
+  }
+
+  private isBeingRemoved(path: string): boolean {
+    return [...this.removing].some((p) => samePath(p, path))
   }
 
   private assertNotLive(id: string, message: string): void {
