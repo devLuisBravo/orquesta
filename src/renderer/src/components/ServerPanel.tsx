@@ -5,8 +5,44 @@ import { errorMessage, getApi } from '@renderer/lib/api'
 import { samePath } from '@renderer/lib/paths'
 import { isServerActive, SERVER_STYLE } from '@renderer/lib/servers'
 import { emptyServerForm, formFromConfig, formFromSuggestion, type ServerFormValues } from '@renderer/lib/serverForm'
+import { useServerLogTail } from '@renderer/lib/serverLogs'
 import { PlusIcon } from './icons'
 import { ServerFormDialog } from './dialogs/ServerFormDialog'
+
+/** Levanta y, si arrancó, abre sus logs en un panel al lado (no sustituye al agente que se ve). */
+async function startAndShow(serverId: string): Promise<void> {
+  const store = useStore.getState()
+  await store.startServer(serverId)
+  const info = useStore.getState().servers.find((s) => s.config.id === serverId)
+  if (info && isServerActive(info.runtime.status)) store.openBeside({ kind: 'server', id: serverId })
+}
+
+/** Últimas líneas de la salida, en vivo mientras arranca o está arriba; se conservan si termina en error. */
+function MiniLog({ serverId, lines }: { serverId: string; lines: string[] }): React.JSX.Element {
+  const showInFocused = useStore((s) => s.showInFocused)
+  return (
+    <div className="mt-1.5 ml-4">
+      <div className="overflow-hidden rounded bg-bg px-1.5 py-1 font-mono text-[10px] leading-snug text-dim select-text">
+        {lines.length === 0 ? (
+          <div className="italic">Sin salida todavía…</div>
+        ) : (
+          lines.map((line, i) => (
+            <div key={i} className="truncate whitespace-pre" title={line}>
+              {line}
+            </div>
+          ))
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={() => showInFocused({ kind: 'server', id: serverId })}
+        className="mt-0.5 rounded px-1 text-[11px] text-muted hover:bg-hover hover:text-fg"
+      >
+        Ver logs completos
+      </button>
+    </div>
+  )
+}
 
 const actionClass = 'rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-hover hover:text-fg disabled:opacity-40'
 
@@ -19,7 +55,6 @@ function ServerItem({
   viewing: boolean
   onEdit(): void
 }): React.JSX.Element {
-  const startServer = useStore((s) => s.startServer)
   const stopServer = useStore((s) => s.stopServer)
   const restartServer = useStore((s) => s.restartServer)
   const openServer = useStore((s) => s.openServer)
@@ -29,6 +64,10 @@ function ServerItem({
   const style = SERVER_STYLE[runtime.status]
   const active = isServerActive(runtime.status)
   const stopping = runtime.status === 'stopping'
+  const failed = runtime.status === 'error'
+  const liveLog = runtime.status === 'starting' || runtime.status === 'up'
+  const logLines = useServerLogTail(config.id, liveLog || failed)
+  const showMiniLog = liveLog || (failed && logLines.length > 0)
 
   return (
     <div className={`rounded border px-2.5 py-2 ${viewing ? 'border-accent/40 bg-raised' : 'border-line'}`}>
@@ -48,6 +87,7 @@ function ServerItem({
       {runtime.errorMessage && (
         <div className="mt-1 pl-4 text-[11px] break-words text-status-error select-text">{runtime.errorMessage}</div>
       )}
+      {showMiniLog && <MiniLog serverId={config.id} lines={logLines} />}
       <div className="mt-1.5 flex flex-wrap gap-0.5 pl-3">
         {active ? (
           <>
@@ -64,7 +104,7 @@ function ServerItem({
             </button>
           </>
         ) : (
-          <button type="button" className={actionClass} onClick={() => void startServer(config.id)}>
+          <button type="button" className={actionClass} onClick={() => void startAndShow(config.id)}>
             Levantar
           </button>
         )}
@@ -111,8 +151,6 @@ function QuickStart({
   onAddManually(): void
 }): React.JSX.Element {
   const saveServer = useStore((s) => s.saveServer)
-  const startServer = useStore((s) => s.startServer)
-  const showServerLogs = useStore((s) => s.showServerLogs)
   const [choice, setChoice] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -156,8 +194,7 @@ function QuickStart({
         port: picked.port,
         env: {}
       })
-      await startServer(info.config.id)
-      showServerLogs(info.config.id)
+      await startAndShow(info.config.id)
     } catch (err) {
       // Solo puede fallar el guardado: los fallos al levantar ya van a `notice`.
       setError(errorMessage(err))
@@ -320,7 +357,10 @@ export function ServerPanel({
           {detect.suggestions.length === 0 ? (
             <p className="px-1 text-dim">No se encontró ningún comando de desarrollo.</p>
           ) : (
-            detect.suggestions.map((s, i) => (
+            detect.suggestions
+              // Las que ya están configuradas (misma subcarpeta y comando) no se vuelven a proponer.
+              .filter((s) => !servers.some((c) => c.config.cwd === s.cwd && c.config.command === s.command))
+              .map((s, i) => (
               <div key={`${s.source}-${s.command}-${i}`} className="rounded border border-dashed border-line px-2.5 py-2">
                 <div className="flex items-center gap-2">
                   <span className="truncate text-fg">{s.name}</span>
