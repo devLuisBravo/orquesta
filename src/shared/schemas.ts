@@ -109,7 +109,8 @@ export const AgentRecordSchema: z.ZodType<AgentRecord> = z.object({
   currentSessionId: IdSchema.optional(),
   // Opcional: los registros anteriores a los colores no lo tienen.
   color: z.enum(AGENT_COLORS).optional(),
-  archivedAt: z.string().optional()
+  archivedAt: z.string().optional(),
+  endedWithApp: z.boolean().optional()
 })
 
 export const AppSettingsSchema: z.ZodType<AppSettings> = z.object({
