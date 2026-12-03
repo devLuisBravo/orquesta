@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto'
 import type {
+  AgentAlert,
   AgentBufferSnapshot,
   AgentDataEvent,
   AgentInfo,
@@ -10,11 +11,14 @@ import type {
   AgentRuntimeState,
   AgentWorktree,
   EffortLevel,
-  PermissionMode
+  PermissionMode,
+  TokenUsage
 } from '@shared/types'
 import { worktreeBranch } from '@shared/slug'
 import type { Env } from '../env/shellEnv'
 import type { PtyFactory, PtyProcess } from '../pty/ptyFactory'
+import { INITIAL_ACTIVITY, nextActivity } from './activity'
+import type { ActivityState, HookEventName } from './activity'
 import { buildClaudeArgs, buildSpawnCommand } from './buildArgs'
 import type { ProcInfo, ProcessTreeOps } from './processTree'
 import { reapSurvivors, snapshotTree } from './processTree'
@@ -45,6 +49,10 @@ export interface AgentManagerDeps {
   persist(record: AgentRecord): void
   emitData(event: AgentDataEvent): void
   emitUpdate(info: AgentInfo): void
+  /** Aviso al entrar en "te necesita", "terminado" o "error". */
+  emitAlert?(alert: AgentAlert): void
+  /** El agente se quitó de la sesión (para soltar lo asociado: lector de tokens…). */
+  onRemoved?(id: string): void
   /** ¿Existe la ruta? (para detectar el worktree). */
   pathExists(path: string): Promise<boolean>
   /** `git rev-parse --abbrev-ref HEAD` en una carpeta. */
@@ -72,6 +80,33 @@ export interface AgentLaunchPlan {
   permissionMode?: PermissionMode | null
   cols?: number
   rows?: number
+  /** Hooks y status line de Orquesta. null si el servidor de hooks no arrancó. */
+  session?: AgentSessionHooks | null
+}
+
+/** Lo que necesita el PTY para informar a Orquesta: `--settings` y el entorno. */
+export interface AgentSessionHooks {
+  settingsPath: string
+  token: string
+  port: number
+}
+
+/** Evento de hook ya interpretado (ver `hooks/payload.ts`). */
+export interface AgentHookEvent {
+  event: HookEventName
+  sessionId: string | null
+  agentId: string | null
+  notificationType: string | null
+  toolName: string | null
+  reason: string | null
+}
+
+/** Datos de la status line. `undefined` = no vino y no se toca. */
+export interface AgentStatusUpdate {
+  sessionId: string | null
+  model?: string | null
+  contextPercent?: number | null
+  costUsd?: number | null
 }
 
 interface AgentEntry {
@@ -88,6 +123,7 @@ interface AgentEntry {
   exited: Promise<void>
   resolveExited: () => void
   worktreeTimer: NodeJS.Timeout | null
+  activityState: ActivityState
 }
 
 /**
@@ -105,7 +141,8 @@ const PARENT_SESSION_VARS = new Set([
   'CLAUDE_CODE_SESSION_ATTENDED',
   'CLAUDE_CODE_SSE_PORT'
 ])
-const PARENT_SESSION_PREFIXES = ['ELECTRON_', 'CLAUDE_CODE_CHILD_', 'CLAUDE_CODE_MESSAGING_']
+// `ORQUESTA_`: si Orquesta se arranca desde un agente de otra Orquesta, no hereda su token ni su puerto.
+const PARENT_SESSION_PREFIXES = ['ELECTRON_', 'CLAUDE_CODE_CHILD_', 'CLAUDE_CODE_MESSAGING_', 'ORQUESTA_']
 
 /** Entorno del PTY: PATH resuelto, colores y sin variables de Electron ni de una sesión de Claude Code padre. */
 export function buildPtyEnv(base: Env): Env {
@@ -171,7 +208,19 @@ export class AgentManager {
     const exited = new Promise<void>((r) => (resolveExited = r))
     const entry: AgentEntry = {
       record,
-      runtime: { status: 'running', pid: null, exitCode: null, errorMessage: null },
+      runtime: {
+        status: 'running',
+        pid: null,
+        exitCode: null,
+        errorMessage: null,
+        activity: INITIAL_ACTIVITY.activity,
+        activitySince: record.createdAt,
+        sessionId: id,
+        model: null,
+        contextPercent: null,
+        costUsd: null,
+        tokens: null
+      },
       pty: null,
       chunks: [],
       bufferChars: 0,
@@ -182,7 +231,8 @@ export class AgentManager {
       closing: null,
       exited,
       resolveExited,
-      worktreeTimer: null
+      worktreeTimer: null,
+      activityState: { ...INITIAL_ACTIVITY }
     }
     this.agents.set(id, entry)
 
@@ -193,7 +243,8 @@ export class AgentManager {
       worktreeSlug: plan.worktree?.slug ?? null,
       model: plan.model,
       effort: plan.effort,
-      permissionMode: plan.permissionMode
+      permissionMode: plan.permissionMode,
+      settingsPath: plan.session?.settingsPath ?? null
     })
     const command = buildSpawnCommand(plan.claudePath, args, this.deps.platform, plan.env['ComSpec'] ?? plan.env['COMSPEC'])
 
@@ -202,7 +253,7 @@ export class AgentManager {
         file: command.file,
         args: command.args,
         cwd: plan.projectPath,
-        env: buildPtyEnv(plan.env),
+        env: this.ptyEnv(plan, id),
         cols: plan.cols ?? 120,
         rows: plan.rows ?? 32
       })
@@ -212,6 +263,7 @@ export class AgentManager {
       pty.onExit(({ exitCode }) => this.onExit(entry, exitCode))
     } catch (error) {
       entry.runtime = {
+        ...entry.runtime,
         status: 'error',
         pid: null,
         exitCode: null,
@@ -259,6 +311,109 @@ export class AgentManager {
     }
     this.stopWorktreeWatch(e)
     this.agents.delete(id)
+    this.deps.onRemoved?.(id)
+  }
+
+  /**
+   * Agente de un hook o de la status line: por `X-Orquesta-Agent` y, si falta, por `session_id`
+   * (el actual o el inicial, que es el id del agente).
+   */
+  resolveAgentId(agentHeader: string | null, sessionId: string | null): string | null {
+    if (agentHeader && this.agents.has(agentHeader)) return agentHeader
+    if (!sessionId) return null
+    for (const e of this.agents.values()) {
+      if (e.runtime.sessionId === sessionId || e.record.id === sessionId) return e.record.id
+    }
+    return null
+  }
+
+  /** Aplica un hook: sesión actual y actividad. Se ignora si el agente ya no está vivo. */
+  applyHook(id: string, hook: AgentHookEvent): void {
+    const e = this.agents.get(id)
+    if (!e || !this.acceptsTelemetry(e)) return
+    const sessionChanged = this.updateSessionId(e, hook.sessionId)
+    const { state, alert } = nextActivity(e.activityState, {
+      type: 'hook',
+      event: hook.event,
+      agentId: hook.agentId,
+      notificationType: hook.notificationType,
+      toolName: hook.toolName,
+      reason: hook.reason
+    })
+    const activityChanged = this.setActivity(e, state)
+    if (activityChanged || sessionChanged) this.deps.emitUpdate(this.info(e))
+    if (alert) this.alert(e, alert)
+  }
+
+  /** Aplica los datos de la status line (modelo, % de contexto y coste). */
+  applyStatus(id: string, status: AgentStatusUpdate): void {
+    const e = this.agents.get(id)
+    if (!e || !this.acceptsTelemetry(e)) return
+    let changed = this.updateSessionId(e, status.sessionId)
+    const r = e.runtime
+    if (status.model !== undefined && status.model !== r.model) {
+      r.model = status.model
+      changed = true
+    }
+    if (status.contextPercent !== undefined && status.contextPercent !== r.contextPercent) {
+      r.contextPercent = status.contextPercent
+      changed = true
+    }
+    if (status.costUsd !== undefined && status.costUsd !== r.costUsd) {
+      r.costUsd = status.costUsd
+      changed = true
+    }
+    if (changed) this.deps.emitUpdate(this.info(e))
+  }
+
+  /** Tokens leídos del transcript (null = ocultar). */
+  setTokens(id: string, tokens: TokenUsage | null): void {
+    const e = this.agents.get(id)
+    if (!e) return
+    e.runtime.tokens = tokens ? { ...tokens } : null
+    this.deps.emitUpdate(this.info(e))
+  }
+
+  private acceptsTelemetry(e: AgentEntry): boolean {
+    return e.runtime.status === 'running' || e.runtime.status === 'closing'
+  }
+
+  /** Tras `/clear` Claude Code cambia de `session_id` en el mismo proceso: se guarda para reanudar. */
+  private updateSessionId(e: AgentEntry, sessionId: string | null): boolean {
+    if (!sessionId || sessionId === e.runtime.sessionId) return false
+    e.runtime.sessionId = sessionId
+    if ((e.record.currentSessionId ?? e.record.id) !== sessionId) {
+      e.record.currentSessionId = sessionId
+      this.deps.persist(e.record)
+    }
+    return true
+  }
+
+  /** true si cambió la actividad visible. */
+  private setActivity(e: AgentEntry, state: ActivityState): boolean {
+    e.activityState = state
+    if (state.activity === e.runtime.activity) return false
+    e.runtime.activity = state.activity
+    e.runtime.activitySince = this.now().toISOString()
+    return true
+  }
+
+  private alert(e: AgentEntry, kind: AgentAlert['kind']): void {
+    try {
+      this.deps.emitAlert?.({ agentId: e.record.id, kind })
+    } catch (error) {
+      console.error('[agents] Error al emitir un aviso:', error)
+    }
+  }
+
+  private ptyEnv(plan: AgentLaunchPlan, id: string): Env {
+    const env = buildPtyEnv(plan.env)
+    if (plan.session) {
+      env['ORQUESTA_TOKEN'] = plan.session.token
+      env['ORQUESTA_PORT'] = String(plan.session.port)
+      env['ORQUESTA_AGENT_ID'] = id
+    }
+    return env
   }
 
   /**
@@ -387,6 +542,8 @@ export class AgentManager {
     e.pty = null
     this.stopWorktreeWatch(e)
     e.runtime.exitCode = exitCode
+    const { state, alert } = nextActivity(e.activityState, { type: 'exit', exitCode, closedByUs: e.closedByUs })
+    this.setActivity(e, state)
     if (e.closedByUs || exitCode === 0) {
       e.runtime.errorMessage = null
       this.setStatus(e, 'closed')
@@ -394,6 +551,7 @@ export class AgentManager {
       e.runtime.errorMessage = `claude terminó con código ${exitCode ?? 'desconocido'}.`
       this.setStatus(e, 'error')
     }
+    if (alert) this.alert(e, alert)
     e.resolveExited()
   }
 
@@ -442,6 +600,9 @@ export class AgentManager {
   }
 
   private info(e: AgentEntry): AgentInfo {
-    return { record: structuredClone(e.record), runtime: { ...e.runtime } }
+    return {
+      record: structuredClone(e.record),
+      runtime: { ...e.runtime, tokens: e.runtime.tokens ? { ...e.runtime.tokens } : null }
+    }
   }
 }

@@ -9,9 +9,9 @@ import { INVOKE, SEND } from '@shared/ipc'
 import type { InvokeContract, IpcResult, SendContract } from '@shared/ipc'
 import { invokeArgSchemas, sendArgSchemas } from '@shared/schemas'
 import { slugify, uniqueSlug } from '@shared/slug'
-import type { AppInfo, Space } from '@shared/types'
+import type { AppInfo, RateLimits, Space } from '@shared/types'
 import { WORKTREE_NO_COMMITS_MESSAGE } from '@shared/types'
-import type { AgentManager } from './agents/agentManager'
+import type { AgentManager, AgentSessionHooks } from './agents/agentManager'
 import { inspectProject, worktreePath } from './agents/worktree'
 import type { Env } from './env/shellEnv'
 import { findRegisteredRepo, samePath, scanRepos } from './spaces/scanRepos'
@@ -24,6 +24,10 @@ export interface IpcDeps {
   getEnv(): Promise<Env>
   getAppInfo(): Promise<AppInfo>
   homeDir: string
+  /** `--settings` y entorno de los hooks; null si el servidor de hooks no está disponible. */
+  getSessionHooks(): Promise<AgentSessionHooks | null>
+  getRateLimits(): RateLimits
+  setBadge(count: number, pngDataUrl: string | null): void
 }
 
 type InvokeHandler<C extends keyof InvokeContract> = (
@@ -183,7 +187,8 @@ export function registerIpc(deps: IpcDeps): void {
       effort: request.effort ?? null,
       permissionMode: request.permissionMode ?? null,
       cols: request.cols,
-      rows: request.rows
+      rows: request.rows,
+      session: await deps.getSessionHooks()
     })
   })
 
@@ -199,6 +204,11 @@ export function registerIpc(deps: IpcDeps): void {
     if (protocol !== 'http:' && protocol !== 'https:') throw new Error('Solo se abren enlaces http y https.')
     await shell.openExternal(url)
   })
+
+  handle(INVOKE.settingsGet, getWindow, () => store.getSettings())
+  handle(INVOKE.settingsSet, getWindow, (patch) => store.setSettings(patch))
+  handle(INVOKE.rateLimitsGet, getWindow, () => deps.getRateLimits())
+  handle(INVOKE.setBadge, getWindow, (count, pngDataUrl) => deps.setBadge(count, pngDataUrl))
 
   on(SEND.agentWrite, getWindow, (agentId, data) => manager.write(agentId, data))
   on(SEND.agentResize, getWindow, (agentId, cols, rows) => manager.resize(agentId, cols, rows))

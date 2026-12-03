@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentDataEvent, AgentInfo, AgentRecord } from '@shared/types'
+import type { AgentAlert, AgentDataEvent, AgentInfo, AgentRecord } from '@shared/types'
 import type { PtyExitEvent, PtyProcess, PtySpawnOptions } from '../pty/ptyFactory'
 import { AgentManager, buildPtyEnv } from './agentManager'
-import type { AgentLaunchPlan, AgentManagerDeps } from './agentManager'
+import type { AgentHookEvent, AgentLaunchPlan, AgentManagerDeps } from './agentManager'
 import type { ProcessTreeOps } from './processTree'
 
 class FakePty implements PtyProcess {
@@ -56,6 +56,8 @@ function setup(overrides: Partial<AgentManagerDeps> = {}) {
   const data: AgentDataEvent[] = []
   const updates: AgentInfo[] = []
   const persisted: AgentRecord[] = []
+  const alerts: AgentAlert[] = []
+  const removed: string[] = []
   let n = 0
   const deps: AgentManagerDeps = {
     ptyFactory: (o) => {
@@ -67,6 +69,8 @@ function setup(overrides: Partial<AgentManagerDeps> = {}) {
     persist: (r) => persisted.push(structuredClone(r)),
     emitData: (e) => data.push(e),
     emitUpdate: (i) => updates.push(i),
+    emitAlert: (a) => alerts.push(a),
+    onRemoved: (id) => removed.push(id),
     pathExists: async () => false,
     currentBranch: async () => null,
     processOps: null,
@@ -76,7 +80,7 @@ function setup(overrides: Partial<AgentManagerDeps> = {}) {
     ...overrides
   }
   const manager = new AgentManager(deps)
-  return { manager, ptys, data, updates, persisted }
+  return { manager, ptys, data, updates, persisted, alerts, removed }
 }
 
 const PLAN: AgentLaunchPlan = {
@@ -109,7 +113,19 @@ describe('AgentManager', () => {
     expect(pty.options.env).toMatchObject({ Path: 'C:\\x', TERM: 'xterm-256color', COLORTERM: 'truecolor' })
     expect(pty.options.env['ELECTRON_RUN_AS_NODE']).toBeUndefined()
     expect([pty.options.cols, pty.options.rows]).toEqual([100, 30])
-    expect(info.runtime).toEqual({ status: 'running', pid: 4242, exitCode: null, errorMessage: null })
+    expect(info.runtime).toEqual({
+      status: 'running',
+      pid: 4242,
+      exitCode: null,
+      errorMessage: null,
+      activity: 'idle',
+      activitySince: '2026-12-03T10:00:00.000Z',
+      sessionId: IDS[0],
+      model: null,
+      contextPercent: null,
+      costUsd: null,
+      tokens: null
+    })
     expect(info.record).toMatchObject({ id: IDS[0], branch: 'main', lastStatus: 'running' })
     expect(updates).toHaveLength(1)
     expect(persisted).toHaveLength(1)
@@ -337,6 +353,14 @@ describe('AgentManager', () => {
 })
 
 describe('buildPtyEnv', () => {
+  it('quita ORQUESTA_* heredadas de otra Orquesta', () => {
+    expect(buildPtyEnv({ PATH: '/x', ORQUESTA_TOKEN: 't', ORQUESTA_PORT: '1', orquesta_agent_id: 'a' })).toEqual({
+      PATH: '/x',
+      TERM: 'xterm-256color',
+      COLORTERM: 'truecolor'
+    })
+  })
+
   it('quita ELECTRON_* y CLAUDECODE y añade TERM/COLORTERM', () => {
     expect(buildPtyEnv({ PATH: '/x', ELECTRON_RENDERER_URL: 'u', electron_x: 'y', CLAUDECODE: '1', TERM: 'dumb' })).toEqual({
       PATH: '/x',
@@ -370,5 +394,118 @@ describe('buildPtyEnv', () => {
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor'
     })
+  })
+})
+
+describe('AgentManager: hooks, status line y tokens (Fase 2)', () => {
+  const SESSION = { settingsPath: 'C:\\ud\\claude-session-settings.json', token: 'tok', port: 4567 }
+  const NEW_SESSION = 'cccccccc-2222-4333-8444-555555555555'
+  const hook = (event: AgentHookEvent['event'], extra: Partial<AgentHookEvent> = {}): AgentHookEvent => ({
+    event,
+    sessionId: null,
+    agentId: null,
+    notificationType: null,
+    toolName: null,
+    reason: null,
+    ...extra
+  })
+
+  it('con sesión: --settings y ORQUESTA_TOKEN/PORT/AGENT_ID en el entorno', () => {
+    const { manager, ptys } = setup()
+    manager.launch({ ...PLAN, env: { ...PLAN.env, ORQUESTA_TOKEN: 'viejo' }, session: SESSION })
+    const pty = ptys[0] as FakePty
+    expect(pty.options.args).toContain(`--settings ${SESSION.settingsPath}`)
+    expect(pty.options.env).toMatchObject({ ORQUESTA_TOKEN: 'tok', ORQUESTA_PORT: '4567', ORQUESTA_AGENT_ID: IDS[0] })
+  })
+
+  it('sin sesión: ni --settings ni variables ORQUESTA_*', () => {
+    const { manager, ptys } = setup()
+    manager.launch({ ...PLAN, env: { ...PLAN.env, ORQUESTA_TOKEN: 'viejo' } })
+    const pty = ptys[0] as FakePty
+    expect(pty.options.args).not.toContain('--settings')
+    expect(Object.keys(pty.options.env).filter((k) => k.startsWith('ORQUESTA_'))).toEqual([])
+  })
+
+  it('permiso → naranja con aviso; aprobado → azul; Stop → verde con aviso', () => {
+    const { manager, updates, alerts } = setup()
+    manager.launch(PLAN)
+    const id = IDS[0] as string
+    manager.applyHook(id, hook('UserPromptSubmit'))
+    expect(manager.get(id).runtime.activity).toBe('working')
+    manager.applyHook(id, hook('PermissionRequest', { toolName: 'Write' }))
+    manager.applyHook(id, hook('Notification', { notificationType: 'permission_prompt' }))
+    expect(manager.get(id).runtime.activity).toBe('needs-input')
+    manager.applyHook(id, hook('PostToolUse'))
+    manager.applyHook(id, hook('Stop'))
+    expect(manager.get(id).runtime.activity).toBe('done')
+    expect(alerts).toEqual([
+      { agentId: id, kind: 'attention' },
+      { agentId: id, kind: 'done' }
+    ])
+    expect(updates.map((u) => u.runtime.activity)).toEqual(['idle', 'working', 'needs-input', 'working', 'done'])
+  })
+
+  it('tras /clear: nuevo session_id en runtime y currentSessionId persistido; asociación por session_id', () => {
+    const { manager, persisted } = setup()
+    manager.launch(PLAN)
+    const id = IDS[0] as string
+    expect(manager.resolveAgentId(null, id)).toBe(id)
+    manager.applyHook(id, hook('SessionEnd', { reason: 'clear', sessionId: id }))
+    manager.applyHook(id, hook('UserPromptSubmit', { sessionId: NEW_SESSION }))
+    const info = manager.get(id)
+    expect(info.runtime.sessionId).toBe(NEW_SESSION)
+    expect(info.record.currentSessionId).toBe(NEW_SESSION)
+    expect(persisted.at(-1)?.currentSessionId).toBe(NEW_SESSION)
+    expect(manager.resolveAgentId(null, NEW_SESSION)).toBe(id)
+    expect(manager.resolveAgentId('dddddddd-2222-4333-8444-555555555555', NEW_SESSION)).toBe(id)
+    expect(manager.resolveAgentId(id, null)).toBe(id)
+    expect(manager.resolveAgentId(null, 'eeeeeeee-2222-4333-8444-555555555555')).toBeNull()
+  })
+
+  it('status line: modelo, contexto y coste; undefined no toca nada', () => {
+    const { manager, updates } = setup()
+    manager.launch(PLAN)
+    const id = IDS[0] as string
+    manager.applyStatus(id, { sessionId: id, model: 'Opus 5.5', contextPercent: null, costUsd: 0.12 })
+    manager.applyStatus(id, { sessionId: id, contextPercent: 42 })
+    expect(manager.get(id).runtime).toMatchObject({ model: 'Opus 5.5', contextPercent: 42, costUsd: 0.12 })
+    const before = updates.length
+    manager.applyStatus(id, { sessionId: id, contextPercent: 42 })
+    expect(updates).toHaveLength(before)
+  })
+
+  it('tokens: se emiten y se copian', () => {
+    const { manager, updates } = setup()
+    manager.launch(PLAN)
+    const id = IDS[0] as string
+    manager.setTokens(id, { input: 1, output: 2, cacheCreation: 3, cacheRead: 4 })
+    expect(updates.at(-1)?.runtime.tokens).toEqual({ input: 1, output: 2, cacheCreation: 3, cacheRead: 4 })
+    manager.setTokens(id, null)
+    expect(manager.get(id).runtime.tokens).toBeNull()
+  })
+
+  it('salida con código ≠ 0 no pedida → failed con aviso error; cierre nuestro → sin aviso', async () => {
+    const { manager, ptys, alerts } = setup()
+    manager.launch(PLAN)
+    manager.launch(PLAN)
+    ;(ptys[0] as FakePty).exit(2)
+    expect(manager.get(IDS[0] as string).runtime.activity).toBe('failed')
+    const closing = manager.close(IDS[1] as string)
+    await vi.runAllTimersAsync()
+    await closing
+    expect(manager.get(IDS[1] as string).runtime.activity).toBe('idle')
+    expect(alerts).toEqual([{ agentId: IDS[0], kind: 'error' }])
+  })
+
+  it('hooks de un agente cerrado se ignoran; dismiss avisa con onRemoved', () => {
+    const { manager, ptys, alerts, removed } = setup()
+    manager.launch(PLAN)
+    const id = IDS[0] as string
+    ;(ptys[0] as FakePty).exit(0)
+    manager.applyHook(id, hook('PermissionRequest'))
+    expect(manager.get(id).runtime.activity).toBe('idle')
+    expect(alerts).toEqual([])
+    manager.dismiss(id)
+    expect(removed).toEqual([id])
   })
 })

@@ -12,9 +12,14 @@ export interface ClaudeArgsInput {
   model?: string | null
   effort?: EffortLevel | null
   permissionMode?: PermissionMode | null
+  /** Settings de sesión de Orquesta (hooks y status line) para `--settings`. */
+  settingsPath?: string | null
 }
 
-/** `--session-id <uuid> --name <título> [--agent <n>] [-w <slug>] [--model] [--effort] [--permission-mode]` */
+/**
+ * `--session-id <uuid> --name <título> [--agent <n>] [-w <slug>] [--model] [--effort] [--permission-mode]
+ * [--settings <ruta>]`
+ */
 export function buildClaudeArgs(input: ClaudeArgsInput): string[] {
   const args = ['--session-id', input.sessionId, '--name', input.title]
   if (input.agentName) args.push('--agent', input.agentName)
@@ -22,6 +27,7 @@ export function buildClaudeArgs(input: ClaudeArgsInput): string[] {
   if (input.model) args.push('--model', input.model)
   if (input.effort) args.push('--effort', input.effort)
   if (input.permissionMode) args.push('--permission-mode', input.permissionMode)
+  if (input.settingsPath) args.push('--settings', input.settingsPath)
   return args
 }
 

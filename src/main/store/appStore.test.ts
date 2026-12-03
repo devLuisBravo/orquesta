@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AgentRecord, Space } from '@shared/types'
+import { DEFAULT_APP_SETTINGS } from '@shared/types'
 import { AppStore, STORE_FILE, writeFileAtomic } from './appStore'
 
 let dir = ''
@@ -111,5 +112,54 @@ describe('writeFileAtomic', () => {
     await Promise.all(contents.map((c) => writeFileAtomic(file, c)))
     expect(contents).toContain(await fs.readFile(file, 'utf8'))
     expect((await fs.readdir(dir)).filter((f) => f.includes('.tmp-'))).toEqual([])
+  })
+})
+
+describe('AppStore: ajustes y migración desde la Fase 1', () => {
+  it('orquesta.json de la Fase 1 (sin settings ni currentSessionId) carga con los valores por defecto', async () => {
+    const phase1 = {
+      version: 1,
+      spaces: [space],
+      activeSpaceId: space.id,
+      agents: [agent('aaaaaaaa-2222-4333-8444-555555555555', 'closed')]
+    }
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(phase1), 'utf8')
+    const s = new AppStore(dir)
+    await s.load()
+    expect(s.getSpacesState().spaces).toEqual([space])
+    expect(s.getAgents()[0]?.currentSessionId).toBeUndefined()
+    expect(s.getSettings()).toEqual(DEFAULT_APP_SETTINGS)
+    expect((await fs.readdir(dir)).some((f) => f.includes('.corrupt-'))).toBe(false)
+  })
+
+  it('settings y currentSessionId: ida y vuelta', async () => {
+    const a = new AppStore(dir)
+    await a.load()
+    expect(a.setSettings({ volume: 0.2, soundEnabled: false })).toEqual({ soundEnabled: false, volume: 0.2, showCost: true })
+    a.upsertAgent({
+      ...agent('aaaaaaaa-2222-4333-8444-555555555555', 'closed'),
+      currentSessionId: 'bbbbbbbb-2222-4333-8444-555555555555'
+    })
+    await a.flush()
+    const b = new AppStore(dir)
+    await b.load()
+    expect(b.getSettings()).toEqual({ soundEnabled: false, volume: 0.2, showCost: true })
+    expect(b.getAgents()[0]?.currentSessionId).toBe('bbbbbbbb-2222-4333-8444-555555555555')
+  })
+
+  it('ajustes inválidos en disco: se corrige solo esa clave, sin apartar el archivo', async () => {
+    const data = { version: 1, spaces: [], activeSpaceId: null, agents: [], settings: { volume: 7, showCost: false, extra: 1 } }
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(data), 'utf8')
+    const s = new AppStore(dir)
+    await s.load()
+    expect(s.getSettings()).toEqual({ ...DEFAULT_APP_SETTINGS, showCost: false })
+    expect((await fs.readdir(dir)).some((f) => f.includes('.corrupt-'))).toBe(false)
+  })
+
+  it('setSettings rechaza valores fuera de rango', async () => {
+    const s = new AppStore(dir)
+    await s.load()
+    expect(() => s.setSettings({ volume: 2 })).toThrow()
+    expect(s.getSettings()).toEqual(DEFAULT_APP_SETTINGS)
   })
 })
