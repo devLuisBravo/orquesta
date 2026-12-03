@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { DisabledHook } from '@shared/config'
 import type { AgentRecord, DevServerConfig, Space } from '@shared/types'
 import { DEFAULT_APP_SETTINGS } from '@shared/types'
 import { AppStore, STORE_FILE, writeFileAtomic } from './appStore'
@@ -211,5 +212,31 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
     const c = new AppStore(dir)
     await c.load()
     expect(c.getServers()).toEqual([])
+  })
+
+  it('disabledHooks: opcional, se descartan uno a uno los no válidos y hacen ida y vuelta', async () => {
+    const good: DisabledHook = {
+      id: 'cccccccc-2222-4333-8444-555555555555',
+      projectPath: 'C:\\dev\\a',
+      scope: 'local',
+      event: 'PreToolUse',
+      matcher: 'Bash',
+      hook: { type: 'command', command: 'echo hola', extra: [1, { a: null }] },
+      disabledAt: '2026-12-03T10:00:00.000Z'
+    }
+    const bad = [{ ...good, id: 'no-uuid' }, { ...good, id: 'dddddddd-2222-4333-8444-555555555555', scope: 'user' }, 7]
+    const data = { version: 1, spaces: [], activeSpaceId: null, agents: [], disabledHooks: [good, ...bad] }
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(data), 'utf8')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const a = new AppStore(dir)
+    await a.load()
+    warn.mockRestore()
+    expect(a.getDisabledHooks()).toEqual([good])
+    a.setDisabledHooks([])
+    await a.flush()
+    const b = new AppStore(dir)
+    await b.load()
+    expect(b.getDisabledHooks()).toEqual([])
+    expect(b.getSpacesState().spaces).toEqual([])
   })
 })

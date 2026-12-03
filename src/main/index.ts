@@ -11,6 +11,8 @@ import type { AgentSessionHooks } from './agents/agentManager'
 import { unixProcessOps, windowsProcessOps } from './agents/processTree'
 import { createSubagentFiles } from './agents/subagents'
 import { currentBranch } from './agents/worktree'
+import { ConfigService } from './config/configService'
+import { ConfigWatcher } from './config/configWatcher'
 import { claudeAuthStatus, UNKNOWN_AUTH } from './env/claudeAuth'
 import { claudeVersion, findClaude } from './env/claudeBin'
 import { cleanEnv, resolveShellEnv } from './env/shellEnv'
@@ -152,6 +154,14 @@ const servers = new ServerManager({
   processOps: process.platform === 'win32' ? windowsProcessOps : unixProcessOps,
   treeKill: (pid) =>
     new Promise<void>((resolve, reject) => treeKill(pid, (error) => (error ? reject(error) : resolve())))
+})
+
+// Fase 4: archivos de configuración de Claude Code de los repos. Nunca `~/.claude` ni `CLAUDE_CONFIG_DIR`.
+const configWatcher = new ConfigWatcher({ emit: (event) => send(EVENT.configChanged, event) })
+const config = new ConfigService({
+  getDisabledHooks: () => store.getDisabledHooks(),
+  setDisabledHooks: (list) => store.setDisabledHooks(list),
+  forbiddenDirs: [join(homedir(), '.claude'), ...(process.env['CLAUDE_CONFIG_DIR'] ? [process.env['CLAUDE_CONFIG_DIR']] : [])]
 })
 
 /** Agentes y servidores en paralelo, con el tope total de los servidores. */
@@ -350,7 +360,9 @@ if (!app.requestSingleInstanceLock()) {
       claudeAuthStatus: getClaudeAuthStatus,
       setup,
       servers,
-      procs
+      procs,
+      config,
+      configWatcher
     })
     void getAppInfo()
     void getSessionHooks()
@@ -369,6 +381,7 @@ if (!app.requestSingleInstanceLock()) {
     event.preventDefault()
     usage.dispose()
     void hookServer.stop()
+    void configWatcher.close()
     // Si se sale sin pasar por la confirmación de la ventana, no pueden quedar agentes ni servidores vivos.
     const closing = hasLiveWork() ? closeEverything() : setup.killAll()
     closing

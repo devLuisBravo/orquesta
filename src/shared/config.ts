@@ -282,7 +282,8 @@ export const ORCHESTRATOR_TEMPLATE = {
       'Orquestador del proyecto: planifica, reparte el trabajo en subagentes y verifica el resultado. Úsalo como agente principal de la sesión.',
     model: 'inherit'
   },
-  body: `Eres el orquestador de este proyecto. Hablas con el usuario, decides y repartes; el trabajo grande lo hacen subagentes.
+  body: `
+Eres el orquestador de este proyecto. Hablas con el usuario, decides y repartes; el trabajo grande lo hacen subagentes.
 
 ## Cómo trabajas
 - Antes de tocar código, entiende la tarea. Si es grande, propón un plan corto y espera aprobación.
@@ -303,7 +304,8 @@ export const AGENT_TEMPLATE = {
     description: 'Cuándo debe usarlo el orquestador y para qué.',
     model: 'inherit'
   },
-  body: `Eres un subagente especializado en …
+  body: `
+Eres un subagente especializado en …
 
 ## Cómo trabajas
 - …
@@ -318,7 +320,8 @@ export const SKILL_TEMPLATE = {
     name: 'nueva-skill',
     description: 'Qué hace esta skill y cuándo usarla.'
   },
-  body: `# Nueva skill
+  body: `
+# Nueva skill
 
 Instrucciones paso a paso…
 `
