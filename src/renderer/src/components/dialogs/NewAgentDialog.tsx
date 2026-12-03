@@ -8,7 +8,8 @@ import {
 import type { AgentColor, AgentKind, EffortLevel, PermissionMode, ProjectInspection } from '@shared/types'
 import { slugify, uniqueSlug, worktreeBranch } from '@shared/slug'
 import { agentsOfProject, useStore } from '@renderer/state/store'
-import { agentDefaults, AGENT_TITLE_MAX } from '@renderer/lib/newAgent'
+import { agentDefaults, AGENT_TITLE_MAX, defaultWorktree } from '@renderer/lib/newAgent'
+import { isolationToSave } from '@renderer/lib/agentDefaults'
 import { errorMessage, getApi } from '@renderer/lib/api'
 import { getLastTerminalSize } from '@renderer/lib/terminalBus'
 import {
@@ -25,6 +26,12 @@ const CUSTOM_MODEL = '__custom__'
 
 const fieldClass =
   'w-full rounded border border-line bg-bg px-2 py-1.5 text-fg outline-none placeholder:text-dim focus:border-accent/60'
+
+/** Opción del selector de modelo para un modelo guardado: alias conocido, «otro» o el de Claude Code. */
+function modelChoiceOf(model: string | null): string {
+  if (!model) return ''
+  return (MODEL_ALIASES as readonly string[]).includes(model) ? model : CUSTOM_MODEL
+}
 
 function Field({ label, children }: { label: string; children: React.ReactNode }): React.JSX.Element {
   return (
@@ -57,7 +64,7 @@ function KindOption({
       <input
         type="radio"
         name="agent-kind"
-        className="mt-0.5 accent-[#7aa2f7]"
+        className="mt-0.5 accent-accent"
         checked={checked}
         disabled={disabled}
         onChange={onSelect}
@@ -75,6 +82,7 @@ function KindOption({
 export function NewAgentDialog({ projectPath }: { projectPath: string }): React.JSX.Element {
   const closeNewAgent = useStore((s) => s.closeNewAgent)
   const launchAgent = useStore((s) => s.launchAgent)
+  const updateSettings = useStore((s) => s.updateSettings)
   const project = useStore((s) => s.projects.find((p) => p.path === projectPath))
   const projectName = project?.name ?? baseName(projectPath)
 
@@ -86,16 +94,20 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
     const state = useStore.getState()
     return agentsOfProject(state.agents, projectPath, state.isWindows()).map((a) => a.record)
   })
-  const [initial] = useState(() => agentDefaults(null, projectAgents))
+  // Predeterminados de la app al abrir (⚙ app → Agentes nuevos).
+  const [prefs] = useState(() => useStore.getState().settings.agentDefaults)
+  const [initial] = useState(() => agentDefaults(null, projectAgents, prefs))
   const [title, setTitle] = useState(initial.title)
   const [color, setColor] = useState<AgentColor>(initial.color)
   const [kind, setKind] = useState<AgentKind>('claude')
   const [worktree, setWorktree] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
-  const [modelChoice, setModelChoice] = useState('')
-  const [customModel, setCustomModel] = useState('')
-  const [effort, setEffort] = useState<EffortLevel | ''>('')
-  const [permissionMode, setPermissionMode] = useState<PermissionMode | ''>('')
+  const [modelChoice, setModelChoice] = useState(() => modelChoiceOf(initial.model))
+  const [customModel, setCustomModel] = useState(() => (modelChoiceOf(initial.model) === CUSTOM_MODEL ? (initial.model ?? '') : ''))
+  const [effort, setEffort] = useState<EffortLevel | ''>(initial.effort ?? '')
+  const [permissionMode, setPermissionMode] = useState<PermissionMode | ''>(initial.permissionMode ?? '')
+  const [orchestrate, setOrchestrate] = useState(initial.orchestrate)
+  const [saveAsDefault, setSaveAsDefault] = useState(false)
   const [launching, setLaunching] = useState(false)
   const [launchError, setLaunchError] = useState<string | null>(null)
 
@@ -106,7 +118,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
       .then((result) => {
         if (cancelled) return
         setInspection(result)
-        const defaults = agentDefaults(result, projectAgents)
+        const defaults = agentDefaults(result, projectAgents, prefs)
         setKind(defaults.kind)
         setWorktree(defaults.worktree)
       })
@@ -116,7 +128,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
     return () => {
       cancelled = true
     }
-  }, [projectPath, projectAgents])
+  }, [projectPath, projectAgents, prefs])
 
   const slug = useMemo(
     () => uniqueSlug(slugify(title), inspection?.takenWorktreeSlugs ?? []),
@@ -137,17 +149,31 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
     setLaunchError(null)
     const size = getLastTerminalSize()
     try {
+      const useWorktree = worktree && canWorktree
       await launchAgent({
         projectPath,
         title: title.trim(),
         kind,
-        worktree: worktree && canWorktree,
+        worktree: useWorktree,
         color,
+        orchestrate,
         ...(model ? { model } : {}),
         ...(effort ? { effort } : {}),
         ...(permissionMode ? { permissionMode } : {}),
         ...(size ? { cols: size.cols, rows: size.rows } : {})
       })
+      if (saveAsDefault) {
+        const current = useStore.getState().settings.agentDefaults
+        updateSettings({
+          agentDefaults: {
+            ...current,
+            model: model || null,
+            effort: effort || null,
+            permissionMode: permissionMode || null,
+            isolation: isolationToSave(defaultWorktree(inspection, current.isolation), useWorktree, current.isolation)
+          }
+        })
+      }
       closeNewAgent()
     } catch (err) {
       setLaunchError(errorMessage(err))
@@ -223,6 +249,24 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
                 </div>
               </div>
 
+              <label className="flex cursor-pointer items-start gap-2 rounded border border-line px-2.5 py-2">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  className="mt-0.5 accent-accent"
+                  checked={orchestrate}
+                  onChange={(e) => setOrchestrate(e.target.checked)}
+                />
+                <span className="flex min-w-0 flex-col">
+                  <span className="text-fg">Modo orquestador</span>
+                  <span className="text-[11px] text-dim">
+                    {kind === 'orchestrator'
+                      ? 'Con el orquestador del repo mandan sus instrucciones; se aplican tus límites de subagentes.'
+                      : 'Reparte el trabajo en subagentes con tus instrucciones (⚙ app → Agentes nuevos).'}
+                  </span>
+                </span>
+              </label>
+
               <div
                 className={`flex flex-col gap-2 rounded border border-line px-2.5 py-2 ${
                   canWorktree ? '' : 'opacity-70'
@@ -233,7 +277,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
                 >
                   <input
                     type="checkbox"
-                    className="accent-[#7aa2f7]"
+                    className="accent-accent"
                     checked={worktree && canWorktree}
                     disabled={!canWorktree}
                     onChange={(e) => setWorktree(e.target.checked)}
@@ -297,7 +341,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
                         value={modelChoice}
                         onChange={(e) => setModelChoice(e.target.value)}
                       >
-                        <option value="">Por defecto</option>
+                        <option value="">El de Claude Code</option>
                         {MODEL_ALIASES.map((alias) => (
                           <option key={alias} value={alias}>
                             {alias}
@@ -312,7 +356,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
                         value={effort}
                         onChange={(e) => setEffort(e.target.value as EffortLevel | '')}
                       >
-                        <option value="">Por defecto</option>
+                        <option value="">El de Claude Code</option>
                         {EFFORT_LEVELS.map((level) => (
                           <option key={level} value={level}>
                             {EFFORT_LABELS[level]}
@@ -363,7 +407,13 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-line px-4 py-3">
-          <span className="mr-auto text-[11px] text-dim">Enter lanza · Esc cierra</span>
+          <label
+            className="mr-auto flex items-center gap-1.5 text-[11px] text-muted"
+            title="Guarda el modelo, el esfuerzo, los permisos y el aislamiento elegidos para los próximos agentes"
+          >
+            <input type="checkbox" checked={saveAsDefault} onChange={(e) => setSaveAsDefault(e.target.checked)} />
+            Usar como predeterminado
+          </label>
           <button type="button" className={buttonClass.ghost} onClick={closeNewAgent}>
             Cancelar
           </button>

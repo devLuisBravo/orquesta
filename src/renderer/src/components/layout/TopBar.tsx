@@ -3,22 +3,20 @@ import { useStore } from '@renderer/state/store'
 import { useUpdateStore } from '@renderer/state/updateStore'
 import { useNow } from '@renderer/lib/clock'
 import { playSound } from '@renderer/lib/sounds'
-import { accountLabel } from '@renderer/lib/format'
-import { formatCountdown } from '@renderer/lib/countdown'
+import { accountLabel, baseName } from '@renderer/lib/format'
+import { limitView } from '@renderer/lib/limits'
+import { trayAgents } from '@renderer/lib/tray'
+import { formatElapsed, needsInputCount, STATE_STYLE, visibleState } from '@renderer/lib/agentState'
+import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { THEME_LABELS } from '@renderer/lib/theme'
 import { isMacPlatform, shortcutList } from '@renderer/lib/shortcuts'
-import { BellIcon, GearIcon } from '../icons'
+import { BellIcon, GearIcon, InboxIcon, RobotIcon } from '../icons'
+import { StatusDot } from '../StatusDot'
 import { Popover } from '../Popover'
 import logoUrl from '@renderer/assets/logo.png'
 
 const NO_LIMITS_TOOLTIP =
   'Tu plan no informa de los límites (solo Pro, Max y Ultra) o aún no ha llegado la primera respuesta'
-
-/** Una ventana cuyo `resetsAt` ya pasó no cuenta. */
-function activeWindow(limit: RateLimitWindow | null, now: number): RateLimitWindow | null {
-  if (!limit || limit.resetsAt * 1000 <= now) return null
-  return limit
-}
 
 function resetText(resetsAt: number, now: number): string {
   const date = new Date(resetsAt * 1000)
@@ -28,41 +26,93 @@ function resetText(resetsAt: number, now: number): string {
   return `el ${day} a las ${time}`
 }
 
+/** «5h 32% · 3 h 37 min», siempre a la vista. Atenuado si los datos tienen más de 30 min. */
 function LimitMeter({
   label,
   longLabel,
   limit,
-  now,
-  showCountdown = false
+  updatedAt,
+  now
 }: {
   label: string
   longLabel: string
   limit: RateLimitWindow | null
+  updatedAt: string | null
   now: number
-  /** Muestra a la vista cuánto falta para el reinicio (la ventana de 5 h). */
-  showCountdown?: boolean
 }): React.JSX.Element {
-  const active = activeWindow(limit, now)
-  const percent = active ? Math.min(100, Math.max(0, active.usedPercentage)) : 0
+  const view = limitView(limit, updatedAt, now)
+  const percent = view.percent ?? 0
   const barColor = percent >= 90 ? 'bg-danger' : percent >= 75 ? 'bg-warn' : 'bg-accent'
-  const countdown = active ? formatCountdown(active.resetsAt, now) : null
-  const title = active
-    ? `${longLabel}: ${Math.round(percent)} % usado. Se reinicia ${resetText(active.resetsAt, now)}${countdown ? ` (en ${countdown})` : ''}.`
-    : NO_LIMITS_TOOLTIP
+  const staleNote =
+    view.stale && view.updatedAgo ? `\nActualizado ${view.updatedAgo}, cuando un agente responda se refresca.` : ''
+  const title =
+    view.percent !== null && limit
+      ? `${longLabel}: ${view.percent} % usado. Se reinicia ${resetText(limit.resetsAt, now)} (en ${view.countdown ?? ''}).${staleNote}`
+      : NO_LIMITS_TOOLTIP
 
   return (
-    <div className="flex items-center gap-2" title={title}>
+    <div className={`flex items-center gap-2 ${view.stale ? 'opacity-50' : ''}`} title={title}>
       <span className="text-dim">{label}</span>
-      <span className="h-1.5 w-16 overflow-hidden rounded-full bg-raised">
-        {active && <span className={`block h-full rounded-full ${barColor}`} style={{ width: `${percent}%` }} />}
+      <span className="h-1.5 w-12 overflow-hidden rounded-full bg-raised">
+        {view.percent !== null && (
+          <span className={`block h-full rounded-full ${barColor}`} style={{ width: `${percent}%` }} />
+        )}
       </span>
-      <span className="w-8 text-muted">{active ? `${Math.round(percent)}%` : '—'}</span>
-      {showCountdown && countdown && (
-        <span className="text-[11px] text-dim">
-          reinicio en <span className="text-muted tabular-nums">{countdown}</span>
+      {view.percent === null ? (
+        <span className="text-muted">—</span>
+      ) : (
+        <span className="whitespace-nowrap text-muted tabular-nums">
+          {view.percent}% <span className="text-dim">·</span> {view.countdown}
         </span>
       )}
     </div>
+  )
+}
+
+/** Bandeja: todos los agentes vivos de todos los proyectos, del más urgente al menos. */
+function TrayPanel({ now, onPick }: { now: number; onPick(): void }): React.JSX.Element {
+  const agents = useStore((s) => s.agents)
+  const activateAgent = useStore((s) => s.activateAgent)
+  const list = trayAgents(agents)
+
+  if (list.length === 0) {
+    return <p className="p-3 text-dim">No hay agentes abiertos.</p>
+  }
+  return (
+    <ul className="flex max-h-[60vh] flex-col overflow-y-auto py-1">
+      {list.map((agent) => {
+        const state = visibleState(agent.runtime)
+        const elapsed = formatElapsed(agent.runtime.activitySince, now)
+        return (
+          <li key={agent.record.id}>
+            <button
+              type="button"
+              onClick={() => {
+                activateAgent(agent.record.id)
+                onPick()
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-hover"
+              title={agent.record.projectPath}
+            >
+              <span
+                className="h-6 w-1 shrink-0 rounded-full"
+                style={{ backgroundColor: agentColorVar(agentColor(agent.record)) }}
+                aria-hidden
+              />
+              <StatusDot state={state} />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-fg">{agent.record.title}</span>
+                <span className="truncate text-[11px] text-dim">{baseName(agent.record.projectPath)}</span>
+              </span>
+              <span className={`shrink-0 text-[11px] ${STATE_STYLE[state].text}`}>
+                {STATE_STYLE[state].label}
+                {elapsed ? ` · ${elapsed}` : ''}
+              </span>
+            </button>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
@@ -114,7 +164,7 @@ function ThemePicker(): React.JSX.Element {
   return (
     <div className="flex flex-col gap-1.5 border-t border-line pt-3">
       <span className="section-label">Tema</span>
-      <div role="radiogroup" aria-label="Tema" className="flex gap-1">
+      <div role="radiogroup" aria-label="Tema" className="grid grid-cols-2 gap-1">
         {APP_THEMES.map((option) => (
           <button
             key={option}
@@ -122,7 +172,7 @@ function ThemePicker(): React.JSX.Element {
             role="radio"
             aria-checked={theme === option}
             onClick={() => updateSettings({ theme: option })}
-            className={`flex-1 rounded border px-2 py-1 ${
+            className={`rounded border px-2 py-1 ${
               theme === option ? 'border-accent/50 bg-accent/15 text-accent' : 'border-line text-muted hover:bg-hover hover:text-fg'
             }`}
           >
@@ -194,13 +244,14 @@ function UpdatesSection({ version }: { version: string }): React.JSX.Element {
   )
 }
 
-function AppSettingsPanel(): React.JSX.Element {
+function AppSettingsPanel({ onClose }: { onClose(): void }): React.JSX.Element {
   const appInfo = useStore((s) => s.appInfo)
   const authStatus = useStore((s) => s.authStatus)
   const loginTask = useStore((s) => s.setupTasks.login)
   const runSetup = useStore((s) => s.runSetup)
   const showProc = useStore((s) => s.showProc)
   const hasSpaces = useStore((s) => s.spaces.length > 0)
+  const setAgentDefaultsOpen = useStore((s) => s.setAgentDefaultsOpen)
   const loggingIn = loginTask?.status === 'running'
 
   return (
@@ -238,6 +289,20 @@ function AppSettingsPanel(): React.JSX.Element {
           </>
         )}
       </div>
+      <div className="flex flex-col gap-1.5 border-t border-line pt-3">
+        <span className="section-label">Agentes nuevos</span>
+        <button
+          type="button"
+          className="flex items-center justify-center gap-1.5 rounded border border-line px-3 py-1.5 text-muted hover:bg-hover hover:text-fg"
+          onClick={() => {
+            onClose()
+            setAgentDefaultsOpen(true)
+          }}
+        >
+          <RobotIcon className="size-3.5" />
+          Modelo, permisos y orquestador…
+        </button>
+      </div>
       <UpdatesSection version={appInfo?.appVersion ?? ''} />
       <ThemePicker />
       <ShortcutHelp />
@@ -249,7 +314,9 @@ export function TopBar(): React.JSX.Element {
   const appInfo = useStore((s) => s.appInfo)
   const limits = useStore((s) => s.limits)
   const soundEnabled = useStore((s) => s.settings.soundEnabled)
+  const needYou = useStore((s) => needsInputCount(s.agents.map((a) => a.runtime)))
   const now = useNow()
+  const updatedAt = limits?.updatedAt ?? null
 
   return (
     <header className="flex h-9 shrink-0 items-center gap-6 border-b border-line bg-panel px-4">
@@ -262,11 +329,45 @@ export function TopBar(): React.JSX.Element {
       </div>
 
       <div className="flex flex-1 items-center justify-center gap-6">
-        <LimitMeter label="5h" longLabel="Límite de 5 horas" limit={limits?.fiveHour ?? null} now={now} showCountdown />
-        <LimitMeter label="7d" longLabel="Límite de 7 días" limit={limits?.sevenDay ?? null} now={now} />
+        <LimitMeter
+          label="5h"
+          longLabel="Límite de 5 horas"
+          limit={limits?.fiveHour ?? null}
+          updatedAt={updatedAt}
+          now={now}
+        />
+        <LimitMeter
+          label="7d"
+          longLabel="Límite de 7 días"
+          limit={limits?.sevenDay ?? null}
+          updatedAt={updatedAt}
+          now={now}
+        />
       </div>
 
       <div className="flex items-center gap-1 text-muted">
+        <Popover
+          label="Bandeja"
+          triggerTitle={
+            needYou > 0
+              ? `${needYou} agente${needYou === 1 ? ' te necesita' : 's te necesitan'}`
+              : 'Agentes de todos los proyectos'
+          }
+          panelClassName="w-96 p-0"
+          trigger={
+            <>
+              <InboxIcon />
+              <span>Bandeja</span>
+              {needYou > 0 && (
+                <span className="min-w-4 rounded-full bg-status-needs-input px-1 text-center text-[10px] leading-4 font-semibold text-bg tabular-nums">
+                  {needYou}
+                </span>
+              )}
+            </>
+          }
+        >
+          {(close) => <TrayPanel now={now} onPick={close} />}
+        </Popover>
         <Popover
           label="Sonido"
           triggerTitle={soundEnabled ? 'Sonido activado' : 'Sonido silenciado'}
@@ -289,7 +390,7 @@ export function TopBar(): React.JSX.Element {
             </>
           }
         >
-          <AppSettingsPanel />
+          {(close) => <AppSettingsPanel onClose={close} />}
         </Popover>
       </div>
     </header>

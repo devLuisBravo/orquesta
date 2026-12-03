@@ -26,7 +26,7 @@ import { containerOf, detectWindows, isPathInside, normalizePath, samePath } fro
 import { isServerActive } from '@renderer/lib/servers'
 import { getLastTerminalSize } from '@renderer/lib/terminalBus'
 import * as panes from '@renderer/lib/panes'
-import { agentDefaults, renamedTitle } from '@renderer/lib/newAgent'
+import { agentDefaults, launchRequest, renamedTitle } from '@renderer/lib/newAgent'
 import { useSettingsStore } from './settingsStore'
 import { EMPTY_LAYOUT, focusedPane, samePane, type Pane, type PaneLayout } from '@renderer/lib/panes'
 import {
@@ -105,7 +105,7 @@ interface OrquestaState {
   terminalEpoch: Record<string, number>
   /** Pestaña del panel derecho. */
   rightTab: RightTab
-  /** Registros guardados que no están en esta sesión: dormidos y archivados. */
+  /** Registros guardados que no están en esta sesión: dormidos (y archivados antiguos, que no se muestran). */
   history: AgentRecord[]
   /**
    * El historial llegó de main al menos una vez. Hasta entonces (o si falló la carga) no se sabe quién
@@ -116,8 +116,10 @@ interface OrquestaState {
   lastSessionDismissed: boolean
   /** Agentes que se están reanudando (evita el doble clic). */
   resuming: string[]
-  /** Agente con worktree cuyo archivado se está confirmando (diálogo). */
-  archiveFor: string | null
+  /** Agente cuya eliminación de Orquesta se está confirmando (diálogo). */
+  deleteFor: string | null
+  /** Diálogo «Agentes nuevos» (⚙ app) abierto. */
+  agentDefaultsOpen: boolean
   /** Tema aplicado (con `system` ya resuelto). */
   resolvedTheme: ResolvedTheme
   /** Si no es null, el centro muestra esta terminal (tarea de bienvenida) encima de la rejilla. */
@@ -204,16 +206,19 @@ interface OrquestaState {
   resumeAgent(agentId: string): Promise<void>
   /** Los reanuda uno a uno. */
   resumeAgents(agentIds: string[]): Promise<void>
-  /** Con worktree abre el diálogo; sin él, archiva directamente. */
-  requestArchive(agentId: string): void
-  closeArchive(): void
+  /** Abre el diálogo de eliminar (con la opción de borrar su worktree, si tiene). */
+  requestDelete(agentId: string): void
+  closeDelete(): void
   /** Archiva (si está en la sesión y cerrado, antes lo quita de ella). Devuelve si se pudo. */
   archiveAgent(agentId: string): Promise<boolean>
-  /** Borra el worktree del agente (la rama se conserva). Los errores van a `notice`. */
-  removeWorktree(agentId: string, force: boolean): Promise<void>
-  restoreAgent(agentId: string): Promise<void>
-  /** Con confirmación. */
-  forgetAgent(agentId: string): Promise<void>
+  /** Borra el worktree del agente (la rama se conserva). Los errores van a `notice`. Devuelve si se pudo. */
+  removeWorktree(agentId: string, force: boolean): Promise<boolean>
+  /**
+   * Elimina el agente de Orquesta: archivar → borrar su worktree (si se pide) → olvidar el registro.
+   * La conversación sigue en Claude Code. Los errores van a `notice`.
+   */
+  deleteAgent(agentId: string, worktree: { remove: boolean; force: boolean }): Promise<void>
+  setAgentDefaultsOpen(open: boolean): void
   /** Cierra y reanuda cada agente (conserva la conversación). */
   restartAgents(agentIds: string[]): Promise<void>
   dismissLastSession(): void
@@ -494,7 +499,8 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     historyLoaded: false,
     lastSessionDismissed: false,
     resuming: [],
-    archiveFor: null,
+    deleteFor: null,
+    agentDefaultsOpen: false,
     resolvedTheme: 'dark',
     centerProc: null,
     servers: [],
@@ -741,9 +747,12 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         const inspection = await getApi().projects.inspect(projectPath)
         const state = get()
         const records = agentsOfProject(state.agents, projectPath, state.isWindows()).map((a) => a.record)
-        const defaults = agentDefaults(inspection, records)
+        const defaults = agentDefaults(inspection, records, state.settings.agentDefaults)
         const size = getLastTerminalSize()
-        await get().launchAgent({ projectPath, ...defaults, ...(size ? { cols: size.cols, rows: size.rows } : {}) })
+        await get().launchAgent({
+          ...launchRequest(projectPath, defaults),
+          ...(size ? { cols: size.cols, rows: size.rows } : {})
+        })
       } catch (err) {
         set({ notice: errorMessage(err) })
       } finally {
@@ -950,15 +959,12 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       for (const id of agentIds) await get().resumeAgent(id)
     },
 
-    requestArchive(agentId) {
-      const record = findRecord(get(), agentId)
-      if (!record) return
-      if (record.worktree) set({ archiveFor: agentId })
-      else void get().archiveAgent(agentId)
+    requestDelete(agentId) {
+      if (findRecord(get(), agentId)) set({ deleteFor: agentId })
     },
 
-    closeArchive() {
-      set({ archiveFor: null })
+    closeDelete() {
+      set({ deleteFor: null })
     },
 
     async archiveAgent(agentId) {
@@ -980,34 +986,26 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     async removeWorktree(agentId, force) {
       try {
         await getApi().agents.removeWorktree(agentId, force)
+        return true
       } catch (err) {
-        set({ notice: `El agente se archivó, pero no se pudo borrar su worktree: ${errorMessage(err)}` })
+        set({ notice: `El agente se eliminó, pero no se pudo borrar su worktree: ${errorMessage(err)}` })
+        return false
       }
     },
 
-    async restoreAgent(agentId) {
-      try {
-        set({ historyLoaded: true, history: await getApi().agents.restore(agentId) })
-      } catch (err) {
-        set({ notice: errorMessage(err) })
-      }
-    },
-
-    async forgetAgent(agentId) {
-      const record = findRecord(get(), agentId)
-      if (!record) return
-      const ok = await get().askConfirm({
-        title: 'Quitar del historial',
-        message: `"${record.title}" se quita de Orquesta; la conversación y el worktree no se tocan.`,
-        confirmLabel: 'Quitar',
-        danger: true
-      })
-      if (!ok) return
+    async deleteAgent(agentId, worktree) {
+      if (!(await get().archiveAgent(agentId))) return
+      // El worktree antes de olvidar: main lo busca por el registro del agente.
+      if (worktree.remove) await get().removeWorktree(agentId, worktree.force)
       try {
         set({ historyLoaded: true, history: await getApi().agents.forget(agentId) })
       } catch (err) {
         set({ notice: errorMessage(err) })
       }
+    },
+
+    setAgentDefaultsOpen(open) {
+      set({ agentDefaultsOpen: open })
     },
 
     async restartAgents(agentIds) {

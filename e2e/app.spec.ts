@@ -94,16 +94,20 @@ test('4. dormir y reanudar', async () => {
   expect(second).not.toContain('--session-id')
 })
 
-test('5. archivar y restaurar un dormido', async () => {
+test('5. eliminar un dormido', async () => {
   seedSleeping({ id: randomUUID(), title: 'Dormido' })
-  const page = await start()
+  let page = await start()
   await selectProject(page)
   await expect(page.getByText('Dormido', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: /Archivar/ }).first().click()
+  await page.getByRole('button', { name: 'Eliminar', exact: true }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Eliminar "Dormido"' })
+  await expect(dialog.getByText(/Su conversación sigue en Claude Code/)).toBeVisible()
+  await dialog.getByRole('button', { name: 'Eliminar', exact: true }).click()
   await expect(page.getByText('Dormido', { exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: /Archivados/ }).first().click()
-  await page.getByRole('button', { name: /Restaurar/ }).first().click()
-  await expect(page.getByText('Dormido', { exact: true })).toBeVisible()
+  // No vuelve al reiniciar: se olvidó, no solo se archivó.
+  page = await restart()
+  await selectProject(page)
+  await expect(page.getByText('Dormido', { exact: true })).toHaveCount(0)
 })
 
 test('6. ajustes: guardar CLAUDE.md con diff', async () => {

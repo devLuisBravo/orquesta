@@ -1,8 +1,13 @@
 import { useState } from 'react'
 import type { ProjectConfigOverview } from '@shared/config'
 import { ORCHESTRATOR_FILE, ORCHESTRATOR_TEMPLATE } from '@shared/config'
-import { AgentEditor } from './AgentEditor'
-import { buttonClass, Notice, SectionHeader } from './ui'
+import { useStore } from '@renderer/state/store'
+import { personalOrchestratorTemplate } from '@renderer/lib/agentDefaults'
+import { AgentEditor, type AgentTemplate } from './AgentEditor'
+import { buttonClass, Notice, SectionHeader, smallButton } from './ui'
+
+const MINE_HELP =
+  'Rellena nombre, descripción, modelo e instrucciones con tu orquestador global (⚙ app → Agentes nuevos). Verás el diff antes de guardar.'
 
 export function OrchestratorSection({
   projectPath,
@@ -12,6 +17,20 @@ export function OrchestratorSection({
   overview: ProjectConfigOverview
 }): React.JSX.Element {
   const [creating, setCreating] = useState(false)
+  /** Plantilla con la que se rellena el formulario; `nonce` vuelve a montar el editor en cada clic. */
+  const [mine, setMine] = useState<{ template: AgentTemplate; nonce: number } | null>(null)
+
+  function fillWithMine(): void {
+    const template = personalOrchestratorTemplate(useStore.getState().settings.agentDefaults)
+    setMine((prev) => ({ template, nonce: (prev?.nonce ?? 0) + 1 }))
+    setCreating(true)
+  }
+
+  function clearMine(): void {
+    setMine(null)
+    setCreating(false)
+  }
+
   const exists = overview.orchestrator !== null
   const takenFiles = overview.agents.map((a) => a.file)
 
@@ -22,23 +41,34 @@ export function OrchestratorSection({
         subtitle={`.claude/agents/${ORCHESTRATOR_FILE}.md · el agente principal que planifica y reparte en subagentes`}
       />
       {exists ? (
-        <AgentEditor
-          key="existing"
-          projectPath={projectPath}
-          file={ORCHESTRATOR_FILE}
-          fixedFile={ORCHESTRATOR_FILE}
-          takenFiles={takenFiles}
-        />
+        <>
+          <div className="flex items-center gap-2 px-5 pt-3">
+            <button type="button" className={smallButton} title={MINE_HELP} onClick={fillWithMine}>
+              Usar mi orquestador en este repo
+            </button>
+            {mine && (
+              <span className="text-[11px] text-dim">Formulario rellenado con tu orquestador: revisa y guarda.</span>
+            )}
+          </div>
+          <AgentEditor
+            key={`existing-${mine?.nonce ?? 0}`}
+            projectPath={projectPath}
+            file={ORCHESTRATOR_FILE}
+            fixedFile={ORCHESTRATOR_FILE}
+            takenFiles={takenFiles}
+            prefill={mine?.template}
+          />
+        </>
       ) : creating ? (
         <AgentEditor
-          key="new"
+          key={`new-${mine?.nonce ?? 0}`}
           projectPath={projectPath}
           file={null}
-          template={ORCHESTRATOR_TEMPLATE}
+          template={mine?.template ?? ORCHESTRATOR_TEMPLATE}
           fixedFile={ORCHESTRATOR_FILE}
           takenFiles={takenFiles}
-          onSaved={() => setCreating(false)}
-          onCancelNew={() => setCreating(false)}
+          onSaved={clearMine}
+          onCancelNew={clearMine}
         />
       ) : (
         <div className="flex max-w-xl flex-col gap-3 px-5 py-5">
@@ -46,9 +76,12 @@ export function OrchestratorSection({
             Este proyecto no tiene orquestador. La plantilla le dice que planifique, delegue en subagentes con encargos
             completos, verifique lo que entregan e informe al terminar.
           </Notice>
-          <div>
+          <div className="flex flex-wrap gap-2">
             <button type="button" className={buttonClass.primary} onClick={() => setCreating(true)}>
               Crear desde plantilla
+            </button>
+            <button type="button" className={buttonClass.ghost} title={MINE_HELP} onClick={fillWithMine}>
+              Usar mi orquestador en este repo
             </button>
           </div>
         </div>

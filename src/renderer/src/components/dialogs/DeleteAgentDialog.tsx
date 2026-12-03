@@ -24,28 +24,28 @@ function isDirty(status: WorktreeStatus): boolean {
 }
 
 /**
- * Archivar un agente con worktree. Opcionalmente borra también el worktree (la rama se conserva):
- * antes se mira su estado y, si tiene trabajo sin guardar, hace falta el botón rojo «Borrar igualmente».
+ * Eliminar un agente de Orquesta (su conversación sigue en Claude Code). Si tiene worktree, se puede borrar
+ * también (la rama se conserva): antes se mira su estado y, si tiene trabajo sin guardar, hace falta el
+ * botón rojo «Borrar igualmente».
  */
-export function ArchiveDialog(): React.JSX.Element | null {
-  const agentId = useStore((s) => s.archiveFor)
+export function DeleteAgentDialog(): React.JSX.Element | null {
+  const agentId = useStore((s) => s.deleteFor)
   if (!agentId) return null
-  return <ArchiveDialogContent key={agentId} agentId={agentId} />
+  return <DeleteAgentDialogContent key={agentId} agentId={agentId} />
 }
 
-function ArchiveDialogContent({ agentId }: { agentId: string }): React.JSX.Element | null {
+function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.Element | null {
   const record = useStore(
     (s) => s.history.find((r) => r.id === agentId) ?? s.agents.find((a) => a.record.id === agentId)?.record ?? null
   )
-  const closeArchive = useStore((s) => s.closeArchive)
-  const archiveAgent = useStore((s) => s.archiveAgent)
-  const removeWorktree = useStore((s) => s.removeWorktree)
+  const closeDelete = useStore((s) => s.closeDelete)
+  const deleteAgent = useStore((s) => s.deleteAgent)
   const [removeToo, setRemoveToo] = useState(false)
   const [status, setStatus] = useState<StatusState>({ phase: 'idle' })
   const [busy, setBusy] = useState(false)
 
   if (!record) return null
-  const worktreePath = record.worktree?.path ?? ''
+  const worktreePath = record.worktree?.path ?? null
 
   async function toggleRemove(checked: boolean): Promise<void> {
     setRemoveToo(checked)
@@ -65,17 +65,21 @@ function ArchiveDialogContent({ agentId }: { agentId: string }): React.JSX.Eleme
 
   async function confirm(): Promise<void> {
     setBusy(true)
-    // Primero se archiva; el worktree, después (si falla, el agente ya está archivado y se avisa).
-    const ok = await archiveAgent(agentId)
-    if (ok && willRemove) await removeWorktree(agentId, dirty)
+    await deleteAgent(agentId, { remove: willRemove, force: dirty })
     setBusy(false)
-    closeArchive()
+    closeDelete()
   }
 
   return (
-    <Modal title={`Archivar "${record.title}"`} subtitle={worktreePath} onClose={closeArchive} width="w-[520px]">
+    <Modal
+      title={`Eliminar "${record.title}"`}
+      subtitle={worktreePath ?? undefined}
+      onClose={closeDelete}
+      width="w-[520px]"
+    >
       <div className="flex flex-col gap-3 px-4 py-4 text-muted">
-        <p>Deja de aparecer entre los dormidos. Puedes restaurarlo desde «Archivados».</p>
+        <p>Eliminar &quot;{record.title}&quot; de Orquesta. Su conversación sigue en Claude Code.</p>
+        {worktreePath !== null && (
         <label className="flex items-start gap-2">
           <input
             type="checkbox"
@@ -88,6 +92,7 @@ function ArchiveDialogContent({ agentId }: { agentId: string }): React.JSX.Eleme
             Borrar también su worktree (<code className="break-all text-fg select-text">{worktreePath}</code>)
           </span>
         </label>
+        )}
 
         {removeToo && (
           <div className="flex flex-col gap-2 pl-6">
@@ -138,17 +143,17 @@ function ArchiveDialogContent({ agentId }: { agentId: string }): React.JSX.Eleme
         )}
       </div>
       <div className="flex justify-end gap-2 border-t border-line px-4 py-3">
-        <button type="button" className={buttonClass.ghost} disabled={busy} onClick={closeArchive}>
+        <button type="button" className={buttonClass.ghost} disabled={busy} onClick={closeDelete}>
           Cancelar
         </button>
         <button
           type="button"
           autoFocus={!dirty}
-          className={dirty ? buttonClass.danger : buttonClass.primary}
+          className={buttonClass.danger}
           disabled={busy || waiting || (removeToo && status.phase === 'error')}
           onClick={() => void confirm()}
         >
-          {busy ? 'Archivando…' : dirty ? 'Borrar igualmente' : willRemove ? 'Archivar y borrar worktree' : 'Archivar'}
+          {busy ? 'Eliminando…' : dirty ? 'Borrar igualmente' : willRemove ? 'Eliminar y borrar worktree' : 'Eliminar'}
         </button>
       </div>
     </Modal>

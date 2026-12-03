@@ -32,7 +32,7 @@ export function RightPanel(): React.JSX.Element {
   const openBeside = useStore((s) => s.openBeside)
   const setAgentColor = useStore((s) => s.setAgentColor)
   const renameAgent = useStore((s) => s.renameAgent)
-  const requestArchive = useStore((s) => s.requestArchive)
+  const requestDelete = useStore((s) => s.requestDelete)
   const windows = useStore((s) => s.isWindows())
   const now = useNow()
 
@@ -107,7 +107,7 @@ export function RightPanel(): React.JSX.Element {
                         onOpenBeside={() => openBeside({ kind: 'agent', id: agent.record.id })}
                         onColorChange={(color) => void setAgentColor(agent.record.id, color)}
                         onRename={(title) => void renameAgent(agent.record.id, title)}
-                        onArchive={conversationGone(agent) ? () => requestArchive(agent.record.id) : undefined}
+                        onDelete={conversationGone(agent) ? () => requestDelete(agent.record.id) : undefined}
                       />
                     </li>
                   ))}

@@ -7,7 +7,8 @@ interface PopoverProps {
   triggerTitle: string
   /** Nombre accesible del panel. */
   label: string
-  children: React.ReactNode
+  /** Contenido; como función, recibe `close` para cerrar el panel desde dentro. */
+  children: React.ReactNode | ((close: () => void) => React.ReactNode)
   /**
    * `below` (por defecto): debajo del botón, alineado a la derecha.
    * `left`: a la izquierda del botón, en una capa fija (no lo recorta un contenedor con scroll).
@@ -82,6 +83,9 @@ export function Popover({
     setOpen((v) => !v)
   }
 
+  const close = (): void => setOpen(false)
+  const content = typeof children === 'function' ? children(close) : children
+
   const panel =
     side === 'left' ? (
       position &&
@@ -93,7 +97,7 @@ export function Popover({
           className={`fixed z-40 flex flex-col overflow-hidden ${PANEL_BASE} ${panelClassName}`}
           style={{ top: position.top, right: position.right, maxHeight: LEFT_PANEL_MAX_HEIGHT }}
         >
-          {children}
+          {content}
         </div>,
         document.body
       )
@@ -104,7 +108,7 @@ export function Popover({
         aria-label={label}
         className={`absolute top-full right-0 z-40 mt-1 ${PANEL_BASE} ${panelClassName}`}
       >
-        {children}
+        {content}
       </div>
     )
 

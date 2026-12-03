@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AGENT_COLORS } from '@shared/types'
-import { AGENT_COLOR_HEX, agentColor, firstUnusedColor, withAlpha } from './agentColors'
+import { AGENT_COLOR_HEX, AGENT_COLOR_HEX_LIGHT, agentColor, agentPalette, firstUnusedColor, withAlpha } from './agentColors'
 
 /** Colores de estado de styles.css: trabajando, te necesita, terminado y error. */
 const STATUS_HEX = ['#7aa2f7', '#ff9e3b', '#9ece6a', '#f7768e']
@@ -88,5 +88,12 @@ describe('paleta de agentes en el tema claro', () => {
         if (a !== b) expect(distance(AGENT_COLOR_HEX_LIGHT[a], AGENT_COLOR_HEX_LIGHT[b]), `${a} vs ${b}`).toBeGreaterThan(60)
       }
     }
+  })
+})
+
+describe('agentPalette', () => {
+  it('el tema intermedio usa la paleta oscura', () => {
+    expect(agentPalette('dim')).toBe(AGENT_COLOR_HEX)
+    expect(agentPalette('light')).toBe(AGENT_COLOR_HEX_LIGHT)
   })
 })
