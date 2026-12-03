@@ -11,6 +11,7 @@ export default defineConfig({
   test: {
     // Renderer: solo la lógica pura de lib/ (sin DOM).
     include: ['src/main/**/*.test.ts', 'src/shared/**/*.test.ts', 'src/renderer/src/lib/**/*.test.ts'],
+    exclude: ['e2e/**', 'node_modules/**', 'out/**'],
     environment: 'node',
     testTimeout: 20000
   }

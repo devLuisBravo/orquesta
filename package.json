@@ -23,6 +23,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "npm run build && playwright test",
     "rebuild:pty": "npx --yes @electron/rebuild -f -w node-pty",
     "postinstall": "node node_modules/electron/install.js"
   },
