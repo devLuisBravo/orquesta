@@ -18,7 +18,7 @@ const TABS: { id: RightTab; label: string; Icon: typeof GearIcon }[] = [
 ]
 
 function PickProject(): React.JSX.Element {
-  return <p className="p-3 text-dim">Elige un proyecto en la columna izquierda.</p>
+  return <p className="p-3 text-dim">Elige un repositorio en la columna izquierda.</p>
 }
 
 export function RightPanel(): React.JSX.Element {
@@ -47,7 +47,7 @@ export function RightPanel(): React.JSX.Element {
   return (
     <aside className="flex w-72 shrink-0 flex-col border-l border-line bg-panel">
       <div className="shrink-0 px-3 pt-3 pb-2">
-        <div className="section-label">Proyecto</div>
+        <div className="section-label">Repositorio</div>
         <div
           className={`mt-1 truncate ${projectName ? 'text-fg' : 'text-dim'}`}
           title={selectedProjectPath ?? undefined}
@@ -105,7 +105,7 @@ export function RightPanel(): React.JSX.Element {
           ) : (
             <>
               {agents.length === 0 ? (
-                <p className="p-3 text-dim">Este proyecto no tiene agentes abiertos.</p>
+                <p className="p-3 text-dim">Este repositorio no tiene agentes abiertos.</p>
               ) : (
                 <ul className="flex flex-col gap-1.5 p-2">
                   {agents.map((agent) => (

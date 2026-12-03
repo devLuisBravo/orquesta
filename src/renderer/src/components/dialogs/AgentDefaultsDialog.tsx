@@ -78,7 +78,7 @@ function AgentDefaultsDialogContent(): React.JSX.Element {
       >
         <div className="flex max-h-[68vh] flex-col gap-4 overflow-y-auto px-4 py-4">
           <Notice>
-            Se aplica a los agentes que abras desde ahora, en cualquier proyecto. Si un repo tiene su propio
+            Se aplica a los agentes que abras desde ahora, en cualquier repositorio. Si un repo tiene su propio
             orquestador o límites en <code>.claude/settings.json</code>, mandan los del repo.
           </Notice>
 

@@ -511,11 +511,11 @@ export function CenterView(): React.JSX.Element {
           <div className="flex h-full flex-col items-center justify-center gap-3 text-dim">
             {selectedProjectPath ? (
               <>
-                <span className="text-muted">Este proyecto no tiene agentes abiertos</span>
+                <span className="text-muted">Este repositorio no tiene agentes abiertos</span>
                 <NewAgentButton projectPath={selectedProjectPath} />
               </>
             ) : (
-              <span>Elige un proyecto en la columna izquierda.</span>
+              <span>Elige un repositorio en la columna izquierda.</span>
             )}
           </div>
         )}

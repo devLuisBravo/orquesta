@@ -167,12 +167,12 @@ function QuickStart({
   )
 
   if (detect.status === 'idle' || detect.status === 'loading') {
-    return <p className="px-1 py-1 text-dim">Buscando cómo arrancar este proyecto…</p>
+    return <p className="px-1 py-1 text-dim">Buscando cómo arrancar este repositorio…</p>
   }
   if (detect.status === 'error' || detect.suggestions.length === 0) {
     return (
       <div className="flex flex-col gap-2 px-1 py-1">
-        <p className="text-muted">No se detectó cómo arrancar este proyecto.</p>
+        <p className="text-muted">No se detectó cómo arrancar este repositorio.</p>
         {detect.status === 'error' && <p className="text-[11px] text-danger select-text">{detect.message}</p>}
         {manual}
       </div>
@@ -209,7 +209,7 @@ function QuickStart({
         disabled={busy}
         onClick={() => void launch()}
         className="rounded border border-accent/40 bg-accent/10 py-2 text-accent hover:bg-accent/20 disabled:opacity-50"
-        title="Guarda este comando como servidor del proyecto, lo levanta y abre sus logs"
+        title="Guarda este comando como servidor del repositorio, lo levanta y abre sus logs"
       >
         {busy ? 'Levantando…' : 'Levantar'}
       </button>
