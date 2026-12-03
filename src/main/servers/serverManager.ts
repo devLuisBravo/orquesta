@@ -72,6 +72,8 @@ interface ServerEntry {
   raw: string
   starting: Promise<DevServerStartResult> | null
   stopping: Promise<DevServerInfo> | null
+  /** Sube en cada arranque y parada: un sondeo de un arranque anterior ve que ya no es el suyo y se retira. */
+  gen: number
 }
 
 // eslint-disable-next-line no-control-regex
@@ -234,6 +236,8 @@ export class ServerManager {
     const e = this.entries.get(id)
     if (!e) return Promise.resolve(this.info(config))
     if (e.stopping) return e.stopping
+    // Parar o borrar mientras se prepara el arranque: se espera a que el PTY exista y luego se para.
+    if (e.starting) return e.starting.catch(() => undefined).then(() => this.stop(id))
     if (!this.deps.procs.isRunning(id)) return Promise.resolve(this.info(config))
     e.stopping = this.doStop(id, e).finally(() => {
       e.stopping = null
@@ -257,7 +261,9 @@ export class ServerManager {
 
   /** Al cerrar la app: para todos en paralelo, con un tope total. */
   async stopAll(timeoutMs: number = STOP_ALL_TIMEOUT_MS): Promise<void> {
-    const ids = [...this.entries.keys()].filter((id) => this.deps.procs.isRunning(id))
+    const ids = [...this.entries.entries()]
+      .filter(([id, e]) => this.deps.procs.isRunning(id) || e.starting !== null)
+      .map(([id]) => id)
     if (ids.length === 0) return
     let timer: NodeJS.Timeout | null = null
     const timeout = new Promise<void>((r) => {
@@ -281,8 +287,11 @@ export class ServerManager {
       return { started: false, reason: 'port-busy', port: config.port }
     }
 
-    const env: Env = { ...buildPtyEnv(await this.deps.getEnv()), ...config.env }
-    const command = shellCommand(config.command, this.deps.platform, env)
+    const baseEnv = buildPtyEnv(await this.deps.getEnv())
+    const env: Env = { ...baseEnv, ...config.env }
+    // La shell sale del entorno del usuario, no de las variables del servidor (un ComSpec o SHELL ahí no la cambia).
+    const command = shellCommand(config.command, this.deps.platform, baseEnv)
+    e.gen++
     if (e.pollTimer) clearTimeout(e.pollTimer)
     e.pollTimer = null
     e.stoppedByUs = false
@@ -320,6 +329,7 @@ export class ServerManager {
 
   private async doStop(id: string, e: ServerEntry): Promise<DevServerInfo> {
     e.stoppedByUs = true
+    e.gen++
     if (e.pollTimer) clearTimeout(e.pollTimer)
     e.pollTimer = null
     e.runtime.status = 'stopping'
@@ -387,12 +397,14 @@ export class ServerManager {
 
   private startPolling(id: string, e: ServerEntry): void {
     if (e.pollTimer) return
+    const gen = e.gen
     const tick = async (): Promise<void> => {
+      if (e.gen !== gen) return
       e.pollTimer = null
       const port = e.runtime.port
       if (port === null || e.runtime.status !== 'starting' || !this.deps.procs.isRunning(id)) return
       const up = await this.probe(port, this.opts.probeTimeoutMs).catch(() => false)
-      if (e.runtime.status !== 'starting' || !this.deps.procs.isRunning(id)) return
+      if (e.gen !== gen || e.runtime.status !== 'starting' || !this.deps.procs.isRunning(id)) return
       if (up) {
         e.runtime.status = 'up'
         this.emit(id)
@@ -439,7 +451,7 @@ export class ServerManager {
   private entry(id: string): ServerEntry {
     let e = this.entries.get(id)
     if (!e) {
-      e = { runtime: stoppedRuntime(), stoppedByUs: false, pollTimer: null, raw: '', starting: null, stopping: null }
+      e = { runtime: stoppedRuntime(), stoppedByUs: false, pollTimer: null, raw: '', starting: null, stopping: null, gen: 0 }
       this.entries.set(id, e)
     }
     return e

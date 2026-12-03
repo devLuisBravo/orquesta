@@ -155,7 +155,7 @@ const servers = new ServerManager({
 
 /** Agentes y servidores en paralelo, con el tope total de los servidores. */
 async function closeEverything(): Promise<void> {
-  await Promise.allSettled([manager.closeAll(), servers.stopAll(STOP_ALL_TIMEOUT_MS)])
+  await Promise.allSettled([manager.closeAll(), servers.stopAll(STOP_ALL_TIMEOUT_MS), setup.killAll()])
 }
 
 const hasLiveWork = (): boolean => manager.hasLiveAgents() || servers.liveCount() > 0
@@ -344,7 +344,7 @@ if (!app.requestSingleInstanceLock()) {
     usage.dispose()
     void hookServer.stop()
     // Si se sale sin pasar por la confirmación de la ventana, no pueden quedar agentes ni servidores vivos.
-    const closing = hasLiveWork() ? closeEverything() : Promise.resolve()
+    const closing = hasLiveWork() ? closeEverything() : setup.killAll()
     closing
       .catch((error) => console.error('[app] Error al cerrar agentes y servidores:', error))
       .then(() => store.flush())
