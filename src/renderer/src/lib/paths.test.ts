@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { containerOf, isPathInside, normalizePath, samePath } from './paths'
+import { belongsToSpace, containerOf, isPathInside, normalizePath, samePath, spaceOfProject } from './paths'
 
 describe('rutas', () => {
   it('Windows: sin mayúsculas y con \\ igual que /', () => {
@@ -23,5 +23,15 @@ describe('rutas', () => {
     expect(containerOf(spaces, '/dev/clientes/web', false)?.path).toBe('/dev/clientes')
     expect(containerOf(spaces, '/dev/x', false)?.path).toBe('/dev')
     expect(containerOf(spaces, '/tmp/x', false)).toBeNull()
+  })
+
+  it('proyectos externos: cuentan como del space que los tiene enganchados', () => {
+    const spaces = [{ path: '/dev' }, { path: '/otros', extraProjects: ['/dev/a/b', '/tmp/ext'] }]
+    expect(spaceOfProject(spaces, '/tmp/ext', false)?.path).toBe('/otros')
+    expect(spaceOfProject(spaces, '/dev/a/b', false)?.path).toBe('/otros')
+    expect(spaceOfProject(spaces, '/dev/x', false)?.path).toBe('/dev')
+    expect(spaceOfProject(spaces, '/tmp/ext/sub', false)).toBeNull()
+    expect(belongsToSpace('C:\\Tmp\\Ext', { path: 'D:\\', extraProjects: ['c:/tmp/ext'] }, true)).toBe(true)
+    expect(belongsToSpace('/tmp/ext2', { path: '/otros', extraProjects: ['/tmp/ext'] }, false)).toBe(false)
   })
 })

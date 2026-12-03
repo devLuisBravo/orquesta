@@ -26,6 +26,7 @@ import type {
   SpacesState
 } from '@shared/types'
 import { DEFAULT_AGENT_DEFAULTS, DEFAULT_APP_SETTINGS } from '@shared/types'
+import { samePath } from '../spaces/scanRepos'
 
 export const STORE_FILE = 'orquesta.json'
 const SAVE_DEBOUNCE_MS = 300
@@ -271,6 +272,28 @@ export class AppStore {
     this.data.spaces = this.data.spaces.filter((s) => s.id !== id)
     if (this.data.activeSpaceId === id) this.data.activeSpaceId = this.data.spaces[0]?.id ?? null
     this.scheduleSave()
+  }
+
+  /** Engancha un repo externo al space (sin repetir). Devuelve false si el space no existe o ya estaba. */
+  addExtraProject(spaceId: string, path: string): boolean {
+    const space = this.getSpace(spaceId)
+    if (!space) return false
+    const extras = space.extraProjects ?? []
+    if (extras.some((p) => samePath(p, path))) return false
+    space.extraProjects = [...extras, path]
+    this.scheduleSave()
+    return true
+  }
+
+  /** Lo quita de la lista del space (no toca el disco). Devuelve si estaba. */
+  removeExtraProject(spaceId: string, path: string): boolean {
+    const space = this.getSpace(spaceId)
+    const extras = space?.extraProjects ?? []
+    const next = extras.filter((p) => !samePath(p, path))
+    if (!space || next.length === extras.length) return false
+    space.extraProjects = next
+    this.scheduleSave()
+    return true
   }
 
   setActiveSpace(id: string | null): void {

@@ -23,7 +23,7 @@ import { waitForState } from '@renderer/lib/waitFor'
 import { needsInputCount } from '@renderer/lib/agentState'
 import { drawBadge } from '@renderer/lib/badge'
 import { playSound } from '@renderer/lib/sounds'
-import { containerOf, detectWindows, isPathInside, normalizePath, samePath } from '@renderer/lib/paths'
+import { belongsToSpace, detectWindows, normalizePath, samePath, spaceOfProject } from '@renderer/lib/paths'
 import { isServerActive } from '@renderer/lib/servers'
 import { getLastTerminalSize } from '@renderer/lib/terminalBus'
 import * as panes from '@renderer/lib/panes'
@@ -173,6 +173,12 @@ interface OrquestaState {
   removeSpace(space: Space): Promise<void>
   setActiveSpace(spaceId: string): Promise<void>
   loadProjects(): Promise<void>
+  /** Crea `<carpeta del space activo>/<nombre>` con `git init` y lo selecciona. Lanza el error para el formulario. */
+  createProject(name: string): Promise<void>
+  /** Diálogo de carpeta (en main); si no es repo, confirma `git init`. Los errores van a `notice`. */
+  addExistingProject(): Promise<void>
+  /** Confirma y lo quita del space activo (no borra nada del disco). */
+  removeExternalProject(project: Project): Promise<void>
   /** Selecciona el proyecto y vuelve a su último agente visto (o al primero vivo). */
   selectProject(path: string): void
 
@@ -493,7 +499,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       }
     })
     const state = get()
-    const space = containerOf(state.spaces, projectPath, state.isWindows())
+    const space = spaceOfProject(state.spaces, projectPath, state.isWindows())
     if (space && space.id !== state.activeSpaceId) void state.setActiveSpace(space.id)
   }
 
@@ -555,7 +561,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         // Se empieza en un agente vivo del space activo, si lo hay.
         const candidate = activeSpace
           ? merged.find(
-              (a) => isAlive(a.runtime.status) && isPathInside(a.record.projectPath, activeSpace.path, windows)
+              (a) => isAlive(a.runtime.status) && belongsToSpace(a.record.projectPath, activeSpace, windows)
             )
           : undefined
         set({
@@ -692,7 +698,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         const space = get().spaces.find((s) => s.id === spaceId)
         const selected = get().selectedProjectPath
         // La selección se conserva si es de este space (p. ej. al activar un agente de otro space).
-        const keep = selected !== null && space !== undefined && isPathInside(selected, space.path, windows)
+        const keep = selected !== null && space !== undefined && belongsToSpace(selected, space, windows)
         set({ projects, projectsLoading: false })
         // Si se conserva, sus paneles siguen como estaban (`syncPanes` muestra un agente si no hay ninguno).
         if (keep) return
@@ -704,6 +710,63 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       } catch (err) {
         if (get().activeSpaceId !== spaceId) return
         set({ projects: [], projectsLoading: false, projectsError: errorMessage(err) })
+      }
+    },
+
+    async createProject(name) {
+      const spaceId = get().activeSpaceId
+      if (!spaceId) throw new Error('No hay ningún space activo.')
+      const project = await getApi().projects.create(spaceId, name)
+      await get().loadProjects()
+      get().selectProject(project.path)
+    },
+
+    async addExistingProject() {
+      const spaceId = get().activeSpaceId
+      if (!spaceId) return
+      try {
+        const api = getApi()
+        const result = await api.projects.addExisting(spaceId)
+        if (result.kind === 'canceled') return
+        let project = result.kind === 'added' ? result.project : null
+        if (result.kind === 'needs-init') {
+          const nested = result.parentRepo ? ` Está dentro del repo ${result.parentRepo}: quedará como un repo aparte.` : ''
+          const ok = await get().askConfirm({
+            title: 'Inicializar git',
+            message: `«${result.name}» (${result.path}) no es un repo git. ¿Ejecutar git init en ella y añadirla al space?${nested}`,
+            confirmLabel: 'Inicializar y añadir'
+          })
+          if (!ok) return
+          project = await api.projects.initPending(result.token)
+        }
+        if (!project) return
+        // Los externos van en `extraProjects` del space: se recargan los spaces y luego los proyectos.
+        set(applySpaces(await api.spaces.list()))
+        if (get().activeSpaceId === spaceId) {
+          await get().loadProjects()
+          get().selectProject(project.path)
+        }
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      }
+    },
+
+    async removeExternalProject(project) {
+      const ok = await get().askConfirm({
+        title: 'Quitar del space',
+        message: `Se quitará "${project.name}" de este space. La carpeta no se toca y los agentes abiertos siguen vivos.`,
+        confirmLabel: 'Quitar',
+        danger: true
+      })
+      if (!ok) return
+      try {
+        const api = getApi()
+        await api.projects.removeExternal(project.spaceId, project.path)
+        set(applySpaces(await api.spaces.list()))
+        if (get().selectedProjectPath === project.path) set({ selectedProjectPath: null })
+        await get().loadProjects()
+      } catch (err) {
+        set({ notice: errorMessage(err) })
       }
     },
 
@@ -732,7 +795,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       const { projectPath } = agent.record
       closeSettingsOf(projectPath)
       updateItemLayout({ kind: 'agent', id: agentId }, panes.showInFocused)
-      const space = containerOf(state.spaces, projectPath, state.isWindows())
+      const space = spaceOfProject(state.spaces, projectPath, state.isWindows())
       if (space && space.id !== state.activeSpaceId) void get().setActiveSpace(space.id)
     },
 

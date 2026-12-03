@@ -21,6 +21,7 @@ import {
   AGENT_STATUSES,
   EFFORT_LEVELS,
   PERMISSION_MODES,
+  PROJECT_NAME_MAX,
   type AgentRecord,
   type AgentWorktree,
   type AppSettings,
@@ -87,8 +88,35 @@ export const SpaceSchema: z.ZodType<Space> = z.object({
   id: IdSchema,
   path: PathSchema,
   name: z.string(),
-  addedAt: z.string()
+  addedAt: z.string(),
+  extraProjects: z.array(PathSchema).max(1000).optional()
 })
+
+// Prohibidos en nombres de archivo de Windows (las barras se avisan aparte).
+const INVALID_NAME_CHARS = /[<>:"|?*]/
+// CON, PRN, AUX, NUL, COM1-9 y LPT1-9 (también con extensión: "con.txt"); Windows incluye ¹²³.
+const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i
+
+/** Nombre de la carpeta de un proyecto nuevo: un solo segmento válido en Windows, macOS y Linux. */
+export const ProjectNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Escribe un nombre para el proyecto.')
+  .max(PROJECT_NAME_MAX, `El nombre es demasiado largo (máx. ${PROJECT_NAME_MAX} caracteres).`)
+  .refine((s) => !/[\\/]/.test(s), 'El nombre no puede llevar barras (/ ni \\).')
+  .refine((s) => !s.startsWith('.'), 'El nombre no puede empezar por punto.')
+  .refine((s) => !CONTROL_CHARS.test(s), 'El nombre no puede llevar caracteres de control.')
+  .refine((s) => !INVALID_NAME_CHARS.test(s), 'El nombre no puede llevar estos caracteres: < > : " | ? *')
+  .refine((s) => !s.endsWith('.'), 'El nombre no puede terminar en punto.')
+  .refine((s) => !WINDOWS_RESERVED_NAME.test(s), 'Ese nombre está reservado en Windows (CON, PRN, AUX, NUL, COM1…, LPT1…).')
+  .refine((s) => s.toLowerCase() !== 'node_modules', 'Ese nombre no vale: Orquesta no busca repos en node_modules.')
+
+/** Valida el nombre y lo devuelve recortado; si no vale, lanza un Error con el primer motivo en español. */
+export function parseProjectName(raw: string): string {
+  const parsed = ProjectNameSchema.safeParse(raw)
+  if (parsed.success) return parsed.data
+  throw new Error(parsed.error.issues[0]?.message ?? 'Nombre de proyecto no válido.')
+}
 
 export const AgentWorktreeSchema: z.ZodType<AgentWorktree> = z.object({
   slug: z.string().min(1),
@@ -395,6 +423,12 @@ export const invokeArgSchemas: InvokeArgSchemas = {
   [INVOKE.spacesSetActive]: z.tuple([IdSchema]),
   [INVOKE.spacesScan]: z.tuple([IdSchema]),
   [INVOKE.projectInspect]: z.tuple([PathSchema]),
+  // El nombre se valida en el handler (`parseProjectName`) para dar el motivo exacto.
+  [INVOKE.projectCreate]: z.tuple([IdSchema, z.string().max(1000)]),
+  [INVOKE.projectAddExisting]: z.tuple([IdSchema]),
+  [INVOKE.projectInitPending]: z.tuple([IdSchema]),
+  // La ruta solo se compara con `extraProjects` para quitarla; nunca añade nada.
+  [INVOKE.projectRemoveExternal]: z.tuple([IdSchema, PathSchema]),
   [INVOKE.agentsList]: z.tuple([]),
   [INVOKE.agentLaunch]: z.tuple([LaunchRequestSchema]),
   [INVOKE.agentClose]: z.tuple([IdSchema]),
