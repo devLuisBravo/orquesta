@@ -43,6 +43,16 @@ export function subagentTime(
   return formatDuration(end - start)
 }
 
+/** Tiempo del subagente en marcha que más lleva (el que empezó antes); null si no hay ninguno. */
+export function longestRunningTime(list: readonly SubagentSummary[], now: number): string | null {
+  let oldest: SubagentSummary | null = null
+  for (const s of list) {
+    if (s.status !== 'running' || Number.isNaN(Date.parse(s.startedAt))) continue
+    if (!oldest || Date.parse(s.startedAt) < Date.parse(oldest.startedAt)) oldest = s
+  }
+  return oldest ? subagentTime(oldest, now) : null
+}
+
 export const SUBAGENT_STYLE: Record<SubagentStatus, { dot: string; label: string; pulse: boolean }> = {
   running: { dot: 'bg-status-working', label: 'en marcha', pulse: true },
   done: { dot: 'bg-status-done', label: 'terminado', pulse: false },

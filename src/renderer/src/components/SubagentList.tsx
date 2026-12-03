@@ -3,6 +3,7 @@ import type { SubagentPeek, SubagentSummary } from '@shared/types'
 import { errorMessage, getApi } from '@renderer/lib/api'
 import {
   formatClock,
+  longestRunningTime,
   SUBAGENT_STYLE,
   subagentTime,
   VISIBLE_FINISHED,
@@ -142,7 +143,9 @@ function SubagentRow({
             <span className={`min-w-0 flex-1 truncate ${subagent.description ? 'text-fg' : 'text-dim'}`}>
               {description}
             </span>
-            {time && <span className="shrink-0 text-[10px] text-dim">{time}</span>}
+            {time && (
+              <span className="shrink-0 pl-1 text-[11px] whitespace-nowrap text-muted tabular-nums">{time}</span>
+            )}
           </span>
           {subagent.currentAction && (
             <span className="block truncate pl-3 text-[10px] text-dim">{subagent.currentAction}</span>
@@ -182,6 +185,7 @@ export function SubagentList({
   const expanded = expandedChoice ?? runningCount > 0
   const tickNow = useTick(expanded && runningCount > 0, now)
   const { rows, hiddenCount } = visibleSubagents(subagents, showAll)
+  const longest = longestRunningTime(subagents, tickNow)
 
   return (
     <div className="border-t border-line px-1 pt-0.5 pb-1">
@@ -195,6 +199,11 @@ export function SubagentList({
         <span>Subagentes</span>
         <span className="text-dim">· {subagents.length}</span>
         {runningCount > 0 && <span className="text-status-working">· {runningCount} en marcha</span>}
+        {longest && (
+          <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums" title="El que más lleva en marcha">
+            {longest}
+          </span>
+        )}
       </button>
       {expanded && (
         <ul className="mt-0.5">

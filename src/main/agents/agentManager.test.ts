@@ -121,6 +121,8 @@ describe('AgentManager', () => {
       errorMessage: null,
       activity: 'idle',
       activitySince: '2026-12-03T10:00:00.000Z',
+      workStartedAt: null,
+      workEndedAt: null,
       waiting: null,
       sessionId: IDS[0],
       model: null,
@@ -450,6 +452,40 @@ describe('AgentManager: hooks, status line y tokens (Fase 2)', () => {
       { agentId: id, kind: 'done' }
     ])
     expect(updates.map((u) => u.runtime.activity)).toEqual(['idle', 'working', 'needs-input', 'working', 'done'])
+  })
+
+  it('encargo: empieza al trabajar, sigue en needs-input y waiting, acaba en done y se borra con /clear', () => {
+    let t = Date.parse('2026-12-03T10:00:00.000Z')
+    const { manager } = setup({ now: () => new Date(t) })
+    manager.launch(PLAN)
+    const id = IDS[0] as string
+    const span = () => {
+      const { workStartedAt, workEndedAt } = manager.get(id).runtime
+      return [workStartedAt, workEndedAt]
+    }
+    const at = (min: number) => new Date(Date.parse('2026-12-03T10:00:00.000Z') + min * 60_000).toISOString()
+    t = Date.parse(at(1))
+    manager.applyHook(id, hook('UserPromptSubmit'))
+    expect(span()).toEqual([at(1), null])
+    t = Date.parse(at(2))
+    manager.applyHook(id, hook('Notification', { notificationType: 'permission_prompt' }))
+    t = Date.parse(at(3))
+    manager.applyHook(id, hook('PostToolUse'))
+    t = Date.parse(at(4))
+    manager.applyHook(id, hook('Stop', { backgroundTasks: [{ type: 'shell', description: null }] }))
+    expect(manager.get(id).runtime.activity).toBe('waiting')
+    expect(span()).toEqual([at(1), null])
+    t = Date.parse(at(5))
+    manager.applyHook(id, hook('UserPromptSubmit'))
+    t = Date.parse(at(6))
+    manager.applyHook(id, hook('Stop', { backgroundTasks: [] }))
+    expect(manager.get(id).runtime.activity).toBe('done')
+    expect(span()).toEqual([at(1), at(6)])
+    t = Date.parse(at(8))
+    manager.applyHook(id, hook('UserPromptSubmit'))
+    expect(span()).toEqual([at(8), null])
+    manager.applyHook(id, hook('SessionEnd', { reason: 'clear' }))
+    expect(span()).toEqual([null, null])
   })
 
   it('Stop con tareas en segundo plano → waiting sin aviso; runtime.waiting se rellena, se actualiza y se vacía', () => {

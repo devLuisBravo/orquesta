@@ -9,7 +9,8 @@ import {
   needsInputCount,
   stateLabel,
   visibleState,
-  waitingDetail
+  waitingDetail,
+  workTime
 } from './agentState'
 import { accountLabel, errorBanner, formatTokens, installCommand, visibleTokens } from './format'
 
@@ -69,18 +70,50 @@ describe('formatElapsed / stateLabel', () => {
     expect(formatElapsed('no-es-fecha', t0)).toBeNull()
   })
 
-  it('solo "trabajando" lleva el tiempo', () => {
-    const since = { activitySince: '2026-12-03T10:00:00.000Z' }
-    expect(stateLabel('working', since, t0 + 4 * 60_000)).toBe('trabajando · 4m')
-    expect(stateLabel('needs-input', since, t0 + 4 * 60_000)).toBe('te necesita')
+  const since = { activitySince: '2026-12-03T10:05:00.000Z' }
+  const open = { ...since, workStartedAt: '2026-12-03T10:00:00.000Z', workEndedAt: null }
+  const ended = { ...since, workStartedAt: '2026-12-03T10:00:00.000Z', workEndedAt: '2026-12-03T10:12:00.000Z' }
+
+  it('trabajando lleva el tiempo del encargo, no el del último cambio de actividad', () => {
+    expect(stateLabel('working', open, t0 + 12 * 60_000)).toBe('trabajando · 12m')
+    expect(stateLabel('working', since, t0)).toBe('trabajando')
   })
 
-  it('"esperando" lleva lo que espera, si se sabe', () => {
-    const since = { activitySince: '2026-12-03T10:00:00.000Z' }
+  it('te necesita lleva lo que lleva esperándote', () => {
+    expect(stateLabel('needs-input', open, t0 + 8 * 60_000)).toBe('te necesita · 3m')
+  })
+
+  it('terminado, visto y error llevan lo que tardó, sin seguir corriendo', () => {
+    const later = t0 + 3 * 3_600_000
+    expect(stateLabel('done', ended, later)).toBe('terminado · 12m')
+    expect(stateLabel('seen', ended, later)).toBe('visto · 12m')
+    expect(stateLabel('failed', ended, later)).toBe('error · 12m')
+    expect(stateLabel('failed', open, later)).toBe('error')
+    expect(stateLabel('done', since, later)).toBe('terminado')
+  })
+
+  it('en espera, cerrando y cerrado no llevan tiempo', () => {
+    expect(stateLabel('idle', ended, t0)).toBe('en espera')
+    expect(stateLabel('closed', ended, t0)).toBe('cerrado')
+  })
+
+  it('"esperando" lleva lo que espera, si se sabe, y el tiempo del encargo', () => {
     const waiting = { tasks: [{ type: 'subagent', description: null }, { type: 'subagent', description: 'x' }], crons: 0, goal: false }
+    expect(stateLabel('waiting', { ...open, waiting }, t0 + 12 * 60_000)).toBe('esperando · 2 subagentes · 12m')
     expect(stateLabel('waiting', { ...since, waiting }, t0)).toBe('esperando · 2 subagentes')
     expect(stateLabel('waiting', { ...since, waiting: null }, t0)).toBe('esperando')
-    expect(stateLabel('waiting', since, t0)).toBe('esperando')
+    expect(stateLabel('waiting', open, t0 + 65 * 60_000)).toBe('esperando · 1h 05m')
+  })
+})
+
+describe('workTime', () => {
+  const t0 = Date.parse('2026-12-03T10:00:00.000Z')
+  it('en curso: desde el inicio; terminado: fin - inicio; sin encargo: null', () => {
+    expect(workTime({ workStartedAt: '2026-12-03T10:00:00.000Z', workEndedAt: null }, t0 + 4 * 60_000)).toBe('4m')
+    expect(workTime({ workStartedAt: '2026-12-03T10:00:00.000Z', workEndedAt: '2026-12-03T10:00:20.000Z' }, t0 + 1e7)).toBe('<1m')
+    expect(workTime({ workStartedAt: null, workEndedAt: null }, t0)).toBeNull()
+    expect(workTime({}, t0)).toBeNull()
+    expect(workTime({ workStartedAt: '2026-12-03T10:00:00.000Z', workEndedAt: 'x' }, t0)).toBeNull()
   })
 })
 

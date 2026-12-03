@@ -4,7 +4,7 @@ import { useNow } from '@renderer/lib/clock'
 import { baseName } from '@renderer/lib/format'
 import { agentPlace, trayAgents } from '@renderer/lib/tray'
 import { doneSummary } from '@renderer/lib/summary'
-import { displayState, formatElapsed, needsInputCount, stateLabel, STATE_STYLE } from '@renderer/lib/agentState'
+import { displayState, needsInputCount, stateElapsed, stateLabel, STATE_STYLE } from '@renderer/lib/agentState'
 import { isMacPlatform, nextPendingKeys } from '@renderer/lib/shortcuts'
 import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { ChevronIcon } from './icons'
@@ -83,7 +83,7 @@ export function AgentsMiniList(): React.JSX.Element {
             {list.map((agent) => {
               const { record, runtime } = agent
               const state = displayState(agent, seenDone)
-              const elapsed = formatElapsed(runtime.activitySince, now)
+              const elapsed = stateElapsed(state, runtime, now)
               const summary = doneSummary(runtime)
               const active = record.id === activeAgentId
               const title = [

@@ -442,6 +442,13 @@ export interface AgentRuntimeState {
   activity: AgentActivity
   /** ISO del último cambio de actividad ("trabajando · 4m"). */
   activitySince: string
+  /**
+   * ISO del inicio del encargo: al entrar en `working` sin encargo abierto. Se conserva en `needs-input` y
+   * `waiting`; null sin encargo (o tras `/clear`).
+   */
+  workStartedAt: string | null
+  /** ISO del fin del encargo (`done` o `failed`); null mientras sigue o sin encargo. */
+  workEndedAt: string | null
   /** Qué espera (solo con `activity === 'waiting'`); null en otro caso. */
   waiting: AgentWaiting | null
   /** `session_id` actual (= `record.id` hasta el primer `/clear`). */

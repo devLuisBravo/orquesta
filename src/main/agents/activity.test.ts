@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentActivity, AgentBackgroundTask } from '@shared/types'
-import { goalChange, INITIAL_ACTIVITY, MAIN_ORIGIN, nextActivity, sameWaiting } from './activity'
+import { goalChange, INITIAL_ACTIVITY, MAIN_ORIGIN, nextActivity, nextWorkSpan, sameWaiting } from './activity'
 import type { ActivityInput, ActivityState, HookEventName } from './activity'
 
 const hook = (event: HookEventName, extra: Partial<Extract<ActivityInput, { type: 'hook' }>> = {}): ActivityInput => ({
@@ -334,5 +334,35 @@ describe('sameWaiting', () => {
     expect(sameWaiting({ tasks: [SUB], crons: 1, goal: false }, { tasks: [{ ...SUB }], crons: 1, goal: false })).toBe(true)
     expect(sameWaiting({ tasks: [SUB], crons: 1, goal: false }, { tasks: [SHELL], crons: 1, goal: false })).toBe(false)
     expect(sameWaiting({ tasks: [], crons: 1, goal: false }, { tasks: [], crons: 2, goal: false })).toBe(false)
+  })
+})
+
+describe('nextWorkSpan', () => {
+  const NONE = { workStartedAt: null, workEndedAt: null }
+  const OPEN = { workStartedAt: 'A', workEndedAt: null }
+  const DONE = { workStartedAt: 'A', workEndedAt: 'B' }
+
+  it('working sin encargo abierto empieza otro; con uno abierto lo conserva', () => {
+    expect(nextWorkSpan(NONE, 'working', 'T')).toEqual({ workStartedAt: 'T', workEndedAt: null })
+    expect(nextWorkSpan(DONE, 'working', 'T')).toEqual({ workStartedAt: 'T', workEndedAt: null })
+    expect(nextWorkSpan(OPEN, 'working', 'T')).toBe(OPEN)
+  })
+
+  it('needs-input y waiting conservan el encargo', () => {
+    expect(nextWorkSpan(OPEN, 'needs-input', 'T')).toBe(OPEN)
+    expect(nextWorkSpan(OPEN, 'waiting', 'T')).toBe(OPEN)
+    expect(nextWorkSpan(NONE, 'needs-input', 'T')).toBe(NONE)
+  })
+
+  it('done y failed cierran el abierto; sin encargo o ya cerrado no cambian', () => {
+    expect(nextWorkSpan(OPEN, 'done', 'T')).toEqual({ workStartedAt: 'A', workEndedAt: 'T' })
+    expect(nextWorkSpan(OPEN, 'failed', 'T')).toEqual({ workStartedAt: 'A', workEndedAt: 'T' })
+    expect(nextWorkSpan(DONE, 'done', 'T')).toBe(DONE)
+    expect(nextWorkSpan(NONE, 'failed', 'T')).toBe(NONE)
+  })
+
+  it('idle (/clear) lo borra', () => {
+    expect(nextWorkSpan(DONE, 'idle', 'T')).toEqual(NONE)
+    expect(nextWorkSpan(OPEN, 'idle', 'T')).toEqual(NONE)
   })
 })

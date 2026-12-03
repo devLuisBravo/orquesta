@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SubagentStatus, SubagentSummary } from '@shared/types'
-import { formatDuration, subagentTime, visibleSubagents } from './subagents'
+import { formatDuration, longestRunningTime, subagentTime, visibleSubagents } from './subagents'
 
 const sub = (id: string, status: SubagentStatus): SubagentSummary => ({
   id,
@@ -52,5 +52,15 @@ describe('duraciones', () => {
     expect(subagentTime(sub('r', 'running'), t0 + 30_000)).toBe('30s')
     expect(subagentTime(sub('d', 'done'), t0 + 999_999)).toBe('1m 05s')
     expect(subagentTime({ status: 'done', startedAt: 'x', endedAt: null }, t0)).toBeNull()
+  })
+})
+
+describe('longestRunningTime', () => {
+  const t0 = Date.parse('2026-12-03T10:00:00.000Z')
+  it('el en marcha que empezó antes; null si ninguno va en marcha', () => {
+    const later = { ...sub('b', 'running'), startedAt: '2026-12-03T10:02:00.000Z' }
+    expect(longestRunningTime([later, sub('a', 'running'), sub('d', 'done')], t0 + 3 * 60_000)).toBe('3m 00s')
+    expect(longestRunningTime([sub('d', 'done')], t0)).toBeNull()
+    expect(longestRunningTime([], t0)).toBeNull()
   })
 })
