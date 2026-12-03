@@ -10,7 +10,8 @@ import {
   SESSION_SETTINGS_FILE,
   STATUSLINE_FILE,
   STATUSLINE_SOURCE,
-  writeSessionFiles
+  writeSessionFiles,
+  writeSessionSettings
 } from './sessionSettings'
 
 let dir = ''
@@ -37,6 +38,13 @@ describe('buildSessionSettings', () => {
     hooks: Record<string, { matcher?: string; hooks: HookEntry[] }[]>
     statusLine: { type: string; command: string }
   }
+
+  it('dictado por voz en modo tap; sin idioma si no se pide', () => {
+    expect((settings as Record<string, unknown>)['voice']).toEqual({ enabled: true, mode: 'tap' })
+    expect('language' in settings).toBe(false)
+    expect(buildSessionSettings({ port: 1, statusLineCommand: 'c', voiceLanguage: 'spanish' })['language']).toBe('spanish')
+    expect('language' in buildSessionSettings({ port: 1, statusLineCommand: 'c', voiceLanguage: null })).toBe(false)
+  })
 
   it('los 10 eventos del plan, sin SessionStart', () => {
     expect(Object.keys(settings.hooks).sort()).toEqual([...HOOK_EVENTS].sort())
@@ -143,6 +151,19 @@ describe('writeSessionFiles', () => {
     const content = await fs.readFile(join(dir, 'statusline.sh'), 'utf8')
     expect(content).toMatch(/^#!\/bin\/sh\nELECTRON_RUN_AS_NODE=1 exec '\/Applications\/Orquesta.app\/Contents\/MacOS\/Orquesta' '/)
     expect(files.statusLineCommand).toBe(`'${join(dir, 'statusline.sh')}'`)
+  })
+
+  it('voz e idioma: el idioma se escribe y se puede regenerar solo el settings', async () => {
+    const base = { userDataDir: dir, nodePath: '/usr/bin/node', electronPath: '/e', platform: 'linux' as const, port: 3333 }
+    const files = await writeSessionFiles({ ...base, voiceLanguage: 'spanish' })
+    const read = async (): Promise<Record<string, unknown>> => JSON.parse(await fs.readFile(files.settingsPath, 'utf8'))
+    expect(await read()).toMatchObject({ voice: { enabled: true, mode: 'tap' }, language: 'spanish' })
+    await writeSessionSettings(files.settingsPath, { port: 3333, statusLineCommand: files.statusLineCommand, voiceLanguage: 'english' })
+    const after = await read()
+    expect(after['language']).toBe('english')
+    expect(after['statusLine']).toEqual({ type: 'command', command: files.statusLineCommand })
+    await writeSessionSettings(files.settingsPath, { port: 3333, statusLineCommand: files.statusLineCommand, voiceLanguage: null })
+    expect('language' in (await read())).toBe(false)
   })
 
   it('se regenera en cada arranque con el puerto nuevo', async () => {

@@ -9,7 +9,7 @@ import { INVOKE, SEND } from '@shared/ipc'
 import type { InvokeContract, IpcResult, SendContract } from '@shared/ipc'
 import { invokeArgSchemas, sendArgSchemas } from '@shared/schemas'
 import { slugify, uniqueSlug } from '@shared/slug'
-import type { AppInfo, ClaudeAuthStatus, RateLimits, Space } from '@shared/types'
+import type { AppInfo, AppSettings, ClaudeAuthStatus, RateLimits, Space } from '@shared/types'
 import { WORKTREE_NO_COMMITS_MESSAGE } from '@shared/types'
 import type { AgentHistory } from './agents/agentHistory'
 import type { AgentManager, AgentSessionHooks } from './agents/agentManager'
@@ -24,6 +24,7 @@ import { findRegisteredRepo, samePath, scanRepos } from './spaces/scanRepos'
 import type { AppStore } from './store/appStore'
 import { nativeThemeSource } from './store/appStore'
 import type { UpdateChecker } from './updates/updateChecker'
+import type { UpdateInstaller } from './updates/updateInstaller'
 
 export interface IpcDeps {
   getWindow(): BrowserWindow | null
@@ -50,6 +51,10 @@ export interface IpcDeps {
   configWatcher: ConfigWatcher
   /** Aviso de versión nueva vía GitHub Releases. */
   updates: Pick<UpdateChecker, 'check' | 'open'>
+  /** «Actualizar ahora» (ZIP portátil de Windows). */
+  installer: Pick<UpdateInstaller, 'install'>
+  /** Tras guardar ajustes (p. ej. para regenerar el settings de sesión si cambia el idioma del dictado). */
+  onSettingsChanged?(patch: Partial<AppSettings>, settings: AppSettings): void
 }
 
 type InvokeHandler<C extends keyof InvokeContract> = (
@@ -234,6 +239,7 @@ export function registerIpc(deps: IpcDeps): void {
     const settings = store.setSettings(patch)
     // Para que `prefers-color-scheme` y los diálogos nativos sigan el tema elegido.
     if (patch.theme !== undefined) nativeTheme.themeSource = nativeThemeSource(settings.theme)
+    deps.onSettingsChanged?.(patch, settings)
     return settings
   })
   handle(INVOKE.rateLimitsGet, getWindow, () => deps.getRateLimits())
@@ -283,6 +289,8 @@ export function registerIpc(deps: IpcDeps): void {
   // La comprobación manual funciona aunque `checkUpdates` esté desactivado. Abrir solo usa URLs de main.
   handle(INVOKE.updatesCheck, getWindow, () => deps.updates.check())
   handle(INVOKE.updatesOpen, getWindow, (kind) => deps.updates.open(kind))
+  // Solo se descarga el ZIP de la última comprobación (github.com/.../releases/download/) y se descomprime.
+  handle(INVOKE.updatesInstall, getWindow, () => deps.installer.install())
 
   on(SEND.agentWrite, getWindow, (agentId, data) => manager.write(agentId, data))
   on(SEND.agentResize, getWindow, (agentId, cols, rows) => manager.resize(agentId, cols, rows))

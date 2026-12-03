@@ -1,0 +1,330 @@
+import { spawnSync } from 'node:child_process'
+import { existsSync, promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { UpdateCheckResult, UpdateInfo, UpdateProgress } from '@shared/types'
+import {
+  buildUpdateScript,
+  canInstallUpdate,
+  downloadZip,
+  installDirFor,
+  MIN_ZIP_BYTES,
+  psQuote,
+  quoteWindowsArg,
+  UpdateInstaller,
+  type DownloadFetch,
+  type DownloadFs,
+  type DownloadResponse,
+  type InstallLocation,
+  type UpdateInstallerDeps
+} from './updateInstaller'
+
+const URL_OK = 'https://github.com/acme/orquesta/releases/download/v1.2.0/Orquesta-1.2.0-win-x64.zip'
+const INSTALL = 'C:\\Program Files\\Mis Apps\\Orquesta'
+const EXE = `${INSTALL}\\Orquesta.exe`
+
+function update(overrides: Partial<UpdateInfo> = {}): UpdateInfo {
+  return {
+    version: '1.2.0',
+    pageUrl: 'https://github.com/acme/orquesta/releases/tag/v1.2.0',
+    downloadUrl: URL_OK,
+    notes: '',
+    publishedAt: null,
+    ...overrides
+  }
+}
+
+const LOC: InstallLocation = { isPackaged: true, platform: 'win32', execPath: EXE, exists: () => true }
+
+describe('canInstall', () => {
+  it('empaquetada, Windows, Orquesta.exe fuera de node_modules y ZIP de GitHub Releases', () => {
+    expect(installDirFor(LOC)).toBe(INSTALL)
+    expect(canInstallUpdate(LOC, update())).toBe(true)
+  })
+
+  it('cada condición que falta lo impide', () => {
+    expect(canInstallUpdate({ ...LOC, isPackaged: false }, update())).toBe(false)
+    expect(canInstallUpdate({ ...LOC, platform: 'darwin' }, update())).toBe(false)
+    expect(canInstallUpdate({ ...LOC, exists: () => false }, update())).toBe(false)
+    expect(canInstallUpdate({ ...LOC, execPath: 'C:\\dev\\o\\node_modules\\electron\\dist\\electron.exe' }, update())).toBe(false)
+    expect(canInstallUpdate({ ...LOC, execPath: 'C:\\dev\\node_modules\\x\\Orquesta.exe' }, update())).toBe(false)
+    expect(canInstallUpdate(LOC, update({ downloadUrl: null }))).toBe(false)
+    expect(canInstallUpdate(LOC, update({ downloadUrl: 'https://evil.example/releases/download/x.zip' }))).toBe(false)
+    expect(canInstallUpdate(LOC, update({ downloadUrl: 'https://github.com/acme/orquesta/releases/download/v1/x.exe' }))).toBe(false)
+    expect(canInstallUpdate(LOC, null)).toBe(false)
+  })
+})
+
+describe('script de actualización', () => {
+  it('argumentos de Windows: espacios, comillas y barras invertidas', () => {
+    expect(quoteWindowsArg('--flag')).toBe('--flag')
+    expect(quoteWindowsArg('')).toBe('""')
+    expect(quoteWindowsArg('--user-data-dir=C:\\Mis datos\\perfil')).toBe('"--user-data-dir=C:\\Mis datos\\perfil"')
+    expect(quoteWindowsArg('C:\\con espacio\\')).toBe('"C:\\con espacio\\\\"')
+    expect(quoteWindowsArg('di "hola"')).toBe('"di \\"hola\\""')
+    expect(quoteWindowsArg('a\\"b')).toBe('"a\\\\\\"b"')
+  })
+
+  it('literales de PowerShell: comillas simples (también las tipográficas) dobladas', () => {
+    expect(psQuote("C:\\Users\\O'Brien")).toBe("'C:\\Users\\O''Brien'")
+    expect(psQuote('C:\\Users\\O\u2019Brien')).toBe("'C:\\Users\\O\u2019\u2019Brien'")
+    expect(psQuote('$env:x `n')).toBe("'$env:x `n'")
+  })
+
+  it('genera el script con rutas con espacios y los mismos argumentos', () => {
+    const script = buildUpdateScript({
+      pid: 4321,
+      zipPath: 'C:\\Users\\Ana María\\AppData\\Local\\Temp\\orquesta-update-1.2.0\\update.zip',
+      installDir: INSTALL,
+      exePath: EXE,
+      args: ['--user-data-dir=C:\\Mis datos', "it's", 'di "hola"'],
+      workDir: 'C:\\Users\\Ana María\\AppData\\Local\\Temp\\orquesta-update-1.2.0'
+    })
+    expect(script).toContain('$OrquestaPid = 4321')
+    expect(script).toContain("$ZipPath = 'C:\\Users\\Ana María\\AppData\\Local\\Temp\\orquesta-update-1.2.0\\update.zip'")
+    expect(script).toContain(`$InstallDir = '${INSTALL}'`)
+    expect(script).toContain(`$ExePath = '${EXE}'`)
+    expect(script).toContain(`$ArgLine = '"--user-data-dir=C:\\Mis datos" it''s "di \\"hola\\""'`)
+    expect(script).toContain('Expand-Archive -LiteralPath $ZipPath -DestinationPath $InstallDir -Force')
+    expect(script).toContain('if ($attempt -gt 5) { throw }')
+    expect(script).toContain('AddSeconds(60)')
+    expect(script).toContain('Start-Process -FilePath $ExePath -ArgumentList $ArgLine -WorkingDirectory $InstallDir')
+    expect(script).toContain('Remove-Item -LiteralPath $WorkDir -Recurse -Force')
+    expect(script).toContain("$LogPath = Join-Path $WorkDir 'update.log'")
+    expect(() => buildUpdateScript({ pid: 0, zipPath: 'a', installDir: 'b', exePath: 'c', args: [], workDir: 'd' })).toThrow()
+  })
+})
+
+const MB = 1024 * 1024
+
+function zipChunks(totalMb: number, magic = 'PK'): Uint8Array[] {
+  const chunks: Uint8Array[] = []
+  for (let i = 0; i < totalMb; i++) {
+    const c = new Uint8Array(MB)
+    if (i === 0) c.set([magic.charCodeAt(0), magic.charCodeAt(1)])
+    chunks.push(c)
+  }
+  return chunks
+}
+
+function response(chunks: Uint8Array[], headers: Record<string, string> = {}, overrides: Partial<DownloadResponse> = {}): DownloadResponse {
+  return {
+    ok: true,
+    status: 200,
+    url: 'https://release-assets.githubusercontent.com/x',
+    headers: { get: (n) => headers[n.toLowerCase()] ?? null },
+    body: (async function* () {
+      yield* chunks
+    })(),
+    ...overrides
+  }
+}
+
+function memFs(): DownloadFs & { written: number; closed: boolean } {
+  const state = { written: 0, closed: false }
+  return Object.assign(state, {
+    open: async () => ({
+      write: async (data: Uint8Array) => {
+        state.written += data.length
+      },
+      close: async () => {
+        state.closed = true
+      }
+    })
+  })
+}
+
+describe('downloadZip', () => {
+  it('descarga con redirecciones, progreso como mucho cada 250 ms y comprueba el ZIP', async () => {
+    const chunks = zipChunks(12)
+    const fetch = vi.fn<DownloadFetch>(async () => response(chunks, { 'content-length': String(12 * MB) }))
+    const fs = memFs()
+    let t = 0
+    const progress: (number | null)[] = []
+    const bytes = await downloadZip({
+      url: URL_OK,
+      dest: '/tmp/x.zip',
+      fetch,
+      fs,
+      // Cada lectura del reloj avanza 100 ms: con 12 trozos, como mucho uno de cada tres emite.
+      now: () => (t += 100),
+      onProgress: (p) => progress.push(p)
+    })
+    expect(bytes).toBe(12 * MB)
+    expect(fs.written).toBe(12 * MB)
+    expect(fs.closed).toBe(true)
+    expect(fetch.mock.calls[0]?.[1].redirect).toBe('follow')
+    expect(progress[0]).toBe(0)
+    expect(progress.length).toBeLessThanOrEqual(5)
+    for (let i = 1; i < progress.length; i++) expect(progress[i]).toBeGreaterThan(progress[i - 1] as number)
+  })
+
+  it('sin content-length: progreso null', async () => {
+    const progress: (number | null)[] = []
+    await downloadZip({ url: URL_OK, dest: 'x', fetch: async () => response(zipChunks(11)), fs: memFs(), onProgress: (p) => progress.push(p) })
+    expect(progress.every((p) => p === null)).toBe(true)
+  })
+
+  it('rechaza lo que no es un ZIP, lo pequeño, lo cortado y los errores HTTP', async () => {
+    const run = (r: DownloadResponse) => downloadZip({ url: URL_OK, dest: 'x', fetch: async () => r, fs: memFs(), onProgress: () => {} })
+    await expect(run(response(zipChunks(12, 'MZ')))).rejects.toThrow('no es un ZIP')
+    await expect(run(response(zipChunks(10)))).rejects.toThrow('demasiado pequeño')
+    expect(MIN_ZIP_BYTES).toBe(10 * MB)
+    await expect(run(response(zipChunks(11), { 'content-length': String(20 * MB) }))).rejects.toThrow('se cortó')
+    await expect(run(response([], {}, { ok: false, status: 404 }))).rejects.toThrow('(404)')
+    await expect(
+      downloadZip({ url: URL_OK, dest: 'x', fetch: async () => Promise.reject(new TypeError('x')), fs: memFs(), onProgress: () => {} })
+    ).rejects.toThrow('conexión')
+  })
+})
+
+describe('UpdateInstaller', () => {
+  function makeInstaller(overrides: Partial<UpdateInstallerDeps> = {}) {
+    const progress: UpdateProgress[] = []
+    const files = new Map<string, string>()
+    const removed: string[] = []
+    const spawn = vi.fn<UpdateInstallerDeps['spawn']>(() => ({ unref: vi.fn() }))
+    const quit = vi.fn()
+    const last: UpdateCheckResult = {
+      current: '1.0.3',
+      source: 'acme/orquesta',
+      update: update(),
+      error: null,
+      checkedAt: '2026-12-03T10:00:00.000Z',
+      canInstall: true
+    }
+    const mem = memFs()
+    const deps: UpdateInstallerDeps = {
+      ...LOC,
+      argv: [EXE, '--user-data-dir=C:\\Mis datos'],
+      pid: 999,
+      tmpDir: 'C:\\Temp',
+      systemRoot: 'C:\\Windows',
+      lastCheck: () => last,
+      fetch: async () => response(zipChunks(11)),
+      emitProgress: (p) => progress.push(p),
+      spawn,
+      quit,
+      fs: {
+        rm: async (p) => {
+          removed.push(p)
+        },
+        mkdir: async () => undefined,
+        writeFile: async (p, data) => {
+          files.set(p, data)
+        },
+        open: mem.open
+      },
+      ...overrides
+    }
+    return { installer: new UpdateInstaller(deps), progress, files, removed, spawn, quit }
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('descarga, escribe el script con BOM, lo lanza separado y cierra la app', async () => {
+    vi.useFakeTimers()
+    const { installer, progress, files, spawn, quit } = makeInstaller()
+    await installer.install()
+    const workDir = join('C:\\Temp', 'orquesta-update-1.2.0')
+    const scriptPath = join(workDir, 'update.ps1')
+    const script = files.get(scriptPath) ?? ''
+    expect(script.startsWith('\uFEFF')).toBe(true)
+    expect(script).toContain('$OrquestaPid = 999')
+    expect(script).toContain(`$ArgLine = '"--user-data-dir=C:\\Mis datos"'`)
+    expect(spawn).toHaveBeenCalledWith(
+      join('C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
+      { detached: true, stdio: 'ignore', windowsHide: true, cwd: 'C:\\Temp' }
+    )
+    expect(progress.map((p) => p.phase)).toEqual(['downloading', 'installing', 'restarting'])
+    expect(quit).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(quit).toHaveBeenCalledTimes(1)
+  })
+
+  it('si falla la descarga: progreso error, no lanza nada, no cierra y se puede reintentar', async () => {
+    const { installer, progress, spawn, quit, removed } = makeInstaller({ fetch: async () => response(zipChunks(11, 'MZ')) })
+    await expect(installer.install()).rejects.toThrow('no es un ZIP')
+    expect(progress.at(-1)).toEqual({ phase: 'error', percent: null, message: 'Lo descargado no es un ZIP.' })
+    expect(spawn).not.toHaveBeenCalled()
+    expect(quit).not.toHaveBeenCalled()
+    expect(removed.length).toBeGreaterThanOrEqual(2)
+    await expect(installer.install()).rejects.toThrow('no es un ZIP')
+  })
+
+  it('sin canInstall: error en español y ninguna descarga', async () => {
+    const fetch = vi.fn<DownloadFetch>()
+    const { installer } = makeInstaller({ isPackaged: false, fetch })
+    await expect(installer.install()).rejects.toThrow('no se puede actualizar sola')
+    expect(fetch).not.toHaveBeenCalled()
+    const other = makeInstaller({ lastCheck: () => null, fetch })
+    await expect(other.installer.install()).rejects.toThrow('no se puede actualizar sola')
+  })
+})
+
+describe.skipIf(process.platform !== 'win32')('update.ps1 de verdad (Windows)', () => {
+  let root = ''
+  beforeEach(async () => {
+    // Espacios y comillas (también tipográficas) en todas las rutas.
+    root = await fs.mkdtemp(join(tmpdir(), "orquesta update O'Brien \u2019 "))
+  })
+  afterEach(async () => {
+    await fs.rm(root, { recursive: true, force: true })
+  })
+
+  const powershell = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+
+  it('espera al PID, descomprime encima y vuelve a abrir con los mismos argumentos', async () => {
+    const installDir = join(root, 'Mi App')
+    const workDir = join(root, 'temp dir')
+    const srcDir = join(root, 'src')
+    await Promise.all([fs.mkdir(installDir), fs.mkdir(workDir), fs.mkdir(srcDir)])
+    const exePath = join(installDir, 'Orquesta.exe')
+    await fs.copyFile(join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'cmd.exe'), exePath)
+    await fs.writeFile(join(installDir, 'viejo.txt'), 'viejo', 'utf8')
+    await fs.writeFile(join(srcDir, 'nuevo.txt'), 'nuevo', 'utf8')
+    const zipPath = join(workDir, 'update.zip')
+    const zip = spawnSync(
+      powershell,
+      ['-NoProfile', '-NonInteractive', '-Command', 'Compress-Archive -LiteralPath $env:ORQ_SRC -DestinationPath $env:ORQ_ZIP'],
+      { env: { ...process.env, ORQ_SRC: join(srcDir, 'nuevo.txt'), ORQ_ZIP: zipPath }, windowsHide: true, encoding: 'utf8' }
+    )
+    expect(zip.status, zip.stderr).toBe(0)
+
+    // Un PID que ya terminó.
+    const dead = spawnSync(join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'cmd.exe'), ['/c', 'exit 0'], {
+      windowsHide: true
+    })
+    expect(dead.pid).toBeGreaterThan(0)
+
+    // En vez de Orquesta, la copia de cmd.exe: con estos argumentos copia viejo.txt a un marcador con espacios.
+    const script = buildUpdateScript({
+      pid: dead.pid as number,
+      zipPath,
+      installDir,
+      exePath,
+      args: ['/c', 'copy', 'viejo.txt', 'relanzado con espacios.txt'],
+      workDir
+    })
+    const scriptPath = join(workDir, 'update.ps1')
+    await fs.writeFile(scriptPath, `\uFEFF${script}`, 'utf8')
+    const run = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], {
+      cwd: tmpdir(),
+      windowsHide: true,
+      encoding: 'utf8'
+    })
+    expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0)
+
+    expect(await fs.readFile(join(installDir, 'nuevo.txt'), 'utf8')).toBe('nuevo')
+    expect(await fs.readFile(join(installDir, 'viejo.txt'), 'utf8')).toBe('viejo')
+    const marker = join(installDir, 'relanzado con espacios.txt')
+    for (let i = 0; i < 100 && !existsSync(marker); i++) await new Promise((r) => setTimeout(r, 100))
+    expect(await fs.readFile(marker, 'utf8')).toBe('viejo')
+    // Todo fue bien: la carpeta temporal (con el ZIP, el script y sin update.log) ya no está.
+    expect(existsSync(workDir)).toBe(false)
+  }, 60_000)
+})

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentAlert, AgentDataEvent, AgentDefaults, AgentInfo, AgentRecord } from '@shared/types'
-import { DEFAULT_AGENT_DEFAULTS } from '@shared/types'
+import { DEFAULT_AGENT_DEFAULTS, SUMMARY_INSTRUCTION } from '@shared/types'
 import type { PtyExitEvent, PtyProcess, PtySpawnOptions } from '../pty/ptyFactory'
 import { AgentManager, buildPtyEnv } from './agentManager'
 import type { AgentHookEvent, AgentLaunchPlan, AgentManagerDeps } from './agentManager'
@@ -128,7 +128,9 @@ describe('AgentManager', () => {
       costUsd: null,
       tokens: null,
       limitSharePercent: null,
-      subagents: []
+      subagents: [],
+      lastMessage: null,
+      summary: null
     })
     expect(info.record).toMatchObject({ id: IDS[0], branch: 'main', lastStatus: 'running' })
     expect(updates).toHaveLength(1)
@@ -449,6 +451,30 @@ describe('AgentManager: hooks, status line y tokens (Fase 2)', () => {
     expect(updates.map((u) => u.runtime.activity)).toEqual(['idle', 'working', 'needs-input', 'working', 'done'])
   })
 
+  it('Stop del principal: último mensaje y resumen; UserPromptSubmit los borra; los de subagentes no cuentan', () => {
+    const { manager, updates } = setup()
+    manager.launch(PLAN)
+    const id = IDS[0] as string
+    manager.applyHook(id, hook('UserPromptSubmit'))
+    const message = 'Hecho el login.\n\n**Resumen:** login listo; revisa el PR.'
+    manager.applyHook(id, hook('Stop', { lastAssistantMessage: message }))
+    expect(manager.get(id).runtime).toMatchObject({
+      lastMessage: message,
+      summary: 'login listo; revisa el PR.'
+    })
+    expect(updates.at(-1)?.runtime.summary).toBe('login listo; revisa el PR.')
+    // Un Stop con agent_id (subagente) no toca el resumen del agente.
+    manager.applyHook(id, hook('Stop', { agentId: 'sub-1', lastAssistantMessage: 'Resumen: otra cosa' }))
+    expect(manager.get(id).runtime.summary).toBe('login listo; revisa el PR.')
+    const count = updates.length
+    manager.applyHook(id, hook('UserPromptSubmit'))
+    expect(manager.get(id).runtime).toMatchObject({ lastMessage: null, summary: null })
+    expect(updates.length).toBe(count + 1)
+    // Sin línea de resumen: mensaje sí, resumen null.
+    manager.applyHook(id, hook('Stop', { lastAssistantMessage: 'Sin resumen.' }))
+    expect(manager.get(id).runtime).toMatchObject({ lastMessage: 'Sin resumen.', summary: null })
+  })
+
   it('tras /clear: nuevo session_id en runtime y currentSessionId persistido; asociación por session_id', () => {
     const { manager, persisted } = setup()
     manager.launch(PLAN)
@@ -718,7 +744,9 @@ describe('AgentManager: modo orquestador', () => {
     instructions: 'Reparte el trabajo.',
     maxConcurrentSubagents: 3,
     maxSpawnDepth: 2,
-    subagentModel: 'sonnet'
+    subagentModel: 'sonnet',
+    // Aquí solo el modo orquestador; el resumen va en su propio bloque.
+    summary: false
   }
   const FILE = '/u/orchestrator-instructions.md'
 
@@ -842,5 +870,63 @@ describe('AgentManager: modo orquestador', () => {
     pty = ptys[1] as FakePty
     expect(argsOf(pty)).not.toContain('--append-system-prompt-file')
     expect(pty.options.env['CLAUDE_CODE_SUBAGENT_MODEL']).toBeUndefined()
+  })
+})
+
+describe('AgentManager: prompt de sistema añadido (orquestador y resumen)', () => {
+  const FILE = '/u/orchestrator-instructions.md'
+  const base: AgentDefaults = { ...DEFAULT_AGENT_DEFAULTS, instructions: 'Reparte el trabajo.' }
+
+  function run(defaults: AgentDefaults, plan: Partial<AgentLaunchPlan> = {}) {
+    const ensured: string[] = []
+    const { manager, ptys } = setup({
+      platform: 'linux',
+      agentDefaults: () => defaults,
+      instructionsFile: { ensure: (text) => (ensured.push(text), FILE) }
+    })
+    manager.launch({ ...PLAN, ...plan })
+    return { args: (ptys[0] as FakePty).options.args as string[], ensured, manager, ptys }
+  }
+
+  it('orquestador + resumen: las dos cosas, separadas por una línea en blanco', () => {
+    const { args, ensured } = run({ ...base, orchestrate: true, summary: true })
+    expect(args.slice(-2)).toEqual(['--append-system-prompt-file', FILE])
+    expect(ensured).toEqual([`Reparte el trabajo.\n\n${SUMMARY_INSTRUCTION}`])
+  })
+
+  it('orquestador sin resumen: solo las instrucciones', () => {
+    const { ensured } = run({ ...base, orchestrate: true, summary: false })
+    expect(ensured).toEqual(['Reparte el trabajo.'])
+  })
+
+  it('modo orquestador apagado con resumen: solo el resumen, sin límites en el entorno', () => {
+    const { args, ensured, ptys } = run({ ...base, orchestrate: false, summary: true, maxConcurrentSubagents: 3 })
+    expect(args.slice(-2)).toEqual(['--append-system-prompt-file', FILE])
+    expect(ensured).toEqual([SUMMARY_INSTRUCTION])
+    expect((ptys[0] as FakePty).options.env['CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS']).toBeUndefined()
+  })
+
+  it('apagado y sin resumen: no se pasa nada', () => {
+    const { args, ensured } = run({ ...base, orchestrate: false, summary: false })
+    expect(args).not.toContain('--append-system-prompt-file')
+    expect(ensured).toEqual([])
+  })
+
+  it('kind orchestrator: solo el resumen (las instrucciones las pone su orquestador.md)', () => {
+    const { args, ensured } = run({ ...base, orchestrate: true, summary: true }, { kind: 'orchestrator', agentName: 'orquestador' })
+    expect(args).toContain('--agent')
+    expect(args.slice(-2)).toEqual(['--append-system-prompt-file', FILE])
+    expect(ensured).toEqual([SUMMARY_INSTRUCTION])
+  })
+
+  it('al reanudar sin modo orquestador: el resumen también', () => {
+    const { manager, ptys, ensured } = run({ ...base, orchestrate: false, summary: true })
+    const info = manager.get(IDS[0] as string)
+    ;(ptys[0] as FakePty).exit(0)
+    manager.resume(info.record, { claudePath: '/x/claude', env: { PATH: '/x' }, worktreeExists: false })
+    const args = (ptys[1] as FakePty).options.args as string[]
+    expect(args).toContain('--resume')
+    expect(args.slice(-2)).toEqual(['--append-system-prompt-file', FILE])
+    expect(ensured).toEqual([SUMMARY_INSTRUCTION, SUMMARY_INSTRUCTION])
   })
 })

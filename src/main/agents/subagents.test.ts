@@ -80,13 +80,13 @@ describe('summarizeTool y parseHookPayload', () => {
       agent_id: 'abc',
       agent_type: 'Explore',
       agent_transcript_path: '/p/s/subagents/agent-abc.jsonl',
-      last_assistant_message: 'm'.repeat(5000),
+      last_assistant_message: 'm'.repeat(9000),
       tool_name: 'Agent',
       tool_use_id: 'toolu_9',
       tool_input: { description: 'Buscar', subagent_type: 'Explore', model: 'haiku' },
       tool_response: { agentId: 'abc', status: 'completed' }
     })
-    expect(p.lastAssistantMessage).toHaveLength(2000)
+    expect(p.lastAssistantMessage).toHaveLength(8000)
     expect(p.agentToolInput).toEqual({ description: 'Buscar', subagentType: 'Explore', model: 'haiku' })
     expect(p.agentToolResponseId).toBe('abc')
     expect(p.toolSummary).toBe('Agent Buscar')
@@ -227,6 +227,9 @@ describe('SubagentTracker', () => {
     expect((await t.peek('a'))?.lastMessage).toBe('Resumen final')
     expect(readLastMessage).toHaveBeenCalledTimes(1)
     expect(await t.peek('nadie')).toBeNull()
+    // El payload admite 8000 caracteres; en el vistazo de un subagente se queda en 2000.
+    t.apply(ev({ event: 'SubagentStop', agentId: 'a', agentType: 'Explore', lastAssistantMessage: 'm'.repeat(8000) }))
+    expect((await t.peek('a'))?.lastMessage).toHaveLength(2000)
   })
 })
 
