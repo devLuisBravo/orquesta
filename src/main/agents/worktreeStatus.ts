@@ -176,16 +176,102 @@ export function removalBlocker(inspection: WorktreeInspection): string | null {
   return `El worktree tiene ${reasons.join(' y ')}. La rama se conserva, pero los cambios sin commitear se pierden. Confirma el borrado forzado si aun así quieres borrarlo.`
 }
 
+/** Bloqueo de `git worktree lock`: null si no está bloqueado; `reason` '' si se bloqueó sin motivo. */
+export interface WorktreeLock {
+  reason: string
+}
+
+/**
+ * Deshace el entrecomillado C de git (`"m\303\255o"` → `mío`): lo usa en `--porcelain` para
+ * los textos con caracteres no ASCII o de control. Si no va entre comillas, se devuelve igual.
+ */
+export function unquoteGitText(text: string): string {
+  if (text.length < 2 || !text.startsWith('"') || !text.endsWith('"')) return text
+  const simple: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92 }
+  const bytes: number[] = []
+  const body = text.slice(1, -1)
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i] as string
+    if (ch !== '\\') {
+      bytes.push(...Buffer.from(ch, 'utf8'))
+      continue
+    }
+    const next = body[i + 1] ?? ''
+    const octal = /^[0-7]{3}/.exec(body.slice(i + 1, i + 4))
+    if (octal) {
+      bytes.push(Number.parseInt(octal[0], 8))
+      i += 3
+    } else if (next in simple) {
+      bytes.push(simple[next] as number)
+      i += 1
+    } else {
+      bytes.push(92)
+    }
+  }
+  return Buffer.from(bytes).toString('utf8')
+}
+
+/** Lee el bloqueo de la ruta en `git worktree list --porcelain` (bloques separados por una línea vacía). */
+export async function readWorktreeLock(repo: string, target: string, env?: Env): Promise<WorktreeLock | null> {
+  const r = await git(repo, ['worktree', 'list', '--porcelain'], env)
+  if (!r.ok) throw new Error(`No se pudo leer la lista de worktrees del repo.${r.stderr ? ` (git: ${r.stderr})` : ''}`)
+  for (const block of r.stdout.split(/\r?\n\r?\n/)) {
+    const lines = block.split(/\r?\n/)
+    const head = lines.find((l) => l.startsWith('worktree '))
+    if (!head) continue
+    const real = await realpathOrNull(unquoteGitText(head.slice('worktree '.length)))
+    if (!real || relative(real, target) !== '') continue
+    const locked = lines.find((l) => l === 'locked' || l.startsWith('locked '))
+    return locked === undefined ? null : { reason: unquoteGitText(locked.slice('locked'.length).trim()) }
+  }
+  return null
+}
+
+/** PID de un bloqueo que pone Claude Code con `-w` («claude session <nombre> (pid N)»); null si no es suyo. */
+export function claudeLockPid(reason: string): number | null {
+  const m = /^claude session\b.*\(pid (\d+)\)\s*$/i.exec(reason)
+  if (!m) return null
+  const pid = Number.parseInt(m[1] ?? '', 10)
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : null
+}
+
+/** `process.kill(pid, 0)`: ESRCH = no existe; EPERM (existe, de otro usuario) y el resto cuentan como vivo. */
+export function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException | null)?.code !== 'ESRCH'
+  }
+}
+
+/**
+ * ¿Se puede quitar el bloqueo? Solo el de una sesión de Claude cuyo proceso ya terminó (Claude Code
+ * no lo quita al salir). Si no, lanza el error en español. true = hay que hacer `worktree unlock`.
+ */
+function checkLock(lock: WorktreeLock | null, pidAlive: (pid: number) => boolean): boolean {
+  if (!lock) return false
+  const pid = claudeLockPid(lock.reason)
+  if (pid === null) {
+    const why = lock.reason ? `: ${lock.reason}` : ''
+    throw new Error(`El worktree está bloqueado a mano${why}. Desbloquéalo con git si quieres borrarlo.`)
+  }
+  if (pidAlive(pid)) throw new Error(`Una sesión de Claude (PID ${pid}) está usando este worktree.`)
+  return true
+}
+
 /**
  * `git worktree remove [--force] <ruta>` desde la raíz del repo. Solo dentro de `<repo>/.claude/worktrees/`
  * (comprobado con realpath) y, sin `force`, solo si no hay cambios sin commitear ni commits sin subir.
- * Nunca borra a mano ni toca la rama. Devuelve el estado nuevo.
+ * Un bloqueo de una sesión de Claude ya terminada se quita antes; cualquier otro bloqueo se respeta
+ * (nunca `-f -f`). Nunca borra a mano ni toca la rama. Devuelve el estado nuevo.
  */
 export async function removeWorktree(
   repo: string,
   worktree: AgentWorktree,
   force: boolean,
-  env?: Env
+  env?: Env,
+  pidAlive: (pid: number) => boolean = isPidAlive
 ): Promise<WorktreeStatus> {
   const [root, target] = await Promise.all([realpathOrNull(worktreesDir(repo)), realpathOrNull(worktree.path)])
   if (!target) throw new Error('La carpeta del worktree ya no existe.')
@@ -194,11 +280,16 @@ export async function removeWorktree(
   }
   const inspection = await inspectWorktree(repo, worktree, env)
   if (!(await isCheckoutRoot(target, env))) throw new Error('Esa carpeta no es un worktree de git.')
+  const unlock = checkLock(await readWorktreeLock(repo, target, env), pidAlive)
   if (!force) {
     const blocker = removalBlocker(inspection)
     if (blocker) throw new Error(blocker)
   }
+  if (unlock) {
+    const u = await git(repo, ['worktree', 'unlock', target], env)
+    if (!u.ok) throw new Error(`No se pudo desbloquear el worktree.${u.stderr ? ` (git: ${u.stderr})` : ''}`)
+  }
   const r = await git(repo, ['worktree', 'remove', ...(force ? ['--force'] : []), target], env)
-  if (!r.ok) throw new Error(`git worktree remove falló${r.stderr ? `: ${r.stderr}` : '.'}`)
+  if (!r.ok) throw new Error(`No se pudo borrar el worktree.${r.stderr ? ` (git: ${r.stderr})` : ''}`)
   return getWorktreeStatus(repo, worktree, env)
 }

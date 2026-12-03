@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AgentWorktree } from '@shared/types'
-import { getWorktreeStatus, NO_WORKTREE_STATUS, removeWorktree } from './worktreeStatus'
+import { claudeLockPid, getWorktreeStatus, isPidAlive, NO_WORKTREE_STATUS, removeWorktree } from './worktreeStatus'
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
@@ -157,5 +157,51 @@ describe('removeWorktree', () => {
       'no es un worktree de git'
     )
     expect(await exists(join(path, 'x.txt'))).toBe(true)
+  })
+})
+
+describe('removeWorktree: bloqueos de git worktree lock', () => {
+  it('bloqueo de una sesión de Claude ya terminada: se desbloquea y se borra', async () => {
+    const wt = addWorktree(repo, 'bloq-muerto')
+    git(repo, 'worktree', 'lock', '--reason', 'claude session bloq-muerto (pid 999999)', wt.path)
+    expect(isPidAlive(999999)).toBe(false)
+    await removeWorktree(repo, wt, false)
+    expect(await exists(wt.path)).toBe(false)
+    expect(branchExists(repo, 'worktree-bloq-muerto')).toBe(true)
+  })
+
+  it('con cambios sin force se niega sin desbloquear; con force se desbloquea y se borra', async () => {
+    const wt = addWorktree(repo, 'bloq-sucio')
+    git(repo, 'worktree', 'lock', '--reason', 'claude session bloq-sucio (pid 999999)', wt.path)
+    await fs.writeFile(join(wt.path, 'n.txt'), 'n', 'utf8')
+    await expect(removeWorktree(repo, wt, false)).rejects.toThrow('sin commitear')
+    expect(git(repo, 'worktree', 'list', '--porcelain')).toContain('locked claude session bloq-sucio')
+    await removeWorktree(repo, wt, true)
+    expect(await exists(wt.path)).toBe(false)
+  })
+
+  it('bloqueo de una sesión de Claude viva: se niega aunque sea con force', async () => {
+    const wt = addWorktree(repo, 'bloq-vivo')
+    git(repo, 'worktree', 'lock', '--reason', `claude session bloq-vivo (pid ${process.pid})`, wt.path)
+    await expect(removeWorktree(repo, wt, true)).rejects.toThrow(
+      `Una sesión de Claude (PID ${process.pid}) está usando este worktree.`
+    )
+    expect(await exists(wt.path)).toBe(true)
+    expect(git(repo, 'worktree', 'list', '--porcelain')).toContain('locked claude session bloq-vivo')
+  })
+
+  it('bloqueo a mano: se niega con el motivo, aunque sea con force', async () => {
+    const wt = addWorktree(repo, 'bloq-mio')
+    git(repo, 'worktree', 'lock', '--reason', 'mío', wt.path)
+    await expect(removeWorktree(repo, wt, true)).rejects.toThrow(
+      'El worktree está bloqueado a mano: mío. Desbloquéalo con git si quieres borrarlo.'
+    )
+    expect(await exists(wt.path)).toBe(true)
+  })
+
+  it('claudeLockPid solo reconoce el formato de Claude Code', () => {
+    expect(claudeLockPid('claude session agente-2-2 (pid 27944)')).toBe(27944)
+    expect(claudeLockPid('mío')).toBeNull()
+    expect(claudeLockPid('')).toBeNull()
   })
 })
