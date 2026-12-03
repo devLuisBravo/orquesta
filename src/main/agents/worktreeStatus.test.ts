@@ -1,0 +1,161 @@
+import { execFileSync } from 'node:child_process'
+import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { AgentWorktree } from '@shared/types'
+import { getWorktreeStatus, NO_WORKTREE_STATUS, removeWorktree } from './worktreeStatus'
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+    cwd,
+    encoding: 'utf8',
+    windowsHide: true
+  }).trim()
+}
+
+let root = ''
+let repo = ''
+let withRemote = ''
+
+async function exists(path: string): Promise<boolean> {
+  return fs.stat(path).then(
+    () => true,
+    () => false
+  )
+}
+
+/** `git worktree add -b worktree-<slug> <repo>/.claude/worktrees/<slug>` como hace Claude Code. */
+function addWorktree(base: string, slug: string, dir = join(base, '.claude', 'worktrees', slug)): AgentWorktree {
+  git(base, 'worktree', 'add', '-q', '-b', `worktree-${slug}`, dir)
+  return { slug, path: dir, baseRef: null }
+}
+
+function branchExists(base: string, branch: string): boolean {
+  return git(base, 'branch', '--list', branch) !== ''
+}
+
+beforeAll(async () => {
+  root = await fs.mkdtemp(join(tmpdir(), 'orquesta-wts-'))
+  repo = join(root, 'repo')
+  await fs.mkdir(repo)
+  git(repo, 'init', '-q', '-b', 'main')
+  await fs.writeFile(join(repo, 'a.txt'), 'a', 'utf8')
+  git(repo, 'add', '.')
+  git(repo, 'commit', '-q', '-m', 'init')
+
+  const bare = join(root, 'bare.git')
+  git(root, 'clone', '-q', '--bare', repo, bare)
+  withRemote = join(root, 'with-remote')
+  git(root, 'clone', '-q', bare, withRemote)
+})
+
+afterAll(async () => {
+  await fs.rm(root, { recursive: true, force: true })
+})
+
+describe('getWorktreeStatus', () => {
+  it('sin worktree: vacío', async () => {
+    expect(await getWorktreeStatus(repo, null)).toEqual(NO_WORKTREE_STATUS)
+  })
+
+  it('carpeta que ya no existe: exists false con su ruta', async () => {
+    const path = join(repo, '.claude', 'worktrees', 'nada')
+    expect(await getWorktreeStatus(repo, { slug: 'nada', path, baseRef: null })).toEqual({
+      ...NO_WORKTREE_STATUS,
+      path
+    })
+  })
+
+  it('limpio: rama, sin cambios y 0 commits fuera de la raíz', async () => {
+    const wt = addWorktree(repo, 'limpio')
+    expect(await getWorktreeStatus(repo, wt)).toEqual({
+      exists: true,
+      path: wt.path,
+      branch: 'worktree-limpio',
+      uncommitted: [],
+      unpushed: 0
+    })
+  })
+
+  it('cambios sin commitear: líneas de porcelain con su espacio inicial', async () => {
+    const wt = addWorktree(repo, 'sucio')
+    await fs.writeFile(join(wt.path, 'a.txt'), 'cambiado', 'utf8')
+    await fs.writeFile(join(wt.path, 'nuevo.txt'), 'n', 'utf8')
+    const status = await getWorktreeStatus(repo, wt)
+    expect(status.uncommitted).toEqual([' M a.txt', '?? nuevo.txt'])
+  })
+})
+
+describe('removeWorktree', () => {
+  it('limpio: se borra con git y la rama sigue', async () => {
+    const wt = addWorktree(repo, 'borrar')
+    const status = await removeWorktree(repo, wt, false)
+    expect(status).toEqual({ ...NO_WORKTREE_STATUS, path: wt.path })
+    expect(await exists(wt.path)).toBe(false)
+    expect(branchExists(repo, 'worktree-borrar')).toBe(true)
+    expect(git(repo, 'worktree', 'list')).not.toContain('borrar')
+  })
+
+  it('con cambios: se niega sin force y se borra con force', async () => {
+    const wt = addWorktree(repo, 'cambios')
+    await fs.writeFile(join(wt.path, 'nuevo.txt'), 'n', 'utf8')
+    await expect(removeWorktree(repo, wt, false)).rejects.toThrow('1 cambio sin commitear')
+    expect(await exists(wt.path)).toBe(true)
+    await removeWorktree(repo, wt, true)
+    expect(await exists(wt.path)).toBe(false)
+    expect(branchExists(repo, 'worktree-cambios')).toBe(true)
+  })
+
+  it('sin remotos: un commit que no está en la rama de la raíz bloquea, sin hablar de remotos', async () => {
+    const wt = addWorktree(repo, 'commit')
+    await fs.writeFile(join(wt.path, 'b.txt'), 'b', 'utf8')
+    git(wt.path, 'add', '.')
+    git(wt.path, 'commit', '-q', '-m', 'b')
+    expect((await getWorktreeStatus(repo, wt)).unpushed).toBe(1)
+    const error = await removeWorktree(repo, wt, false).catch((e: Error) => e)
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toContain('1 commit que no está en la rama main del repo')
+    expect((error as Error).message).not.toContain('remoto')
+    await removeWorktree(repo, wt, true)
+    expect(await exists(wt.path)).toBe(false)
+    // El commit sigue en su rama.
+    expect(git(repo, 'log', '-1', '--format=%s', 'worktree-commit')).toBe('b')
+  })
+
+  it('con remotos: un commit sin subir bloquea; subido, ya no', async () => {
+    const wt = addWorktree(withRemote, 'remoto')
+    await fs.writeFile(join(wt.path, 'c.txt'), 'c', 'utf8')
+    git(wt.path, 'add', '.')
+    git(wt.path, 'commit', '-q', '-m', 'c')
+    expect((await getWorktreeStatus(withRemote, wt)).unpushed).toBe(1)
+    await expect(removeWorktree(withRemote, wt, false)).rejects.toThrow('1 commit sin subir a ningún remoto')
+    git(wt.path, 'push', '-q', 'origin', 'worktree-remoto')
+    expect((await getWorktreeStatus(withRemote, wt)).unpushed).toBe(0)
+    await removeWorktree(withRemote, wt, false)
+    expect(await exists(wt.path)).toBe(false)
+  })
+
+  it('fuera de .claude/worktrees: se niega aunque sea un worktree', async () => {
+    const outside = addWorktree(repo, 'fuera', join(root, 'fuera'))
+    await expect(removeWorktree(repo, outside, true)).rejects.toThrow('Solo se borran worktrees')
+    // Con «..» para salir de la carpeta tampoco.
+    const sneaky = { ...outside, path: join(repo, '.claude', 'worktrees', '..', '..', '..', 'fuera') }
+    await expect(removeWorktree(repo, sneaky, true)).rejects.toThrow('Solo se borran worktrees')
+    // Ni la propia carpeta de worktrees.
+    await expect(removeWorktree(repo, { ...outside, path: join(repo, '.claude', 'worktrees') }, true)).rejects.toThrow(
+      'Solo se borran worktrees'
+    )
+    expect(await exists(outside.path)).toBe(true)
+  })
+
+  it('una carpeta normal dentro de .claude/worktrees no se toca', async () => {
+    const path = join(repo, '.claude', 'worktrees', 'carpeta')
+    await fs.mkdir(path, { recursive: true })
+    await fs.writeFile(join(path, 'x.txt'), 'x', 'utf8')
+    await expect(removeWorktree(repo, { slug: 'carpeta', path, baseRef: null }, true)).rejects.toThrow(
+      'no es un worktree de git'
+    )
+    expect(await exists(join(path, 'x.txt'))).toBe(true)
+  })
+})

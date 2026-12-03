@@ -1,11 +1,12 @@
 import { existsSync, promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, nativeTheme, session, shell } from 'electron'
 import treeKill from 'tree-kill'
 import { EVENT } from '@shared/ipc'
 import type { EventContract } from '@shared/ipc'
 import type { AppInfo, ClaudeAuthStatus } from '@shared/types'
+import { AgentHistory } from './agents/agentHistory'
 import { AgentManager, buildPtyEnv } from './agents/agentManager'
 import type { AgentSessionHooks } from './agents/agentManager'
 import { unixProcessOps, windowsProcessOps } from './agents/processTree'
@@ -96,6 +97,15 @@ const usage = new UsageTracker({
 const rateLimits = new RateLimitsState()
 const limitShare = new LimitShare()
 
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await fs.stat(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
 const manager: AgentManager = new AgentManager({
   ptyFactory: nodePtyFactory,
   platform: process.platform,
@@ -114,17 +124,19 @@ const manager: AgentManager = new AgentManager({
     usage.forget(id)
     limitShare.forget(id)
   },
-  pathExists: async (path) => {
-    try {
-      await fs.stat(path)
-      return true
-    } catch {
-      return false
-    }
-  },
+  pathExists,
   currentBranch: async (dir) => currentBranch(dir, await envPromise),
   processOps: process.platform === 'win32' ? windowsProcessOps : null,
   subagentFiles: createSubagentFiles(() => projectsDir)
+})
+
+const history = new AgentHistory({
+  manager,
+  store,
+  getEnv: () => envPromise,
+  getClaudePath: async () => (await getAppInfo()).claudePath,
+  getSessionHooks: () => getSessionHooks(),
+  pathExists
 })
 
 const procs = new ProcRunner({
@@ -164,9 +176,14 @@ const config = new ConfigService({
   forbiddenDirs: [join(homedir(), '.claude'), ...(process.env['CLAUDE_CONFIG_DIR'] ? [process.env['CLAUDE_CONFIG_DIR']] : [])]
 })
 
-/** Agentes y servidores en paralelo, con el tope total de los servidores. */
+/** Cierre de la app: agentes y servidores en paralelo, con el tope total de los servidores. */
 async function closeEverything(): Promise<void> {
-  await Promise.allSettled([manager.closeAll(), servers.stopAll(STOP_ALL_TIMEOUT_MS), setup.killAll()])
+  // Los agentes vivos quedan marcados como «de la última vez» (se guarda con el flush de la salida).
+  await Promise.allSettled([
+    manager.closeAll({ endedWithApp: true }),
+    servers.stopAll(STOP_ALL_TIMEOUT_MS),
+    setup.killAll()
+  ])
 }
 
 const hasLiveWork = (): boolean => manager.hasLiveAgents() || servers.liveCount() > 0
@@ -346,10 +363,12 @@ if (!app.requestSingleInstanceLock()) {
     } catch (error) {
       console.error('[app] No se pudo cargar orquesta.json:', error)
     }
+    nativeTheme.themeSource = store.getSettings().theme
     registerIpc({
       getWindow: () => mainWindow,
       store,
       manager,
+      history,
       getEnv: () => envPromise,
       getAppInfo,
       homeDir: homedir(),

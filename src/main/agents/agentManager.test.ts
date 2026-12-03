@@ -546,3 +546,128 @@ describe('colores', () => {
     expect(() => manager.setColor('cccccccc-2222-4333-8444-555555555555', 'lime')).toThrow()
   })
 })
+
+describe('AgentManager: reanudar y cierre de la app (Fase 5)', () => {
+  const SESSION = { settingsPath: 'C:\\o\\session.json', token: 'tok', port: 4567 }
+  const STORED: AgentRecord = {
+    id: 'dddddddd-2222-4333-8444-555555555555',
+    title: 'Dormido',
+    projectPath: 'C:\\dev\\a',
+    kind: 'orchestrator',
+    agentName: 'orquestador',
+    worktree: { slug: 'dormido', path: 'C:\\dev\\a\\.claude\\worktrees\\dormido', baseRef: 'main' },
+    branch: 'worktree-dormido',
+    model: 'opus',
+    effort: 'high',
+    permissionMode: 'acceptEdits',
+    createdAt: '2026-11-01T10:00:00.000Z',
+    lastStatus: 'closed',
+    currentSessionId: 'eeeeeeee-2222-4333-8444-555555555555',
+    color: 'coral',
+    archivedAt: '2026-11-02T10:00:00.000Z',
+    endedWithApp: true
+  }
+  const RESUME = { claudePath: 'C:\\x\\claude.exe', env: { Path: 'C:\\x', CLAUDECODE: '1' }, session: SESSION }
+
+  it('argumentos y entorno: --worktree, --resume de la última sesión, permisos y settings; sin --session-id', () => {
+    const { manager, ptys, persisted } = setup()
+    const info = manager.resume(STORED, { ...RESUME, worktreeExists: true, cols: 90, rows: 20 })
+    const pty = ptys[0] as FakePty
+    expect(pty.options.args).toBe(
+      `--worktree dormido --resume ${STORED.currentSessionId} --permission-mode acceptEdits --settings C:\\o\\session.json`
+    )
+    expect(pty.options.args).not.toContain('--session-id')
+    expect(pty.options.args).not.toContain('--model')
+    expect(pty.options.args).not.toContain('--agent')
+    expect(pty.options.cwd).toBe('C:\\dev\\a')
+    expect([pty.options.cols, pty.options.rows]).toEqual([90, 20])
+    expect(pty.options.env).toMatchObject({ ORQUESTA_TOKEN: 'tok', ORQUESTA_PORT: '4567', ORQUESTA_AGENT_ID: STORED.id })
+    expect(pty.options.env['CLAUDECODE']).toBeUndefined()
+    // Mismo agente: id, título y color; desarchivado y sin endedWithApp.
+    expect(info.record).toMatchObject({ id: STORED.id, title: 'Dormido', color: 'coral', lastStatus: 'running' })
+    expect(info.record.archivedAt).toBeUndefined()
+    expect(info.record.endedWithApp).toBeUndefined()
+    expect(persisted.at(-1)?.archivedAt).toBeUndefined()
+    expect(info.runtime).toMatchObject({ status: 'running', activity: 'idle', sessionId: STORED.currentSessionId, tokens: null })
+    // El registro de entrada no se toca.
+    expect(STORED.archivedAt).toBeDefined()
+    expect(manager.has(STORED.id)).toBe(true)
+    expect(manager.isLive(STORED.id)).toBe(true)
+  })
+
+  it('sin la carpeta del worktree se reanuda sin --worktree; sin currentSessionId, con el id', () => {
+    const { manager, ptys } = setup()
+    const { currentSessionId: _omit, ...noCurrent } = STORED
+    manager.resume({ ...noCurrent, permissionMode: null }, { ...RESUME, session: null, worktreeExists: false })
+    expect((ptys[0] as FakePty).options.args).toBe(`--resume ${STORED.id}`)
+  })
+
+  it('no reanuda un agente vivo', () => {
+    const { manager } = setup()
+    const info = manager.launch(PLAN)
+    expect(() => manager.resume(info.record, { ...RESUME, worktreeExists: false })).toThrow('ya está en marcha')
+  })
+
+  it('uno de esta sesión ya cerrado: mismo id, la terminal sigue (seq) y se reinician los tokens', async () => {
+    const { manager, ptys, data, removed } = setup()
+    const info = manager.launch(PLAN)
+    ;(ptys[0] as FakePty).emit('hola')
+    const closing = manager.close(info.record.id)
+    await vi.advanceTimersByTimeAsync(200)
+    await closing
+    const lastSeq = data.at(-1)?.seq as number
+    const again = manager.resume(info.record, { ...RESUME, worktreeExists: false })
+    expect(again.record.id).toBe(info.record.id)
+    expect(manager.list()).toHaveLength(1)
+    expect(removed).toEqual([info.record.id])
+    ;(ptys[1] as FakePty).emit('otra vez')
+    vi.advanceTimersByTime(20)
+    expect(data.at(-1)).toEqual({ id: info.record.id, data: 'otra vez', seq: lastSeq + 1 })
+    expect(manager.getBuffer(info.record.id).data).toBe('holaotra vez')
+  })
+
+  it('«No conversation found» al principio: mensaje en español y, al salir, error', () => {
+    const { manager, ptys } = setup()
+    manager.resume(STORED, { ...RESUME, worktreeExists: false })
+    const pty = ptys[0] as FakePty
+    pty.emit('\x1b[31mNo conversation fo')
+    pty.emit('und with session ID: x\x1b[39m\r\n')
+    expect(manager.get(STORED.id).runtime.errorMessage).toContain('La conversación ya no existe')
+    pty.exit(0)
+    const after = manager.get(STORED.id)
+    expect(after.runtime.status).toBe('error')
+    expect(after.runtime.errorMessage).toContain('Puedes archivar este agente')
+    expect(after.record.lastStatus).toBe('error')
+  })
+
+  it('pasados ~15 s ya no se busca el aviso', () => {
+    const { manager, ptys } = setup()
+    manager.resume(STORED, { ...RESUME, worktreeExists: false })
+    vi.advanceTimersByTime(15001)
+    ;(ptys[0] as FakePty).emit('No conversation found')
+    expect(manager.get(STORED.id).runtime.errorMessage).toBeNull()
+  })
+
+  it('closeAll del cierre de la app marca endedWithApp en los vivos antes de guardar', async () => {
+    let n = 0
+    const { manager, ptys, persisted } = setup({ newId: () => IDS[n++] as string })
+    const a = manager.launch(PLAN)
+    const b = manager.launch(PLAN)
+    ;(ptys[1] as FakePty).exit(0)
+    const all = manager.closeAll({ endedWithApp: true })
+    await vi.advanceTimersByTimeAsync(200)
+    await all
+    const last = (id: string) => persisted.filter((r) => r.id === id).at(-1)
+    expect(last(a.record.id)).toMatchObject({ endedWithApp: true, lastStatus: 'closed' })
+    expect(last(b.record.id)?.endedWithApp).toBeUndefined()
+  })
+
+  it('closeAll normal no marca nada', async () => {
+    const { manager, persisted } = setup()
+    manager.launch(PLAN)
+    const all = manager.closeAll()
+    await vi.advanceTimersByTimeAsync(200)
+    await all
+    expect(persisted.some((r) => r.endedWithApp)).toBe(false)
+  })
+})

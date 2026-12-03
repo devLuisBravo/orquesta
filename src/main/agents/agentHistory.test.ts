@@ -1,0 +1,233 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AgentRecord } from '@shared/types'
+import type { PtyExitEvent, PtyProcess, PtySpawnOptions } from '../pty/ptyFactory'
+import { AgentHistory } from './agentHistory'
+import type { AgentHistoryDeps } from './agentHistory'
+import { AgentManager } from './agentManager'
+
+class FakePty implements PtyProcess {
+  readonly pid = 77
+  private exitListeners: ((e: PtyExitEvent) => void)[] = []
+  private dataListeners: ((d: string) => void)[] = []
+  private ctrlC = 0
+  constructor(readonly options: PtySpawnOptions) {}
+  onData(l: (d: string) => void) {
+    this.dataListeners.push(l)
+    return { dispose: () => undefined }
+  }
+  onExit(l: (e: PtyExitEvent) => void) {
+    this.exitListeners.push(l)
+    return { dispose: () => undefined }
+  }
+  write(data: string): void {
+    if (data === '\x03' && ++this.ctrlC >= 2) this.exit(0)
+  }
+  resize(): void {}
+  kill(): void {
+    this.exit(1)
+  }
+  emit(data: string): void {
+    for (const l of this.dataListeners) l(data)
+  }
+  exit(exitCode: number): void {
+    for (const l of this.exitListeners) l({ exitCode })
+  }
+}
+
+const NEW_ID = 'aaaaaaaa-2222-4333-8444-555555555555'
+const SLEEPY = 'bbbbbbbb-2222-4333-8444-555555555555'
+const ARCHIVED = 'cccccccc-2222-4333-8444-555555555555'
+
+function record(id: string, extra: Partial<AgentRecord> = {}): AgentRecord {
+  return {
+    id,
+    title: `Agente ${id.slice(0, 4)}`,
+    projectPath: 'C:\\dev\\a',
+    kind: 'claude',
+    agentName: null,
+    worktree: null,
+    branch: 'main',
+    model: null,
+    effort: null,
+    permissionMode: null,
+    createdAt: '2026-11-01T10:00:00.000Z',
+    lastStatus: 'closed',
+    ...extra
+  }
+}
+
+function setup(overrides: Partial<AgentHistoryDeps> = {}) {
+  const records: AgentRecord[] = [
+    record(SLEEPY, { endedWithApp: true, currentSessionId: 'dddddddd-2222-4333-8444-555555555555' }),
+    record(ARCHIVED, { archivedAt: '2026-11-05T10:00:00.000Z' })
+  ]
+  const store: AgentHistoryDeps['store'] = {
+    getAgents: () => records,
+    getAgent: (id) => {
+      const r = records.find((a) => a.id === id)
+      return r ? structuredClone(r) : undefined
+    },
+    upsertAgent: (r) => {
+      const i = records.findIndex((a) => a.id === r.id)
+      if (i === -1) records.push(structuredClone(r))
+      else records[i] = structuredClone(r)
+    },
+    removeAgent: (id) => {
+      const i = records.findIndex((a) => a.id === id)
+      if (i !== -1) records.splice(i, 1)
+      return i !== -1
+    }
+  }
+  const ptys: FakePty[] = []
+  const manager = new AgentManager({
+    ptyFactory: (o) => {
+      const p = new FakePty(o)
+      ptys.push(p)
+      return p
+    },
+    platform: 'linux',
+    persist: (r) => store.upsertAgent(r),
+    emitData: () => undefined,
+    emitUpdate: () => undefined,
+    pathExists: async () => false,
+    currentBranch: async () => null,
+    newId: () => NEW_ID,
+    now: () => new Date('2026-12-03T10:00:00.000Z')
+  })
+  const history = new AgentHistory({
+    manager,
+    store,
+    getEnv: async () => ({ PATH: '/bin' }),
+    getClaudePath: async () => '/bin/claude',
+    getSessionHooks: async () => ({ settingsPath: '/o/session.json', token: 't', port: 9 }),
+    pathExists: async () => true,
+    now: () => new Date('2026-12-03T12:00:00.000Z'),
+    ...overrides
+  })
+  const launchPlan = {
+    claudePath: '/bin/claude',
+    env: {},
+    projectPath: 'C:\\dev\\a',
+    title: 'Nuevo',
+    kind: 'claude' as const,
+    agentName: null,
+    worktree: null,
+    branch: 'main'
+  }
+  return { history, manager, records, ptys, launchPlan }
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('AgentHistory', () => {
+  it('historial: solo lo que no está en la sesión (dormidos y archivados)', () => {
+    const { history, manager, launchPlan } = setup()
+    manager.launch(launchPlan)
+    const list = history.list()
+    expect(list.map((r) => r.id)).toEqual([SLEEPY, ARCHIVED])
+    expect(list.filter((r) => !r.archivedAt).map((r) => r.id)).toEqual([SLEEPY])
+    expect(list.filter((r) => r.archivedAt).map((r) => r.id)).toEqual([ARCHIVED])
+  })
+
+  it('archivar: no si está vivo; uno cerrado de la sesión sale de ella; quita endedWithApp', async () => {
+    const { history, manager, launchPlan } = setup()
+    manager.launch(launchPlan)
+    expect(() => history.archive(NEW_ID)).toThrow('Cierra el agente')
+    const closing = manager.close(NEW_ID)
+    await vi.advanceTimersByTimeAsync(200)
+    await closing
+    const list = history.archive(NEW_ID)
+    expect(manager.has(NEW_ID)).toBe(false)
+    expect(list.find((r) => r.id === NEW_ID)?.archivedAt).toBe('2026-12-03T12:00:00.000Z')
+
+    const after = history.archive(SLEEPY).find((r) => r.id === SLEEPY)
+    expect(after?.archivedAt).toBe('2026-12-03T12:00:00.000Z')
+    expect(after?.endedWithApp).toBeUndefined()
+    expect(() => history.archive('eeeeeeee-2222-4333-8444-555555555555')).toThrow('no existe')
+  })
+
+  it('restaurar quita archivedAt', () => {
+    const { history } = setup()
+    const r = history.restore(ARCHIVED).find((a) => a.id === ARCHIVED)
+    expect(r).toBeDefined()
+    expect(r?.archivedAt).toBeUndefined()
+  })
+
+  it('olvidar: solo archivados y nunca de la sesión', () => {
+    const { history, manager, launchPlan, records } = setup()
+    expect(() => history.forget(SLEEPY)).toThrow('Solo se pueden olvidar agentes archivados.')
+    expect(history.forget(ARCHIVED).map((r) => r.id)).toEqual([SLEEPY])
+    expect(records.some((r) => r.id === ARCHIVED)).toBe(false)
+    manager.launch(launchPlan)
+    expect(() => history.forget(NEW_ID)).toThrow('archívalo')
+  })
+
+  it('reanudar uno archivado: lo desarchiva, entra en la sesión y sale del historial', async () => {
+    const { history, ptys, records } = setup()
+    const info = await history.resume(ARCHIVED, 100, 30)
+    expect(info.record.id).toBe(ARCHIVED)
+    expect(info.runtime.status).toBe('running')
+    expect(ptys[0]?.options.args).toEqual(['--resume', ARCHIVED, '--settings', '/o/session.json'])
+    expect(ptys[0]?.options.env).toMatchObject({ ORQUESTA_AGENT_ID: ARCHIVED, ORQUESTA_TOKEN: 't', ORQUESTA_PORT: '9' })
+    expect(records.find((r) => r.id === ARCHIVED)?.archivedAt).toBeUndefined()
+    expect(history.list().map((r) => r.id)).toEqual([SLEEPY])
+    await expect(history.resume(ARCHIVED, 100, 30)).rejects.toThrow('ya está en marcha')
+  })
+
+  it('reanudar: la última sesión, sin endedWithApp, y detecta «No conversation found»', async () => {
+    const { history, ptys, manager } = setup()
+    const info = await history.resume(SLEEPY, 80, 24)
+    expect(ptys[0]?.options.args).toContain('dddddddd-2222-4333-8444-555555555555')
+    expect(info.record.endedWithApp).toBeUndefined()
+    ptys[0]?.emit('No conversation found with session ID: dddddddd-2222-4333-8444-555555555555\r\n')
+    ptys[0]?.exit(1)
+    const after = manager.get(SLEEPY)
+    expect(after.runtime.status).toBe('error')
+    expect(after.runtime.errorMessage).toMatch(/^La conversación ya no existe/)
+  })
+
+  it('reanudar: con worktree solo si su carpeta existe', async () => {
+    const worktree = { slug: 'wt', path: 'C:\\dev\\a\\.claude\\worktrees\\wt', baseRef: null }
+    const { history, ptys, records } = setup({ pathExists: async (p) => p !== worktree.path })
+    ;(records[0] as AgentRecord).worktree = worktree
+    await history.resume(SLEEPY, 80, 24)
+    expect(ptys[0]?.options.args).not.toContain('--worktree')
+  })
+
+  it('reanudar: error si la carpeta del proyecto ya no existe', async () => {
+    const { history } = setup({ pathExists: async () => false })
+    await expect(history.resume(SLEEPY, 80, 24)).rejects.toThrow('La carpeta del proyecto ya no existe.')
+  })
+
+  it('reiniciar: cierre limpio y reanudación del mismo agente', async () => {
+    const { history, manager, ptys, launchPlan } = setup()
+    manager.launch(launchPlan)
+    const restarting = history.restart(NEW_ID, 80, 24)
+    await vi.advanceTimersByTimeAsync(200)
+    const info = await restarting
+    expect(info.record.id).toBe(NEW_ID)
+    expect(info.runtime.status).toBe('running')
+    expect(ptys).toHaveLength(2)
+    expect(ptys[1]?.options.args).toEqual(['--resume', NEW_ID, '--settings', '/o/session.json'])
+  })
+
+  it('worktree: sin worktree, estado vacío; borrar, nunca con el agente vivo', async () => {
+    const { history, manager, launchPlan } = setup()
+    expect(await history.worktreeStatus(SLEEPY)).toEqual({
+      exists: false,
+      path: null,
+      branch: null,
+      uncommitted: [],
+      unpushed: null
+    })
+    await expect(history.removeWorktree(SLEEPY, false)).rejects.toThrow('no tiene worktree')
+    manager.launch(launchPlan)
+    await expect(history.removeWorktree(NEW_ID, true)).rejects.toThrow('Cierra el agente')
+  })
+})

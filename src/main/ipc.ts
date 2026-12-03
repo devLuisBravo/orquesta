@@ -2,7 +2,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { basename, resolve } from 'node:path'
-import { clipboard, dialog, ipcMain, shell } from 'electron'
+import { clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 import { ZodError } from 'zod'
 import { INVOKE, SEND } from '@shared/ipc'
@@ -11,6 +11,7 @@ import { invokeArgSchemas, sendArgSchemas } from '@shared/schemas'
 import { slugify, uniqueSlug } from '@shared/slug'
 import type { AppInfo, ClaudeAuthStatus, RateLimits, Space } from '@shared/types'
 import { WORKTREE_NO_COMMITS_MESSAGE } from '@shared/types'
+import type { AgentHistory } from './agents/agentHistory'
 import type { AgentManager, AgentSessionHooks } from './agents/agentManager'
 import { inspectProject, worktreePath } from './agents/worktree'
 import type { ConfigService } from './config/configService'
@@ -26,6 +27,8 @@ export interface IpcDeps {
   getWindow(): BrowserWindow | null
   store: AppStore
   manager: AgentManager
+  /** Fase 5: dormidos y archivados, reanudar y worktrees. */
+  history: AgentHistory
   getEnv(): Promise<Env>
   getAppInfo(): Promise<AppInfo>
   homeDir: string
@@ -222,7 +225,12 @@ export function registerIpc(deps: IpcDeps): void {
   })
 
   handle(INVOKE.settingsGet, getWindow, () => store.getSettings())
-  handle(INVOKE.settingsSet, getWindow, (patch) => store.setSettings(patch))
+  handle(INVOKE.settingsSet, getWindow, (patch) => {
+    const settings = store.setSettings(patch)
+    // Para que `prefers-color-scheme` y los diálogos nativos sigan el tema elegido.
+    if (patch.theme !== undefined) nativeTheme.themeSource = settings.theme
+    return settings
+  })
   handle(INVOKE.rateLimitsGet, getWindow, () => deps.getRateLimits())
   handle(INVOKE.setBadge, getWindow, (count, pngDataUrl) => deps.setBadge(count, pngDataUrl))
 
@@ -232,6 +240,16 @@ export function registerIpc(deps: IpcDeps): void {
   handle(INVOKE.agentSubagentPeek, getWindow, (agentId, subagentId) => manager.peekSubagent(agentId, subagentId))
   handle(INVOKE.agentSetColor, getWindow, (agentId, color) => manager.setColor(agentId, color))
   handle(INVOKE.agentRename, getWindow, (agentId, title) => manager.rename(agentId, title))
+
+  const { history } = deps
+  handle(INVOKE.agentsHistory, getWindow, () => history.list())
+  handle(INVOKE.agentResume, getWindow, (agentId, cols, rows) => history.resume(agentId, cols, rows))
+  handle(INVOKE.agentRestart, getWindow, (agentId, cols, rows) => history.restart(agentId, cols, rows))
+  handle(INVOKE.agentArchive, getWindow, (agentId) => history.archive(agentId))
+  handle(INVOKE.agentRestore, getWindow, (agentId) => history.restore(agentId))
+  handle(INVOKE.agentForget, getWindow, (agentId) => history.forget(agentId))
+  handle(INVOKE.worktreeStatus, getWindow, (agentId) => history.worktreeStatus(agentId))
+  handle(INVOKE.worktreeRemove, getWindow, (agentId, force) => history.removeWorktree(agentId, force))
 
   const { config, configWatcher } = deps
   handle(INVOKE.configOverview, getWindow, async (projectPath) => config.overview(await requireRepo(store, projectPath)))
