@@ -1,0 +1,63 @@
+// Acceso de Orquesta en el menú Inicio de Windows (versión portátil, sin instalador).
+// Windows solo muestra las notificaciones de una app si hay un acceso en el menú Inicio con su
+// AppUserModelID. El instalador NSIS ya lo crea; la versión en ZIP lo crea aquí al arrancar.
+
+import { join } from 'node:path'
+import type { ShortcutDetails } from 'electron'
+import { samePath } from './spaces/scanRepos'
+
+export const SHORTCUT_NAME = 'Orquesta.lnk'
+
+export interface ShortcutShell {
+  readShortcutLink(path: string): ShortcutDetails
+  writeShortcutLink(path: string, operation: 'create' | 'replace', options: ShortcutDetails): boolean
+}
+
+export interface StartMenuInput {
+  platform: NodeJS.Platform
+  isPackaged: boolean
+  execPath: string
+  /** `app.getPath('appData')` (Roaming). */
+  appDataDir: string
+  appUserModelId: string
+  /** Icono del acceso (resources/icon.ico); si no, el del ejecutable. */
+  iconPath: string | null
+  shell: ShortcutShell
+  exists(path: string): boolean
+}
+
+export type StartMenuResult = 'skipped' | 'present' | 'created' | 'replaced'
+
+/**
+ * Crea el acceso si no existe. Si existe pero apunta a un ejecutable que ya no está (se movió la
+ * carpeta), lo actualiza. Si apunta a otra copia de Orquesta que sigue existiendo, no lo toca:
+ * el AppUserModelID es el mismo y las notificaciones funcionan igual.
+ */
+export function ensureStartMenuShortcut(input: StartMenuInput): StartMenuResult {
+  if (input.platform !== 'win32' || !input.isPackaged) return 'skipped'
+  const dir = join(input.appDataDir, 'Microsoft', 'Windows', 'Start Menu', 'Programs')
+  const link = join(dir, SHORTCUT_NAME)
+  const details: ShortcutDetails = {
+    target: input.execPath,
+    cwd: join(input.execPath, '..'),
+    description: 'Orquesta: varios agentes de Claude Code a la vez',
+    icon: input.iconPath ?? input.execPath,
+    iconIndex: 0,
+    appUserModelId: input.appUserModelId
+  }
+
+  if (!input.exists(link)) {
+    return input.shell.writeShortcutLink(link, 'create', details) ? 'created' : 'skipped'
+  }
+  let current: ShortcutDetails | null
+  try {
+    current = input.shell.readShortcutLink(link)
+  } catch {
+    current = null
+  }
+  const target = current?.target ?? ''
+  const pointsHere = target !== '' && samePath(target, input.execPath, input.platform)
+  if (pointsHere && current?.appUserModelId === input.appUserModelId) return 'present'
+  if (!pointsHere && target !== '' && input.exists(target)) return 'present'
+  return input.shell.writeShortcutLink(link, 'replace', details) ? 'replaced' : 'skipped'
+}
