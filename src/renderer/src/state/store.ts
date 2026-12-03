@@ -19,6 +19,7 @@ import {
 } from '@shared/types'
 import { errorMessage, getApi } from '@renderer/lib/api'
 import { baseName, isAlive } from '@renderer/lib/format'
+import { waitForState } from '@renderer/lib/waitFor'
 import { needsInputCount } from '@renderer/lib/agentState'
 import { drawBadge } from '@renderer/lib/badge'
 import { playSound } from '@renderer/lib/sounds'
@@ -228,8 +229,9 @@ interface OrquestaState {
   /** Borra el worktree del agente (la rama se conserva). Los errores van a `notice`. Devuelve si se pudo. */
   removeWorktree(agentId: string, force: boolean): Promise<boolean>
   /**
-   * Elimina el agente de Orquesta: archivar → borrar su worktree (si se pide) → olvidar el registro.
-   * La conversación sigue en Claude Code. Los errores van a `notice`.
+   * Elimina el agente de Orquesta: si está vivo, lo cierra (sin otra confirmación) y espera a que se cierre;
+   * luego archivar → borrar su worktree (si se pide) → olvidar el registro. La conversación sigue en
+   * Claude Code. Los errores van a `notice`.
    */
   deleteAgent(agentId: string, worktree: { remove: boolean; force: boolean }): Promise<void>
   setAgentDefaultsOpen(open: boolean): void
@@ -374,6 +376,12 @@ function closeSettingsOf(projectPath: string): void {
   const settings = useSettingsStore.getState()
   if (settings.openFor !== null && samePath(settings.openFor, projectPath, useStore.getState().isWindows())) settings.close()
 }
+
+/**
+ * Al eliminar un agente vivo, cuánto se espera a que se cierre. Main tarda como mucho ~5 s (salida limpia,
+ * kill y gracia); con margen.
+ */
+const DELETE_CLOSE_TIMEOUT_MS = 10_000
 
 /** Registro de un agente, en la sesión o en el historial. */
 function findRecord(state: Pick<OrquestaState, 'agents' | 'history'>, agentId: string): AgentRecord | null {
@@ -1016,6 +1024,25 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     },
 
     async deleteAgent(agentId, worktree) {
+      // Vivo: se cierra primero (el diálogo ya fue la confirmación) y se espera a que deje de estarlo.
+      const live = get().agents.find((a) => a.record.id === agentId)
+      if (live && isAlive(live.runtime.status)) {
+        const { title } = live.record
+        try {
+          if (live.runtime.status === 'running') get().upsertAgent(await getApi().agents.close(agentId))
+        } catch (err) {
+          set({ notice: `No se pudo cerrar "${title}": ${errorMessage(err)}` })
+          return
+        }
+        const stillAlive = (state: OrquestaState): boolean => {
+          const agent = state.agents.find((a) => a.record.id === agentId)
+          return agent !== undefined && isAlive(agent.runtime.status)
+        }
+        if (!(await waitForState(useStore, (state) => !stillAlive(state), DELETE_CLOSE_TIMEOUT_MS))) {
+          set({ notice: `"${title}" no se cerró a tiempo y no se ha eliminado. Ciérralo y vuelve a intentarlo.` })
+          return
+        }
+      }
       if (!(await get().archiveAgent(agentId))) return
       // El worktree antes de olvidar: main lo busca por el registro del agente.
       if (worktree.remove) await get().removeWorktree(agentId, worktree.force)

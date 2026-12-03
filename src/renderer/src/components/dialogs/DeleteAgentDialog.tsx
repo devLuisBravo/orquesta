@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { WorktreeStatus } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { errorMessage, getApi } from '@renderer/lib/api'
+import { isAlive } from '@renderer/lib/format'
 import { buttonClass, Modal } from './Modal'
 
 type StatusState =
@@ -26,7 +27,7 @@ function isDirty(status: WorktreeStatus): boolean {
 /**
  * Eliminar un agente de Orquesta (su conversación sigue en Claude Code). Si tiene worktree, se puede borrar
  * también (la rama se conserva): antes se mira su estado y, si tiene trabajo sin guardar, hace falta el
- * botón rojo «Borrar igualmente».
+ * botón rojo «Borrar igualmente». Si el agente está vivo, antes se cierra (lo hace `deleteAgent`).
  */
 export function DeleteAgentDialog(): React.JSX.Element | null {
   const agentId = useStore((s) => s.deleteFor)
@@ -38,6 +39,8 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
   const record = useStore(
     (s) => s.history.find((r) => r.id === agentId) ?? s.agents.find((a) => a.record.id === agentId)?.record ?? null
   )
+  const agentStatus = useStore((s) => s.agents.find((a) => a.record.id === agentId)?.runtime.status ?? null)
+  const alive = agentStatus !== null && isAlive(agentStatus)
   const closeDelete = useStore((s) => s.closeDelete)
   const deleteAgent = useStore((s) => s.deleteAgent)
   const [removeToo, setRemoveToo] = useState(false)
@@ -79,6 +82,12 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
     >
       <div className="flex flex-col gap-3 px-4 py-4 text-muted">
         <p>Eliminar &quot;{record.title}&quot; de Orquesta. Su conversación sigue en Claude Code.</p>
+        {alive && (
+          <p className="rounded border border-line bg-hover/40 px-3 py-2">
+            {agentStatus === 'closing' ? 'Se está cerrando' : 'Está abierto'}: primero se cerrará (salida limpia; si no
+            responde, se termina el proceso) y después se eliminará.
+          </p>
+        )}
         {worktreePath !== null && (
         <label className="flex items-start gap-2">
           <input
@@ -153,7 +162,7 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
           disabled={busy || waiting || (removeToo && status.phase === 'error')}
           onClick={() => void confirm()}
         >
-          {busy ? 'Eliminando…' : dirty ? 'Borrar igualmente' : willRemove ? 'Eliminar y borrar worktree' : 'Eliminar'}
+          {busy ? (alive ? 'Cerrando…' : 'Eliminando…') : dirty ? 'Borrar igualmente' : willRemove ? 'Eliminar y borrar worktree' : 'Eliminar'}
         </button>
       </div>
     </Modal>
