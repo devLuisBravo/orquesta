@@ -1,15 +1,23 @@
 import type { AgentInfo } from '@shared/types'
 import { useStore } from '@renderer/state/store'
-import { isAlive, STATUS_STYLE } from '@renderer/lib/format'
+import { errorBanner, isAlive } from '@renderer/lib/format'
+import { STATE_STYLE, stateLabel, visibleState, type VisibleState } from '@renderer/lib/agentState'
+import { useNow } from '@renderer/lib/clock'
 import { CloseIcon } from '../icons'
 import { StatusDot } from '../StatusDot'
 import { TerminalView } from '../terminal/TerminalView'
 
+/** En la pestaña solo se escribe el estado cuando pide atención o ya no está vivo; el resto, solo el punto. */
+const TAB_LABEL_STATES: ReadonlySet<VisibleState> = new Set(['needs-input', 'failed', 'closing', 'closed'])
+
 function Tab({ agent, active }: { agent: AgentInfo; active: boolean }): React.JSX.Element {
   const activateAgent = useStore((s) => s.activateAgent)
   const closeOrDismissAgent = useStore((s) => s.closeOrDismissAgent)
+  const now = useNow()
   const { status } = agent.runtime
   const alive = isAlive(status)
+  const state = visibleState(agent.runtime)
+  const label = stateLabel(state, agent.runtime, now)
   const closeTitle =
     status === 'closing' ? 'Cerrando…' : alive ? 'Cerrar agente' : 'Quitar pestaña'
 
@@ -28,14 +36,12 @@ function Tab({ agent, active }: { agent: AgentInfo; active: boolean }): React.JS
         }
       }}
       onClick={() => activateAgent(agent.record.id)}
-      title={agent.runtime.errorMessage ?? agent.record.title}
+      title={agent.runtime.errorMessage ?? `${agent.record.title} · ${label}`}
     >
-      <StatusDot status={status} />
+      <StatusDot state={state} title={label} />
       <span className={`truncate ${alive ? '' : 'opacity-70'}`}>{agent.record.title}</span>
-      {status !== 'running' && (
-        <span className={`shrink-0 text-[10px] ${STATUS_STYLE[status].text}`}>
-          {STATUS_STYLE[status].label}
-        </span>
+      {TAB_LABEL_STATES.has(state) && (
+        <span className={`shrink-0 text-[10px] ${STATE_STYLE[state].text}`}>{STATE_STYLE[state].label}</span>
       )}
       <button
         type="button"
@@ -92,7 +98,7 @@ export function CenterTabs(): React.JSX.Element {
           }`}
         >
           {active.runtime.status === 'error'
-            ? `El agente terminó con error${active.runtime.exitCode !== null ? ` (código ${active.runtime.exitCode})` : ''}${active.runtime.errorMessage ? `: ${active.runtime.errorMessage}` : ''}.`
+            ? errorBanner(active.runtime.exitCode, active.runtime.errorMessage)
             : 'El agente está cerrado. La salida sigue aquí para consultarla.'}
         </div>
       )}

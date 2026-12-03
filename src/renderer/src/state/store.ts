@@ -1,7 +1,20 @@
 import { create } from 'zustand'
-import type { AgentInfo, AppInfo, LaunchRequest, Project, Space, SpacesState } from '@shared/types'
+import {
+  DEFAULT_APP_SETTINGS,
+  type AgentInfo,
+  type AppInfo,
+  type AppSettings,
+  type LaunchRequest,
+  type Project,
+  type RateLimits,
+  type Space,
+  type SpacesState
+} from '@shared/types'
 import { errorMessage, getApi } from '@renderer/lib/api'
 import { baseName, isAlive } from '@renderer/lib/format'
+import { needsInputCount } from '@renderer/lib/agentState'
+import { drawBadge } from '@renderer/lib/badge'
+import { playSound } from '@renderer/lib/sounds'
 
 export interface ConfirmOptions {
   title: string
@@ -35,7 +48,15 @@ interface OrquestaState {
   newAgentFor: string | null
   confirm: ConfirmRequest | null
 
+  /** Ajustes de la app (sonido, volumen, coste). Hasta cargarlos, los valores por defecto. */
+  settings: AppSettings
+  /** Límites de 5 h y 7 d; null hasta la primera lectura. */
+  limits: RateLimits | null
+
   init(): Promise<void>
+  /** Cambio inmediato en la interfaz; se guarda en main con un pequeño retardo (el volumen va a saltos). */
+  updateSettings(patch: Partial<AppSettings>): void
+  setLimits(limits: RateLimits): void
   setNotice(notice: string | null): void
 
   addSpace(): Promise<void>
@@ -74,6 +95,8 @@ export const useStore = create<OrquestaState>()((set, get) => ({
   activeAgentId: null,
   newAgentFor: null,
   confirm: null,
+  settings: DEFAULT_APP_SETTINGS,
+  limits: null,
 
   async init() {
     try {
@@ -102,6 +125,18 @@ export const useStore = create<OrquestaState>()((set, get) => ({
     } catch (err) {
       set({ notice: errorMessage(err), initialized: true })
     }
+    await loadPreferences()
+  },
+
+  updateSettings(patch) {
+    set((state) => ({ settings: { ...state.settings, ...patch } }))
+    pendingSettings = { ...pendingSettings, ...patch }
+    if (settingsTimer !== null) clearTimeout(settingsTimer)
+    settingsTimer = setTimeout(() => void flushSettings(), 300)
+  },
+
+  setLimits(limits) {
+    set({ limits })
   },
 
   setNotice(notice) {
@@ -267,4 +302,70 @@ export const useStore = create<OrquestaState>()((set, get) => ({
 /** Suscribe el store a las actualizaciones de agentes de main. Devuelve la baja. */
 export function connectAgentUpdates(): () => void {
   return getApi().agents.onUpdate((info) => useStore.getState().upsertAgent(info))
+}
+
+let pendingSettings: Partial<AppSettings> = {}
+let settingsTimer: ReturnType<typeof setTimeout> | null = null
+
+async function flushSettings(): Promise<void> {
+  settingsTimer = null
+  const patch = pendingSettings
+  pendingSettings = {}
+  try {
+    const saved = await getApi().settings.set(patch)
+    // Si mientras tanto hubo otro cambio, ese manda sobre lo guardado.
+    useStore.setState({ settings: { ...saved, ...pendingSettings } })
+  } catch (err) {
+    useStore.getState().setNotice(`No se pudieron guardar los ajustes: ${errorMessage(err)}`)
+  }
+}
+
+/** Ajustes y límites: van aparte para que un fallo aquí no impida abrir los agentes. */
+async function loadPreferences(): Promise<void> {
+  const api = getApi()
+  const [settings, limits] = await Promise.allSettled([api.settings.get(), api.limits.get()])
+  if (settings.status === 'fulfilled') {
+    useStore.setState({ settings: { ...settings.value, ...pendingSettings } })
+  }
+  // Si ya llegó una actualización por onUpdate, esa es más reciente.
+  if (limits.status === 'fulfilled' && useStore.getState().limits === null) {
+    useStore.setState({ limits: limits.value })
+  }
+}
+
+/** Avisos de main: suenan si el sonido está activado. */
+export function connectAlerts(): () => void {
+  return getApi().agents.onAlert((alert) => {
+    const { settings } = useStore.getState()
+    if (settings.soundEnabled) playSound(alert.kind, settings.volume)
+  })
+}
+
+export function connectLimits(): () => void {
+  return getApi().limits.onUpdate((limits) => useStore.getState().setLimits(limits))
+}
+
+/** Clic en una notificación del sistema: activa esa pestaña y selecciona su proyecto. */
+export function connectFocusRequests(): () => void {
+  return getApi().agents.onFocusRequest((agentId) => useStore.getState().activateAgent(agentId))
+}
+
+/** Insignia: número de agentes vivos que te necesitan. Solo se envía cuando cambia. */
+export function connectBadge(): () => void {
+  let last: number | null = null
+  const update = (state: OrquestaState): void => {
+    if (!state.initialized) return
+    const count = needsInputCount(state.agents.map((a) => a.runtime))
+    if (count === last) return
+    last = count
+    const image = count > 0 ? drawBadge(count) : null
+    getApi()
+      .app.setBadge(count, image)
+      .catch(() => {
+        // Si falla, se reintenta en el próximo cambio.
+        last = null
+      })
+  }
+  update(useStore.getState())
+  return useStore.subscribe(update)
 }

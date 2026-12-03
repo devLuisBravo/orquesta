@@ -16,10 +16,12 @@
   --color-danger: #f7768e;
   --color-warn: #e0af68;
 
-  /* Estados de agente. Fase 1: en espera, cerrando, cerrado y error.
-     Fase 2 añadirá: --color-status-working (azul), --color-status-needs-you (naranja),
-     --color-status-done (verde). */
+  /* Estados de agente: en espera (gris), trabajando (azul), te necesita (naranja),
+     terminado (verde), error (rojo), cerrando y cerrado (apagado). */
   --color-status-idle: #8b93a3;
+  --color-status-working: #7aa2f7;
+  --color-status-needs-input: #ff9e3b;
+  --color-status-done: #9ece6a;
   --color-status-closing: #5a6170;
   --color-status-closed: #343a47;
   --color-status-error: #f7768e;
@@ -71,4 +73,32 @@ textarea {
 :focus-visible {
   outline: 1px solid var(--color-accent);
   outline-offset: 1px;
+}
+
+/* Pulso suave del estado "trabajando". */
+@keyframes status-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-status-working) 55%, transparent);
+  }
+  50% {
+    opacity: 0.55;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-status-working) 0%, transparent);
+  }
+}
+
+.status-pulse {
+  animation: status-pulse 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-pulse {
+    animation: none;
+  }
+}
+
+/* Deslizador de volumen */
+input[type='range'].volume {
+  accent-color: var(--color-accent);
 }

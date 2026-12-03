@@ -1,15 +1,21 @@
 import { useMemo } from 'react'
-import type { AgentInfo, AgentStatus } from '@shared/types'
+import type { AgentInfo } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { baseName, isAlive } from '@renderer/lib/format'
+import {
+  mostUrgentState,
+  STATE_STYLE,
+  stateLabel,
+  visibleState,
+  type VisibleState
+} from '@renderer/lib/agentState'
+import { useNow } from '@renderer/lib/clock'
 import { CloseIcon, PlusIcon } from '../icons'
 import { StatusDot } from '../StatusDot'
 
-/** Estado "más urgente" de los agentes de un proyecto (Fase 1: error > vivo). */
-function projectStatus(agents: AgentInfo[]): AgentStatus | null {
-  if (agents.some((a) => a.runtime.status === 'error')) return 'error'
-  if (agents.some((a) => isAlive(a.runtime.status))) return 'running'
-  return null
+/** Estado más urgente de los agentes de un proyecto: naranja > rojo > azul > verde > gris. */
+function projectState(agents: AgentInfo[]): VisibleState | null {
+  return mostUrgentState(agents.map((a) => visibleState(a.runtime)))
 }
 
 function SectionHeader({
@@ -41,6 +47,7 @@ export function LeftSidebar(): React.JSX.Element {
   const setActiveSpace = useStore((s) => s.setActiveSpace)
   const selectProject = useStore((s) => s.selectProject)
   const activateAgent = useStore((s) => s.activateAgent)
+  const now = useNow()
 
   const agentsByProject = useMemo(() => {
     const groups = new Map<string, AgentInfo[]>()
@@ -122,7 +129,7 @@ export function LeftSidebar(): React.JSX.Element {
           <ul>
             {projects.map((project) => {
               const selected = project.path === selectedProjectPath
-              const status = projectStatus(agentsByProject.get(project.path) ?? [])
+              const state = projectState(agentsByProject.get(project.path) ?? [])
               return (
                 <li key={project.path}>
                   <button
@@ -133,8 +140,8 @@ export function LeftSidebar(): React.JSX.Element {
                     }`}
                     title={project.path}
                   >
-                    {status ? (
-                      <StatusDot status={status} />
+                    {state ? (
+                      <StatusDot state={state} title={`Agente más urgente: ${STATE_STYLE[state].label}`} />
                     ) : (
                       <span className="inline-block size-2 shrink-0 rounded-full border border-status-closed" />
                     )}
@@ -162,6 +169,8 @@ export function LeftSidebar(): React.JSX.Element {
                 {group.map((agent) => {
                   const active = agent.record.id === activeAgentId
                   const closed = !isAlive(agent.runtime.status)
+                  const state = visibleState(agent.runtime)
+                  const label = stateLabel(state, agent.runtime, now)
                   return (
                     <li key={agent.record.id}>
                       <button
@@ -171,8 +180,13 @@ export function LeftSidebar(): React.JSX.Element {
                           active ? 'bg-raised text-fg' : 'text-muted hover:bg-hover hover:text-fg'
                         } ${closed ? 'opacity-60' : ''}`}
                       >
-                        <StatusDot status={agent.runtime.status} />
+                        <StatusDot state={state} title={label} />
                         <span className="truncate">{agent.record.title}</span>
+                        {state === 'needs-input' && (
+                          <span className={`ml-auto shrink-0 text-[10px] ${STATE_STYLE[state].text}`}>
+                            {STATE_STYLE[state].label}
+                          </span>
+                        )}
                       </button>
                     </li>
                   )

@@ -1,18 +1,125 @@
+import type { RateLimitWindow } from '@shared/types'
 import { useStore } from '@renderer/state/store'
+import { useNow } from '@renderer/lib/clock'
+import { playSound } from '@renderer/lib/sounds'
 import { BellIcon, GearIcon } from '../icons'
+import { Popover } from '../Popover'
 
-function LimitMeter({ label }: { label: string }): React.JSX.Element {
+const NO_LIMITS_TOOLTIP =
+  'Tu plan no informa de los límites (solo Pro, Max y Ultra) o aún no ha llegado la primera respuesta'
+
+/** Una ventana cuyo `resetsAt` ya pasó no cuenta. */
+function activeWindow(limit: RateLimitWindow | null, now: number): RateLimitWindow | null {
+  if (!limit || limit.resetsAt * 1000 <= now) return null
+  return limit
+}
+
+function resetText(resetsAt: number, now: number): string {
+  const date = new Date(resetsAt * 1000)
+  const time = date.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })
+  if (date.toDateString() === new Date(now).toDateString()) return `hoy a las ${time}`
+  const day = date.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' })
+  return `el ${day} a las ${time}`
+}
+
+function LimitMeter({
+  label,
+  longLabel,
+  limit,
+  now
+}: {
+  label: string
+  longLabel: string
+  limit: RateLimitWindow | null
+  now: number
+}): React.JSX.Element {
+  const active = activeWindow(limit, now)
+  const percent = active ? Math.min(100, Math.max(0, active.usedPercentage)) : 0
+  const barColor = percent >= 90 ? 'bg-danger' : percent >= 75 ? 'bg-warn' : 'bg-accent'
+  const title = active
+    ? `${longLabel}: ${Math.round(percent)} % usado. Se reinicia ${resetText(active.resetsAt, now)}.`
+    : NO_LIMITS_TOOLTIP
+
   return (
-    <div className="flex items-center gap-2" title="Uso del límite: llega en la Fase 2">
+    <div className="flex items-center gap-2" title={title}>
       <span className="text-dim">{label}</span>
-      <span className="h-1.5 w-16 rounded-full bg-raised" />
-      <span className="w-8 text-muted">—</span>
+      <span className="h-1.5 w-16 overflow-hidden rounded-full bg-raised">
+        {active && <span className={`block h-full rounded-full ${barColor}`} style={{ width: `${percent}%` }} />}
+      </span>
+      <span className="w-8 text-muted">{active ? `${Math.round(percent)}%` : '—'}</span>
     </div>
+  )
+}
+
+function SoundPanel(): React.JSX.Element {
+  const settings = useStore((s) => s.settings)
+  const updateSettings = useStore((s) => s.updateSettings)
+  const volumePercent = Math.round(settings.volume * 100)
+
+  return (
+    <div className="flex flex-col gap-3">
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={settings.soundEnabled}
+          onChange={(e) => updateSettings({ soundEnabled: e.target.checked })}
+        />
+        <span>Sonido al necesitarte, terminar o fallar</span>
+      </label>
+      <label className={`flex flex-col gap-1 ${settings.soundEnabled ? '' : 'opacity-50'}`}>
+        <span className="flex justify-between text-muted">
+          <span>Volumen</span>
+          <span>{volumePercent}%</span>
+        </span>
+        <input
+          type="range"
+          className="volume w-full"
+          min={0}
+          max={100}
+          step={5}
+          value={volumePercent}
+          disabled={!settings.soundEnabled}
+          onChange={(e) => updateSettings({ volume: Number(e.target.value) / 100 })}
+        />
+      </label>
+      <button
+        type="button"
+        onClick={() => playSound('attention', settings.volume)}
+        className="rounded border border-line px-3 py-1.5 text-muted hover:bg-hover hover:text-fg"
+      >
+        Probar sonido
+      </button>
+    </div>
+  )
+}
+
+function AppSettingsPanel(): React.JSX.Element {
+  const showCost = useStore((s) => s.settings.showCost)
+  const updateSettings = useStore((s) => s.updateSettings)
+
+  return (
+    <label className="flex items-start gap-2">
+      <input
+        type="checkbox"
+        className="mt-0.5"
+        checked={showCost}
+        onChange={(e) => updateSettings({ showCost: e.target.checked })}
+      />
+      <span>
+        Mostrar coste estimado (precio API)
+        <span className="mt-0.5 block text-[11px] text-dim">
+          Es una estimación a precio de API, no un cobro real.
+        </span>
+      </span>
+    </label>
   )
 }
 
 export function TopBar(): React.JSX.Element {
   const appInfo = useStore((s) => s.appInfo)
+  const limits = useStore((s) => s.limits)
+  const soundEnabled = useStore((s) => s.settings.soundEnabled)
+  const now = useNow()
 
   return (
     <header className="flex h-9 shrink-0 items-center gap-6 border-b border-line bg-panel px-4">
@@ -24,29 +131,35 @@ export function TopBar(): React.JSX.Element {
       </div>
 
       <div className="flex flex-1 items-center justify-center gap-6">
-        <LimitMeter label="5h" />
-        <LimitMeter label="7d" />
+        <LimitMeter label="5h" longLabel="Límite de 5 horas" limit={limits?.fiveHour ?? null} now={now} />
+        <LimitMeter label="7d" longLabel="Límite de 7 días" limit={limits?.sevenDay ?? null} now={now} />
       </div>
 
       <div className="flex items-center gap-1 text-muted">
-        <button
-          type="button"
-          disabled
-          className="flex items-center gap-1.5 rounded px-2 py-1 opacity-60"
-          title="Sonido: llega en la Fase 2"
+        <Popover
+          label="Sonido"
+          triggerTitle={soundEnabled ? 'Sonido activado' : 'Sonido silenciado'}
+          trigger={
+            <>
+              <BellIcon />
+              <span>{soundEnabled ? 'on' : 'off'}</span>
+            </>
+          }
         >
-          <BellIcon />
-          <span>on</span>
-        </button>
-        <button
-          type="button"
-          disabled
-          className="flex items-center gap-1.5 rounded px-2 py-1 opacity-60"
-          title="Ajustes de la app: llegan más adelante"
+          <SoundPanel />
+        </Popover>
+        <Popover
+          label="Ajustes de la app"
+          triggerTitle="Ajustes de la app"
+          trigger={
+            <>
+              <GearIcon />
+              <span>app</span>
+            </>
+          }
         >
-          <GearIcon />
-          <span>app</span>
-        </button>
+          <AppSettingsPanel />
+        </Popover>
       </div>
     </header>
   )
