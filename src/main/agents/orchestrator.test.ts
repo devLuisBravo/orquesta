@@ -2,9 +2,9 @@ import { promises as fs, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_AGENT_DEFAULTS } from '@shared/types'
+import { DEFAULT_AGENT_DEFAULTS, SUMMARY_INSTRUCTION } from '@shared/types'
 import { buildClaudeArgs, buildResumeArgs } from './buildArgs'
-import { InstructionsFile, mergeEnv, ORCHESTRATOR_INSTRUCTIONS_FILE, orchestratorEnv, wantsInstructions } from './orchestrator'
+import { appendedSystemPrompt, InstructionsFile, mergeEnv, ORCHESTRATOR_INSTRUCTIONS_FILE, orchestratorEnv, wantsInstructions } from './orchestrator'
 
 let dir = ''
 
@@ -29,6 +29,16 @@ describe('orchestratorEnv y wantsInstructions', () => {
     expect(wantsInstructions('claude', DEFAULT_AGENT_DEFAULTS)).toBe(true)
     expect(wantsInstructions('orchestrator', DEFAULT_AGENT_DEFAULTS)).toBe(false)
     expect(wantsInstructions('claude', { ...DEFAULT_AGENT_DEFAULTS, instructions: ' \n' })).toBe(false)
+  })
+
+  it('prompt añadido: instrucciones (con el modo y sin --agent) + resumen, separados por una línea en blanco', () => {
+    const d = { ...DEFAULT_AGENT_DEFAULTS, instructions: '  Reparte.  ', summary: true }
+    expect(appendedSystemPrompt('claude', true, d)).toBe(`Reparte.\n\n${SUMMARY_INSTRUCTION}`)
+    expect(appendedSystemPrompt('claude', false, d)).toBe(SUMMARY_INSTRUCTION)
+    expect(appendedSystemPrompt('orchestrator', true, d)).toBe(SUMMARY_INSTRUCTION)
+    expect(appendedSystemPrompt('claude', true, { ...d, summary: false })).toBe('Reparte.')
+    expect(appendedSystemPrompt('claude', false, { ...d, summary: false })).toBe('')
+    expect(appendedSystemPrompt('orchestrator', true, { ...d, summary: false })).toBe('')
   })
 
   it('mergeEnv sustituye la misma variable con otra capitalización', () => {

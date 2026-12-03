@@ -1,5 +1,6 @@
+import { spawn } from 'node:child_process'
 import { existsSync, promises as fs, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, nativeTheme, session, shell } from 'electron'
 import treeKill from 'tree-kill'
@@ -21,7 +22,8 @@ import { cleanEnv, resolveShellEnv } from './env/shellEnv'
 import type { Env } from './env/shellEnv'
 import { createHookRouter } from './hooks/hookRouter'
 import { HookServer } from './hooks/hookServer'
-import { findNode, writeSessionFiles } from './hooks/sessionSettings'
+import { findNode, writeSessionFiles, writeSessionSettings } from './hooks/sessionSettings'
+import type { SessionFiles } from './hooks/sessionSettings'
 import { registerIpc } from './ipc'
 import { appUserModelId, Notifier } from './notify'
 import { ensureStartMenuShortcut } from './startMenu'
@@ -35,6 +37,8 @@ import { RateLimitsState } from './stats/rateLimits'
 import { claudeProjectsDir, UsageTracker } from './stats/transcriptUsage'
 import { AppStore, nativeThemeSource } from './store/appStore'
 import { parseReleasesRepo, UpdateChecker } from './updates/updateChecker'
+import { UpdateInstaller } from './updates/updateInstaller'
+import type { DownloadResponse } from './updates/updateInstaller'
 
 let mainWindow: BrowserWindow | null = null
 let quitting = false
@@ -198,7 +202,34 @@ const updates = new UpdateChecker({
   fetch: (url, init) => fetch(url, init),
   isAutoEnabled: () => store.getSettings().checkUpdates,
   emitAvailable: (result) => send(EVENT.updateAvailable, result),
-  openExternal: (url) => shell.openExternal(url)
+  openExternal: (url) => shell.openExternal(url),
+  canInstall: (update) => installer.canInstall(update)
+})
+
+const installer: UpdateInstaller = new UpdateInstaller({
+  isPackaged: app.isPackaged,
+  platform: process.platform,
+  execPath: process.execPath,
+  exists: existsSync,
+  argv: process.argv,
+  pid: process.pid,
+  tmpDir: tmpdir(),
+  systemRoot: process.env['SystemRoot'] ?? 'C:\\Windows',
+  lastCheck: () => updates.lastResult,
+  fetch: async (url, init): Promise<DownloadResponse> => {
+    const r = await fetch(url, init)
+    // El `body` de Node (ReadableStream web) se puede recorrer con `for await`.
+    return { ok: r.ok, status: r.status, url: r.url, headers: r.headers, body: r.body as AsyncIterable<Uint8Array> | null }
+  },
+  emitProgress: (progress) => send(EVENT.updateProgress, progress),
+  spawn: (file, args, options) => spawn(file, args, options),
+  // El cierre de siempre (agentes con `endedWithApp`, servidores parados), sin el diálogo de confirmación.
+  quit: () => {
+    quitting = true
+    closeEverything()
+      .catch((error) => console.error('[updates] Error al cerrar antes de actualizar:', error))
+      .finally(() => app.quit())
+  }
 })
 
 /** Cierre de la app: agentes y servidores en paralelo, con el tope total de los servidores. */
@@ -247,8 +278,10 @@ function getSessionHooks(): Promise<AgentSessionHooks | null> {
           port,
           nodePath: await findNode(env),
           electronPath: process.execPath,
-          platform: process.platform
+          platform: process.platform,
+          voiceLanguage: store.getSettings().voiceLanguage
         })
+        sessionFiles = { ...files, port }
         return { settingsPath: files.settingsPath, token: hookServer.token, port }
       } catch (error) {
         console.error('[hooks] No se pudo preparar el servidor de hooks; los agentes no informarán de su estado:', error)
@@ -257,6 +290,26 @@ function getSessionHooks(): Promise<AgentSessionHooks | null> {
     })()
   }
   return sessionHooksPromise
+}
+
+let sessionFiles: (SessionFiles & { port: number }) | null = null
+let sessionSettingsWrite: Promise<void> = Promise.resolve()
+
+/**
+ * Regenera `claude-session-settings.json` con el idioma del dictado actual (para los agentes nuevos).
+ * En cola, para que la última escritura sea la del último cambio. Si aún no se escribió, ya saldrá con él.
+ */
+function refreshSessionSettings(): void {
+  sessionSettingsWrite = sessionSettingsWrite
+    .then(async () => {
+      if (!sessionHooksPromise || !(await sessionHooksPromise) || !sessionFiles) return
+      await writeSessionSettings(sessionFiles.settingsPath, {
+        port: sessionFiles.port,
+        statusLineCommand: sessionFiles.statusLineCommand,
+        voiceLanguage: store.getSettings().voiceLanguage
+      })
+    })
+    .catch((error) => console.error('[hooks] No se pudo regenerar el settings de sesión:', error))
 }
 
 function hardenSessions(): void {
@@ -408,7 +461,11 @@ if (!app.requestSingleInstanceLock()) {
       procs,
       config,
       configWatcher,
-      updates
+      updates,
+      installer,
+      onSettingsChanged: (patch) => {
+        if (patch.voiceLanguage !== undefined) refreshSessionSettings()
+      }
     })
     void getAppInfo()
     void getSessionHooks()

@@ -41,7 +41,7 @@ export interface HookPayload {
   agentType: string | null
   /** `agent_transcript_path` de `SubagentStop`. */
   agentTranscriptPath: string | null
-  /** `last_assistant_message` de `SubagentStop`, recortado a `MAX_LAST_MESSAGE`. */
+  /** `last_assistant_message` de `Stop` y `SubagentStop`, recortado a `MAX_LAST_MESSAGE`. */
   lastAssistantMessage: string | null
   toolUseId: string | null
   /** Resumen de una línea de la herramienta: "Read agentManager.ts", "Bash npm test"… */
@@ -52,7 +52,11 @@ export interface HookPayload {
   agentToolResponseId: string | null
 }
 
-export const MAX_LAST_MESSAGE = 2000
+export const MAX_LAST_MESSAGE = 8000
+/** Último mensaje de un subagente (en su tarjeta y en el vistazo). */
+export const MAX_SUBAGENT_MESSAGE = 2000
+/** Línea «Resumen: …» que se enseña en la tarjeta del agente. */
+export const MAX_SUMMARY_LINE = 600
 const MAX_SUMMARY = 120
 const MAX_COMMAND_LINE = 80
 
@@ -126,6 +130,25 @@ export function summarizeTool(toolName: string, input: unknown): string {
       break
   }
   return truncate(detail ? `${toolName} ${detail}` : toolName, MAX_SUMMARY)
+}
+
+const SUMMARY_LINE_RE = /^(?:[-*•>]\s*)?(?:\*\*|__)?\s*(?:resumen|summary|tl;?dr)\s*(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*(.*)$/i
+
+/**
+ * Línea «Resumen: …» (o «Summary:», «TL;DR:») del último mensaje, sin el prefijo y recortada. Admite
+ * `**Resumen:**` en markdown y una viñeta delante. Si hay varias, la última. null si no hay o está vacía.
+ */
+export function extractSummary(message: string | null): string | null {
+  if (!message) return null
+  const lines = message.split(/\r?\n/)
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = SUMMARY_LINE_RE.exec((lines[i] as string).trim())
+    if (!m) continue
+    // Un `**` de cierre al final (p. ej. `**Resumen: hecho.**`) no es parte del texto.
+    const text = (m[1] as string).replace(/\s*(?:\*\*|__)\s*$/, '').trim()
+    return text === '' ? null : truncate(text, MAX_SUMMARY_LINE)
+  }
+  return null
 }
 
 function parseAgentToolInput(toolName: string | null, input: unknown): AgentToolInput | null {

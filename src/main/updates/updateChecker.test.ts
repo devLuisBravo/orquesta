@@ -162,6 +162,25 @@ describe('UpdateChecker.check', () => {
     })
     expect((await checker.check()).error).toMatch(/no se entiende/)
   })
+  it('canInstall: lo decide la dependencia y solo con versión nueva; sin ella, false; lastResult guarda la última', async () => {
+    const canInstall = vi.fn(() => true)
+    const { checker } = makeChecker({ canInstall })
+    expect(checker.lastResult).toBeNull()
+    const result = await checker.check()
+    expect(result.canInstall).toBe(true)
+    expect(canInstall).toHaveBeenCalledWith(expect.objectContaining({ version: '1.2.0' }))
+    expect(checker.lastResult).toBe(result)
+    expect((await makeChecker({ canInstall, currentVersion: '1.2.0' }).checker.check()).canInstall).toBe(false)
+    expect((await makeChecker().checker.check()).canInstall).toBe(false)
+    const throwing = makeChecker({
+      canInstall: () => {
+        throw new Error('x')
+      }
+    })
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    expect((await throwing.checker.check()).canInstall).toBe(false)
+    spy.mockRestore()
+  })
   it('releasesRepo null → ninguna petición', async () => {
     const { checker, fetch } = makeChecker({ releasesRepo: null })
     const result = await checker.check()

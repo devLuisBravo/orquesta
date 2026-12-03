@@ -1,5 +1,6 @@
-// Archivos de sesión que se pasan a cada agente con `--settings`: hooks http y status line.
-// Se regeneran en cada arranque (el puerto cambia). No contienen secretos: el token va por el entorno.
+// Archivos de sesión que se pasan a cada agente con `--settings`: hooks http, status line y dictado por voz.
+// Se regeneran en cada arranque (el puerto cambia) y al cambiar el idioma del dictado. No contienen
+// secretos: el token va por el entorno. Solo para nuestros agentes: nunca en `~/.claude` ni en los repos.
 
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
@@ -31,6 +32,8 @@ export function quoteCommandPath(path: string, platform: NodeJS.Platform): strin
 export interface SessionSettingsInput {
   port: number
   statusLineCommand: string
+  /** Ajuste `language` de Claude Code (idioma del dictado y de las respuestas). null u omitido = no se pone. */
+  voiceLanguage?: string | null
 }
 
 /** Objeto de `claude-session-settings.json`. */
@@ -54,10 +57,19 @@ export function buildSessionSettings(input: SessionSettingsInput): Record<string
       }
     ]
   }
-  return {
+  const settings: Record<string, unknown> = {
     hooks,
-    statusLine: { type: 'command', command: input.statusLineCommand }
+    statusLine: { type: 'command', command: input.statusLineCommand },
+    // Dictado en modo `tap`: con el cuadro vacío, un toque de Espacio graba y otro para y envía.
+    voice: { enabled: true, mode: 'tap' }
   }
+  if (input.voiceLanguage) settings['language'] = input.voiceLanguage
+  return settings
+}
+
+/** Escribe (de forma atómica) `claude-session-settings.json`. Sirve para regenerarlo sin tocar la status line. */
+export async function writeSessionSettings(settingsPath: string, input: SessionSettingsInput): Promise<void> {
+  await writeFileAtomic(settingsPath, `${JSON.stringify(buildSessionSettings(input), null, 2)}\n`)
 }
 
 async function isFile(path: string): Promise<boolean> {
@@ -98,6 +110,8 @@ export interface WriteSessionFilesInput {
   /** Ejecutable de Electron (`process.execPath`) para el envoltorio. */
   electronPath: string
   platform: NodeJS.Platform
+  /** Ver `SessionSettingsInput.voiceLanguage`. */
+  voiceLanguage?: string | null
 }
 
 export interface SessionFiles {
@@ -138,7 +152,6 @@ export async function writeSessionFiles(input: WriteSessionFilesInput): Promise<
   }
 
   const settingsPath = join(input.userDataDir, SESSION_SETTINGS_FILE)
-  const settings = buildSessionSettings({ port: input.port, statusLineCommand })
-  await writeFileAtomic(settingsPath, `${JSON.stringify(settings, null, 2)}\n`)
+  await writeSessionSettings(settingsPath, { port: input.port, statusLineCommand, voiceLanguage: input.voiceLanguage ?? null })
   return { settingsPath, statusLinePath, statusLineCommand }
 }

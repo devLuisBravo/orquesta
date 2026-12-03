@@ -1,4 +1,5 @@
-// Aviso de versión nueva vía GitHub Releases. Solo informa: nunca descarga ni instala nada.
+// Aviso de versión nueva vía GitHub Releases. Solo comprueba: la descarga e instalación (si se pide) van en
+// `updateInstaller.ts`.
 // La petición no lleva datos del usuario (ni token, ni identificador): solo Accept y User-Agent.
 
 import type { UpdateCheckResult, UpdateInfo, UpdateOpenKind } from '@shared/types'
@@ -10,7 +11,8 @@ export const MAX_NOTES_LENGTH = 2000
 
 const REPO_RE = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/
 const PAGE_PREFIX = 'https://github.com/'
-const DOWNLOAD_RE = /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\//
+/** Descarga de un asset de GitHub Releases (la única URL que se descarga o se abre como descarga). */
+export const DOWNLOAD_RE = /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\//
 
 /** `orquesta.releasesRepo` del package.json; null si falta o no tiene el formato `owner/nombre`. */
 export function parseReleasesRepo(pkg: unknown): string | null {
@@ -128,6 +130,8 @@ export interface UpdateCheckerDeps {
   isAutoEnabled(): boolean
   emitAvailable(result: UpdateCheckResult): void
   openExternal(url: string): Promise<void>
+  /** ¿Se puede actualizar sola a esta versión? (ver `updateInstaller.ts`). Omitido = no. */
+  canInstall?(update: UpdateInfo): boolean
   now?: () => Date
 }
 
@@ -150,6 +154,11 @@ export class UpdateChecker {
 
   get source(): string | null {
     return this.deps.releasesRepo
+  }
+
+  /** Última comprobación terminada (null si aún no hay ninguna). */
+  get lastResult(): UpdateCheckResult | null {
+    return this.last
   }
 
   /** Primera comprobación a los 15 s y luego cada 6 h (solo si el ajuste y el repo lo permiten). */
@@ -199,7 +208,8 @@ export class UpdateChecker {
       source,
       update,
       error,
-      checkedAt: (this.deps.now?.() ?? new Date()).toISOString()
+      checkedAt: (this.deps.now?.() ?? new Date()).toISOString(),
+      canInstall: update ? this.installable(update) : false
     })
     if (!source) {
       this.last = result(null, null)
@@ -238,6 +248,15 @@ export class UpdateChecker {
       clearTimeout(timer)
     }
     return this.last
+  }
+
+  private installable(update: UpdateInfo): boolean {
+    try {
+      return this.deps.canInstall?.(update) ?? false
+    } catch (error) {
+      console.error('[updates] No se pudo saber si se puede actualizar sola:', error)
+      return false
+    }
   }
 
   /** Abre en el navegador la descarga o la página de la última comprobación. */

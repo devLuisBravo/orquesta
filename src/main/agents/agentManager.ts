@@ -20,11 +20,12 @@ import type {
 } from '@shared/types'
 import { worktreeBranch } from '@shared/slug'
 import type { Env } from '../env/shellEnv'
+import { extractSummary } from '../hooks/payload'
 import type { PtyFactory, PtyProcess } from '../pty/ptyFactory'
 import { samePath } from '../spaces/scanRepos'
 import { INITIAL_ACTIVITY, nextActivity } from './activity'
 import type { ActivityState, HookEventName } from './activity'
-import { mergeEnv, orchestratorEnv, wantsInstructions } from './orchestrator'
+import { appendedSystemPrompt, mergeEnv, orchestratorEnv } from './orchestrator'
 import { buildClaudeArgs, buildResumeArgs, buildSpawnCommand, isConversationMissing, resumeSessionId } from './buildArgs'
 import type { ProcInfo, ProcessTreeOps } from './processTree'
 import { reapSurvivors, snapshotTree } from './processTree'
@@ -287,7 +288,7 @@ export class AgentManager {
     }
     const defaults = this.deps.agentDefaults?.() ?? null
     const orchestrate = plan.orchestrate ?? defaults?.orchestrate ?? false
-    const orch = orchestrate && defaults ? this.orchestration(plan.kind, defaults) : null
+    const orch = this.orchestration(plan.kind, orchestrate, defaults)
     if (orchestrate) record.orchestrate = true
     const entry = this.newEntry(record, id)
     this.agents.set(id, entry)
@@ -301,9 +302,9 @@ export class AgentManager {
       effort: plan.effort,
       permissionMode: plan.permissionMode,
       settingsPath: plan.session?.settingsPath ?? null,
-      appendSystemPromptFile: orch?.instructionsPath ?? null
+      appendSystemPromptFile: orch.instructionsPath ?? null
     })
-    return this.start(entry, { ...plan, args, extraEnv: orch?.env }, plan.worktree)
+    return this.start(entry, { ...plan, args, extraEnv: orch.env }, plan.worktree)
   }
 
   /** ¿Está en la sesión (vivo o cerrado)? */
@@ -355,29 +356,34 @@ export class AgentManager {
 
     const worktree = record.worktree
     // Con los predeterminados actuales (pueden haber cambiado desde que se lanzó).
-    const defaults = record.orchestrate ? (this.deps.agentDefaults?.() ?? null) : null
-    const orch = defaults ? this.orchestration(record.kind, defaults) : null
+    const orch = this.orchestration(record.kind, record.orchestrate === true, this.deps.agentDefaults?.() ?? null)
     const args = buildResumeArgs({
       sessionId,
       worktreeSlug: worktree?.slug ?? null,
       permissionMode: record.permissionMode,
       effort: record.effort,
       settingsPath: plan.session?.settingsPath ?? null,
-      appendSystemPromptFile: orch?.instructionsPath ?? null
+      appendSystemPromptFile: orch.instructionsPath ?? null
     })
     entry.missingTail = ''
     entry.resumeDeadline = Date.now() + this.opts.resumeCheckMs
     entry.missingTimer = setTimeout(() => this.stopMissingCheck(entry), this.opts.resumeCheckMs)
-    return this.start(entry, { ...plan, args, extraEnv: orch?.env }, worktree)
+    return this.start(entry, { ...plan, args, extraEnv: orch.env }, worktree)
   }
 
-  /** Instrucciones (salvo con `--agent`, que manda el `orquestador.md` del repo) y límites de subagentes. */
-  private orchestration(kind: AgentKind, defaults: AgentDefaults): { instructionsPath: string | null; env: Env } {
-    const instructionsPath =
-      wantsInstructions(kind, defaults) && this.deps.instructionsFile
-        ? this.deps.instructionsFile.ensure(defaults.instructions)
-        : null
-    return { instructionsPath, env: orchestratorEnv(defaults) }
+  /**
+   * Lo que se añade al prompt de sistema (instrucciones de orquestador, salvo con `--agent`, que manda el
+   * `orquestador.md` del repo, y la petición del resumen) y, con el modo orquestador, los límites de subagentes.
+   */
+  private orchestration(
+    kind: AgentKind,
+    orchestrate: boolean,
+    defaults: AgentDefaults | null
+  ): { instructionsPath: string | null; env: Env | undefined } {
+    if (!defaults) return { instructionsPath: null, env: undefined }
+    const text = appendedSystemPrompt(kind, orchestrate, defaults)
+    const instructionsPath = text && this.deps.instructionsFile ? this.deps.instructionsFile.ensure(text) : null
+    return { instructionsPath, env: orchestrate ? orchestratorEnv(defaults) : undefined }
   }
 
   private newEntry(record: AgentRecord, sessionId: string): AgentEntry {
@@ -399,7 +405,9 @@ export class AgentManager {
         costUsd: null,
         tokens: null,
         limitSharePercent: null,
-        subagents: []
+        subagents: [],
+        lastMessage: null,
+        summary: null
       },
       pty: null,
       chunks: [],
@@ -560,6 +568,7 @@ export class AgentManager {
       reason: hook.reason
     })
     const activityChanged = this.setActivity(e, state)
+    const messageChanged = hook.agentId ? false : this.updateLastMessage(e, hook)
     const subagentsChanged = e.subagents.apply({
       event: hook.event,
       agentId: hook.agentId,
@@ -573,9 +582,26 @@ export class AgentManager {
       agentToolInput: hook.agentToolInput ?? null,
       agentToolResponseId: hook.agentToolResponseId ?? null
     })
-    if (activityChanged || sessionChanged) this.deps.emitUpdate(this.info(e))
+    if (activityChanged || sessionChanged || messageChanged) this.deps.emitUpdate(this.info(e))
     else if (subagentsChanged) this.scheduleSubagentEmit(e)
     if (alert) this.alert(e, alert)
+  }
+
+  /**
+   * Solo del agente principal: `Stop` deja su último mensaje y la línea «Resumen: …»; `UserPromptSubmit`
+   * los borra (el resumen es del último turno). true si cambió algo.
+   */
+  private updateLastMessage(e: AgentEntry, hook: AgentHookEvent): boolean {
+    const r = e.runtime
+    let lastMessage: string | null
+    if (hook.event === 'Stop') lastMessage = hook.lastAssistantMessage ?? null
+    else if (hook.event === 'UserPromptSubmit') lastMessage = null
+    else return false
+    const summary = extractSummary(lastMessage)
+    if (r.lastMessage === lastMessage && r.summary === summary) return false
+    r.lastMessage = lastMessage
+    r.summary = summary
+    return true
   }
 
   /** Últimas acciones y último mensaje de un subagente. */

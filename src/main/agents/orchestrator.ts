@@ -1,8 +1,10 @@
-// Modo orquestador de los agentes lanzados desde Orquesta: instrucciones (`--append-system-prompt-file`)
-// y límites de subagentes en el entorno del PTY. Nunca se escribe en los repos ni en `~/.claude`.
+// Modo orquestador de los agentes lanzados desde Orquesta: instrucciones y petición del resumen
+// (`--append-system-prompt-file`) y límites de subagentes en el entorno del PTY. Nunca se escribe en los
+// repos ni en `~/.claude`.
 
 import * as nodeFs from 'node:fs'
 import { join } from 'node:path'
+import { SUMMARY_INSTRUCTION } from '@shared/types'
 import type { AgentDefaults, AgentKind } from '@shared/types'
 import type { Env } from '../env/shellEnv'
 
@@ -25,6 +27,17 @@ export function orchestratorEnv(defaults: AgentDefaults): Env {
 /** ¿Se pasan las instrucciones? No con `--agent` (el `orquestador.md` del repo manda) ni si están vacías. */
 export function wantsInstructions(kind: AgentKind, defaults: AgentDefaults): boolean {
   return kind !== 'orchestrator' && defaults.instructions.trim() !== ''
+}
+
+/**
+ * Texto de `--append-system-prompt-file`: las instrucciones de orquestador (con el modo encendido y sin
+ * `--agent`) y la petición del resumen (si `summary`), separadas por una línea en blanco. '' = no se pasa.
+ */
+export function appendedSystemPrompt(kind: AgentKind, orchestrate: boolean, defaults: AgentDefaults): string {
+  const parts: string[] = []
+  if (orchestrate && wantsInstructions(kind, defaults)) parts.push(defaults.instructions.trim())
+  if (defaults.summary) parts.push(SUMMARY_INSTRUCTION)
+  return parts.join('\n\n')
 }
 
 /** Añade `extra` a `env`; quita antes la misma clave con otra capitalización (en Windows es la misma variable). */

@@ -165,7 +165,7 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
   it('settings y currentSessionId: ida y vuelta', async () => {
     const a = new AppStore(dir)
     await a.load()
-    expect(a.setSettings({ volume: 0.2, soundEnabled: false })).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark', checkUpdates: true, agentDefaults: DEFAULT_AGENT_DEFAULTS })
+    expect(a.setSettings({ volume: 0.2, soundEnabled: false })).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark', checkUpdates: true, agentDefaults: DEFAULT_AGENT_DEFAULTS, voiceLanguage: 'spanish' })
     a.upsertAgent({
       ...agent('aaaaaaaa-2222-4333-8444-555555555555', 'closed'),
       currentSessionId: 'bbbbbbbb-2222-4333-8444-555555555555'
@@ -173,7 +173,7 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
     await a.flush()
     const b = new AppStore(dir)
     await b.load()
-    expect(b.getSettings()).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark', checkUpdates: true, agentDefaults: DEFAULT_AGENT_DEFAULTS })
+    expect(b.getSettings()).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark', checkUpdates: true, agentDefaults: DEFAULT_AGENT_DEFAULTS, voiceLanguage: 'spanish' })
     expect(b.getAgents()[0]?.currentSessionId).toBe('bbbbbbbb-2222-4333-8444-555555555555')
   })
 
@@ -191,6 +191,20 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
     expect(normalizeSettings({ soundEnabled: false }).checkUpdates).toBe(true)
     expect(normalizeSettings({ checkUpdates: false }).checkUpdates).toBe(false)
     expect(normalizeSettings({ checkUpdates: 'no' }).checkUpdates).toBe(true)
+  })
+
+  it('voiceLanguage: por defecto spanish, admite null y otro idioma; un valor raro vuelve al defecto', () => {
+    expect(normalizeSettings({}).voiceLanguage).toBe('spanish')
+    expect(normalizeSettings({ voiceLanguage: null }).voiceLanguage).toBeNull()
+    expect(normalizeSettings({ voiceLanguage: 'english' }).voiceLanguage).toBe('english')
+    expect(normalizeSettings({ voiceLanguage: 42 }).voiceLanguage).toBe('spanish')
+    expect(normalizeSettings({ voiceLanguage: '"; rm -rf' }).voiceLanguage).toBe('spanish')
+  })
+
+  it('agentDefaults.summary: por defecto true y se respeta false', () => {
+    expect(normalizeSettings({}).agentDefaults.summary).toBe(true)
+    expect(normalizeSettings({ agentDefaults: { summary: false } }).agentDefaults.summary).toBe(false)
+    expect(normalizeSettings({ agentDefaults: { summary: 'sí' } }).agentDefaults.summary).toBe(true)
   })
 
   it('setSettings rechaza valores fuera de rango', async () => {
@@ -274,7 +288,7 @@ describe('AppStore: predeterminados de agentes (1.0.3)', () => {
     await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(old), 'utf8')
     const s = new AppStore(dir)
     await s.load()
-    expect(s.getSettings()).toEqual({ soundEnabled: false, volume: 0.3, theme: 'light', checkUpdates: true, agentDefaults: DEFAULT_AGENT_DEFAULTS })
+    expect(s.getSettings()).toEqual({ soundEnabled: false, volume: 0.3, theme: 'light', checkUpdates: true, agentDefaults: DEFAULT_AGENT_DEFAULTS, voiceLanguage: 'spanish' })
     expect(s.getRateLimits()).toBeNull()
   })
 

@@ -6,7 +6,7 @@ import { promises as fs } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import type { SubagentAction, SubagentSummary } from '@shared/types'
 import type { AgentToolInput } from '../hooks/payload'
-import { MAX_LAST_MESSAGE, truncate } from '../hooks/payload'
+import { MAX_SUBAGENT_MESSAGE, truncate } from '../hooks/payload'
 import { resolveProjectFile, resolveTranscript } from '../stats/transcriptUsage'
 import type { HookEventName } from './activity'
 
@@ -123,14 +123,14 @@ export function assistantText(line: string): string | null {
   const m = message as Record<string, unknown>
   if (o['type'] !== 'assistant' && m['role'] !== 'assistant') return null
   const content = m['content']
-  if (typeof content === 'string') return str(content, MAX_LAST_MESSAGE)
+  if (typeof content === 'string') return str(content, MAX_SUBAGENT_MESSAGE)
   if (!Array.isArray(content)) return null
   for (let i = content.length - 1; i >= 0; i--) {
     const block = content[i] as unknown
     if (typeof block !== 'object' || block === null) continue
     const b = block as Record<string, unknown>
     if (b['type'] === 'text') {
-      const text = str(b['text'], MAX_LAST_MESSAGE)
+      const text = str(b['text'], MAX_SUBAGENT_MESSAGE)
       if (text) return text
     }
   }
@@ -275,7 +275,7 @@ export class SubagentTracker {
         changed = true
       }
     } else if (ev.event === 'SubagentStop') {
-      if (ev.lastAssistantMessage) e.lastMessage = ev.lastAssistantMessage
+      if (ev.lastAssistantMessage) e.lastMessage = truncate(ev.lastAssistantMessage, MAX_SUBAGENT_MESSAGE)
       if (s.status === 'running') {
         s.status = 'done'
         s.endedAt = this.deps.now().toISOString()
