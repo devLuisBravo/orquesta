@@ -193,23 +193,56 @@ export function waitingDetail(waiting: AgentWaiting | null | undefined): string 
   return parts.length > 0 ? parts.join(', ') : null
 }
 
+type WorkRuntime = Pick<AgentRuntimeState, 'workStartedAt' | 'workEndedAt'>
+
 /**
- * Etiqueta completa: "trabajando · 4m" cuando trabaja, "esperando · 2 subagentes" cuando espera; si no,
- * la etiqueta del estado.
+ * Duración del encargo: lo que lleva si sigue en curso; lo que tardó si terminó. null sin encargo o con
+ * fechas ilegibles.
+ */
+export function workTime(runtime: Partial<WorkRuntime>, now: number): string | null {
+  const { workStartedAt, workEndedAt } = runtime
+  if (!workStartedAt) return null
+  if (!workEndedAt) return formatElapsed(workStartedAt, now)
+  const end = Date.parse(workEndedAt)
+  return Number.isNaN(end) ? null : formatElapsed(workStartedAt, end)
+}
+
+const WORK_STATES: ReadonlySet<VisibleState> = new Set(['working', 'waiting'])
+const ENDED_STATES: ReadonlySet<VisibleState> = new Set(['done', 'seen', 'failed'])
+
+/**
+ * Tiempo que acompaña al estado: en `needs-input`, lo que lleva esperándote (para priorizar); trabajando
+ * o esperando, lo que lleva el encargo; terminado, visto o con error, lo que tardó. null en el resto.
+ */
+export function stateElapsed(
+  state: VisibleState,
+  runtime: Pick<AgentRuntimeState, 'activitySince'> & Partial<WorkRuntime>,
+  now: number
+): string | null {
+  if (state === 'needs-input') return formatElapsed(runtime.activitySince, now)
+  if (WORK_STATES.has(state)) return workTime(runtime, now)
+  // Terminado sin fin registrado (p. ej. error al lanzar): sin tiempo, para que no siga corriendo.
+  if (ENDED_STATES.has(state)) return runtime.workEndedAt ? workTime(runtime, now) : null
+  return null
+}
+
+/**
+ * Etiqueta completa: «trabajando · 12m», «esperando · 2 subagentes · 12m», «terminado · 12m»,
+ * «te necesita · 3m»; sin tiempo, la etiqueta del estado (y lo que espera, si espera).
  */
 export function stateLabel(
   state: VisibleState,
-  runtime: Pick<AgentRuntimeState, 'activitySince'> & Partial<Pick<AgentRuntimeState, 'waiting'>>,
+  runtime: Pick<AgentRuntimeState, 'activitySince'> & Partial<WorkRuntime & Pick<AgentRuntimeState, 'waiting'>>,
   now: number
 ): string {
-  const { label } = STATE_STYLE[state]
+  const parts = [STATE_STYLE[state].label]
   if (state === 'waiting') {
     const detail = waitingDetail(runtime.waiting)
-    return detail ? `${label} · ${detail}` : label
+    if (detail) parts.push(detail)
   }
-  if (state !== 'working') return label
-  const elapsed = formatElapsed(runtime.activitySince, now)
-  return elapsed ? `${label} · ${elapsed}` : label
+  const elapsed = stateElapsed(state, runtime, now)
+  if (elapsed) parts.push(elapsed)
+  return parts.join(' · ')
 }
 
 /** Agentes que te necesitan (para la insignia): vivos y en naranja. */

@@ -24,7 +24,7 @@ import type { Env } from '../env/shellEnv'
 import { extractSummary, MAX_BACKGROUND_TASKS, MAX_TASK_DESCRIPTION, truncate } from '../hooks/payload'
 import type { PtyFactory, PtyProcess } from '../pty/ptyFactory'
 import { samePath } from '../spaces/scanRepos'
-import { INITIAL_ACTIVITY, nextActivity, sameWaiting } from './activity'
+import { INITIAL_ACTIVITY, nextActivity, nextWorkSpan, sameWaiting } from './activity'
 import type { ActivityState, HookEventName } from './activity'
 import { appendedSystemPrompt, mergeEnv, orchestratorEnv } from './orchestrator'
 import { buildClaudeArgs, buildResumeArgs, buildSpawnCommand, isConversationMissing, resumeSessionId } from './buildArgs'
@@ -408,6 +408,8 @@ export class AgentManager {
         errorMessage: null,
         activity: INITIAL_ACTIVITY.activity,
         activitySince: this.now().toISOString(),
+        workStartedAt: null,
+        workEndedAt: null,
         waiting: null,
         sessionId,
         model: null,
@@ -720,8 +722,12 @@ export class AgentManager {
     const waitingChanged = !sameWaiting(e.runtime.waiting, state.waiting)
     if (waitingChanged) e.runtime.waiting = state.waiting
     if (state.activity === e.runtime.activity) return waitingChanged
+    const nowIso = this.now().toISOString()
     e.runtime.activity = state.activity
-    e.runtime.activitySince = this.now().toISOString()
+    e.runtime.activitySince = nowIso
+    const span = nextWorkSpan(e.runtime, state.activity, nowIso)
+    e.runtime.workStartedAt = span.workStartedAt
+    e.runtime.workEndedAt = span.workEndedAt
     return true
   }
 

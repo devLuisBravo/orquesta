@@ -87,6 +87,31 @@ export type ActivityInput =
     }
   | { type: 'exit'; exitCode: number | null; closedByUs: boolean }
 
+/** Intervalo del encargo en curso o del último (ver `AgentRuntimeState.workStartedAt`). */
+export interface WorkSpan {
+  workStartedAt: string | null
+  workEndedAt: string | null
+}
+
+/**
+ * Intervalo del encargo al entrar en `activity` (solo en cambios de actividad): `working` sin encargo
+ * abierto empieza otro; `done`/`failed` lo cierran; `idle` (`/clear`) lo borra; `needs-input` y
+ * `waiting` lo conservan. Devuelve el mismo objeto si no cambia.
+ */
+export function nextWorkSpan(span: WorkSpan, activity: AgentActivity, nowIso: string): WorkSpan {
+  switch (activity) {
+    case 'working':
+      return span.workStartedAt === null || span.workEndedAt !== null ? { workStartedAt: nowIso, workEndedAt: null } : span
+    case 'done':
+    case 'failed':
+      return span.workStartedAt === null || span.workEndedAt !== null ? span : { ...span, workEndedAt: nowIso }
+    case 'idle':
+      return span.workStartedAt === null && span.workEndedAt === null ? span : { workStartedAt: null, workEndedAt: null }
+    default:
+      return span
+  }
+}
+
 export interface ActivityResult {
   state: ActivityState
   /** Aviso a emitir: solo al entrar en un estado. */
