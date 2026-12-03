@@ -8,12 +8,22 @@ import type {
   AgentInfo,
   AppInfo,
   AppSettings,
+  ClaudeAuthStatus,
+  DevServerConfigInput,
+  DevServerInfo,
+  DevServerStartResult,
+  DevServerSuggestion,
   LaunchRequest,
+  ProcBufferSnapshot,
+  ProcDataEvent,
   Project,
   ProjectInspection,
   RateLimits,
+  SetupTask,
+  SetupTaskInfo,
   Space,
-  SpacesState
+  SpacesState,
+  SubagentPeek
 } from './types'
 
 /** Canales renderer → main con respuesta (`ipcRenderer.invoke` / `ipcMain.handle`). */
@@ -46,13 +56,40 @@ export const INVOKE = {
    * Contador de agentes que te necesitan en el icono de la app. `pngDataUrl` es la imagen que dibuja
    * el renderer (Windows la usa como overlay de la barra de tareas); null o count 0 la quita.
    */
-  setBadge: 'app:set-badge'
+  setBadge: 'app:set-badge',
+  /** Vuelve a buscar `claude` (también en `~/.local/bin`) sin reiniciar la app. */
+  claudeRecheck: 'claude:recheck',
+  /** `claude auth status`: solo datos de cuenta. */
+  claudeAuthStatus: 'claude:auth-status',
+  /** Lanza una tarea de la bienvenida en una terminal visible; el comando lo fija main. */
+  setupRun: 'setup:run',
+  /** Últimas acciones y último mensaje de un subagente. */
+  agentSubagentPeek: 'agent:subagent-peek',
+  /** Todos los servidores configurados (de todos los proyectos) con su estado. */
+  serversList: 'servers:list',
+  /** Alta o edición de un servidor. Si está en marcha, los cambios se aplican al reiniciarlo. */
+  serverSave: 'server:save',
+  /** Lo para si está en marcha y lo borra de la configuración. */
+  serverDelete: 'server:delete',
+  /** Propuestas de la autodetección para un proyecto. No ejecuta nada. */
+  serverDetect: 'server:detect',
+  /** `force` = levantar aunque el puerto configurado esté ocupado. */
+  serverStart: 'server:start',
+  /** Resuelve cuando el árbol de procesos ha terminado. */
+  serverStop: 'server:stop',
+  serverRestart: 'server:restart',
+  /** Abre `http://localhost:<puerto>`; la URL la construye main. */
+  serverOpen: 'server:open',
+  /** Buffer de repetición de un proceso auxiliar (servidor o tarea de bienvenida). */
+  procBuffer: 'proc:buffer'
 } as const
 
 /** Canales renderer → main sin respuesta (`ipcRenderer.send` / `ipcMain.on`). */
 export const SEND = {
   agentWrite: 'agent:write',
-  agentResize: 'agent:resize'
+  agentResize: 'agent:resize',
+  procWrite: 'proc:write',
+  procResize: 'proc:resize'
 } as const
 
 /** Canales main → renderer (`webContents.send` / `ipcRenderer.on`). */
@@ -64,7 +101,13 @@ export const EVENT = {
   agentAlert: 'agent:alert',
   rateLimits: 'rate-limits',
   /** Se pulsó una notificación del sistema: el renderer activa ese agente. */
-  focusAgent: 'agent:focus'
+  focusAgent: 'agent:focus',
+  /** Salida de un proceso auxiliar (servidor o tarea de bienvenida). */
+  procData: 'proc:data',
+  serverUpdate: 'server:update',
+  /** Un servidor se borró de la configuración. */
+  serverRemoved: 'server:removed',
+  setupUpdate: 'setup:update'
 } as const
 
 type Values<T> = T[keyof T]
@@ -93,11 +136,29 @@ export interface InvokeContract {
   [INVOKE.settingsSet]: { args: [patch: Partial<AppSettings>]; result: AppSettings }
   [INVOKE.rateLimitsGet]: { args: []; result: RateLimits }
   [INVOKE.setBadge]: { args: [count: number, pngDataUrl: string | null]; result: void }
+  [INVOKE.claudeRecheck]: { args: []; result: AppInfo }
+  [INVOKE.claudeAuthStatus]: { args: []; result: ClaudeAuthStatus }
+  [INVOKE.setupRun]: { args: [task: SetupTask, cols: number, rows: number]; result: SetupTaskInfo }
+  [INVOKE.agentSubagentPeek]: { args: [agentId: string, subagentId: string]; result: SubagentPeek }
+  [INVOKE.serversList]: { args: []; result: DevServerInfo[] }
+  [INVOKE.serverSave]: { args: [input: DevServerConfigInput]; result: DevServerInfo }
+  [INVOKE.serverDelete]: { args: [serverId: string]; result: void }
+  [INVOKE.serverDetect]: { args: [projectPath: string]; result: DevServerSuggestion[] }
+  [INVOKE.serverStart]: {
+    args: [serverId: string, force: boolean, cols: number, rows: number]
+    result: DevServerStartResult
+  }
+  [INVOKE.serverStop]: { args: [serverId: string]; result: DevServerInfo }
+  [INVOKE.serverRestart]: { args: [serverId: string, cols: number, rows: number]; result: DevServerInfo }
+  [INVOKE.serverOpen]: { args: [serverId: string]; result: void }
+  [INVOKE.procBuffer]: { args: [procId: string]; result: ProcBufferSnapshot }
 }
 
 export interface SendContract {
   [SEND.agentWrite]: [agentId: string, data: string]
   [SEND.agentResize]: [agentId: string, cols: number, rows: number]
+  [SEND.procWrite]: [procId: string, data: string]
+  [SEND.procResize]: [procId: string, cols: number, rows: number]
 }
 
 export interface EventContract {
@@ -106,6 +167,10 @@ export interface EventContract {
   [EVENT.agentAlert]: AgentAlert
   [EVENT.rateLimits]: RateLimits
   [EVENT.focusAgent]: string
+  [EVENT.procData]: ProcDataEvent
+  [EVENT.serverUpdate]: DevServerInfo
+  [EVENT.serverRemoved]: string
+  [EVENT.setupUpdate]: SetupTaskInfo
 }
 
 /**
@@ -119,6 +184,14 @@ export interface OrquestaApi {
   app: {
     info(): Promise<AppInfo>
     setBadge(count: number, pngDataUrl: string | null): Promise<void>
+  }
+  claude: {
+    recheck(): Promise<AppInfo>
+    authStatus(): Promise<ClaudeAuthStatus>
+  }
+  setup: {
+    run(task: SetupTask, cols: number, rows: number): Promise<SetupTaskInfo>
+    onUpdate(listener: (info: SetupTaskInfo) => void): () => void
   }
   settings: {
     get(): Promise<AppSettings>
@@ -152,6 +225,26 @@ export interface OrquestaApi {
     onAlert(listener: (alert: AgentAlert) => void): () => void
     /** Petición de main (clic en una notificación) para activar un agente. */
     onFocusRequest(listener: (agentId: string) => void): () => void
+    peekSubagent(agentId: string, subagentId: string): Promise<SubagentPeek>
+  }
+  servers: {
+    list(): Promise<DevServerInfo[]>
+    save(input: DevServerConfigInput): Promise<DevServerInfo>
+    remove(serverId: string): Promise<void>
+    detect(projectPath: string): Promise<DevServerSuggestion[]>
+    start(serverId: string, force: boolean, cols: number, rows: number): Promise<DevServerStartResult>
+    stop(serverId: string): Promise<DevServerInfo>
+    restart(serverId: string, cols: number, rows: number): Promise<DevServerInfo>
+    open(serverId: string): Promise<void>
+    onUpdate(listener: (info: DevServerInfo) => void): () => void
+    onRemoved(listener: (serverId: string) => void): () => void
+  }
+  /** Terminal de un proceso auxiliar (servidor o tarea de bienvenida). */
+  procs: {
+    getBuffer(procId: string): Promise<ProcBufferSnapshot>
+    write(procId: string, data: string): void
+    resize(procId: string, cols: number, rows: number): void
+    onData(listener: (event: ProcDataEvent) => void): () => void
   }
   clipboard: {
     readText(): Promise<string>

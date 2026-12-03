@@ -124,7 +124,9 @@ describe('AgentManager', () => {
       model: null,
       contextPercent: null,
       costUsd: null,
-      tokens: null
+      tokens: null,
+      limitSharePercent: null,
+      subagents: []
     })
     expect(info.record).toMatchObject({ id: IDS[0], branch: 'main', lastStatus: 'running' })
     expect(updates).toHaveLength(1)

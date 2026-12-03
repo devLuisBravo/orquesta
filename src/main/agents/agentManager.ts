@@ -219,7 +219,9 @@ export class AgentManager {
         model: null,
         contextPercent: null,
         costUsd: null,
-        tokens: null
+        tokens: null,
+        limitSharePercent: null,
+        subagents: []
       },
       pty: null,
       chunks: [],
@@ -602,7 +604,11 @@ export class AgentManager {
   private info(e: AgentEntry): AgentInfo {
     return {
       record: structuredClone(e.record),
-      runtime: { ...e.runtime, tokens: e.runtime.tokens ? { ...e.runtime.tokens } : null }
+      runtime: {
+        ...e.runtime,
+        tokens: e.runtime.tokens ? { ...e.runtime.tokens } : null,
+        subagents: e.runtime.subagents.map((s) => ({ ...s }))
+      }
     }
   }
 }

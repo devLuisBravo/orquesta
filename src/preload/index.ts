@@ -34,6 +34,14 @@ const api: OrquestaApi = {
     info: () => invoke(INVOKE.appInfo),
     setBadge: (count, pngDataUrl) => invoke(INVOKE.setBadge, count, pngDataUrl)
   },
+  claude: {
+    recheck: () => invoke(INVOKE.claudeRecheck),
+    authStatus: () => invoke(INVOKE.claudeAuthStatus)
+  },
+  setup: {
+    run: (task, cols, rows) => invoke(INVOKE.setupRun, task, cols, rows),
+    onUpdate: (listener) => subscribe(EVENT.setupUpdate, listener)
+  },
   settings: {
     get: () => invoke(INVOKE.settingsGet),
     set: (patch) => invoke(INVOKE.settingsSet, patch)
@@ -63,7 +71,26 @@ const api: OrquestaApi = {
     onData: (listener) => subscribe(EVENT.agentData, listener),
     onUpdate: (listener) => subscribe(EVENT.agentUpdate, listener),
     onAlert: (listener) => subscribe(EVENT.agentAlert, listener),
-    onFocusRequest: (listener) => subscribe(EVENT.focusAgent, listener)
+    onFocusRequest: (listener) => subscribe(EVENT.focusAgent, listener),
+    peekSubagent: (agentId, subagentId) => invoke(INVOKE.agentSubagentPeek, agentId, subagentId)
+  },
+  servers: {
+    list: () => invoke(INVOKE.serversList),
+    save: (input) => invoke(INVOKE.serverSave, input),
+    remove: (serverId) => invoke(INVOKE.serverDelete, serverId),
+    detect: (projectPath) => invoke(INVOKE.serverDetect, projectPath),
+    start: (serverId, force, cols, rows) => invoke(INVOKE.serverStart, serverId, force, cols, rows),
+    stop: (serverId) => invoke(INVOKE.serverStop, serverId),
+    restart: (serverId, cols, rows) => invoke(INVOKE.serverRestart, serverId, cols, rows),
+    open: (serverId) => invoke(INVOKE.serverOpen, serverId),
+    onUpdate: (listener) => subscribe(EVENT.serverUpdate, listener),
+    onRemoved: (listener) => subscribe(EVENT.serverRemoved, listener)
+  },
+  procs: {
+    getBuffer: (procId) => invoke(INVOKE.procBuffer, procId),
+    write: (procId, data) => send(SEND.procWrite, procId, data),
+    resize: (procId, cols, rows) => send(SEND.procResize, procId, cols, rows),
+    onData: (listener) => subscribe(EVENT.procData, listener)
   },
   clipboard: {
     readText: () => invoke(INVOKE.clipboardRead),

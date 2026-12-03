@@ -1,14 +1,6 @@
 import type { AgentInfo } from '@shared/types'
 import { STATE_STYLE, stateLabel, visibleState } from '@renderer/lib/agentState'
-import {
-  COST_TOOLTIP,
-  formatContext,
-  formatCost,
-  formatTokens,
-  isAlive,
-  tokensTooltip,
-  visibleTokens
-} from '@renderer/lib/format'
+import { formatContext, formatTokens, isAlive, tokensTooltip, visibleTokens } from '@renderer/lib/format'
 import { BranchIcon } from './icons'
 import { StatusDot } from './StatusDot'
 
@@ -16,17 +8,15 @@ interface AgentCardProps {
   agent: AgentInfo
   active: boolean
   now: number
-  showCost: boolean
   onActivate(): void
 }
 
-/** Tarjeta de un agente en el panel derecho: estado, tokens, modelo, contexto y coste estimado. */
-export function AgentCard({ agent, active, now, showCost, onActivate }: AgentCardProps): React.JSX.Element {
+/** Tarjeta de un agente en el panel derecho: estado, tokens, modelo y contexto. */
+export function AgentCard({ agent, active, now, onActivate }: AgentCardProps): React.JSX.Element {
   const { runtime, record } = agent
   const state = visibleState(runtime)
   const label = stateLabel(state, runtime, now)
-  const hasMetrics =
-    runtime.model !== null || runtime.contextPercent !== null || (showCost && runtime.costUsd !== null)
+  const hasMetrics = runtime.model !== null || runtime.contextPercent !== null
 
   return (
     <button
@@ -69,11 +59,6 @@ export function AgentCard({ agent, active, now, showCost, onActivate }: AgentCar
           {runtime.contextPercent !== null && (
             <span className="shrink-0" title="Uso de la ventana de contexto">
               {formatContext(runtime.contextPercent)}
-            </span>
-          )}
-          {showCost && runtime.costUsd !== null && (
-            <span className="ml-auto shrink-0" title={COST_TOOLTIP}>
-              {formatCost(runtime.costUsd)}
             </span>
           )}
         </div>
