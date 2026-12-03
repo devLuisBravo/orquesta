@@ -59,6 +59,7 @@ function HistoryCard({
 /** Dormidos (se pueden reanudar) y archivados del proyecto, debajo de los agentes vivos. */
 export function ProjectHistory({ projectPath }: { projectPath: string }): React.JSX.Element | null {
   const history = useStore((s) => s.history)
+  const agents = useStore((s) => s.agents)
   const windows = useStore((s) => s.isWindows())
   const resuming = useStore((s) => s.resuming)
   const resumeAgent = useStore((s) => s.resumeAgent)
@@ -69,8 +70,11 @@ export function ProjectHistory({ projectPath }: { projectPath: string }): React.
   const [showArchived, setShowArchived] = useState(false)
   const now = useNow()
 
-  const dormant = dormantOf(history, projectPath, windows)
-  const archived = archivedOf(history, projectPath, windows)
+  // Uno ya reanudado puede seguir en un historial que llegó tarde: los de la sesión no se repiten aquí.
+  const sessionIds = new Set(agents.map((a) => a.record.id))
+  const outside = history.filter((r) => !sessionIds.has(r.id))
+  const dormant = dormantOf(outside, projectPath, windows)
+  const archived = archivedOf(outside, projectPath, windows)
   if (dormant.length === 0 && archived.length === 0) return null
 
   return (

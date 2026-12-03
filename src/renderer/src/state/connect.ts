@@ -2,7 +2,7 @@
 import { setTerminalTheme } from '@renderer/components/terminal/terminalController'
 import { resolveTheme } from '@renderer/lib/theme'
 import { agentPalette } from '@renderer/lib/agentColors'
-import { isMacPlatform, matchShortcut } from '@renderer/lib/shortcuts'
+import { allowedWhileTyping, isMacPlatform, isTextField, matchShortcut } from '@renderer/lib/shortcuts'
 import { useStore } from './store'
 
 /**
@@ -45,6 +45,8 @@ export function connectShortcuts(): () => void {
     const mac = platform ? platform === 'darwin' : isMacPlatform()
     const action = matchShortcut(event, mac)
     if (!action) return
+    // En un campo de texto, la tecla es del campo (sin preventDefault).
+    if (!allowedWhileTyping(action) && isTextField(event.target as HTMLElement | null)) return
     event.preventDefault()
     event.stopPropagation()
     if (event.repeat || modalOpen()) return

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { matchShortcut, type KeyLike } from './shortcuts'
+import { allowedWhileTyping, isTextField, matchShortcut, type KeyLike } from './shortcuts'
 
 function key(k: string, code: string, mods: Partial<KeyLike> = {}): KeyLike {
   return { key: k, code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, ...mods }
@@ -57,5 +57,27 @@ describe('matchShortcut en macOS', () => {
 
   it('Ctrl no cuenta en macOS', () => {
     expect(matchShortcut(key('N', 'KeyN', { ctrlKey: true, shiftKey: true }), true)).toBeNull()
+  })
+})
+
+describe('isTextField y allowedWhileTyping', () => {
+  const cls = (...names: string[]): { contains(name: string): boolean } => ({ contains: (n) => names.includes(n) })
+
+  it('reconoce los campos de texto, pero no la terminal', () => {
+    expect(isTextField({ tagName: 'INPUT', classList: cls() })).toBe(true)
+    expect(isTextField({ tagName: 'textarea', classList: cls() })).toBe(true)
+    expect(isTextField({ tagName: 'SELECT', classList: cls() })).toBe(true)
+    expect(isTextField({ tagName: 'DIV', isContentEditable: true, classList: cls() })).toBe(true)
+    expect(isTextField({ tagName: 'TEXTAREA', classList: cls('xterm-helper-textarea') })).toBe(false)
+    expect(isTextField({ tagName: 'BUTTON', classList: cls() })).toBe(false)
+    expect(isTextField(null)).toBe(false)
+  })
+
+  it('mientras se escribe solo vale Ctrl+,', () => {
+    expect(allowedWhileTyping({ type: 'project-settings' })).toBe(true)
+    expect(allowedWhileTyping({ type: 'new-agent' })).toBe(false)
+    expect(allowedWhileTyping({ type: 'agent-n', index: 0 })).toBe(false)
+    expect(allowedWhileTyping({ type: 'close-agent' })).toBe(false)
+    expect(allowedWhileTyping({ type: 'open-beside' })).toBe(false)
   })
 })
