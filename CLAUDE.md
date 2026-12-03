@@ -9,7 +9,7 @@ El encargo completo, las fases y los criterios de aceptación están en `HANDOFF
 - No reinventar Claude Code: cada agente es `claude` en un PTY (`node-pty` + `xterm.js`).
 - Los ajustes son los archivos reales (`CLAUDE.md`, `.claude/settings*.json`, `.claude/agents/`, `.claude/skills/`, `.mcp.json`). Sin formatos propios dentro de los repos.
 - Nunca leer, copiar ni guardar credenciales de Claude. En `~/.claude/` solo lectura.
-- Escrituras de configuración: validar con zod, mostrar diff, conservar claves desconocidas, escritura atómica.
+- Escrituras de configuración: validar con zod, mostrar diff, conservar claves desconocidas y formato (ediciones mínimas, nunca reserializar el archivo entero), escritura atómica. El renderer nunca manda rutas.
 - Los hooks de la app solo informan: el servidor de hooks escucha en `127.0.0.1`, exige token y responde 204 vacío. Nunca bloquea ni decide.
 - Seguridad de Electron: `contextIsolation`, sin `nodeIntegration`, `sandbox`, IPC tipado por `preload`.
 - Multiplataforma (macOS, Windows, Linux). Resolver el `PATH` de la shell de login al arrancar.
@@ -17,14 +17,14 @@ El encargo completo, las fases y los criterios de aceptación están en `HANDOFF
 
 ## Stack
 
-Electron 45 + electron-vite 6 + React 19 + TypeScript 6 estricto + Tailwind 4 · `@xterm/xterm` · `node-pty` 1.1 (binarios N-API precompilados en Windows y macOS) · `zod` · `zustand` · `tree-kill` · persistencia JSON propia en `userData` · `vitest` · `electron-builder` (instalador). Llegan en su fase: `chokidar` y `yaml` (4), Playwright (5).
+Electron 45 + electron-vite 6 + React 19 + TypeScript 6 estricto + Tailwind 4 · `@xterm/xterm` · `node-pty` 1.1 (binarios N-API precompilados en Windows y macOS) · `zod` · `zustand` · `tree-kill` · `yaml` · `jsonc-parser` · `chokidar` 4 (CommonJS) · `diff` · `marked` + `dompurify` · persistencia JSON propia en `userData` · `vitest` · `electron-builder`. Llega en su fase: Playwright (5).
 
 ## Estructura
 
-- `src/shared/`: tipos del dominio (`types.ts`), contrato IPC (`ipc.ts`, sin dependencias en ejecución), esquemas zod (`schemas.ts`, solo para main) y slugs. Sin Node ni DOM.
-- `src/main/`: ventana y ciclo de vida (`index.ts`), handlers IPC validados (`ipc.ts`), `agents/` (PTYs, argv, worktrees, árbol de procesos, máquina de estados `activity.ts`, subagentes `subagents.ts`), `hooks/` (servidor de hooks en `127.0.0.1`, `claude-session-settings.json` que se pasa con `--settings`, script de status line), `stats/` (tokens de los transcripts, límites 5h/7d y parte de 5 h por agente), `servers/` (servidores de desarrollo: detección, PTY, puerto, parada sin huérfanos), `procs/` (PTYs auxiliares: logs de servidores y tareas de bienvenida), `notify.ts` (notificaciones e insignia), `env/` (PATH, binario de `claude` y `claude auth status`), `spaces/`, `store/` (`orquesta.json`), `pty/`.
+- `src/shared/`: tipos del dominio (`types.ts`), ajustes del proyecto (`config.ts`: tipos, valores documentados y plantillas), contrato IPC (`ipc.ts`, sin dependencias en ejecución), esquemas zod (`schemas.ts`, nunca en el preload), `frontmatter.ts` y slugs. Sin Node ni DOM.
+- `src/main/`: ventana y ciclo de vida (`index.ts`), handlers IPC validados (`ipc.ts`), `agents/` (PTYs, argv, worktrees, árbol de procesos, máquina de estados `activity.ts`, subagentes `subagents.ts`), `hooks/` (servidor de hooks en `127.0.0.1`, `claude-session-settings.json` que se pasa con `--settings`, script de status line), `stats/` (tokens de los transcripts, límites 5h/7d y parte de 5 h por agente), `servers/` (servidores de desarrollo: detección, PTY, puerto, parada sin huérfanos), `config/` (archivos de Claude Code del repo: rutas confinadas al repo, vista previa con diff, ediciones mínimas de JSON/YAML, escritura atómica, vigilancia), `procs/` (PTYs auxiliares: logs de servidores y tareas de bienvenida), `notify.ts` (notificaciones e insignia), `env/` (PATH, binario de `claude` y `claude auth status`), `spaces/`, `store/` (`orquesta.json`), `pty/`.
 - `src/preload/`: `window.orquesta` por `contextBridge`. Va con sandbox: solo importa constantes de `@shared/ipc`, nunca zod ni `node_modules`.
-- `src/renderer/`: React + zustand (`state/`), `components/` (proyectos a la izquierda, agente o logs en el centro, panel del proyecto con agentes, subagentes y servidor a la derecha; bienvenida; diálogos), `lib/`.
+- `src/renderer/`: React + zustand (`state/`), `components/` (proyectos a la izquierda; en el centro una rejilla de hasta 6 paneles por proyecto o los ajustes; a la derecha agentes con subagentes, servidor y ajustes; `settings/`; bienvenida; diálogos), `lib/` (`panes.ts`, colores, `settings/`).
 - `build/`: iconos (`icon.svg` → `icon.png`/`icon.ico` con `make-icons.cjs`) y `afterPack.cjs`. `electron-builder.yml`: empaquetado.
 - Tests junto al código (`*.test.ts`) en `main/`, `shared/` y la lógica pura de `renderer/src/lib/`.
 
