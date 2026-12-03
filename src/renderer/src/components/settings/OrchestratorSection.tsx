@@ -4,7 +4,7 @@ import { ORCHESTRATOR_FILE, ORCHESTRATOR_TEMPLATE } from '@shared/config'
 import { useStore } from '@renderer/state/store'
 import { personalOrchestratorTemplate } from '@renderer/lib/agentDefaults'
 import { AgentEditor, type AgentTemplate } from './AgentEditor'
-import { buttonClass, Notice, SectionHeader, smallButton } from './ui'
+import { buttonClass, Card, SectionHeader, smallButton } from './ui'
 
 const MINE_HELP =
   'Rellena nombre, descripción, modelo e instrucciones con tu orquestador global (⚙ app → Agentes nuevos). Verás el diff antes de guardar.'
@@ -42,7 +42,7 @@ export function OrchestratorSection({
       />
       {exists ? (
         <>
-          <div className="flex items-center gap-2 px-5 pt-3">
+          <div className="flex items-center gap-3 px-6 pt-4">
             <button type="button" className={smallButton} title={MINE_HELP} onClick={fillWithMine}>
               Usar mi orquestador en este repo
             </button>
@@ -71,19 +71,20 @@ export function OrchestratorSection({
           onCancelNew={clearMine}
         />
       ) : (
-        <div className="flex max-w-xl flex-col gap-3 px-5 py-5">
-          <Notice>
-            Este proyecto no tiene orquestador. La plantilla le dice que planifique, delegue en subagentes con encargos
-            completos, verifique lo que entregan e informe al terminar.
-          </Notice>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className={buttonClass.primary} onClick={() => setCreating(true)}>
-              Crear desde plantilla
-            </button>
-            <button type="button" className={buttonClass.ghost} title={MINE_HELP} onClick={fillWithMine}>
-              Usar mi orquestador en este repo
-            </button>
-          </div>
+        <div className="max-w-xl px-6 py-6">
+          <Card
+            title="Plantilla"
+            help="Este proyecto no tiene orquestador. La plantilla le dice que planifique, delegue en subagentes con encargos completos, verifique lo que entregan e informe al terminar."
+          >
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={buttonClass.primary} onClick={() => setCreating(true)}>
+                Crear desde plantilla
+              </button>
+              <button type="button" className={buttonClass.ghost} title={MINE_HELP} onClick={fillWithMine}>
+                Usar mi orquestador en este repo
+              </button>
+            </div>
+          </Card>
         </div>
       )}
     </div>

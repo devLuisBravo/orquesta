@@ -16,6 +16,7 @@ import { CodeTextarea } from './CodeTextarea'
 import { RawFileEditor } from './RawFileEditor'
 import { useConfigFile } from './useConfigFile'
 import {
+  Card,
   EffortSelect,
   ErrorList,
   ExternalChangeBanner,
@@ -90,7 +91,7 @@ export function AgentEditor(props: AgentEditorProps): React.JSX.Element {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center justify-end gap-2 px-5 pt-3">
+      <div className="flex items-center justify-end gap-2 px-6 pt-4">
         <Segmented label="Vista" value={mode} onChange={setMode} options={VIEW_MODES} />
       </div>
       <div className={mode === 'form' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
@@ -125,14 +126,14 @@ function ParsedAgentForm(
   const [doc] = useState(() => parseMarkdownDoc(props.snap.content))
   if (!props.snap.exists) {
     return (
-      <div className="p-5">
+      <div className="px-6 py-5">
         <Notice tone="warn">{props.snap.relPath} ya no existe.</Notice>
       </div>
     )
   }
   if (!doc.ok) {
     return (
-      <div className="p-5">
+      <div className="px-6 py-5">
         <Notice tone="error">
           {doc.error} Corrígelo en la vista «JSON / texto crudo» para usar el formulario.
         </Notice>
@@ -232,136 +233,142 @@ function AgentForm({
 
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        <div className="flex max-w-3xl flex-col gap-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        <div className="flex max-w-3xl flex-col gap-6">
           {isNew && <Notice>Agente nuevo: revisa los campos y guarda para crearlo.</Notice>}
-          <div className="grid grid-cols-2 gap-4">
-            <Field label="Nombre" help="Lo que usa --agent y el orquestador para llamarlo. Sin «:».">
-              <input
-                className={inputClass}
-                value={values.name}
-                onChange={(e) => update({ name: e.target.value })}
-                autoFocus={isNew}
+          <Card title="Identidad" help="Cómo se llama, dónde vive y cuándo se usa.">
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="Nombre" help="Lo que usa --agent y el orquestador para llamarlo. Sin «:».">
+                <input
+                  className={inputClass}
+                  value={values.name}
+                  onChange={(e) => update({ name: e.target.value })}
+                  autoFocus={isNew}
+                />
+              </Field>
+              {fixedFile ? (
+                <Field label="Archivo">
+                  <input className={inputClass} value={`.claude/agents/${fixedFile}.md`} disabled />
+                </Field>
+              ) : (
+                <Field
+                  label="Archivo"
+                  help={isNew && !fileTouched ? 'Sale del nombre; puedes cambiarlo.' : 'Si lo cambias, el archivo se renombra.'}
+                >
+                  <div className="flex items-center gap-1">
+                    <span className="shrink-0 text-dim">.claude/agents/</span>
+                    <input
+                      className={inputClass}
+                      value={file}
+                      onChange={(e) => {
+                        setFileTouched(true)
+                        setFileName(e.target.value)
+                      }}
+                    />
+                    <span className="shrink-0 text-dim">.md</span>
+                  </div>
+                </Field>
+              )}
+            </div>
+            <Field label="Descripción" help="Cuándo debe usarlo el orquestador y para qué.">
+              <textarea
+                className={`${inputClass} resize-y`}
+                rows={2}
+                value={values.description}
+                onChange={(e) => update({ description: e.target.value })}
               />
             </Field>
-            {fixedFile ? (
-              <Field label="Archivo">
-                <input className={inputClass} value={`.claude/agents/${fixedFile}.md`} disabled />
+          </Card>
+          <Card title="Modelo y herramientas" help="Con qué piensa y qué puede hacer.">
+            <div className="grid grid-cols-2 gap-4">
+              <FieldGroup label="Modelo">
+                <ModelPicker
+                  ariaLabel="Modelo"
+                  value={values.model}
+                  onChange={(model) => update({ model })}
+                  defaultLabel="Sin definir (inherit)"
+                />
+              </FieldGroup>
+              <Field label="Esfuerzo">
+                <EffortSelect
+                  value={values.effort}
+                  onChange={(effort) => update({ effort })}
+                  defaultLabel="Sin definir"
+                />
               </Field>
-            ) : (
-              <Field
-                label="Archivo"
-                help={isNew && !fileTouched ? 'Sale del nombre; puedes cambiarlo.' : 'Si lo cambias, el archivo se renombra.'}
-              >
-                <div className="flex items-center gap-1">
-                  <span className="shrink-0 text-dim">.claude/agents/</span>
-                  <input
-                    className={inputClass}
-                    value={file}
-                    onChange={(e) => {
-                      setFileTouched(true)
-                      setFileName(e.target.value)
-                    }}
-                  />
-                  <span className="shrink-0 text-dim">.md</span>
-                </div>
-              </Field>
-            )}
-          </div>
-          <Field label="Descripción" help="Cuándo debe usarlo el orquestador y para qué.">
-            <textarea
-              className={`${inputClass} resize-y`}
-              rows={2}
-              value={values.description}
-              onChange={(e) => update({ description: e.target.value })}
-            />
-          </Field>
-          <div className="grid grid-cols-2 gap-4">
-            <FieldGroup label="Modelo">
-              <ModelPicker
-                ariaLabel="Modelo"
-                value={values.model}
-                onChange={(model) => update({ model })}
-                defaultLabel="Sin definir (inherit)"
+            </div>
+            <FieldGroup label="Herramientas" help="Ninguna marcada y sin otras = todas las herramientas.">
+              <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                {otherKnown.map((tool) => (
+                  <label key={tool} className="flex items-center gap-1.5 text-muted">
+                    <input
+                      type="checkbox"
+                      checked={values.knownTools.includes(tool)}
+                      onChange={(e) => toggleTool(tool, e.target.checked)}
+                    />
+                    {tool}
+                  </label>
+                ))}
+              </div>
+              <input
+                aria-label="Otras herramientas"
+                className={inputClass}
+                value={values.otherTools}
+                placeholder="Otras, separadas por comas (p. ej. mcp__github__search_code)"
+                onChange={(e) => update({ otherTools: e.target.value })}
               />
             </FieldGroup>
-            <Field label="Esfuerzo">
-              <EffortSelect
-                value={values.effort}
-                onChange={(effort) => update({ effort })}
-                defaultLabel="Sin definir"
-              />
-            </Field>
-          </div>
-          <FieldGroup label="Herramientas" help="Ninguna marcada y sin otras = todas las herramientas.">
-            <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-              {otherKnown.map((tool) => (
-                <label key={tool} className="flex items-center gap-1.5 text-muted">
+            <div className="grid grid-cols-3 gap-4">
+              <Field label="Memoria">
+                <select className={inputClass} value={values.memory} onChange={(e) => update({ memory: e.target.value })}>
+                  <option value="">Sin memoria</option>
+                  {SUBAGENT_MEMORY_SCOPES.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Color">
+                <select className={inputClass} value={values.color} onChange={(e) => update({ color: e.target.value })}>
+                  <option value="">Sin color</option>
+                  {SUBAGENT_FRONTMATTER_COLORS.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <FieldGroup label="Opciones">
+                <label className="flex items-center gap-1.5 text-muted">
                   <input
                     type="checkbox"
-                    checked={values.knownTools.includes(tool)}
-                    onChange={(e) => toggleTool(tool, e.target.checked)}
+                    checked={values.isolation}
+                    onChange={(e) => update({ isolation: e.target.checked })}
                   />
-                  {tool}
+                  worktree (trabaja aislado)
                 </label>
-              ))}
+                <label className="flex items-center gap-1.5 text-muted">
+                  <input
+                    type="checkbox"
+                    checked={values.background}
+                    onChange={(e) => update({ background: e.target.checked })}
+                  />
+                  en segundo plano
+                </label>
+              </FieldGroup>
             </div>
-            <input
-              aria-label="Otras herramientas"
-              className={inputClass}
-              value={values.otherTools}
-              placeholder="Otras, separadas por comas (p. ej. mcp__github__search_code)"
-              onChange={(e) => update({ otherTools: e.target.value })}
-            />
-          </FieldGroup>
-          <div className="grid grid-cols-3 gap-4">
-            <Field label="Memoria">
-              <select className={inputClass} value={values.memory} onChange={(e) => update({ memory: e.target.value })}>
-                <option value="">Sin memoria</option>
-                {SUBAGENT_MEMORY_SCOPES.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
+          </Card>
+          <Card title="Instrucciones" help="El prompt de sistema del agente.">
+            <Field label="Instrucciones (cuerpo)">
+              <CodeTextarea
+                ariaLabel="Instrucciones del agente"
+                value={values.body}
+                onChange={(body) => update({ body })}
+                className="min-h-[260px]"
+              />
             </Field>
-            <Field label="Color">
-              <select className={inputClass} value={values.color} onChange={(e) => update({ color: e.target.value })}>
-                <option value="">Sin color</option>
-                {SUBAGENT_FRONTMATTER_COLORS.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <FieldGroup label="Opciones">
-              <label className="flex items-center gap-1.5 text-muted">
-                <input
-                  type="checkbox"
-                  checked={values.isolation}
-                  onChange={(e) => update({ isolation: e.target.checked })}
-                />
-                worktree (trabaja aislado)
-              </label>
-              <label className="flex items-center gap-1.5 text-muted">
-                <input
-                  type="checkbox"
-                  checked={values.background}
-                  onChange={(e) => update({ background: e.target.checked })}
-                />
-                en segundo plano
-              </label>
-            </FieldGroup>
-          </div>
-          <Field label="Instrucciones (cuerpo)">
-            <CodeTextarea
-              ariaLabel="Instrucciones del agente"
-              value={values.body}
-              onChange={(body) => update({ body })}
-              className="min-h-[260px]"
-            />
-          </Field>
+          </Card>
           <ErrorList errors={errors} />
         </div>
       </div>

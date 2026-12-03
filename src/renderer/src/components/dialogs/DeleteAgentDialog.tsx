@@ -3,7 +3,8 @@ import type { WorktreeStatus } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { errorMessage, getApi } from '@renderer/lib/api'
 import { isAlive } from '@renderer/lib/format'
-import { buttonClass, Modal } from './Modal'
+import { buttonClass, cardClass } from '../settings/ui'
+import { Modal } from './Modal'
 
 type StatusState =
   | { phase: 'idle' }
@@ -80,10 +81,10 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
       onClose={closeDelete}
       width="w-[520px]"
     >
-      <div className="flex flex-col gap-3 px-4 py-4 text-muted">
+      <div className="flex flex-col gap-4 px-5 py-5 text-muted">
         <p>Eliminar &quot;{record.title}&quot; de Orquesta. Su conversación sigue en Claude Code.</p>
         {alive && (
-          <p className="rounded border border-line bg-hover/40 px-3 py-2">
+          <p className={`px-3.5 py-2.5 ${cardClass}`}>
             {agentStatus === 'closing' ? 'Se está cerrando' : 'Está abierto'}: primero se cerrará (salida limpia; si no
             responde, se termina el proceso) y después se eliminará.
           </p>
@@ -117,7 +118,7 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
               </span>
             )}
             {dirty && ready && (
-              <div className="flex flex-col gap-1.5 rounded border border-danger/40 bg-danger/10 px-3 py-2 text-danger">
+              <div className="flex flex-col gap-1.5 rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-danger">
                 {!ready.checked && <span>No se pudo comprobar el estado del worktree.</span>}
                 {ready.uncommitted.length > 0 && (
                   <>
@@ -151,7 +152,7 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
           </div>
         )}
       </div>
-      <div className="flex justify-end gap-2 border-t border-line px-4 py-3">
+      <div className="flex justify-end gap-2 border-t border-line px-5 py-3.5">
         <button type="button" className={buttonClass.ghost} disabled={busy} onClick={closeDelete}>
           Cancelar
         </button>

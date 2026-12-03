@@ -64,7 +64,7 @@ export function AgentsSection({
               onDeleted={() => setSelected(null)}
             />
           ) : (
-            <p className="px-5 py-5 text-dim">Elige un agente de la lista o crea uno nuevo.</p>
+            <p className="px-6 py-6 text-dim">Elige un agente de la lista o crea uno nuevo.</p>
           )}
         </div>
       </div>

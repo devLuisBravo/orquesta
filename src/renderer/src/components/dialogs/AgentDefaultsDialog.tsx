@@ -19,8 +19,8 @@ import {
 } from '@renderer/lib/agentDefaults'
 import { PERMISSION_LABELS } from '@renderer/lib/format'
 import { CodeTextarea } from '../settings/CodeTextarea'
-import { EffortSelect, ErrorList, Field, FieldGroup, inputClass, ModelPicker, Notice, Segmented, smallButton } from '../settings/ui'
-import { buttonClass, Modal } from './Modal'
+import { buttonClass, Card, cardClass, EffortSelect, ErrorList, Field, FieldGroup, headerGradient, inputClass, ModelPicker, Notice, Segmented, smallButton } from '../settings/ui'
+import { Modal } from './Modal'
 
 const ISOLATION_OPTIONS: { value: IsolationMode; label: string }[] = [
   { value: 'auto', label: 'Automático' },
@@ -76,58 +76,60 @@ function AgentDefaultsDialogContent(): React.JSX.Element {
           save()
         }}
       >
-        <div className="flex max-h-[68vh] flex-col gap-4 overflow-y-auto px-4 py-4">
+        <div className="flex max-h-[68vh] flex-col gap-5 overflow-y-auto px-5 py-5">
           <Notice>
             Se aplica a los agentes que abras desde ahora, en cualquier proyecto. Si un repo tiene su propio
             orquestador o límites en <code>.claude/settings.json</code>, mandan los del repo.
           </Notice>
 
-          <div className="grid grid-cols-2 gap-4">
-            <FieldGroup label="Modelo" help="El modelo del agente (--model).">
-              <ModelPicker
-                ariaLabel="Modelo"
-                aliases={MODEL_ALIASES}
-                value={form.model}
-                onChange={(model) => update({ model })}
-                defaultLabel="El de Claude Code"
-              />
-            </FieldGroup>
-            <Field label="Esfuerzo" help="Cuánto piensa antes de responder (--effort).">
-              <EffortSelect
-                value={form.effort}
-                onChange={(effort) => update({ effort: effort as EffortLevel | '' })}
-                defaultLabel="El de Claude Code"
-              />
-            </Field>
-          </div>
-
-          <Field label="Permisos" help="Cómo pide permiso antes de actuar (--permission-mode).">
-            <select
-              className={inputClass}
-              value={form.permissionMode}
-              onChange={(e) => update({ permissionMode: e.target.value as PermissionMode | '' })}
-            >
-              <option value="">El de Claude Code (según los settings del repo)</option>
-              {PERMISSION_MODES.map((mode) => (
-                <option key={mode} value={mode}>
-                  {PERMISSION_LABELS[mode]}
-                </option>
-              ))}
-            </select>
-          </Field>
-
-          <FieldGroup label="Aislar en worktree" help={ISOLATION_HELP[form.isolation]}>
-            <div className="self-start">
-              <Segmented
-                label="Aislar en worktree"
-                options={ISOLATION_OPTIONS}
-                value={form.isolation}
-                onChange={(isolation) => update({ isolation })}
-              />
+          <Card title="Agente" help="Modelo, esfuerzo, permisos y aislamiento.">
+            <div className="grid grid-cols-2 gap-4">
+              <FieldGroup label="Modelo" help="El modelo del agente (--model).">
+                <ModelPicker
+                  ariaLabel="Modelo"
+                  aliases={MODEL_ALIASES}
+                  value={form.model}
+                  onChange={(model) => update({ model })}
+                  defaultLabel="El de Claude Code"
+                />
+              </FieldGroup>
+              <Field label="Esfuerzo" help="Cuánto piensa antes de responder (--effort).">
+                <EffortSelect
+                  value={form.effort}
+                  onChange={(effort) => update({ effort: effort as EffortLevel | '' })}
+                  defaultLabel="El de Claude Code"
+                />
+              </Field>
             </div>
-          </FieldGroup>
 
-          <label className="flex cursor-pointer items-start gap-2 rounded border border-line px-3 py-3">
+            <Field label="Permisos" help="Cómo pide permiso antes de actuar (--permission-mode).">
+              <select
+                className={inputClass}
+                value={form.permissionMode}
+                onChange={(e) => update({ permissionMode: e.target.value as PermissionMode | '' })}
+              >
+                <option value="">El de Claude Code (según los settings del repo)</option>
+                {PERMISSION_MODES.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {PERMISSION_LABELS[mode]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
+            <FieldGroup label="Aislar en worktree" help={ISOLATION_HELP[form.isolation]}>
+              <div className="self-start">
+                <Segmented
+                  label="Aislar en worktree"
+                  options={ISOLATION_OPTIONS}
+                  value={form.isolation}
+                  onChange={(isolation) => update({ isolation })}
+                />
+              </div>
+            </FieldGroup>
+          </Card>
+
+          <label className={`flex cursor-pointer items-start gap-2.5 px-4 py-3.5 ${cardClass} ${headerGradient}`}>
             <input
               type="checkbox"
               role="switch"
@@ -135,16 +137,18 @@ function AgentDefaultsDialogContent(): React.JSX.Element {
               checked={form.summary}
               onChange={(e) => update({ summary: e.target.checked })}
             />
-            <span className="flex flex-col">
+            <span className="flex flex-col gap-0.5">
               <span className="text-fg">Resumen al terminar</span>
-              <span className="text-[11px] text-dim">
+              <span className="text-[11px] leading-snug text-dim">
                 El agente acaba sus respuestas con una línea de resumen que ves en su tarjeta.
               </span>
             </span>
           </label>
 
-          <div className="flex flex-col gap-3 rounded border border-line px-3 py-3">
-            <label className="flex cursor-pointer items-start gap-2">
+          <div className={`flex flex-col ${cardClass}`}>
+            <label
+              className={`flex cursor-pointer items-start gap-2.5 rounded-t-lg border-b border-line/70 px-4 py-3.5 ${headerGradient}`}
+            >
               <input
                 type="checkbox"
                 role="switch"
@@ -152,16 +156,16 @@ function AgentDefaultsDialogContent(): React.JSX.Element {
                 checked={form.orchestrate}
                 onChange={(e) => update({ orchestrate: e.target.checked })}
               />
-              <span className="flex flex-col">
+              <span className="flex flex-col gap-0.5">
                 <span className="text-fg">Modo orquestador</span>
-                <span className="text-[11px] text-dim">
+                <span className="text-[11px] leading-snug text-dim">
                   El agente reparte el trabajo entre subagentes con estas instrucciones. Con el orquestador del repo
                   (--agent), mandan las suyas.
                 </span>
               </span>
             </label>
 
-            <fieldset disabled={!form.orchestrate} className="flex flex-col gap-3 disabled:opacity-50">
+            <fieldset disabled={!form.orchestrate} className="flex flex-col gap-4 p-4 disabled:opacity-50">
               <Field
                 label="Instrucciones"
                 help="Se añaden al prompt de sistema del agente (--append-system-prompt)."
@@ -233,7 +237,7 @@ function AgentDefaultsDialogContent(): React.JSX.Element {
           <ErrorList errors={errors} />
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-line px-4 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3.5">
           <button type="button" className={buttonClass.ghost} onClick={close}>
             Cancelar
           </button>

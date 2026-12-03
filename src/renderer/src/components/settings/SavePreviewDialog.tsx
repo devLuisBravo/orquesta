@@ -1,8 +1,8 @@
 import type { ConfigFileChange } from '@shared/config'
 import { changeActionLabel, diffRows, diffStats } from '@renderer/lib/settings/diff'
 import { useSettingsStore } from '@renderer/state/settingsStore'
-import { buttonClass, Modal } from '../dialogs/Modal'
-import { ErrorList, Notice } from './ui'
+import { Modal } from '../dialogs/Modal'
+import { buttonClass, cardClass, ErrorList, headerGradient, Notice } from './ui'
 
 const ROW_CLASS = {
   context: 'text-muted',
@@ -15,8 +15,8 @@ function ChangeDiff({ change }: { change: ConfigFileChange }): React.JSX.Element
   const stats = diffStats(change.diff)
   const rows = diffRows(change.diff)
   return (
-    <section className="overflow-hidden rounded border border-line">
-      <header className="flex items-center gap-2 border-b border-line bg-raised px-3 py-1.5">
+    <section className={`overflow-hidden ${cardClass}`}>
+      <header className={`flex items-center gap-2 border-b border-line/70 px-3.5 py-2 ${headerGradient}`}>
         <span className="min-w-0 flex-1 truncate text-fg select-text">{change.relPath}</span>
         <span className="text-[11px] text-dim">{changeActionLabel(change.action)}</span>
         <span className="text-[11px] text-status-done">+{stats.added}</span>
@@ -72,7 +72,7 @@ export function SavePreviewDialog(): React.JSX.Element | null {
       onClose={() => finishSave('cancelled')}
       width="w-[900px]"
     >
-      <div className="flex max-h-[62vh] flex-col gap-3 overflow-y-auto px-4 py-4">
+      <div className="flex max-h-[62vh] flex-col gap-4 overflow-y-auto px-5 py-5">
         {save.phase === 'previewing' && <span className="text-dim">Preparando la vista previa…</span>}
         {save.error && (
           <Notice tone="error">
@@ -102,7 +102,7 @@ export function SavePreviewDialog(): React.JSX.Element | null {
           </>
         )}
       </div>
-      <div className="flex items-center justify-end gap-2 border-t border-line px-4 py-3">
+      <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3.5">
         {save.phase === 'failed' && (
           <>
             <button type="button" className={buttonClass.ghost} onClick={() => finishSave('reload')}>

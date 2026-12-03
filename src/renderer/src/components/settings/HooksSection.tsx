@@ -21,6 +21,8 @@ import { SCOPE_OPTIONS } from './LimitsSection'
 import { RawFileEditor } from './RawFileEditor'
 import {
   buttonClass,
+  cardClass,
+  headerGradient,
   ErrorList,
   Field,
   iconButton,
@@ -62,8 +64,8 @@ export function HooksSection({
         <Segmented label="Ámbito" value={scope} onChange={setScope} options={SCOPE_OPTIONS} />
         <Segmented label="Vista" value={mode} onChange={setMode} options={VIEW_MODES} />
       </SectionHeader>
-      <div className={mode === 'form' ? 'min-h-0 flex-1 overflow-y-auto px-5 py-4' : 'hidden'}>
-        <div className="flex max-w-4xl flex-col gap-4">
+      <div className={mode === 'form' ? 'min-h-0 flex-1 overflow-y-auto px-6 py-6' : 'hidden'}>
+        <div className="flex max-w-4xl flex-col gap-5">
           <Notice>Los hooks de Orquesta no aparecen aquí: van aparte, en la sesión, y no tocan los archivos del repo.</Notice>
           {settingsError && (
             <Notice tone="error">
@@ -85,15 +87,15 @@ export function HooksSection({
           </div>
           {groups.length === 0 && <p className="text-dim">No hay hooks en este ámbito.</p>}
           {groups.map((group) => (
-            <section key={group.event} aria-label={group.event} className="rounded border border-line">
-              <h3 className="border-b border-line bg-raised px-3 py-1.5 text-fg">{group.event}</h3>
+            <section key={group.event} aria-label={group.event} className={`overflow-hidden ${cardClass}`}>
+              <h3 className={`border-b border-line/70 px-4 py-2 tracking-wide text-fg ${headerGradient}`}>{group.event}</h3>
               <ul>
                 {group.items.map((entry) => {
                   const command = isCommandHook(entry.hook)
                   return (
                     <li
                       key={`${entry.groupIndex}-${entry.hookIndex}`}
-                      className="flex items-center gap-3 border-b border-line px-3 py-1.5 last:border-b-0"
+                      className="flex items-center gap-3 border-b border-line/70 px-4 py-2 transition-colors last:border-b-0 hover:bg-hover/50"
                     >
                       <span className="w-28 shrink-0 truncate text-[11px] text-dim" title={entry.matcher}>
                         {entry.matcher || 'todos'}
@@ -154,13 +156,13 @@ export function HooksSection({
             </section>
           ))}
 
-          <span className="section-label mt-2">Desactivados</span>
+          <span className="section-label mt-3">Desactivados</span>
           {disabled.length === 0 ? (
             <p className="text-dim">Ninguno. Al desactivar un hook, se quita del archivo y su copia queda aquí.</p>
           ) : (
-            <ul className="rounded border border-line">
+            <ul className={`overflow-hidden ${cardClass}`}>
               {disabled.map((d) => (
-                <li key={d.id} className="flex items-center gap-3 border-b border-line px-3 py-1.5 last:border-b-0">
+                <li key={d.id} className="flex items-center gap-3 border-b border-line/70 px-4 py-2 transition-colors last:border-b-0 hover:bg-hover/50">
                   <span className="w-36 shrink-0 truncate text-[11px] text-dim">
                     {d.event} · {d.scope === 'shared' ? 'compartido' : 'solo yo'}
                   </span>
@@ -261,13 +263,13 @@ function HookFormDialog({
       width="w-[560px]"
     >
       <form
-        className="flex flex-col gap-3 px-4 py-4"
+        className="flex flex-col gap-4 px-5 py-5"
         onSubmit={(e) => {
           e.preventDefault()
           void submit()
         }}
       >
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-4">
           <Field label="Evento">
             <select
               className={inputClass}
@@ -299,7 +301,7 @@ function HookFormDialog({
             minRows={3}
           />
         </Field>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-4">
           <Field label="Timeout (segundos)" help="Vacío = el de Claude Code.">
             <input
               type="number"
@@ -316,7 +318,7 @@ function HookFormDialog({
           </label>
         </div>
         <ErrorList errors={errors} />
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="flex justify-end gap-2 border-t border-line pt-4">
           <button type="button" className={buttonClass.ghost} onClick={onClose}>
             Cancelar
           </button>

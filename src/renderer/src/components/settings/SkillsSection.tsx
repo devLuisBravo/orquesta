@@ -17,6 +17,7 @@ import { ItemList } from './ItemList'
 import { RawFileEditor } from './RawFileEditor'
 import { useConfigFile } from './useConfigFile'
 import {
+  Card,
   ErrorList,
   ExternalChangeBanner,
   Field,
@@ -90,7 +91,7 @@ export function SkillsSection({
               onDeleted={() => setSelected(null)}
             />
           ) : (
-            <p className="px-5 py-5 text-dim">Elige una skill de la lista o crea una nueva.</p>
+            <p className="px-6 py-6 text-dim">Elige una skill de la lista o crea una nueva.</p>
           )}
         </div>
       </div>
@@ -111,7 +112,7 @@ function SkillEditor(props: SkillEditorProps): React.JSX.Element {
   const { projectPath, skill } = props
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center justify-end gap-2 px-5 pt-3">
+      <div className="flex items-center justify-end gap-2 px-6 pt-4">
         <Segmented label="Vista" value={mode} onChange={setMode} options={VIEW_MODES} />
       </div>
       <div className={mode === 'form' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
@@ -141,14 +142,14 @@ function ParsedSkillForm(
   const [doc] = useState(() => parseMarkdownDoc(props.snap.content))
   if (!props.snap.exists) {
     return (
-      <div className="p-5">
+      <div className="px-6 py-5">
         <Notice tone="warn">{props.snap.relPath} ya no existe.</Notice>
       </div>
     )
   }
   if (!doc.ok) {
     return (
-      <div className="p-5">
+      <div className="px-6 py-5">
         <Notice tone="error">{doc.error} Corrígelo en la vista «JSON / texto crudo» para usar el formulario.</Notice>
       </div>
     )
@@ -235,38 +236,42 @@ function SkillForm({
 
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        <div className="flex max-w-3xl flex-col gap-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        <div className="flex max-w-3xl flex-col gap-6">
           {isNew && <Notice>Skill nueva: el nombre es también la carpeta. Guarda para crearla.</Notice>}
-          <Field
-            label="Nombre"
-            help={`Minúsculas, números y guiones. Carpeta: .claude/skills/${values.name.trim() || '…'}/${
-              !isNew && values.name.trim() !== skill.dir ? ' (se renombra)' : ''
-            }`}
-          >
-            <input
-              className={inputClass}
-              value={values.name}
-              autoFocus={isNew}
-              onChange={(e) => update({ name: e.target.value })}
-            />
-          </Field>
-          <Field label="Descripción" help="Qué hace y cuándo usarla: Claude la lee para decidir si la carga.">
-            <textarea
-              className={`${inputClass} resize-y`}
-              rows={2}
-              value={values.description}
-              onChange={(e) => update({ description: e.target.value })}
-            />
-          </Field>
-          <Field label="Instrucciones (cuerpo)">
-            <CodeTextarea
-              ariaLabel="Instrucciones de la skill"
-              value={values.body}
-              onChange={(body) => update({ body })}
-              className="min-h-[300px]"
-            />
-          </Field>
+          <Card title="Skill" help="Nombre, carpeta y cuándo la carga Claude.">
+            <Field
+              label="Nombre"
+              help={`Minúsculas, números y guiones. Carpeta: .claude/skills/${values.name.trim() || '…'}/${
+                !isNew && values.name.trim() !== skill.dir ? ' (se renombra)' : ''
+              }`}
+            >
+              <input
+                className={inputClass}
+                value={values.name}
+                autoFocus={isNew}
+                onChange={(e) => update({ name: e.target.value })}
+              />
+            </Field>
+            <Field label="Descripción" help="Qué hace y cuándo usarla: Claude la lee para decidir si la carga.">
+              <textarea
+                className={`${inputClass} resize-y`}
+                rows={2}
+                value={values.description}
+                onChange={(e) => update({ description: e.target.value })}
+              />
+            </Field>
+          </Card>
+          <Card title="Instrucciones" help="El contenido de SKILL.md.">
+            <Field label="Instrucciones (cuerpo)">
+              <CodeTextarea
+                ariaLabel="Instrucciones de la skill"
+                value={values.body}
+                onChange={(body) => update({ body })}
+                className="min-h-[300px]"
+              />
+            </Field>
+          </Card>
           {skill && !skill.onlySkillMd && (
             <p className="text-[11px] text-dim">
               No se puede borrar desde aquí: la carpeta tiene más archivos que SKILL.md. Bórrala a mano si quieres.
