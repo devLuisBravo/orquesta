@@ -1,5 +1,12 @@
 import { useEffect } from 'react'
-import { connectAgentUpdates, useStore } from '@renderer/state/store'
+import {
+  connectAgentUpdates,
+  connectAlerts,
+  connectBadge,
+  connectFocusRequests,
+  connectLimits,
+  useStore
+} from '@renderer/state/store'
 import { errorMessage } from '@renderer/lib/api'
 import { TopBar } from '@renderer/components/layout/TopBar'
 import { LeftSidebar } from '@renderer/components/layout/LeftSidebar'
@@ -23,15 +30,25 @@ export default function App(): React.JSX.Element {
   const newAgentFor = useStore((s) => s.newAgentFor)
 
   useEffect(() => {
-    let disconnect: (() => void) | null = null
+    const disconnects: (() => void)[] = []
     try {
-      // Primero onUpdate, luego la carga inicial: así no se pierde ninguna actualización.
-      disconnect = connectAgentUpdates()
+      // Primero las suscripciones, luego la carga inicial: así no se pierde ninguna actualización.
+      for (const connect of [
+        connectAgentUpdates,
+        connectLimits,
+        connectAlerts,
+        connectFocusRequests,
+        connectBadge
+      ]) {
+        disconnects.push(connect())
+      }
     } catch (err) {
       useStore.getState().setNotice(errorMessage(err))
     }
     void useStore.getState().init()
-    return () => disconnect?.()
+    return () => {
+      for (const disconnect of disconnects) disconnect()
+    }
   }, [])
 
   return (

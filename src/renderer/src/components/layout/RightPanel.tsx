@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { useStore } from '@renderer/state/store'
-import { baseName, isAlive, STATUS_STYLE } from '@renderer/lib/format'
-import { BranchIcon, GearIcon, PlusIcon } from '../icons'
-import { StatusDot } from '../StatusDot'
+import { baseName } from '@renderer/lib/format'
+import { useNow } from '@renderer/lib/clock'
+import { GearIcon, PlusIcon } from '../icons'
+import { AgentCard } from '../AgentCard'
 
 type PanelTab = 'agents' | 'server' | 'settings'
 
@@ -37,6 +38,8 @@ export function RightPanel(): React.JSX.Element {
   const activeAgentId = useStore((s) => s.activeAgentId)
   const activateAgent = useStore((s) => s.activateAgent)
   const openNewAgent = useStore((s) => s.openNewAgent)
+  const showCost = useStore((s) => s.settings.showCost)
+  const now = useNow()
 
   const project = projects.find((p) => p.path === selectedProjectPath)
   const projectName = project?.name ?? (selectedProjectPath ? baseName(selectedProjectPath) : null)
@@ -85,42 +88,17 @@ export function RightPanel(): React.JSX.Element {
             <p className="p-3 text-dim">Este proyecto no tiene agentes abiertos.</p>
           ) : (
             <ul className="flex flex-col gap-1.5 p-2">
-              {agents.map((agent) => {
-                const active = agent.record.id === activeAgentId
-                const { status } = agent.runtime
-                return (
-                  <li key={agent.record.id}>
-                    <button
-                      type="button"
-                      onClick={() => activateAgent(agent.record.id)}
-                      className={`w-full rounded border px-2.5 py-2 text-left ${
-                        active
-                          ? 'border-accent/40 bg-raised'
-                          : 'border-line hover:border-dim hover:bg-hover'
-                      } ${isAlive(status) ? '' : 'opacity-60'}`}
-                    >
-                      <div className="flex items-center gap-2">
-                        <StatusDot status={status} />
-                        <span className="truncate text-fg">{agent.record.title}</span>
-                        {agent.record.kind === 'orchestrator' && (
-                          <span className="ml-auto shrink-0 rounded bg-hover px-1 text-[10px] text-muted">
-                            orquestador
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-1 flex items-center gap-2 pl-4 text-[11px] text-dim">
-                        <span className={STATUS_STYLE[status].text}>{STATUS_STYLE[status].label}</span>
-                        {agent.record.branch && (
-                          <span className="flex min-w-0 items-center gap-1" title={agent.record.branch}>
-                            <BranchIcon className="size-3 shrink-0" />
-                            <span className="truncate">{agent.record.branch}</span>
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  </li>
-                )
-              })}
+              {agents.map((agent) => (
+                <li key={agent.record.id}>
+                  <AgentCard
+                    agent={agent}
+                    active={agent.record.id === activeAgentId}
+                    now={now}
+                    showCost={showCost}
+                    onActivate={() => activateAgent(agent.record.id)}
+                  />
+                </li>
+              ))}
             </ul>
           ))}
       </div>

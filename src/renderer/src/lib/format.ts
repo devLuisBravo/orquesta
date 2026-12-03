@@ -2,6 +2,7 @@ import type {
   AgentStatus,
   EffortLevel,
   PermissionMode,
+  TokenUsage,
   WorktreeBaseModeSource
 } from '@shared/types'
 
@@ -13,17 +14,6 @@ export function baseName(path: string): string {
 
 export function isAlive(status: AgentStatus): boolean {
   return status === 'running' || status === 'closing'
-}
-
-/**
- * Tokens de estado. Las clases salen de los colores `--color-status-*` de styles.css;
- * en la Fase 2 se añaden trabajando (azul), te necesita (naranja) y terminado (verde).
- */
-export const STATUS_STYLE: Record<AgentStatus, { dot: string; text: string; label: string }> = {
-  running: { dot: 'bg-status-idle', text: 'text-fg', label: 'en espera' },
-  closing: { dot: 'bg-status-closing', text: 'text-muted', label: 'cerrando…' },
-  closed: { dot: 'bg-status-closed', text: 'text-dim', label: 'cerrado' },
-  error: { dot: 'bg-status-error', text: 'text-status-error', label: 'error' }
 }
 
 export const EFFORT_LABELS: Record<EffortLevel, string> = {
@@ -47,4 +37,56 @@ export const BASE_SOURCE_LABELS: Record<WorktreeBaseModeSource, string> = {
   settings: '.claude/settings.json',
   user: '~/.claude/settings.json',
   default: 'valor por defecto'
+}
+
+const LOCALE = 'es-ES'
+
+/** Tokens que se muestran: entrada + escritura de caché + salida (la lectura de caché va aparte). */
+export function visibleTokens(tokens: TokenUsage): number {
+  return tokens.input + tokens.cacheCreation + tokens.output
+}
+
+/** "850 t", "12,3k t", "1,2M t". */
+export function formatTokens(count: number): string {
+  if (count < 1000) return `${count} t`
+  if (count < 1_000_000) {
+    return `${(count / 1000).toLocaleString(LOCALE, { maximumFractionDigits: 1 })}k t`
+  }
+  return `${(count / 1_000_000).toLocaleString(LOCALE, { maximumFractionDigits: 1 })}M t`
+}
+
+function formatInt(n: number): string {
+  return n.toLocaleString(LOCALE)
+}
+
+/** Tooltip con el detalle de tokens. */
+export function tokensTooltip(tokens: TokenUsage): string {
+  return [
+    `Entrada: ${formatInt(tokens.input)}`,
+    `Salida: ${formatInt(tokens.output)}`,
+    `Caché escrita: ${formatInt(tokens.cacheCreation)}`,
+    `Caché leída: ${formatInt(tokens.cacheRead)}`,
+    '',
+    'La cifra visible es entrada + caché escrita + salida.'
+  ].join('\n')
+}
+
+/** "~0,12 $ est." */
+export function formatCost(usd: number): string {
+  return `~${usd.toLocaleString(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $ est.`
+}
+
+export const COST_TOOLTIP =
+  'Coste estimado a precio de la API. No es un cobro real: con una suscripción no se factura por tokens.'
+
+/** "ctx 42%" */
+/** Aviso sobre un agente que terminó con error. El mensaje de main manda; el código solo si no hay mensaje. */
+export function errorBanner(exitCode: number | null, errorMessage: string | null): string {
+  const message = errorMessage?.trim().replace(/[.\s]+$/, '')
+  if (message) return `El agente terminó con error: ${message}.`
+  return exitCode !== null ? `El agente terminó con error (código ${exitCode}).` : 'El agente terminó con error.'
+}
+
+export function formatContext(percent: number): string {
+  return `ctx ${Math.round(percent)}%`
 }

@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest'
+import type { AgentActivity, AgentStatus } from '@shared/types'
+import { formatElapsed, mostUrgentState, needsInputCount, stateLabel, visibleState } from './agentState'
+import { errorBanner, formatContext, formatCost, formatTokens, visibleTokens } from './format'
+
+const rt = (status: AgentStatus, activity: AgentActivity = 'idle') => ({ status, activity })
+
+describe('visibleState', () => {
+  it('el proceso manda sobre la actividad', () => {
+    expect(visibleState(rt('closed', 'working'))).toBe('closed')
+    expect(visibleState(rt('closing', 'needs-input'))).toBe('closing')
+    expect(visibleState(rt('error', 'done'))).toBe('failed')
+  })
+
+  it('vivo: se pinta la actividad', () => {
+    for (const a of ['idle', 'working', 'needs-input', 'done', 'failed'] as const) {
+      expect(visibleState(rt('running', a))).toBe(a)
+    }
+  })
+})
+
+describe('mostUrgentState', () => {
+  it('naranja > rojo > azul > verde > gris', () => {
+    expect(mostUrgentState(['done', 'working', 'needs-input', 'failed', 'idle'])).toBe('needs-input')
+    expect(mostUrgentState(['done', 'working', 'failed'])).toBe('failed')
+    expect(mostUrgentState(['done', 'idle', 'working'])).toBe('working')
+    expect(mostUrgentState(['idle', 'done'])).toBe('done')
+  })
+
+  it('null si no hay ninguno encendido', () => {
+    expect(mostUrgentState([])).toBeNull()
+    expect(mostUrgentState(['closed', 'closing'])).toBeNull()
+  })
+})
+
+describe('needsInputCount', () => {
+  it('solo cuenta vivos en naranja', () => {
+    expect(
+      needsInputCount([rt('running', 'needs-input'), rt('running', 'needs-input'), rt('closing', 'needs-input'), rt('running', 'working')])
+    ).toBe(2)
+  })
+})
+
+describe('formatElapsed / stateLabel', () => {
+  const t0 = Date.parse('2026-12-03T10:00:00.000Z')
+  it('formatea minutos y horas', () => {
+    expect(formatElapsed('2026-12-03T10:00:00.000Z', t0 + 30_000)).toBe('<1m')
+    expect(formatElapsed('2026-12-03T10:00:00.000Z', t0 + 4 * 60_000)).toBe('4m')
+    expect(formatElapsed('2026-12-03T10:00:00.000Z', t0 + 65 * 60_000)).toBe('1h 05m')
+    expect(formatElapsed('no-es-fecha', t0)).toBeNull()
+  })
+
+  it('solo "trabajando" lleva el tiempo', () => {
+    const since = { activitySince: '2026-12-03T10:00:00.000Z' }
+    expect(stateLabel('working', since, t0 + 4 * 60_000)).toBe('trabajando · 4m')
+    expect(stateLabel('needs-input', since, t0 + 4 * 60_000)).toBe('te necesita')
+  })
+})
+
+describe('tokens, coste y contexto', () => {
+  it('visibles = entrada + caché escrita + salida (sin caché leída)', () => {
+    expect(visibleTokens({ input: 100, output: 50, cacheCreation: 1000, cacheRead: 99_999 })).toBe(1150)
+  })
+
+  it('formatos en español', () => {
+    expect(formatTokens(999)).toBe('999 t')
+    expect(formatTokens(12_345)).toBe('12,3k t')
+    expect(formatTokens(2_500_000)).toBe('2,5M t')
+    expect(formatCost(0.1234)).toBe('~0,12 $ est.')
+    expect(formatContext(41.6)).toBe('ctx 42%')
+  })
+})
+
+describe('errorBanner', () => {
+  it('usa el mensaje de main sin repetir el código ni duplicar el punto', () => {
+    expect(errorBanner(-1, 'claude terminó con código -1.')).toBe('El agente terminó con error: claude terminó con código -1.')
+    expect(errorBanner(2, null)).toBe('El agente terminó con error (código 2).')
+    expect(errorBanner(null, '  ')).toBe('El agente terminó con error.')
+  })
+})
