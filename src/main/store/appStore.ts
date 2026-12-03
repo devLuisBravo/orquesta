@@ -3,8 +3,9 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { AgentRecordSchema, SpaceSchema } from '@shared/schemas'
-import type { AgentRecord, Space, SpacesState } from '@shared/types'
+import { AgentRecordSchema, AppSettingsSchema, SpaceSchema } from '@shared/schemas'
+import type { AgentRecord, AppSettings, Space, SpacesState } from '@shared/types'
+import { DEFAULT_APP_SETTINGS } from '@shared/types'
 
 export const STORE_FILE = 'orquesta.json'
 const SAVE_DEBOUNCE_MS = 300
@@ -15,13 +16,28 @@ const StoreFileSchema = z.object({
   version: z.literal(1),
   spaces: z.array(SpaceSchema),
   activeSpaceId: z.string().nullable(),
-  agents: z.array(AgentRecordSchema)
+  agents: z.array(AgentRecordSchema),
+  // Fase 2. Opcional (un orquesta.json de la Fase 1 no lo tiene) y laxo: unos ajustes raros
+  // no deben hacer que se aparte todo el archivo como corrupto; se normalizan al cargar.
+  settings: z.unknown().optional()
 })
 
-export type StoreData = z.infer<typeof StoreFileSchema>
+export type StoreData = Omit<z.infer<typeof StoreFileSchema>, 'settings'> & { settings: AppSettings }
 
 export function emptyStoreData(): StoreData {
-  return { version: 1, spaces: [], activeSpaceId: null, agents: [] }
+  return { version: 1, spaces: [], activeSpaceId: null, agents: [], settings: { ...DEFAULT_APP_SETTINGS } }
+}
+
+/** Ajustes guardados sobre los valores por defecto; lo que no valga se queda con el valor por defecto. */
+export function normalizeSettings(raw: unknown): AppSettings {
+  const settings: AppSettings = { ...DEFAULT_APP_SETTINGS }
+  if (typeof raw !== 'object' || raw === null) return settings
+  const src = raw as Record<string, unknown>
+  for (const key of Object.keys(DEFAULT_APP_SETTINGS) as (keyof AppSettings)[]) {
+    const candidate = { ...settings, [key]: src[key] }
+    if (AppSettingsSchema.safeParse(candidate).success) Object.assign(settings, { [key]: src[key] })
+  }
+  return settings
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -78,7 +94,8 @@ export class AppStore {
     }
 
     try {
-      this.data = StoreFileSchema.parse(JSON.parse(raw))
+      const parsed = StoreFileSchema.parse(JSON.parse(raw))
+      this.data = { ...parsed, settings: normalizeSettings(parsed.settings) }
     } catch (error) {
       const backup = `${this.file}.corrupt-${timestampForFile(new Date())}`
       console.warn(`[appStore] ${STORE_FILE} no es válido; se copia a ${backup} y se empieza vacío.`, error)
@@ -140,6 +157,21 @@ export class AppStore {
     if (i === -1) this.data.agents.push(copy)
     else this.data.agents[i] = copy
     this.scheduleSave()
+  }
+
+  getSettings(): AppSettings {
+    return { ...this.data.settings }
+  }
+
+  /** Cambio parcial (ya validado); devuelve los ajustes completos. */
+  setSettings(patch: Partial<AppSettings>): AppSettings {
+    const next = { ...this.data.settings }
+    for (const [k, v] of Object.entries(patch)) {
+      if (v !== undefined) Object.assign(next, { [k]: v })
+    }
+    this.data.settings = AppSettingsSchema.parse(next)
+    this.scheduleSave()
+    return this.getSettings()
   }
 
   scheduleSave(): void {

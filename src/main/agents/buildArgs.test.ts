@@ -41,8 +41,17 @@ describe('buildClaudeArgs', () => {
     ])
   })
 
+  it('--settings al final, con la ruta tal cual', () => {
+    const settingsPath = 'C:\\Users\\Luis B\\AppData\\Roaming\\orquesta\\claude-session-settings.json'
+    const args = buildClaudeArgs({ sessionId: ID, title: 't', model: 'opus', settingsPath })
+    expect(args).toEqual(['--session-id', ID, '--name', 't', '--model', 'opus', '--settings', settingsPath])
+    expect(buildSpawnCommand('C:\\x\\claude.exe', args, 'win32').args).toBe(
+      `--session-id ${ID} --name t --model opus --settings "${settingsPath}"`
+    )
+  })
+
   it('omite los opcionales vacíos o null', () => {
-    const args = buildClaudeArgs({ sessionId: ID, title: 't', agentName: null, worktreeSlug: '', model: null })
+    const args = buildClaudeArgs({ sessionId: ID, title: 't', agentName: null, worktreeSlug: '', model: null, settingsPath: null })
     expect(args).toEqual(['--session-id', ID, '--name', 't'])
   })
 })

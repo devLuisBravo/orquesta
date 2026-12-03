@@ -6,13 +6,20 @@ import { EVENT } from '@shared/ipc'
 import type { EventContract } from '@shared/ipc'
 import type { AppInfo } from '@shared/types'
 import { AgentManager } from './agents/agentManager'
+import type { AgentSessionHooks } from './agents/agentManager'
 import { windowsProcessOps } from './agents/processTree'
 import { currentBranch } from './agents/worktree'
 import { claudeVersion, findClaude } from './env/claudeBin'
-import { resolveShellEnv } from './env/shellEnv'
+import { cleanEnv, resolveShellEnv } from './env/shellEnv'
 import type { Env } from './env/shellEnv'
+import { createHookRouter } from './hooks/hookRouter'
+import { HookServer } from './hooks/hookServer'
+import { findNode, writeSessionFiles } from './hooks/sessionSettings'
 import { registerIpc } from './ipc'
+import { appUserModelId, Notifier } from './notify'
 import { nodePtyFactory } from './pty/ptyFactory'
+import { RateLimitsState } from './stats/rateLimits'
+import { claudeProjectsDir, UsageTracker } from './stats/transcriptUsage'
 import { AppStore } from './store/appStore'
 
 let mainWindow: BrowserWindow | null = null
@@ -52,12 +59,34 @@ function send<C extends keyof EventContract>(channel: C, payload: EventContract[
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload)
 }
 
-const manager = new AgentManager({
+const notifier = new Notifier({
+  getWindow: () => mainWindow,
+  focusAgent: (agentId) => send(EVENT.focusAgent, agentId)
+})
+
+// Transcripts: solo dentro de `<CLAUDE_CONFIG_DIR o ~/.claude>/projects` (con el entorno resuelto en cuanto llegue).
+let projectsDir = claudeProjectsDir(cleanEnv(process.env))
+const usage = new UsageTracker({
+  projectsDir: () => projectsDir,
+  onUpdate: (agentId, tokens) => manager.setTokens(agentId, tokens)
+})
+const rateLimits = new RateLimitsState()
+
+const manager: AgentManager = new AgentManager({
   ptyFactory: nodePtyFactory,
   platform: process.platform,
   persist: (record) => store.upsertAgent(record),
   emitData: (event) => send(EVENT.agentData, event),
   emitUpdate: (info) => send(EVENT.agentUpdate, info),
+  emitAlert: (alert) => {
+    send(EVENT.agentAlert, alert)
+    try {
+      notifier.alert(manager.get(alert.agentId), alert.kind)
+    } catch (error) {
+      console.error('[notify] No se pudo mostrar el aviso:', error)
+    }
+  },
+  onRemoved: (id) => usage.forget(id),
   pathExists: async (path) => {
     try {
       await fs.stat(path)
@@ -69,6 +98,44 @@ const manager = new AgentManager({
   currentBranch: async (dir) => currentBranch(dir, await envPromise),
   processOps: process.platform === 'win32' ? windowsProcessOps : null
 })
+
+const hookServer = new HookServer(
+  createHookRouter({
+    agents: manager,
+    usage,
+    rateLimits,
+    emitRateLimits: (limits) => send(EVENT.rateLimits, limits)
+  })
+)
+let sessionHooksPromise: Promise<AgentSessionHooks | null> | null = null
+
+/**
+ * Servidor de hooks y archivos de sesión (`--settings` y status line), una vez por arranque.
+ * Si algo falla, los agentes se lanzan como en la Fase 1 (sin colores ni tokens).
+ */
+function getSessionHooks(): Promise<AgentSessionHooks | null> {
+  if (!sessionHooksPromise) {
+    sessionHooksPromise = (async () => {
+      try {
+        const port = await hookServer.start()
+        const env = await envPromise
+        projectsDir = claudeProjectsDir(env)
+        const files = await writeSessionFiles({
+          userDataDir: app.getPath('userData'),
+          port,
+          nodePath: await findNode(env),
+          electronPath: process.execPath,
+          platform: process.platform
+        })
+        return { settingsPath: files.settingsPath, token: hookServer.token, port }
+      } catch (error) {
+        console.error('[hooks] No se pudo preparar el servidor de hooks; los agentes no informarán de su estado:', error)
+        return null
+      }
+    })()
+  }
+  return sessionHooksPromise
+}
 
 function hardenSessions(): void {
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
@@ -116,10 +183,13 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
-      webviewTag: false
+      webviewTag: false,
+      // Los sonidos de aviso (Web Audio) tienen que poder sonar sin un clic previo.
+      autoplayPolicy: 'no-user-gesture-required'
     }
   })
   mainWindow = win
+  notifier.attach(win)
 
   win.once('ready-to-show', () => win.show())
 
@@ -161,6 +231,8 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow.focus()
   })
 
+  if (process.platform === 'win32') app.setAppUserModelId(appUserModelId(app.isPackaged, process.execPath))
+
   void app.whenReady().then(async () => {
     hardenSessions()
     try {
@@ -174,9 +246,13 @@ if (!app.requestSingleInstanceLock()) {
       manager,
       getEnv: () => envPromise,
       getAppInfo,
-      homeDir: homedir()
+      homeDir: homedir(),
+      getSessionHooks,
+      getRateLimits: () => rateLimits.get(),
+      setBadge: (count, pngDataUrl) => notifier.setBadge(count, pngDataUrl)
     })
     void getAppInfo()
+    void getSessionHooks()
     createWindow()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -190,6 +266,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on('will-quit', (event) => {
     if (flushed) return
     event.preventDefault()
+    usage.dispose()
+    void hookServer.stop()
     store
       .flush()
       .catch((error) => console.error('[app] No se pudo guardar al salir:', error))
