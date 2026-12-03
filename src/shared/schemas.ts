@@ -10,7 +10,10 @@ import {
   type AgentRecord,
   type AgentWorktree,
   type AppSettings,
+  type DevServerConfig,
+  type DevServerConfigInput,
   type LaunchRequest,
+  SETUP_TASKS,
   type Space
 } from './types'
 
@@ -47,6 +50,9 @@ export const AgentStatusSchema = z.enum(AGENT_STATUSES)
 export const AgentKindSchema = z.enum(['orchestrator', 'claude'])
 
 const TermSizeSchema = z.int().min(2).max(1000)
+
+/** `agent_id` de un subagente: no es un UUID ("a1142872bce5dad34", "agent-abc123"). */
+export const SubagentIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/, 'Id de subagente no válido')
 
 export const LaunchRequestSchema: z.ZodType<LaunchRequest> = z.object({
   projectPath: PathSchema,
@@ -92,18 +98,67 @@ export const AgentRecordSchema: z.ZodType<AgentRecord> = z.object({
 
 export const AppSettingsSchema: z.ZodType<AppSettings> = z.object({
   soundEnabled: z.boolean(),
-  volume: z.number().min(0).max(1),
-  showCost: z.boolean()
+  volume: z.number().min(0).max(1)
 })
 
 /** Cambio parcial de ajustes: solo claves conocidas. */
 export const AppSettingsPatchSchema: z.ZodType<Partial<AppSettings>> = z
   .object({
     soundEnabled: z.boolean().optional(),
-    volume: z.number().min(0).max(1).optional(),
-    showCost: z.boolean().optional()
+    volume: z.number().min(0).max(1).optional()
   })
   .strict()
+
+// ── Fase 3: servidores de desarrollo ──
+
+export const ServerNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'El nombre es obligatorio')
+  .max(60, 'El nombre es demasiado largo (máx. 60)')
+  .refine((s) => !CONTROL_CHARS.test(s), 'El nombre no puede tener saltos de línea ni caracteres de control')
+
+/** Una sola línea: se pasa tal cual a la shell del usuario. */
+export const ServerCommandSchema = z
+  .string()
+  .trim()
+  .min(1, 'El comando es obligatorio')
+  .max(2000, 'El comando es demasiado largo')
+  .refine((s) => !CONTROL_CHARS.test(s), 'El comando debe ir en una sola línea')
+
+/** Subcarpeta relativa ('' = raíz): sin rutas absolutas ni `..`. main comprueba además que no salga del proyecto. */
+export const ServerCwdSchema = z
+  .string()
+  .trim()
+  .max(1024)
+  .refine((s) => !CONTROL_CHARS.test(s), 'Subcarpeta con caracteres no válidos')
+  .refine((s) => !/^([\\/]|[A-Za-z]:)/.test(s), 'La subcarpeta debe ser relativa al proyecto')
+  .refine((s) => !s.split(/[\\/]+/).includes('..'), 'La subcarpeta no puede salir del proyecto')
+
+export const PortSchema = z.int().min(1).max(65535)
+
+export const ServerEnvSchema = z
+  .record(
+    z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Nombre de variable no válido').max(200),
+    z.string().max(10_000).refine((s) => !s.includes('\u0000'), 'Valor con caracteres no válidos')
+  )
+  .refine((env) => Object.keys(env).length <= 100, 'Demasiadas variables (máx. 100)')
+
+const devServerFields = {
+  projectPath: PathSchema,
+  name: ServerNameSchema,
+  command: ServerCommandSchema,
+  cwd: ServerCwdSchema,
+  port: PortSchema.nullable(),
+  env: ServerEnvSchema
+}
+
+export const DevServerConfigSchema: z.ZodType<DevServerConfig> = z.object({ id: IdSchema, ...devServerFields })
+
+export const DevServerConfigInputSchema: z.ZodType<DevServerConfigInput> = z.object({
+  id: IdSchema.optional(),
+  ...devServerFields
+})
 
 /** Imagen PNG pequeña (insignia de la barra de tareas) como data URL. */
 const BadgeImageSchema = z
@@ -147,7 +202,21 @@ export const invokeArgSchemas: InvokeArgSchemas = {
   [INVOKE.settingsGet]: z.tuple([]),
   [INVOKE.settingsSet]: z.tuple([AppSettingsPatchSchema]),
   [INVOKE.rateLimitsGet]: z.tuple([]),
-  [INVOKE.setBadge]: z.tuple([z.int().min(0).max(999), BadgeImageSchema.nullable()])
+  [INVOKE.setBadge]: z.tuple([z.int().min(0).max(999), BadgeImageSchema.nullable()]),
+  [INVOKE.claudeRecheck]: z.tuple([]),
+  [INVOKE.claudeAuthStatus]: z.tuple([]),
+  [INVOKE.setupRun]: z.tuple([z.enum(SETUP_TASKS), TermSizeSchema, TermSizeSchema]),
+  // El `agent_id` de un subagente no es un UUID ("a1142872bce5dad34"): solo [A-Za-z0-9_-].
+  [INVOKE.agentSubagentPeek]: z.tuple([IdSchema, SubagentIdSchema]),
+  [INVOKE.serversList]: z.tuple([]),
+  [INVOKE.serverSave]: z.tuple([DevServerConfigInputSchema]),
+  [INVOKE.serverDelete]: z.tuple([IdSchema]),
+  [INVOKE.serverDetect]: z.tuple([PathSchema]),
+  [INVOKE.serverStart]: z.tuple([IdSchema, z.boolean(), TermSizeSchema, TermSizeSchema]),
+  [INVOKE.serverStop]: z.tuple([IdSchema]),
+  [INVOKE.serverRestart]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
+  [INVOKE.serverOpen]: z.tuple([IdSchema]),
+  [INVOKE.procBuffer]: z.tuple([IdSchema])
 }
 
 type SendArgSchemas = {
@@ -157,5 +226,7 @@ type SendArgSchemas = {
 /** Validación de los argumentos de cada canal send. */
 export const sendArgSchemas: SendArgSchemas = {
   [SEND.agentWrite]: z.tuple([IdSchema, z.string().max(1_000_000)]),
-  [SEND.agentResize]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema])
+  [SEND.agentResize]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
+  [SEND.procWrite]: z.tuple([IdSchema, z.string().max(1_000_000)]),
+  [SEND.procResize]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema])
 }

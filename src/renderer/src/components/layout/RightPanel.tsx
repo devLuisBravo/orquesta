@@ -38,7 +38,6 @@ export function RightPanel(): React.JSX.Element {
   const activeAgentId = useStore((s) => s.activeAgentId)
   const activateAgent = useStore((s) => s.activateAgent)
   const openNewAgent = useStore((s) => s.openNewAgent)
-  const showCost = useStore((s) => s.settings.showCost)
   const now = useNow()
 
   const project = projects.find((p) => p.path === selectedProjectPath)
@@ -94,7 +93,6 @@ export function RightPanel(): React.JSX.Element {
                     agent={agent}
                     active={agent.record.id === activeAgentId}
                     now={now}
-                    showCost={showCost}
                     onActivate={() => activateAgent(agent.record.id)}
                   />
                 </li>

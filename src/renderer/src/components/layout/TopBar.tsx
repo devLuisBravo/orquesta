@@ -94,24 +94,13 @@ function SoundPanel(): React.JSX.Element {
 }
 
 function AppSettingsPanel(): React.JSX.Element {
-  const showCost = useStore((s) => s.settings.showCost)
-  const updateSettings = useStore((s) => s.updateSettings)
+  const appInfo = useStore((s) => s.appInfo)
 
   return (
-    <label className="flex items-start gap-2">
-      <input
-        type="checkbox"
-        className="mt-0.5"
-        checked={showCost}
-        onChange={(e) => updateSettings({ showCost: e.target.checked })}
-      />
-      <span>
-        Mostrar coste estimado (precio API)
-        <span className="mt-0.5 block text-[11px] text-dim">
-          Es una estimación a precio de API, no un cobro real.
-        </span>
-      </span>
-    </label>
+    <div className="flex flex-col gap-1 text-[11px] text-dim">
+      <span>Orquesta {appInfo?.appVersion ?? ''}</span>
+      <span>Claude Code {appInfo?.claudeVersion ?? 'no encontrado'}</span>
+    </div>
   )
 }
 

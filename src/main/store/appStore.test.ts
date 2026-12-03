@@ -135,7 +135,7 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
   it('settings y currentSessionId: ida y vuelta', async () => {
     const a = new AppStore(dir)
     await a.load()
-    expect(a.setSettings({ volume: 0.2, soundEnabled: false })).toEqual({ soundEnabled: false, volume: 0.2, showCost: true })
+    expect(a.setSettings({ volume: 0.2, soundEnabled: false })).toEqual({ soundEnabled: false, volume: 0.2 })
     a.upsertAgent({
       ...agent('aaaaaaaa-2222-4333-8444-555555555555', 'closed'),
       currentSessionId: 'bbbbbbbb-2222-4333-8444-555555555555'
@@ -143,16 +143,17 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
     await a.flush()
     const b = new AppStore(dir)
     await b.load()
-    expect(b.getSettings()).toEqual({ soundEnabled: false, volume: 0.2, showCost: true })
+    expect(b.getSettings()).toEqual({ soundEnabled: false, volume: 0.2 })
     expect(b.getAgents()[0]?.currentSessionId).toBe('bbbbbbbb-2222-4333-8444-555555555555')
   })
 
   it('ajustes inválidos en disco: se corrige solo esa clave, sin apartar el archivo', async () => {
-    const data = { version: 1, spaces: [], activeSpaceId: null, agents: [], settings: { volume: 7, showCost: false, extra: 1 } }
+    const data = { version: 1, spaces: [], activeSpaceId: null, agents: [], settings: { volume: 7, soundEnabled: false, showCost: false, extra: 1 } }
     await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(data), 'utf8')
     const s = new AppStore(dir)
     await s.load()
-    expect(s.getSettings()).toEqual({ ...DEFAULT_APP_SETTINGS, showCost: false })
+    // `showCost` (Fase 2) y claves desconocidas se ignoran; el volumen inválido vuelve al valor por defecto.
+    expect(s.getSettings()).toEqual({ ...DEFAULT_APP_SETTINGS, soundEnabled: false })
     expect((await fs.readdir(dir)).some((f) => f.includes('.corrupt-'))).toBe(false)
   })
 
