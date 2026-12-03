@@ -1,5 +1,6 @@
 import { agentsOfProject, selectedLayout, useStore } from '@renderer/state/store'
 import { baseName } from '@renderer/lib/format'
+import { containerOf } from '@renderer/lib/paths'
 import { useNow } from '@renderer/lib/clock'
 import { conversationGone } from '@renderer/lib/history'
 import type { RightTab } from '@renderer/lib/uiMemory'
@@ -34,11 +35,14 @@ export function RightPanel(): React.JSX.Element {
   const renameAgent = useStore((s) => s.renameAgent)
   const requestDelete = useStore((s) => s.requestDelete)
   const windows = useStore((s) => s.isWindows())
+  const spaces = useStore((s) => s.spaces)
   const now = useNow()
 
   const project = projects.find((p) => p.path === selectedProjectPath)
   const projectName = project?.name ?? (selectedProjectPath ? baseName(selectedProjectPath) : null)
   const agents = selectedProjectPath ? agentsOfProject(allAgents, selectedProjectPath, windows) : []
+  // Space más interior que contiene el proyecto: «self / orquesta», con el space atenuado.
+  const space = selectedProjectPath ? containerOf(spaces, selectedProjectPath, windows) : null
 
   return (
     <aside className="flex w-72 shrink-0 flex-col border-l border-line bg-panel">
@@ -48,6 +52,14 @@ export function RightPanel(): React.JSX.Element {
           className={`mt-1 truncate ${projectName ? 'text-fg' : 'text-dim'}`}
           title={selectedProjectPath ?? undefined}
         >
+          {space && projectName && (
+            <>
+              <span className="text-dim" title={space.path}>
+                {space.name}
+              </span>
+              <span className="text-dim"> / </span>
+            </>
+          )}
           {projectName ?? 'Ninguno seleccionado'}
         </div>
       </div>
@@ -104,7 +116,9 @@ export function RightPanel(): React.JSX.Element {
                         shown={layout.panes.some((p) => p.kind === 'agent' && p.id === agent.record.id)}
                         now={now}
                         onActivate={() => showInFocused({ kind: 'agent', id: agent.record.id })}
-                        onOpenBeside={() => openBeside({ kind: 'agent', id: agent.record.id })}
+                        onOpenBeside={
+                          agents.length > 1 ? () => openBeside({ kind: 'agent', id: agent.record.id }) : undefined
+                        }
                         onColorChange={(color) => void setAgentColor(agent.record.id, color)}
                         onRename={(title) => void renameAgent(agent.record.id, title)}
                         onDelete={conversationGone(agent) ? () => requestDelete(agent.record.id) : undefined}
