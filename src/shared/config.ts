@@ -1,0 +1,325 @@
+// Fase 4: ajustes del proyecto. Tipos, constantes y plantillas compartidas (sin Node ni DOM).
+// Formatos comprobados en https://code.claude.com/docs (settings, env-vars, sub-agents, skills, hooks, mcp, memory).
+
+/** Valor JSON (lo que se puede guardar en settings, `.mcp.json` o el frontmatter). */
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
+
+export const CLAUDE_MD_FILES = ['CLAUDE.md', '.claude/CLAUDE.md', 'CLAUDE.local.md'] as const
+export type ClaudeMdFile = (typeof CLAUDE_MD_FILES)[number]
+
+/** shared = `.claude/settings.json` (se versiona); local = `.claude/settings.local.json` (solo yo). */
+export const SETTINGS_SCOPES = ['shared', 'local'] as const
+export type SettingsScope = (typeof SETTINGS_SCOPES)[number]
+
+/**
+ * Archivo de configuración de un proyecto. El renderer nunca manda rutas: main resuelve la ruta
+ * dentro del repo a partir de esto. `agent` = `.claude/agents/<file>.md`; `skill` = `.claude/skills/<dir>/SKILL.md`.
+ */
+export type ConfigFileRef =
+  | { kind: 'claudeMd'; file: ClaudeMdFile }
+  | { kind: 'settings'; scope: SettingsScope }
+  | { kind: 'agent'; file: string }
+  | { kind: 'skill'; dir: string }
+  | { kind: 'mcp' }
+
+export interface ConfigFileSnapshot {
+  ref: ConfigFileRef
+  /** Relativa al proyecto, con `/` (para mostrarla). */
+  relPath: string
+  exists: boolean
+  /** '' si no existe. */
+  content: string
+  /** Huella (sha256) de lo leído; null si no existe. `configApply` la usa para detectar cambios externos. */
+  hash: string | null
+}
+
+// ── Resumen del proyecto ──
+
+export interface AgentFileSummary {
+  /** Nombre del archivo sin `.md`. */
+  file: string
+  relPath: string
+  /** `name` del frontmatter (es lo que usa `--agent`). */
+  name: string | null
+  description: string | null
+  model: string | null
+  /** Error de lectura o de frontmatter, en español. */
+  error: string | null
+}
+
+export interface SkillSummary {
+  dir: string
+  relPath: string
+  name: string | null
+  description: string | null
+  /** La carpeta solo tiene `SKILL.md`: solo entonces se puede borrar desde la app. */
+  onlySkillMd: boolean
+  error: string | null
+}
+
+export type McpServerKind = 'stdio' | 'http' | 'sse' | 'unknown'
+
+export interface McpServerSummary {
+  name: string
+  kind: McpServerKind
+  /** Una línea: el comando con sus argumentos, o la URL. */
+  summary: string
+  /** El objeto tal cual está en `.mcp.json` (para el formulario). */
+  config: { [key: string]: JsonValue }
+}
+
+/** Un hook de un settings del proyecto. Solo los de tipo `command` se editan con formulario. */
+export interface HookEntry {
+  scope: SettingsScope
+  event: string
+  /** Posición del grupo `{matcher, hooks}` dentro del evento y del hook dentro del grupo. */
+  groupIndex: number
+  hookIndex: number
+  matcher: string
+  hook: { [key: string]: JsonValue }
+}
+
+/** Hook desactivado: se quitó del archivo y su copia se guarda en `orquesta.json`. */
+export interface DisabledHook {
+  id: string
+  projectPath: string
+  scope: SettingsScope
+  event: string
+  matcher: string
+  hook: { [key: string]: JsonValue }
+  /** ISO */
+  disabledAt: string
+}
+
+export interface ProjectConfigOverview {
+  projectPath: string
+  claudeMd: { file: ClaudeMdFile; exists: boolean }[]
+  settings: { scope: SettingsScope; exists: boolean; error: string | null }[]
+  /** `.claude/agents/orquestador.md`, si existe. */
+  orchestrator: AgentFileSummary | null
+  /** El resto de `.claude/agents/*.md`. */
+  agents: AgentFileSummary[]
+  skills: SkillSummary[]
+  mcp: { exists: boolean; error: string | null; servers: McpServerSummary[] }
+  hooks: HookEntry[]
+  disabledHooks: DisabledHook[]
+}
+
+// ── Cambios ──
+
+/** Hook de comando (el que se edita con formulario). */
+export interface CommandHook {
+  type: 'command'
+  command: string
+  args?: string[]
+  /** Segundos. */
+  timeout?: number
+  async?: boolean
+  shell?: 'bash' | 'powershell'
+}
+
+/** Servidor MCP: stdio (`command`) o http (`type: "http"`, `url`). Las claves desconocidas se conservan. */
+export type McpServerConfig =
+  | { type?: 'stdio'; command: string; args?: string[]; env?: Record<string, string> }
+  | { type: 'http'; url: string; headers?: Record<string, string> }
+
+/**
+ * Un cambio en la configuración del proyecto. Main lo aplica sobre el archivo actual conservando
+ * lo que no se toca (claves desconocidas, orden, comentarios del YAML y el cuerpo del markdown).
+ * En frontmatter y settings, `null` en un valor = quitar esa clave.
+ */
+export type ConfigEdit =
+  /** Contenido completo (CLAUDE.md, y la vista «JSON / texto crudo» de cualquier archivo). */
+  | { kind: 'text'; ref: ConfigFileRef; content: string }
+  /** Cambios en un settings: `path` dentro del JSON (p. ej. ['env', 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS']). */
+  | { kind: 'settingsSet'; scope: SettingsScope; changes: { path: string[]; value: JsonValue }[] }
+  /** Crear o editar `.claude/agents/<file>.md`. Con `previousFile` distinto, además se renombra el archivo. */
+  | {
+      kind: 'agentSave'
+      file: string
+      previousFile?: string
+      frontmatter: { [key: string]: JsonValue }
+      body: string
+    }
+  /** Crear o editar `.claude/skills/<dir>/SKILL.md`. Con `previousDir` distinto, se renombra la carpeta. */
+  | {
+      kind: 'skillSave'
+      dir: string
+      previousDir?: string
+      frontmatter: { [key: string]: JsonValue }
+      body: string
+    }
+  /** Borrar un agente o una skill (esta, solo si su carpeta no tiene más que SKILL.md). */
+  | { kind: 'delete'; ref: Extract<ConfigFileRef, { kind: 'agent' | 'skill' }> }
+  /** Alta, edición (con `previousName` para renombrar) o borrado (`server: null`) en `.mcp.json`. */
+  | { kind: 'mcpSet'; name: string; previousName?: string; server: McpServerConfig | null }
+  | { kind: 'hookAdd'; scope: SettingsScope; event: string; matcher: string; hook: CommandHook }
+  | {
+      kind: 'hookUpdate'
+      scope: SettingsScope
+      event: string
+      groupIndex: number
+      hookIndex: number
+      matcher: string
+      hook: CommandHook
+    }
+  | { kind: 'hookDelete'; scope: SettingsScope; event: string; groupIndex: number; hookIndex: number }
+  /** Lo quita del archivo y guarda una copia en `orquesta.json`. */
+  | { kind: 'hookDisable'; scope: SettingsScope; event: string; groupIndex: number; hookIndex: number }
+  /** Lo devuelve al archivo y borra la copia. */
+  | { kind: 'hookEnable'; disabledId: string }
+
+export type DiffLine =
+  | { type: 'context' | 'add' | 'remove'; text: string; oldLine: number | null; newLine: number | null }
+  /** Tramo sin cambios que no se muestra. */
+  | { type: 'skip'; count: number }
+
+export interface ConfigFileChange {
+  relPath: string
+  action: 'create' | 'modify' | 'delete'
+  before: string
+  after: string
+  /** Diff por líneas con 3 de contexto. */
+  diff: DiffLine[]
+}
+
+export interface ConfigPreview {
+  /** Puede tocar más de un archivo (renombrar un agente). Vacío si no cambia nada. */
+  changes: ConfigFileChange[]
+  /** Errores de validación en español. Con alguno, `configApply` se niega a escribir. */
+  errors: string[]
+  /** Avisos que no impiden guardar (p. ej. «puede necesitar una sesión nueva»). */
+  warnings: string[]
+  /** Huellas de lo leído (por `relPath`; null = no existía): se pasan tal cual a `configApply`. */
+  baseHashes: Record<string, string | null>
+}
+
+/** Archivos de configuración de un proyecto que cambiaron en disco (fuera de la app o por ella). */
+export interface ConfigChangedEvent {
+  projectPath: string
+  relPaths: string[]
+}
+
+// ── Valores de los formularios (documentados) ──
+
+export const SUBAGENT_ENV = {
+  /** Subagentes a la vez en una sesión. Entero positivo; por defecto, al menos 20. */
+  maxConcurrent: 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS',
+  /** Niveles de subagentes por debajo de la conversación. Entero positivo; por defecto 3; 1 = sin anidar. */
+  maxDepth: 'CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH',
+  /** Modelo por defecto de los subagentes: alias, ID completo o `inherit` (= sin definir). */
+  model: 'CLAUDE_CODE_SUBAGENT_MODEL',
+  /** Esfuerzo por defecto de los subagentes: low … max. */
+  effort: 'CLAUDE_CODE_SUBAGENT_EFFORT'
+} as const
+
+export const SUBAGENT_MODELS = ['inherit', 'sonnet', 'opus', 'haiku', 'fable'] as const
+/** Colores de `color` en el frontmatter de un subagente (los de Claude Code, no los de Orquesta). */
+export const SUBAGENT_FRONTMATTER_COLORS = ['red', 'blue', 'green', 'yellow', 'purple', 'orange', 'pink', 'cyan'] as const
+export const SUBAGENT_MEMORY_SCOPES = ['user', 'project', 'local'] as const
+/** Herramientas habituales para el selector de `tools` (se pueden escribir otras, p. ej. de MCP). */
+export const KNOWN_TOOLS = [
+  'Read',
+  'Edit',
+  'Write',
+  'Glob',
+  'Grep',
+  'Bash',
+  'PowerShell',
+  'WebFetch',
+  'WebSearch',
+  'Agent',
+  'NotebookEdit'
+] as const
+
+/** Eventos de hook documentados (34). */
+export const HOOK_EVENT_NAMES = [
+  'SessionStart',
+  'Setup',
+  'UserPromptSubmit',
+  'UserPromptExpansion',
+  'PreSkillShellCommand',
+  'PreToolUse',
+  'PermissionRequest',
+  'PermissionDenied',
+  'PostToolUse',
+  'PostToolUseFailure',
+  'PostToolBatch',
+  'Notification',
+  'MessageDisplay',
+  'SubagentStart',
+  'SubagentStop',
+  'TaskCreated',
+  'TaskCompleted',
+  'Stop',
+  'StopFailure',
+  'TeammateIdle',
+  'InstructionsLoaded',
+  'ConfigChange',
+  'CwdChanged',
+  'DirectoryAdded',
+  'FileChanged',
+  'WorktreeCreate',
+  'WorktreeRemove',
+  'PreCompact',
+  'PostCompact',
+  'PreModelSwitch',
+  'PostModelSwitch',
+  'Elicitation',
+  'ElicitationResult',
+  'SessionEnd'
+] as const
+
+/** Archivo del orquestador (el que usa «+ Nuevo agente» con tipo Orquestador). */
+export const ORCHESTRATOR_FILE = 'orquestador'
+
+// ── Plantillas ──
+
+export const ORCHESTRATOR_TEMPLATE = {
+  frontmatter: {
+    name: 'orquestador',
+    description:
+      'Orquestador del proyecto: planifica, reparte el trabajo en subagentes y verifica el resultado. Úsalo como agente principal de la sesión.',
+    model: 'inherit'
+  },
+  body: `Eres el orquestador de este proyecto. Hablas con el usuario, decides y repartes; el trabajo grande lo hacen subagentes.
+
+## Cómo trabajas
+- Antes de tocar código, entiende la tarea. Si es grande, propón un plan corto y espera aprobación.
+- Lo pequeño (leer un archivo, una búsqueda, una edición puntual) hazlo tú.
+- Lo grande o lo que se puede hacer en paralelo, delégalo en subagentes con un encargo completo: objetivo, archivos, reglas, qué no tocar y cómo verificar.
+- Cada subagente con un módulo y archivos propios, para que no se pisen. No lances más a la vez de los que puedas revisar.
+- Revisa lo que entregan: no des nada por hecho sin comprobarlo (tests, typecheck, ejecutar).
+
+## Al terminar
+- Resume qué se hizo, qué se comprobó y qué queda pendiente.
+- Si algo falló o no se pudo verificar, dilo con la evidencia.
+`
+} as const
+
+export const AGENT_TEMPLATE = {
+  frontmatter: {
+    name: 'nuevo-agente',
+    description: 'Cuándo debe usarlo el orquestador y para qué.',
+    model: 'inherit'
+  },
+  body: `Eres un subagente especializado en …
+
+## Cómo trabajas
+- …
+
+## Qué devuelves
+- Un informe corto: qué hiciste, qué comprobaste y qué queda pendiente.
+`
+} as const
+
+export const SKILL_TEMPLATE = {
+  frontmatter: {
+    name: 'nueva-skill',
+    description: 'Qué hace esta skill y cuándo usarla.'
+  },
+  body: `# Nueva skill
+
+Instrucciones paso a paso…
+`
+} as const
