@@ -191,3 +191,35 @@ describe('RateLimitsState', () => {
     expect(s.get().sevenDay).toEqual({ usedPercentage: 9, resetsAt: NOW / 1000 + 7200 })
   })
 })
+
+describe('RateLimitsState: guardado y carga (1.0.3)', () => {
+  const FIVE = { usedPercentage: 5, resetsAt: NOW / 1000 + 120 }
+  const SEVEN = { usedPercentage: 9, resetsAt: NOW / 1000 + 7200 }
+
+  it('guarda al cambiar y, sin cambios, como mucho cada persistEveryMs; restore conserva updatedAt', () => {
+    let now = NOW
+    const saved: RateLimits[] = []
+    const s = new RateLimitsState(() => now, { onPersist: (l) => saved.push(l), persistEveryMs: 60_000 })
+    s.update({ fiveHour: FIVE, sevenDay: SEVEN })
+    now += 1000
+    s.update({ fiveHour: FIVE, sevenDay: SEVEN })
+    expect(saved).toHaveLength(1)
+    now += 60_000
+    s.update({ fiveHour: FIVE, sevenDay: SEVEN })
+    expect(saved).toHaveLength(2)
+    expect(saved[1]?.updatedAt).toBe(new Date(NOW + 61_000).toISOString())
+
+    // Ida y vuelta: otro arranque ve lo guardado desde el primer momento, con su hora real.
+    const next = new RateLimitsState(() => NOW + 62_000)
+    next.restore(saved[1] as RateLimits)
+    expect(next.get()).toEqual({ fiveHour: FIVE, sevenDay: SEVEN, updatedAt: new Date(NOW + 61_000).toISOString() })
+  })
+
+  it('una ventana vencida al cargar no se muestra', () => {
+    const s = new RateLimitsState(() => NOW)
+    s.restore({ fiveHour: { usedPercentage: 80, resetsAt: NOW / 1000 - 1 }, sevenDay: SEVEN, updatedAt: '2026-12-02T10:00:00.000Z' })
+    expect(s.get()).toEqual({ fiveHour: null, sevenDay: SEVEN, updatedAt: '2026-12-02T10:00:00.000Z' })
+    s.restore(null)
+    expect(s.get().sevenDay).toEqual(SEVEN)
+  })
+})

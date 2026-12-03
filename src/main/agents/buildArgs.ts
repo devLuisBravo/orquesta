@@ -14,11 +14,13 @@ export interface ClaudeArgsInput {
   permissionMode?: PermissionMode | null
   /** Settings de sesión de Orquesta (hooks y status line) para `--settings`. */
   settingsPath?: string | null
+  /** Instrucciones de orquestador para `--append-system-prompt-file`. */
+  appendSystemPromptFile?: string | null
 }
 
 /**
  * `--session-id <uuid> --name <título> [--agent <n>] [-w <slug>] [--model] [--effort] [--permission-mode]
- * [--settings <ruta>]`
+ * [--settings <ruta>] [--append-system-prompt-file <ruta>]`
  */
 export function buildClaudeArgs(input: ClaudeArgsInput): string[] {
   const args = ['--session-id', input.sessionId, '--name', input.title]
@@ -28,6 +30,7 @@ export function buildClaudeArgs(input: ClaudeArgsInput): string[] {
   if (input.effort) args.push('--effort', input.effort)
   if (input.permissionMode) args.push('--permission-mode', input.permissionMode)
   if (input.settingsPath) args.push('--settings', input.settingsPath)
+  if (input.appendSystemPromptFile) args.push('--append-system-prompt-file', input.appendSystemPromptFile)
   return args
 }
 
@@ -37,21 +40,28 @@ export interface ClaudeResumeArgsInput {
   /** Solo si el worktree sigue existiendo; si no, se reanuda en la raíz sin `--worktree`. */
   worktreeSlug?: string | null
   permissionMode?: PermissionMode | null
+  /** El esfuerzo no se conserva al reanudar (vuelve el de los ajustes de Claude): se pasa otra vez. Probado con 2.1.335. */
+  effort?: EffortLevel | null
   /** `--settings` no se restaura al reanudar: hay que volver a pasarlo. */
   settingsPath?: string | null
+  /** Se vuelve a pasar: con `--resume` se aplica a partir de la siguiente compactación. */
+  appendSystemPromptFile?: string | null
 }
 
 /**
- * `[--worktree <slug>] --resume <id> [--permission-mode] [--settings <ruta>]`.
- * Nunca `--session-id` (reutiliza el mismo id), ni `--model` (se conserva), ni `--agent`, `--effort`
- * o `--name` (no está documentado combinarlos con `--resume`).
+ * `[--worktree <slug>] --resume <id> [--permission-mode] [--effort] [--settings <ruta>] [--append-system-prompt-file <ruta>]`.
+ * Nunca `--session-id` (reutiliza el mismo id), ni `--model` (se conserva), ni `--agent` o `--name`
+ * (no está documentado combinarlos con `--resume`). `--effort` sí: comprobado que funciona y que sin él
+ * se pierde.
  */
 export function buildResumeArgs(input: ClaudeResumeArgsInput): string[] {
   const args: string[] = []
   if (input.worktreeSlug) args.push('--worktree', input.worktreeSlug)
   args.push('--resume', input.sessionId)
   if (input.permissionMode) args.push('--permission-mode', input.permissionMode)
+  if (input.effort) args.push('--effort', input.effort)
   if (input.settingsPath) args.push('--settings', input.settingsPath)
+  if (input.appendSystemPromptFile) args.push('--append-system-prompt-file', input.appendSystemPromptFile)
   return args
 }
 

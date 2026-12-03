@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { AGENT_COLORS } from '@shared/types'
 import type {
   AgentAlert,
+  AgentDefaults,
   AgentBufferSnapshot,
   AgentColor,
   AgentDataEvent,
@@ -23,6 +24,7 @@ import type { PtyFactory, PtyProcess } from '../pty/ptyFactory'
 import { samePath } from '../spaces/scanRepos'
 import { INITIAL_ACTIVITY, nextActivity } from './activity'
 import type { ActivityState, HookEventName } from './activity'
+import { mergeEnv, orchestratorEnv, wantsInstructions } from './orchestrator'
 import { buildClaudeArgs, buildResumeArgs, buildSpawnCommand, isConversationMissing, resumeSessionId } from './buildArgs'
 import type { ProcInfo, ProcessTreeOps } from './processTree'
 import { reapSurvivors, snapshotTree } from './processTree'
@@ -80,6 +82,10 @@ export interface AgentManagerDeps {
   processOps?: ProcessTreeOps | null
   /** Lectura de `.meta.json` y `.jsonl` de los subagentes (solo dentro de `projects`). */
   subagentFiles?: SubagentFiles | null
+  /** Predeterminados de los agentes nuevos (se leen en cada lanzamiento). Omitido = sin modo orquestador. */
+  agentDefaults?: () => AgentDefaults
+  /** Escribe las instrucciones de orquestador y devuelve su ruta (null si no se pudo). */
+  instructionsFile?: { ensure(text: string): string | null } | null
   newId?: () => string
   now?: () => Date
   options?: Partial<AgentManagerOptions>
@@ -101,6 +107,8 @@ export interface AgentLaunchPlan {
   permissionMode?: PermissionMode | null
   /** Omitido: el primero de `AGENT_COLORS` que no usa ningún agente vivo del proyecto. */
   color?: AgentColor | null
+  /** Modo orquestador; omitido = `agentDefaults.orchestrate`. */
+  orchestrate?: boolean
   cols?: number
   rows?: number
   /** Hooks y status line de Orquesta. null si el servidor de hooks no arrancó. */
@@ -176,6 +184,8 @@ interface SpawnSpec {
   claudePath: string
   env: Env
   args: string[]
+  /** Variables que se añaden después de filtrar el entorno (modo orquestador). */
+  extraEnv?: Env
   cols?: number
   rows?: number
   session?: AgentSessionHooks | null
@@ -275,6 +285,10 @@ export class AgentManager {
       lastStatus: 'running',
       color
     }
+    const defaults = this.deps.agentDefaults?.() ?? null
+    const orchestrate = plan.orchestrate ?? defaults?.orchestrate ?? false
+    const orch = orchestrate && defaults ? this.orchestration(plan.kind, defaults) : null
+    if (orchestrate) record.orchestrate = true
     const entry = this.newEntry(record, id)
     this.agents.set(id, entry)
 
@@ -286,9 +300,10 @@ export class AgentManager {
       model: plan.model,
       effort: plan.effort,
       permissionMode: plan.permissionMode,
-      settingsPath: plan.session?.settingsPath ?? null
+      settingsPath: plan.session?.settingsPath ?? null,
+      appendSystemPromptFile: orch?.instructionsPath ?? null
     })
-    return this.start(entry, { ...plan, args }, plan.worktree)
+    return this.start(entry, { ...plan, args, extraEnv: orch?.env }, plan.worktree)
   }
 
   /** ¿Está en la sesión (vivo o cerrado)? */
@@ -339,16 +354,30 @@ export class AgentManager {
     this.agents.set(record.id, entry)
 
     const worktree = record.worktree
+    // Con los predeterminados actuales (pueden haber cambiado desde que se lanzó).
+    const defaults = record.orchestrate ? (this.deps.agentDefaults?.() ?? null) : null
+    const orch = defaults ? this.orchestration(record.kind, defaults) : null
     const args = buildResumeArgs({
       sessionId,
       worktreeSlug: worktree?.slug ?? null,
       permissionMode: record.permissionMode,
-      settingsPath: plan.session?.settingsPath ?? null
+      effort: record.effort,
+      settingsPath: plan.session?.settingsPath ?? null,
+      appendSystemPromptFile: orch?.instructionsPath ?? null
     })
     entry.missingTail = ''
     entry.resumeDeadline = Date.now() + this.opts.resumeCheckMs
     entry.missingTimer = setTimeout(() => this.stopMissingCheck(entry), this.opts.resumeCheckMs)
-    return this.start(entry, { ...plan, args }, worktree)
+    return this.start(entry, { ...plan, args, extraEnv: orch?.env }, worktree)
+  }
+
+  /** Instrucciones (salvo con `--agent`, que manda el `orquestador.md` del repo) y límites de subagentes. */
+  private orchestration(kind: AgentKind, defaults: AgentDefaults): { instructionsPath: string | null; env: Env } {
+    const instructionsPath =
+      wantsInstructions(kind, defaults) && this.deps.instructionsFile
+        ? this.deps.instructionsFile.ensure(defaults.instructions)
+        : null
+    return { instructionsPath, env: orchestratorEnv(defaults) }
   }
 
   private newEntry(record: AgentRecord, sessionId: string): AgentEntry {
@@ -415,7 +444,7 @@ export class AgentManager {
         file: command.file,
         args: command.args,
         cwd: record.projectPath,
-        env: this.ptyEnv(spec.env, spec.session ?? null, record.id),
+        env: this.ptyEnv(spec.env, spec.session ?? null, record.id, spec.extraEnv),
         cols: spec.cols ?? 120,
         rows: spec.rows ?? 32
       })
@@ -652,8 +681,9 @@ export class AgentManager {
     }
   }
 
-  private ptyEnv(base: Env, session: AgentSessionHooks | null, id: string): Env {
-    const env = buildPtyEnv(base)
+  private ptyEnv(base: Env, session: AgentSessionHooks | null, id: string, extra?: Env): Env {
+    // Lo del modo orquestador va después del filtro: sustituye a lo heredado, pero un `env` del repo manda.
+    const env = mergeEnv(buildPtyEnv(base), extra ?? {})
     if (session) {
       env['ORQUESTA_TOKEN'] = session.token
       env['ORQUESTA_PORT'] = String(session.port)

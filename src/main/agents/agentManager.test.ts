@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentAlert, AgentDataEvent, AgentInfo, AgentRecord } from '@shared/types'
+import type { AgentAlert, AgentDataEvent, AgentDefaults, AgentInfo, AgentRecord } from '@shared/types'
+import { DEFAULT_AGENT_DEFAULTS } from '@shared/types'
 import type { PtyExitEvent, PtyProcess, PtySpawnOptions } from '../pty/ptyFactory'
 import { AgentManager, buildPtyEnv } from './agentManager'
 import type { AgentHookEvent, AgentLaunchPlan, AgentManagerDeps } from './agentManager'
@@ -574,7 +575,7 @@ describe('AgentManager: reanudar y cierre de la app (Fase 5)', () => {
     const info = manager.resume(STORED, { ...RESUME, worktreeExists: true, cols: 90, rows: 20 })
     const pty = ptys[0] as FakePty
     expect(pty.options.args).toBe(
-      `--worktree dormido --resume ${STORED.currentSessionId} --permission-mode acceptEdits --settings C:\\o\\session.json`
+      `--worktree dormido --resume ${STORED.currentSessionId} --permission-mode acceptEdits --effort high --settings C:\\o\\session.json`
     )
     expect(pty.options.args).not.toContain('--session-id')
     expect(pty.options.args).not.toContain('--model')
@@ -599,7 +600,7 @@ describe('AgentManager: reanudar y cierre de la app (Fase 5)', () => {
     const { manager, ptys } = setup()
     const { currentSessionId: _omit, ...noCurrent } = STORED
     manager.resume({ ...noCurrent, worktree: null, permissionMode: null }, { ...RESUME, session: null, worktreeExists: false })
-    expect((ptys[0] as FakePty).options.args).toBe(`--resume ${STORED.id}`)
+    expect((ptys[0] as FakePty).options.args).toBe(`--resume ${STORED.id} --effort high`)
   })
 
   it('si la carpeta del worktree ya no existe se niega (no reanuda en la rama de la raíz) y no toca el registro', () => {
@@ -707,5 +708,139 @@ describe('AgentManager: reanudar y cierre de la app (Fase 5)', () => {
     await vi.advanceTimersByTimeAsync(200)
     await all
     expect(persisted.some((r) => r.endedWithApp)).toBe(false)
+  })
+})
+
+describe('AgentManager: modo orquestador', () => {
+  const DEFAULTS: AgentDefaults = {
+    ...DEFAULT_AGENT_DEFAULTS,
+    orchestrate: true,
+    instructions: 'Reparte el trabajo.',
+    maxConcurrentSubagents: 3,
+    maxSpawnDepth: 2,
+    subagentModel: 'sonnet'
+  }
+  const FILE = '/u/orchestrator-instructions.md'
+
+  function orchSetup(defaults: AgentDefaults = DEFAULTS) {
+    const ensured: string[] = []
+    let current = defaults
+    const ctx = setup({
+      platform: 'linux',
+      agentDefaults: () => current,
+      instructionsFile: {
+        ensure: (text) => {
+          ensured.push(text)
+          return FILE
+        }
+      }
+    })
+    return { ...ctx, ensured, setDefaults: (d: AgentDefaults) => (current = d) }
+  }
+  const argsOf = (pty: FakePty): string[] => pty.options.args as string[]
+
+  it('por defecto (agentDefaults.orchestrate): instrucciones por archivo y límites en el entorno', () => {
+    const { manager, ptys, ensured, persisted } = orchSetup()
+    const info = manager.launch({ ...PLAN, env: { PATH: '/x', CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '9' } })
+    const pty = ptys[0] as FakePty
+    expect(argsOf(pty).slice(-2)).toEqual(['--append-system-prompt-file', FILE])
+    expect(ensured).toEqual(['Reparte el trabajo.'])
+    expect(pty.options.env).toMatchObject({
+      CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '3',
+      CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '2',
+      CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet'
+    })
+    expect(info.record.orchestrate).toBe(true)
+    expect(persisted.at(-1)?.orchestrate).toBe(true)
+  })
+
+  it('orchestrate: false en la petición manda sobre los predeterminados', () => {
+    const { manager, ptys, ensured } = orchSetup()
+    const info = manager.launch({ ...PLAN, orchestrate: false })
+    const pty = ptys[0] as FakePty
+    expect(argsOf(pty)).not.toContain('--append-system-prompt-file')
+    expect(ensured).toEqual([])
+    expect(pty.options.env['CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS']).toBeUndefined()
+    expect(info.record.orchestrate).toBeUndefined()
+  })
+
+  it('orchestrate: true en la petición aunque los predeterminados digan que no', () => {
+    const { manager, ptys } = orchSetup({ ...DEFAULTS, orchestrate: false })
+    manager.launch({ ...PLAN, orchestrate: true })
+    expect(argsOf(ptys[0] as FakePty)).toContain('--append-system-prompt-file')
+  })
+
+  it('kind orchestrator: sin archivo (manda --agent) pero con los límites', () => {
+    const { manager, ptys, ensured } = orchSetup()
+    manager.launch({ ...PLAN, kind: 'orchestrator', agentName: 'orquestador' })
+    const pty = ptys[0] as FakePty
+    expect(argsOf(pty)).toContain('--agent')
+    expect(argsOf(pty)).not.toContain('--append-system-prompt-file')
+    expect(ensured).toEqual([])
+    expect(pty.options.env['CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS']).toBe('3')
+  })
+
+  it('valores null no se ponen; instrucciones vacías, sin archivo', () => {
+    const { manager, ptys, ensured } = orchSetup({
+      ...DEFAULTS,
+      instructions: '  \n',
+      maxConcurrentSubagents: null,
+      maxSpawnDepth: null,
+      subagentModel: null
+    })
+    manager.launch({ ...PLAN, env: { PATH: '/x', CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '9' } })
+    const pty = ptys[0] as FakePty
+    expect(argsOf(pty)).not.toContain('--append-system-prompt-file')
+    expect(ensured).toEqual([])
+    // La heredada del usuario se conserva.
+    expect(pty.options.env['CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS']).toBe('9')
+    expect(pty.options.env['CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH']).toBeUndefined()
+    expect(pty.options.env['CLAUDE_CODE_SUBAGENT_MODEL']).toBeUndefined()
+  })
+
+  it('si no se pudo escribir el archivo, se lanza sin el flag', () => {
+    const { manager, ptys } = setup({ platform: 'linux', agentDefaults: () => DEFAULTS, instructionsFile: { ensure: () => null } })
+    manager.launch(PLAN)
+    expect(argsOf(ptys[0] as FakePty)).not.toContain('--append-system-prompt-file')
+  })
+
+  it('al reanudar: vuelve a pasar el archivo y los límites actuales', () => {
+    const { manager, ptys, ensured, setDefaults } = orchSetup()
+    const info = manager.launch(PLAN)
+    ;(ptys[0] as FakePty).exit(0)
+    setDefaults({ ...DEFAULTS, maxConcurrentSubagents: 5, orchestrate: false })
+    manager.resume(info.record, { claudePath: '/x/claude', env: { PATH: '/x' }, worktreeExists: false })
+    const pty = ptys[1] as FakePty
+    expect(argsOf(pty)).toContain('--resume')
+    expect(argsOf(pty).slice(-2)).toEqual(['--append-system-prompt-file', FILE])
+    expect(pty.options.env['CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS']).toBe('5')
+    expect(ensured).toHaveLength(2)
+  })
+
+  it('al reanudar: kind orchestrator sin archivo; registro sin orchestrate, nada', () => {
+    const { manager, ptys } = orchSetup()
+    const base: AgentRecord = {
+      id: 'ffffffff-2222-4333-8444-555555555555',
+      title: 'Dormido',
+      projectPath: '/dev/a',
+      kind: 'orchestrator',
+      agentName: 'orquestador',
+      worktree: null,
+      branch: 'main',
+      model: null,
+      effort: null,
+      permissionMode: null,
+      createdAt: '2026-11-01T10:00:00.000Z',
+      lastStatus: 'closed'
+    }
+    manager.resume({ ...base, orchestrate: true }, { claudePath: '/x/claude', env: {}, worktreeExists: false })
+    let pty = ptys[0] as FakePty
+    expect(argsOf(pty)).not.toContain('--append-system-prompt-file')
+    expect(pty.options.env['CLAUDE_CODE_SUBAGENT_MODEL']).toBe('sonnet')
+    pty.exit(0)
+    manager.resume({ ...base, id: 'abababab-2222-4333-8444-555555555555', kind: 'claude' }, { claudePath: '/x/claude', env: {}, worktreeExists: false })
+    pty = ptys[1] as FakePty
+    expect(argsOf(pty)).not.toContain('--append-system-prompt-file')
+    expect(pty.options.env['CLAUDE_CODE_SUBAGENT_MODEL']).toBeUndefined()
   })
 })

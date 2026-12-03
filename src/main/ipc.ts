@@ -209,6 +209,7 @@ export function registerIpc(deps: IpcDeps): void {
       effort: request.effort ?? null,
       permissionMode: request.permissionMode ?? null,
       color: request.color ?? null,
+      orchestrate: request.orchestrate,
       cols: request.cols,
       rows: request.rows,
       session: await deps.getSessionHooks()
