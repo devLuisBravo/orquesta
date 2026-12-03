@@ -229,6 +229,21 @@ export class AppStore {
     return this.data.agents
   }
 
+  /** Copia del registro guardado; undefined si no existe. */
+  getAgent(id: string): AgentRecord | undefined {
+    const record = this.data.agents.find((a) => a.id === id)
+    return record ? structuredClone(record) : undefined
+  }
+
+  /** Borra el registro (true si existía). Quien llama decide si se puede (solo archivados). */
+  removeAgent(id: string): boolean {
+    const before = this.data.agents.length
+    this.data.agents = this.data.agents.filter((a) => a.id !== id)
+    if (this.data.agents.length === before) return false
+    this.scheduleSave()
+    return true
+  }
+
   upsertAgent(record: AgentRecord): void {
     const copy = structuredClone(record)
     const i = this.data.agents.findIndex((a) => a.id === record.id)

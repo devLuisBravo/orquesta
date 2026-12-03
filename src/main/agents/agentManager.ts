@@ -23,7 +23,7 @@ import type { PtyFactory, PtyProcess } from '../pty/ptyFactory'
 import { samePath } from '../spaces/scanRepos'
 import { INITIAL_ACTIVITY, nextActivity } from './activity'
 import type { ActivityState, HookEventName } from './activity'
-import { buildClaudeArgs, buildSpawnCommand } from './buildArgs'
+import { buildClaudeArgs, buildResumeArgs, buildSpawnCommand, isConversationMissing, resumeSessionId } from './buildArgs'
 import type { ProcInfo, ProcessTreeOps } from './processTree'
 import { reapSurvivors, snapshotTree } from './processTree'
 import { SubagentTracker } from './subagents'
@@ -39,6 +39,8 @@ export interface AgentManagerOptions {
   worktreePollMs: number
   /** Como mucho un `agentUpdate` por subagentes cada `subagentEmitMs` (4 por segundo). */
   subagentEmitMs: number
+  /** Al reanudar, durante cuánto se busca «No conversation found» en la salida. */
+  resumeCheckMs: number
 }
 
 export const DEFAULT_AGENT_OPTIONS: AgentManagerOptions = {
@@ -48,8 +50,16 @@ export const DEFAULT_AGENT_OPTIONS: AgentManagerOptions = {
   closeTimeoutMs: 3000,
   killGraceMs: 2000,
   worktreePollMs: 1000,
-  subagentEmitMs: 250
+  subagentEmitMs: 250,
+  resumeCheckMs: 15000
 }
+
+/** Error de un agente reanudado cuya conversación ya no existe. */
+export const CONVERSATION_MISSING_MESSAGE =
+  'La conversación ya no existe (Claude Code borra las conversaciones de más de 30 días). Puedes archivar este agente.'
+
+/** Caracteres de salida que se guardan para encontrar el aviso aunque llegue partido en varios trozos. */
+const MISSING_TAIL_CHARS = 512
 
 export interface AgentManagerDeps {
   ptyFactory: PtyFactory
@@ -97,6 +107,17 @@ export interface AgentLaunchPlan {
   session?: AgentSessionHooks | null
 }
 
+/** Reanudación de un agente guardado (`claude --resume`), ya resuelta por quien llama. */
+export interface AgentResumePlan {
+  claudePath: string
+  env: Env
+  /** ¿Sigue existiendo la carpeta del worktree del registro? Si no, se reanuda sin `--worktree`. */
+  worktreeExists: boolean
+  cols?: number
+  rows?: number
+  session?: AgentSessionHooks | null
+}
+
 /** Lo que necesita el PTY para informar a Orquesta: `--settings` y el entorno. */
 export interface AgentSessionHooks {
   settingsPath: string
@@ -141,6 +162,20 @@ interface AgentEntry {
   subagents: SubagentTracker
   subagentTimer: NodeJS.Timeout | null
   lastSubagentEmit: number
+  /** Solo al reanudar: últimos caracteres de salida mientras se busca «No conversation found»; null si no se busca. */
+  missingTail: string | null
+  missingTimer: NodeJS.Timeout | null
+  conversationMissing: boolean
+}
+
+/** Datos del lanzamiento del PTY (comunes a `launch` y `resume`). */
+interface SpawnSpec {
+  claudePath: string
+  env: Env
+  args: string[]
+  cols?: number
+  rows?: number
+  session?: AgentSessionHooks | null
 }
 
 /**
@@ -237,6 +272,77 @@ export class AgentManager {
       lastStatus: 'running',
       color
     }
+    const entry = this.newEntry(record, id)
+    this.agents.set(id, entry)
+
+    const args = buildClaudeArgs({
+      sessionId: id,
+      title: plan.title,
+      agentName: plan.agentName,
+      worktreeSlug: plan.worktree?.slug ?? null,
+      model: plan.model,
+      effort: plan.effort,
+      permissionMode: plan.permissionMode,
+      settingsPath: plan.session?.settingsPath ?? null
+    })
+    return this.start(entry, { ...plan, args }, plan.worktree)
+  }
+
+  /** ¿Está en la sesión (vivo o cerrado)? */
+  has(id: string): boolean {
+    return this.agents.has(id)
+  }
+
+  /** ¿Está running o closing? */
+  isLive(id: string): boolean {
+    const e = this.agents.get(id)
+    return !!e && (e.runtime.status === 'running' || e.runtime.status === 'closing')
+  }
+
+  /**
+   * `claude --resume` del mismo agente (mismo id, título y color) en un PTY nuevo. Sirve para un
+   * registro de otra ejecución o para uno de esta sesión ya cerrado (entonces manda el de la sesión,
+   * y la salida anterior y su `seq` se conservan). Lo desarchiva y le quita `endedWithApp`.
+   */
+  resume(stored: AgentRecord, plan: AgentResumePlan): AgentInfo {
+    const previous = this.agents.get(stored.id)
+    if (previous && (previous.runtime.status === 'running' || previous.runtime.status === 'closing')) {
+      throw new Error('Ese agente ya está en marcha.')
+    }
+    const record = previous ? previous.record : structuredClone(stored)
+    delete record.archivedAt
+    delete record.endedWithApp
+    record.lastStatus = 'running'
+
+    const sessionId = resumeSessionId(record)
+    const entry = this.newEntry(record, sessionId)
+    if (previous) {
+      // Se sigue en la misma terminal: lo pendiente sale antes y `seq` no vuelve atrás.
+      this.flush(previous)
+      this.stopWorktreeWatch(previous)
+      this.stopSubagentEmit(previous)
+      this.stopMissingCheck(previous)
+      entry.chunks = previous.chunks
+      entry.bufferChars = previous.bufferChars
+      entry.seq = previous.seq
+      // Lector de tokens y reparto de 5 h desde cero: se recalculan del transcript con los hooks nuevos.
+      this.deps.onRemoved?.(record.id)
+    }
+    this.agents.set(record.id, entry)
+
+    const worktree = record.worktree && plan.worktreeExists ? record.worktree : null
+    const args = buildResumeArgs({
+      sessionId,
+      worktreeSlug: worktree?.slug ?? null,
+      permissionMode: record.permissionMode,
+      settingsPath: plan.session?.settingsPath ?? null
+    })
+    entry.missingTail = ''
+    entry.missingTimer = setTimeout(() => this.stopMissingCheck(entry), this.opts.resumeCheckMs)
+    return this.start(entry, { ...plan, args }, worktree)
+  }
+
+  private newEntry(record: AgentRecord, sessionId: string): AgentEntry {
     let resolveExited: () => void = () => undefined
     const exited = new Promise<void>((r) => (resolveExited = r))
     const entry: AgentEntry = {
@@ -247,8 +353,8 @@ export class AgentManager {
         exitCode: null,
         errorMessage: null,
         activity: INITIAL_ACTIVITY.activity,
-        activitySince: record.createdAt,
-        sessionId: id,
+        activitySince: this.now().toISOString(),
+        sessionId,
         model: null,
         contextPercent: null,
         effort: null,
@@ -270,42 +376,45 @@ export class AgentManager {
       worktreeTimer: null,
       activityState: { ...INITIAL_ACTIVITY },
       subagents: new SubagentTracker({
-        agentName: plan.agentName,
+        agentName: record.agentName,
         files: this.deps.subagentFiles ?? null,
         now: this.now,
         onAsyncChange: () => this.scheduleSubagentEmit(entry)
       }),
       subagentTimer: null,
-      lastSubagentEmit: Number.NEGATIVE_INFINITY
+      lastSubagentEmit: Number.NEGATIVE_INFINITY,
+      missingTail: null,
+      missingTimer: null,
+      conversationMissing: false
     }
-    this.agents.set(id, entry)
+    return entry
+  }
 
-    const args = buildClaudeArgs({
-      sessionId: id,
-      title: plan.title,
-      agentName: plan.agentName,
-      worktreeSlug: plan.worktree?.slug ?? null,
-      model: plan.model,
-      effort: plan.effort,
-      permissionMode: plan.permissionMode,
-      settingsPath: plan.session?.settingsPath ?? null
-    })
-    const command = buildSpawnCommand(plan.claudePath, args, this.deps.platform, plan.env['ComSpec'] ?? plan.env['COMSPEC'])
+  /** Lanza el PTY en `record.projectPath`, persiste y avisa. Si falla, el agente queda en `error`. */
+  private start(entry: AgentEntry, spec: SpawnSpec, worktree: AgentWorktree | null): AgentInfo {
+    const { record } = entry
+    const command = buildSpawnCommand(
+      spec.claudePath,
+      spec.args,
+      this.deps.platform,
+      spec.env['ComSpec'] ?? spec.env['COMSPEC']
+    )
 
     try {
       const pty = this.deps.ptyFactory({
         file: command.file,
         args: command.args,
-        cwd: plan.projectPath,
-        env: this.ptyEnv(plan, id),
-        cols: plan.cols ?? 120,
-        rows: plan.rows ?? 32
+        cwd: record.projectPath,
+        env: this.ptyEnv(spec.env, spec.session ?? null, record.id),
+        cols: spec.cols ?? 120,
+        rows: spec.rows ?? 32
       })
       entry.pty = pty
       entry.runtime.pid = pty.pid
       pty.onData((data) => this.onData(entry, data))
       pty.onExit(({ exitCode }) => this.onExit(entry, exitCode))
     } catch (error) {
+      this.stopMissingCheck(entry)
       entry.runtime = {
         ...entry.runtime,
         status: 'error',
@@ -318,7 +427,7 @@ export class AgentManager {
     }
 
     this.deps.persist(record)
-    if (entry.runtime.status === 'running' && plan.worktree) this.watchWorktree(entry, plan.worktree)
+    if (entry.runtime.status === 'running' && worktree) this.watchWorktree(entry, worktree)
     const info = this.info(entry)
     this.deps.emitUpdate(info)
     return info
@@ -380,6 +489,7 @@ export class AgentManager {
     }
     this.stopWorktreeWatch(e)
     this.stopSubagentEmit(e)
+    this.stopMissingCheck(e)
     this.agents.delete(id)
     this.deps.onRemoved?.(id)
   }
@@ -532,11 +642,11 @@ export class AgentManager {
     }
   }
 
-  private ptyEnv(plan: AgentLaunchPlan, id: string): Env {
-    const env = buildPtyEnv(plan.env)
-    if (plan.session) {
-      env['ORQUESTA_TOKEN'] = plan.session.token
-      env['ORQUESTA_PORT'] = String(plan.session.port)
+  private ptyEnv(base: Env, session: AgentSessionHooks | null, id: string): Env {
+    const env = buildPtyEnv(base)
+    if (session) {
+      env['ORQUESTA_TOKEN'] = session.token
+      env['ORQUESTA_PORT'] = String(session.port)
       env['ORQUESTA_AGENT_ID'] = id
     }
     return env
@@ -558,8 +668,20 @@ export class AgentManager {
     return e.closing
   }
 
-  closeAll(): Promise<AgentInfo[]> {
-    return Promise.all(this.liveAgents().map((r) => this.close(r.id)))
+  /**
+   * Cierra todos los vivos. Con `endedWithApp` (cierre de la app) antes se marca en sus registros,
+   * que se guardan con el resto, para avisar al volver a abrir.
+   */
+  closeAll(options: { endedWithApp?: boolean } = {}): Promise<AgentInfo[]> {
+    const live = this.liveAgents()
+    if (options.endedWithApp) {
+      for (const record of live) {
+        if (record.endedWithApp) continue
+        record.endedWithApp = true
+        this.deps.persist(record)
+      }
+    }
+    return Promise.all(live.map((r) => this.close(r.id)))
   }
 
   private async doClose(e: AgentEntry): Promise<AgentInfo> {
@@ -623,8 +745,28 @@ export class AgentManager {
   }
 
   private onData(e: AgentEntry, data: string): void {
+    if (e.missingTail !== null) this.checkMissing(e, data)
     e.pending += data
     if (!e.batchTimer) e.batchTimer = setTimeout(() => this.flush(e), this.opts.batchMs)
+  }
+
+  /** Reanudación: «No conversation found» en los primeros `resumeCheckMs`. */
+  private checkMissing(e: AgentEntry, data: string): void {
+    const tail = ((e.missingTail ?? '') + data).slice(-MISSING_TAIL_CHARS)
+    if (!isConversationMissing(tail)) {
+      e.missingTail = tail
+      return
+    }
+    this.stopMissingCheck(e)
+    e.conversationMissing = true
+    e.runtime.errorMessage = CONVERSATION_MISSING_MESSAGE
+    this.deps.emitUpdate(this.info(e))
+  }
+
+  private stopMissingCheck(e: AgentEntry): void {
+    if (e.missingTimer) clearTimeout(e.missingTimer)
+    e.missingTimer = null
+    e.missingTail = null
   }
 
   private flush(e: AgentEntry): void {
@@ -667,13 +809,18 @@ export class AgentManager {
     this.flush(e)
     e.pty = null
     this.stopWorktreeWatch(e)
+    this.stopMissingCheck(e)
     // El estado final (con los subagentes interrumpidos) sale en el agentUpdate de setStatus.
     e.subagents.interruptRunning()
     this.stopSubagentEmit(e)
     e.runtime.exitCode = exitCode
     const { state, alert } = nextActivity(e.activityState, { type: 'exit', exitCode, closedByUs: e.closedByUs })
     this.setActivity(e, state)
-    if (e.closedByUs || exitCode === 0) {
+    if (e.conversationMissing) {
+      // Aunque saliera con 0: no se pudo reanudar.
+      e.runtime.errorMessage = CONVERSATION_MISSING_MESSAGE
+      this.setStatus(e, 'error')
+    } else if (e.closedByUs || exitCode === 0) {
       e.runtime.errorMessage = null
       this.setStatus(e, 'closed')
     } else {

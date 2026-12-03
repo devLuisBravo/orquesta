@@ -78,6 +78,27 @@ describe('AppStore', () => {
     await s.flush()
   })
 
+  it('getAgent devuelve una copia; removeAgent borra y se guarda (archivedAt y endedWithApp, ida y vuelta)', async () => {
+    const a = new AppStore(dir)
+    await a.load()
+    a.upsertAgent({ ...agent('aaaaaaaa-2222-4333-8444-555555555555', 'closed'), archivedAt: '2026-12-03T11:00:00.000Z' })
+    a.upsertAgent({ ...agent('bbbbbbbb-2222-4333-8444-555555555555', 'closed'), endedWithApp: true })
+    const copy = a.getAgent('aaaaaaaa-2222-4333-8444-555555555555')
+    expect(copy?.archivedAt).toBe('2026-12-03T11:00:00.000Z')
+    if (copy) copy.title = 'otro'
+    expect(a.getAgents()[0]?.title).toBe('Revisión "UI" home')
+    expect(a.getAgent('cccccccc-2222-4333-8444-555555555555')).toBeUndefined()
+    expect(a.removeAgent('aaaaaaaa-2222-4333-8444-555555555555')).toBe(true)
+    expect(a.removeAgent('aaaaaaaa-2222-4333-8444-555555555555')).toBe(false)
+    await a.flush()
+
+    const b = new AppStore(dir)
+    await b.load()
+    expect(b.getAgents().map((r) => r.id)).toEqual(['bbbbbbbb-2222-4333-8444-555555555555'])
+    expect(b.getAgents()[0]?.endedWithApp).toBe(true)
+    await b.flush()
+  })
+
   it('archivo corrupto: se copia a .corrupt-<fecha> y empieza vacío', async () => {
     await fs.writeFile(join(dir, STORE_FILE), '{ esto no es json', 'utf8')
     const s = new AppStore(dir)

@@ -31,6 +31,53 @@ export function buildClaudeArgs(input: ClaudeArgsInput): string[] {
   return args
 }
 
+export interface ClaudeResumeArgsInput {
+  /** `session_id` a reanudar: `record.currentSessionId ?? record.id`. */
+  sessionId: string
+  /** Solo si el worktree sigue existiendo; si no, se reanuda en la raíz sin `--worktree`. */
+  worktreeSlug?: string | null
+  permissionMode?: PermissionMode | null
+  /** `--settings` no se restaura al reanudar: hay que volver a pasarlo. */
+  settingsPath?: string | null
+}
+
+/**
+ * `[--worktree <slug>] --resume <id> [--permission-mode] [--settings <ruta>]`.
+ * Nunca `--session-id` (reutiliza el mismo id), ni `--model` (se conserva), ni `--agent`, `--effort`
+ * o `--name` (no está documentado combinarlos con `--resume`).
+ */
+export function buildResumeArgs(input: ClaudeResumeArgsInput): string[] {
+  const args: string[] = []
+  if (input.worktreeSlug) args.push('--worktree', input.worktreeSlug)
+  args.push('--resume', input.sessionId)
+  if (input.permissionMode) args.push('--permission-mode', input.permissionMode)
+  if (input.settingsPath) args.push('--settings', input.settingsPath)
+  return args
+}
+
+/** Sesión que se reanuda: la última conocida (tras un `/clear` cambia) o, si no, la inicial (= id del agente). */
+export function resumeSessionId(record: { id: string; currentSessionId?: string }): string {
+  return record.currentSessionId ?? record.id
+}
+
+/** Lo que imprime `claude --resume` si la conversación ya no existe. */
+export const NO_CONVERSATION_TEXT = 'No conversation found'
+
+/** Quita secuencias de escape ANSI (CSI y OSC) para buscar texto en la salida del PTY. */
+export function stripAnsi(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g, '')
+}
+
+/**
+ * ¿La salida dice que la conversación no existe? Sin ANSI y sin espacios: una TUI puede mover el
+ * cursor en vez de escribir los espacios.
+ */
+export function isConversationMissing(output: string): boolean {
+  const compact = (s: string): string => s.replace(/\s+/g, '')
+  return compact(stripAnsi(output)).includes(compact(NO_CONVERSATION_TEXT))
+}
+
 /**
  * Entrecomillado de un argumento según las reglas de `CommandLineToArgvW` / MSVCRT:
  * las barras invertidas solo son especiales delante de una comilla o del cierre.

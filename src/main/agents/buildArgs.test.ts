@@ -6,10 +6,14 @@ import { nodePtyFactory } from '../pty/ptyFactory'
 import {
   buildClaudeArgs,
   buildExecCommand,
+  buildResumeArgs,
   buildSpawnCommand,
   escapeCmdArg,
   escapeCmdCommand,
-  quoteWindowsArg
+  isConversationMissing,
+  quoteWindowsArg,
+  resumeSessionId,
+  stripAnsi
 } from './buildArgs'
 
 const ID = '11111111-2222-4333-8444-555555555555'
@@ -175,5 +179,47 @@ describe.runIf(process.platform === 'win32')('entrecomillado real con node-pty (
     const cmd = buildSpawnCommand(cmdFile, TITLES, 'win32', process.env['ComSpec'] ?? 'cmd.exe')
     const argv = extractArgv(await runInPty(cmd.file, cmd.args, dir))
     expect(argv).toEqual(TITLES)
+  })
+})
+
+describe('buildResumeArgs', () => {
+  it('sin worktree: solo --resume, sin --session-id, --model, --agent, --effort ni --name', () => {
+    const args = buildResumeArgs({ sessionId: ID })
+    expect(args).toEqual(['--resume', ID])
+    for (const flag of ['--session-id', '--model', '--agent', '--effort', '--name', '-w']) expect(args).not.toContain(flag)
+  })
+
+  it('con worktree: --worktree <slug> antes de --resume', () => {
+    expect(buildResumeArgs({ sessionId: ID, worktreeSlug: 'revision-ui' })).toEqual([
+      '--worktree',
+      'revision-ui',
+      '--resume',
+      ID
+    ])
+  })
+
+
+  it('con permisos y settings: se vuelven a pasar', () => {
+    expect(
+      buildResumeArgs({ sessionId: ID, permissionMode: 'acceptEdits', settingsPath: '/u/s.json', worktreeSlug: null })
+    ).toEqual(['--resume', ID, '--permission-mode', 'acceptEdits', '--settings', '/u/s.json'])
+  })
+
+  it('reanuda la última sesión conocida y, si no hay, la inicial', () => {
+    expect(resumeSessionId({ id: ID })).toBe(ID)
+    expect(resumeSessionId({ id: ID, currentSessionId: 'otra' })).toBe('otra')
+  })
+})
+
+describe('isConversationMissing', () => {
+  it('encuentra el aviso con colores, sin ellos y con el cursor en vez de espacios', () => {
+    expect(isConversationMissing(`No conversation found with session ID: ${ID}`)).toBe(true)
+    expect(isConversationMissing('\x1b[31mNo conversation found\x1b[39m')).toBe(true)
+    expect(isConversationMissing('No\x1b[1Cconversation\x1b[1Cfound')).toBe(true)
+    expect(isConversationMissing('Resuming conversation…')).toBe(false)
+  })
+
+  it('stripAnsi quita CSI y OSC', () => {
+    expect(stripAnsi('\x1b[1;32mok\x1b[0m\x1b]0;título\x07!')).toBe('ok!')
   })
 })
