@@ -189,6 +189,10 @@ describe('buildResumeArgs', () => {
     for (const flag of ['--session-id', '--model', '--agent', '--effort', '--name', '-w']) expect(args).not.toContain(flag)
   })
 
+  it('con esfuerzo: --effort, que al reanudar no se conserva', () => {
+    expect(buildResumeArgs({ sessionId: ID, effort: 'high' })).toEqual(['--resume', ID, '--effort', 'high'])
+  })
+
   it('con worktree: --worktree <slug> antes de --resume', () => {
     expect(buildResumeArgs({ sessionId: ID, worktreeSlug: 'revision-ui' })).toEqual([
       '--worktree',

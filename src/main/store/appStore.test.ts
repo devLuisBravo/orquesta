@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DisabledHook } from '@shared/config'
-import type { AgentRecord, DevServerConfig, Space } from '@shared/types'
+import type { AgentRecord, DevServerConfig, RateLimits, Space } from '@shared/types'
 import { DEFAULT_AGENT_DEFAULTS, DEFAULT_APP_SETTINGS } from '@shared/types'
 import { AppStore, normalizeSettings, STORE_FILE, writeFileAtomic } from './appStore'
 
@@ -265,5 +265,58 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
     await b.load()
     expect(b.getDisabledHooks()).toEqual([])
     expect(b.getSpacesState().spaces).toEqual([])
+  })
+})
+
+describe('AppStore: predeterminados de agentes (1.0.3)', () => {
+  it('orquesta.json antiguo sin agentDefaults: los valores por defecto', async () => {
+    const old = { version: 1, spaces: [], activeSpaceId: null, agents: [], settings: { soundEnabled: false, volume: 0.3, theme: 'light', checkUpdates: true } }
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(old), 'utf8')
+    const s = new AppStore(dir)
+    await s.load()
+    expect(s.getSettings()).toEqual({ soundEnabled: false, volume: 0.3, theme: 'light', checkUpdates: true, agentDefaults: DEFAULT_AGENT_DEFAULTS })
+    expect(s.getRateLimits()).toBeNull()
+  })
+
+  it('campo a campo: lo válido se conserva y lo inválido vuelve al defecto', () => {
+    const settings = normalizeSettings({
+      theme: 'dim',
+      agentDefaults: { model: 'sonnet', maxConcurrentSubagents: 999, orchestrate: false, instructions: 42, subagentModel: 'haiku', extra: 1 }
+    })
+    expect(settings.theme).toBe('dim')
+    expect(settings.agentDefaults).toEqual({
+      ...DEFAULT_AGENT_DEFAULTS,
+      model: 'sonnet',
+      orchestrate: false,
+      subagentModel: 'haiku'
+    })
+    expect(normalizeSettings({ agentDefaults: 'raro' }).agentDefaults).toEqual(DEFAULT_AGENT_DEFAULTS)
+  })
+})
+
+describe('AppStore: límites de 5 h y 7 d (1.0.3)', () => {
+  const LIMITS: RateLimits = {
+    fiveHour: { usedPercentage: 42, resetsAt: 1_800_000_000 },
+    sevenDay: null,
+    updatedAt: '2026-12-03T10:00:00.000Z'
+  }
+
+  it('ida y vuelta', async () => {
+    const a = new AppStore(dir)
+    await a.load()
+    a.setRateLimits(LIMITS)
+    await a.flush()
+    const b = new AppStore(dir)
+    await b.load()
+    expect(b.getRateLimits()).toEqual(LIMITS)
+  })
+
+  it('unos límites que no valen se descartan sin apartar el archivo', async () => {
+    const data = { version: 1, spaces: [], activeSpaceId: null, agents: [], rateLimits: { fiveHour: 'x' } }
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(data), 'utf8')
+    const s = new AppStore(dir)
+    await s.load()
+    expect(s.getRateLimits()).toBeNull()
+    expect((await fs.readdir(dir)).some((f) => f.includes('.corrupt-'))).toBe(false)
   })
 })

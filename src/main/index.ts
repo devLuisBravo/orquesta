@@ -8,6 +8,7 @@ import type { EventContract } from '@shared/ipc'
 import type { AppInfo, ClaudeAuthStatus } from '@shared/types'
 import { AgentHistory } from './agents/agentHistory'
 import { AgentManager, buildPtyEnv } from './agents/agentManager'
+import { InstructionsFile } from './agents/orchestrator'
 import type { AgentSessionHooks } from './agents/agentManager'
 import { unixProcessOps, windowsProcessOps } from './agents/processTree'
 import { createSubagentFiles } from './agents/subagents'
@@ -95,7 +96,8 @@ const usage = new UsageTracker({
   projectsDir: () => projectsDir,
   onUpdate: (agentId, tokens) => manager.setTokens(agentId, tokens)
 })
-const rateLimits = new RateLimitsState()
+// Se guardan en `orquesta.json` para verlos al arrancar, antes de que responda ningún agente.
+const rateLimits = new RateLimitsState(Date.now, { onPersist: (limits) => store.setRateLimits(limits) })
 const limitShare = new LimitShare()
 
 async function pathExists(path: string): Promise<boolean> {
@@ -128,7 +130,9 @@ const manager: AgentManager = new AgentManager({
   pathExists,
   currentBranch: async (dir) => currentBranch(dir, await envPromise),
   processOps: process.platform === 'win32' ? windowsProcessOps : null,
-  subagentFiles: createSubagentFiles(() => projectsDir)
+  subagentFiles: createSubagentFiles(() => projectsDir),
+  agentDefaults: () => store.getSettings().agentDefaults,
+  instructionsFile: new InstructionsFile(app.getPath('userData'))
 })
 
 const history = new AgentHistory({
@@ -384,6 +388,7 @@ if (!app.requestSingleInstanceLock()) {
     } catch (error) {
       console.error('[app] No se pudo cargar orquesta.json:', error)
     }
+    rateLimits.restore(store.getRateLimits())
     nativeTheme.themeSource = nativeThemeSource(store.getSettings().theme)
     registerIpc({
       getWindow: () => mainWindow,

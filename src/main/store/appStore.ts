@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { SETTINGS_SCOPES } from '@shared/config'
 import type { DisabledHook } from '@shared/config'
 import {
+  AgentDefaultsSchema,
   AgentRecordSchema,
   AppSettingsSchema,
   DevServerConfigSchema,
@@ -14,8 +15,17 @@ import {
   PathSchema,
   SpaceSchema
 } from '@shared/schemas'
-import type { AgentRecord, AppSettings, DevServerConfig, Space, SpacesState } from '@shared/types'
-import { DEFAULT_APP_SETTINGS } from '@shared/types'
+import type {
+  AgentDefaults,
+  AgentRecord,
+  AppSettings,
+  DevServerConfig,
+  RateLimitWindow,
+  RateLimits,
+  Space,
+  SpacesState
+} from '@shared/types'
+import { DEFAULT_AGENT_DEFAULTS, DEFAULT_APP_SETTINGS } from '@shared/types'
 
 export const STORE_FILE = 'orquesta.json'
 const SAVE_DEBOUNCE_MS = 300
@@ -33,13 +43,16 @@ const StoreFileSchema = z.object({
   // Fase 3. Opcional; cada servidor se valida por separado y los que no valgan se descartan.
   servers: z.array(z.unknown()).optional(),
   // Fase 4. Hooks desactivados desde la app (su copia); igual que los servidores, uno a uno.
-  disabledHooks: z.array(z.unknown()).optional()
+  disabledHooks: z.array(z.unknown()).optional(),
+  // 1.0.3. Últimos límites de 5 h y 7 d; laxo: si no valen, se descartan sin apartar el archivo.
+  rateLimits: z.unknown().optional()
 })
 
-export type StoreData = Omit<z.infer<typeof StoreFileSchema>, 'settings' | 'servers' | 'disabledHooks'> & {
+export type StoreData = Omit<z.infer<typeof StoreFileSchema>, 'settings' | 'servers' | 'disabledHooks' | 'rateLimits'> & {
   settings: AppSettings
   servers: DevServerConfig[]
   disabledHooks: DisabledHook[]
+  rateLimits: RateLimits | null
 }
 
 export function emptyStoreData(): StoreData {
@@ -50,8 +63,26 @@ export function emptyStoreData(): StoreData {
     agents: [],
     settings: { ...DEFAULT_APP_SETTINGS },
     servers: [],
-    disabledHooks: []
+    disabledHooks: [],
+    rateLimits: null
   }
+}
+
+const RateLimitWindowSchema: z.ZodType<RateLimitWindow> = z.object({
+  usedPercentage: z.number().nonnegative(),
+  resetsAt: z.number().nonnegative()
+})
+
+export const RateLimitsSchema: z.ZodType<RateLimits> = z.object({
+  fiveHour: RateLimitWindowSchema.nullable(),
+  sevenDay: RateLimitWindowSchema.nullable(),
+  updatedAt: z.string().nullable()
+})
+
+/** Límites guardados; null si faltan o no valen. */
+export function normalizeRateLimits(raw: unknown): RateLimits | null {
+  const parsed = RateLimitsSchema.safeParse(raw)
+  return parsed.success ? parsed.data : null
 }
 
 export const DisabledHookSchema: z.ZodType<DisabledHook> = z.object({
@@ -99,12 +130,28 @@ export function normalizeServers(raw: unknown[] | undefined): { servers: DevServ
   return { servers, dropped }
 }
 
+/** Predeterminados de agentes guardados, campo a campo: lo que no valga se queda con el valor por defecto. */
+export function normalizeAgentDefaults(raw: unknown): AgentDefaults {
+  const defaults: AgentDefaults = { ...DEFAULT_AGENT_DEFAULTS }
+  if (typeof raw !== 'object' || raw === null) return defaults
+  const src = raw as Record<string, unknown>
+  for (const key of Object.keys(DEFAULT_AGENT_DEFAULTS) as (keyof AgentDefaults)[]) {
+    const candidate = { ...defaults, [key]: src[key] }
+    if (AgentDefaultsSchema.safeParse(candidate).success) Object.assign(defaults, { [key]: src[key] })
+  }
+  return defaults
+}
+
 /** Ajustes guardados sobre los valores por defecto; lo que no valga se queda con el valor por defecto. */
 export function normalizeSettings(raw: unknown): AppSettings {
-  const settings: AppSettings = { ...DEFAULT_APP_SETTINGS }
+  const settings: AppSettings = { ...DEFAULT_APP_SETTINGS, agentDefaults: { ...DEFAULT_AGENT_DEFAULTS } }
   if (typeof raw !== 'object' || raw === null) return settings
   const src = raw as Record<string, unknown>
   for (const key of Object.keys(DEFAULT_APP_SETTINGS) as (keyof AppSettings)[]) {
+    if (key === 'agentDefaults') {
+      settings.agentDefaults = normalizeAgentDefaults(src[key])
+      continue
+    }
     const candidate = { ...settings, [key]: src[key] }
     if (AppSettingsSchema.safeParse(candidate).success) Object.assign(settings, { [key]: src[key] })
   }
@@ -173,7 +220,13 @@ export class AppStore {
       if (disabled.dropped > 0) {
         console.warn(`[appStore] Se descartan ${disabled.dropped} hooks desactivados no válidos de ${STORE_FILE}.`)
       }
-      this.data = { ...parsed, settings: normalizeSettings(parsed.settings), servers, disabledHooks: disabled.hooks }
+      this.data = {
+        ...parsed,
+        settings: normalizeSettings(parsed.settings),
+        servers,
+        disabledHooks: disabled.hooks,
+        rateLimits: normalizeRateLimits(parsed.rateLimits)
+      }
     } catch (error) {
       const backup = `${this.file}.corrupt-${timestampForFile(new Date())}`
       console.warn(`[appStore] ${STORE_FILE} no es válido; se copia a ${backup} y se empieza vacío.`, error)
@@ -267,6 +320,16 @@ export class AppStore {
 
   setDisabledHooks(hooks: DisabledHook[]): void {
     this.data.disabledHooks = hooks.map((h) => structuredClone(h))
+    this.scheduleSave()
+  }
+
+  getRateLimits(): RateLimits | null {
+    return this.data.rateLimits ? structuredClone(this.data.rateLimits) : null
+  }
+
+  /** Últimos límites de 5 h y 7 d (con escritura agrupada). */
+  setRateLimits(limits: RateLimits): void {
+    this.data.rateLimits = structuredClone(limits)
     this.scheduleSave()
   }
 
