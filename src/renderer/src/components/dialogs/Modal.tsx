@@ -10,7 +10,7 @@ interface ModalProps {
 export function Modal({ title, subtitle, onClose, children, width = 'w-[460px]' }: ModalProps): React.JSX.Element {
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 pt-[12vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 pt-[12vh] backdrop-blur-[2px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
@@ -26,10 +26,10 @@ export function Modal({ title, subtitle, onClose, children, width = 'w-[460px]' 
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`${width} max-w-[92vw] rounded-md border border-line bg-panel shadow-2xl shadow-black/60`}
+        className={`${width} floating max-w-[92vw] rounded-lg border border-line bg-panel`}
       >
-        <div className="border-b border-line px-4 py-3">
-          <div className="text-[13px] text-fg">{title}</div>
+        <div className="accent-hairline border-b border-line px-4 py-3.5">
+          <div className="text-[13px] font-medium tracking-wide text-fg">{title}</div>
           {subtitle && <div className="mt-0.5 truncate text-[11px] text-dim">{subtitle}</div>}
         </div>
         {children}

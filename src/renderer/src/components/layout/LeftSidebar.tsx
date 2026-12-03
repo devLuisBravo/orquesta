@@ -43,14 +43,14 @@ function SectionHeader({
   action?: React.ReactNode
 }): React.JSX.Element {
   return (
-    <div className="flex h-7 items-center justify-between px-3">
+    <div className="flex h-8 items-center justify-between px-3">
       <span className="section-label">{label}</span>
       {action}
     </div>
   )
 }
 
-const MENU_ITEM = 'block w-full rounded px-2 py-1.5 text-left text-muted hover:bg-hover hover:text-fg'
+const MENU_ITEM = 'block w-full rounded-md px-2.5 py-1.5 text-left text-muted hover:bg-hover hover:text-fg'
 
 /** «+» de Proyectos: crear uno nuevo o añadir una carpeta existente al space activo. */
 function AddProjectMenu(): React.JSX.Element {
@@ -63,7 +63,7 @@ function AddProjectMenu(): React.JSX.Element {
         triggerTitle="Añadir proyecto al space"
         triggerAriaLabel="Añadir proyecto"
         triggerClassName="rounded p-0.5 text-dim hover:bg-hover hover:text-fg"
-        panelClassName="w-52 p-1"
+        panelClassName="w-52 p-1.5"
         trigger={<PlusIcon />}
       >
         {(close) => (
@@ -119,7 +119,7 @@ export function LeftSidebar(): React.JSX.Element {
   const removeExternalProject = useStore((s) => s.removeExternalProject)
 
   return (
-    <aside className="flex w-60 shrink-0 flex-col overflow-hidden border-r border-line bg-panel">
+    <aside className="surface flex w-60 shrink-0 flex-col overflow-hidden border-r border-line bg-panel">
       <div className="max-h-[40%] shrink-0 overflow-y-auto pt-2 pb-3">
         <SectionHeader
           label="Spaces"
@@ -139,12 +139,12 @@ export function LeftSidebar(): React.JSX.Element {
           <button
             type="button"
             onClick={() => void addSpace()}
-            className="mx-3 mt-1 w-[calc(100%-1.5rem)] rounded border border-dashed border-line px-2 py-2 text-left text-muted hover:border-dim hover:text-fg"
+            className="mx-3 mt-1 w-[calc(100%-1.5rem)] rounded-md border border-dashed border-line px-2.5 py-2.5 text-left text-muted hover:border-accent/50 hover:bg-accent/5 hover:text-fg"
           >
             Añade una carpeta con tus repos
           </button>
         ) : (
-          <ul>
+          <ul className="flex flex-col gap-px px-1.5">
             {spaces.map((space) => {
               const active = space.id === activeSpaceId
               return (
@@ -152,8 +152,8 @@ export function LeftSidebar(): React.JSX.Element {
                   <button
                     type="button"
                     onClick={() => void setActiveSpace(space.id)}
-                    className={`flex w-full items-center gap-2 py-1 pr-8 pl-3 text-left ${
-                      active ? 'bg-raised text-fg' : 'text-muted hover:bg-hover hover:text-fg'
+                    className={`flex w-full items-center gap-2 rounded-md py-1.5 pr-8 pl-2.5 text-left ${
+                      active ? 'select-bar edge-lit bg-raised text-fg' : 'text-muted hover:bg-hover hover:text-fg'
                     }`}
                     title={space.path}
                     aria-current={active ? 'true' : undefined}
@@ -188,7 +188,7 @@ export function LeftSidebar(): React.JSX.Element {
         ) : projects.length === 0 ? (
           <p className="px-3 text-dim">No hay repos git en este space.</p>
         ) : (
-          <ul>
+          <ul className="flex flex-col gap-px px-1.5">
             {projects.map((project) => {
               const selected = project.path === selectedProjectPath
               const projectAgents = agents.filter((a) => samePath(a.record.projectPath, project.path, windows))
@@ -200,9 +200,9 @@ export function LeftSidebar(): React.JSX.Element {
                   <button
                     type="button"
                     onClick={() => selectProject(project.path)}
-                    className={`flex w-full items-center gap-2 py-1 pl-3 text-left ${
-                      project.isExternal ? 'pr-8' : 'pr-3'
-                    } ${selected ? 'bg-raised text-fg' : 'text-muted hover:bg-hover hover:text-fg'}`}
+                    className={`flex w-full items-center gap-2 rounded-md py-1.5 pl-2.5 text-left ${
+                      project.isExternal ? 'pr-8' : 'pr-2'
+                    } ${selected ? 'select-bar edge-lit bg-raised text-fg' : 'text-muted hover:bg-hover hover:text-fg'}`}
                     title={project.path}
                   >
                     {state ? (

@@ -16,6 +16,10 @@
   --color-danger: #f7768e;
   --color-warn: #e0af68;
 
+  /* Ventanas de límite de la barra superior: sesión de 5 h y semana de 7 d. */
+  --color-limit-session: #7dcfff;
+  --color-limit-week: #bb9af7;
+
   /* Estados de agente: en espera (gris), trabajando (azul), te necesita (naranja),
      terminado (verde), error (rojo), cerrando y cerrado (apagado). */
   --color-status-idle: #8b93a3;
@@ -41,6 +45,8 @@
   --color-accent: #2f63d8;
   --color-danger: #c8243f;
   --color-warn: #9a5b00;
+  --color-limit-session: #0a6f96;
+  --color-limit-week: #7340c8;
 
   --color-status-idle: #6b7385;
   --color-status-working: #2f63d8;
@@ -52,6 +58,9 @@
 
   --scrollbar: #c3c8d3;
   --selection: #c9d6f5;
+  --sheen: rgb(255 255 255 / 0.75);
+  --edge: rgb(255 255 255 / 0.9);
+  --shade: rgb(31 36 48 / 0.12);
 }
 
 /* Tema intermedio: gris pizarra medio (referencia: GitHub «dark dimmed»). Colores de estado algo más
@@ -69,6 +78,8 @@
   --color-accent: #6cb6ff;
   --color-danger: #f47067;
   --color-warn: #daaa3f;
+  --color-limit-session: #76d4f5;
+  --color-limit-week: #c5a3f5;
 
   --color-status-idle: #8b949e;
   --color-status-working: #6cb6ff;
@@ -80,12 +91,19 @@
 
   --scrollbar: #4a525d;
   --selection: #3a4a63;
+  --sheen: rgb(255 255 255 / 0.035);
+  --edge: rgb(255 255 255 / 0.06);
+  --shade: rgb(0 0 0 / 0.45);
 }
 
 :root {
   color-scheme: dark;
   --scrollbar: #2a3040;
   --selection: #2e3a55;
+  /* Brillo de superficie (degradado de arriba), filo interior de 1 px y sombra de capas flotantes. */
+  --sheen: rgb(255 255 255 / 0.03);
+  --edge: rgb(255 255 255 / 0.05);
+  --shade: rgb(0 0 0 / 0.6);
 }
 
 html,
@@ -126,7 +144,8 @@ textarea {
 
 .section-label {
   font-size: 10px;
-  letter-spacing: 0.12em;
+  font-weight: 600;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--color-dim);
 }
@@ -134,6 +153,91 @@ textarea {
 :focus-visible {
   outline: 1px solid var(--color-accent);
   outline-offset: 1px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 22%, transparent);
+}
+
+/* Toque visual común. En una capa para que las utilidades de Tailwind sigan mandando. */
+@layer components {
+  /* Superficie: degradado muy suave desde arriba, sobre el color de fondo que ya tenga. */
+  .surface {
+    background-image: linear-gradient(180deg, var(--sheen), transparent 120px);
+  }
+
+  /* Borde de 1 px con un filo de luz interior arriba. */
+  .edge-lit {
+    box-shadow: inset 0 1px 0 var(--edge);
+  }
+
+  /* Capa flotante (popover, modal): filo interior y sombra amplia. */
+  .floating {
+    background-image: linear-gradient(180deg, var(--sheen), transparent 160px);
+    box-shadow:
+      inset 0 1px 0 var(--edge),
+      0 0 0 1px color-mix(in srgb, var(--color-accent) 8%, transparent),
+      0 18px 48px -12px var(--shade);
+  }
+
+  /* Elemento activo: borde de acento y un brillo suave. */
+  .glow-accent {
+    box-shadow:
+      inset 0 1px 0 var(--edge),
+      0 0 0 1px color-mix(in srgb, var(--color-accent) 30%, transparent),
+      0 0 14px -4px color-mix(in srgb, var(--color-accent) 45%, transparent);
+  }
+
+  /* Seleccionado en una lista: barra de acento a la izquierda. */
+  .select-bar {
+    position: relative;
+  }
+  .select-bar::before {
+    content: '';
+    position: absolute;
+    top: 5px;
+    bottom: 5px;
+    left: 0;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--color-accent);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--color-accent) 60%, transparent);
+  }
+
+  /* Línea fina de acento que se desvanece hacia los lados (bajo la cabecera). */
+  .accent-hairline {
+    position: relative;
+  }
+  .accent-hairline::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: -1px;
+    left: 0;
+    height: 1px;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in srgb, var(--color-accent) 45%, transparent) 50%,
+      transparent
+    );
+  }
+
+  /* Pastilla de un medidor de límite: --meter es el color propio de su ventana. */
+  .meter-chip {
+    background-image: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--meter) 9%, transparent),
+      color-mix(in srgb, var(--meter) 3%, transparent)
+    );
+    border-color: color-mix(in srgb, var(--meter) 28%, var(--color-line));
+    box-shadow: inset 0 1px 0 var(--edge);
+  }
+  .meter-track {
+    background: color-mix(in srgb, var(--meter) 16%, var(--color-hover));
+  }
+  .meter-tick {
+    background: var(--meter);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--meter) 70%, transparent);
+  }
 }
 
 /* Pulso suave del estado "trabajando". */

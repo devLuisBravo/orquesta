@@ -36,16 +36,22 @@ function resetText(resetsAt: number, now: number): string {
   return `el ${day} a las ${time}`
 }
 
-/** «5h 32% · 3 h 37 min», siempre a la vista. Atenuado si los datos tienen más de 30 min. */
+/**
+ * Medidor de una ventana de límite: «Sesión · 5 h ▬▬── 32 % │ se reinicia en 3 h 37 min», en su propia
+ * pastilla y con el color de su ventana. Atenuado si los datos tienen más de 30 min.
+ */
 function LimitMeter({
   label,
   longLabel,
+  colorVar,
   limit,
   updatedAt,
   now
 }: {
   label: string
   longLabel: string
+  /** Color propio de la ventana (variable CSS del tema). */
+  colorVar: string
   limit: RateLimitWindow | null
   updatedAt: string | null
   now: number
@@ -54,7 +60,9 @@ function LimitMeter({
   const loggedIn = useStore((s) => (s.authStatus === null ? undefined : s.authStatus.loggedIn))
   const view = limitView(limit, updatedAt, now)
   const percent = view.percent ?? 0
-  const barColor = percent >= 90 ? 'bg-danger' : percent >= 75 ? 'bg-warn' : 'bg-accent'
+  const level = percent >= 90 ? 'danger' : percent >= 75 ? 'warn' : null
+  const barColor = level === 'danger' ? 'bg-danger' : level === 'warn' ? 'bg-warn' : 'meter-tick'
+  const percentColor = level === 'danger' ? 'text-danger' : level === 'warn' ? 'text-warn' : 'text-fg'
   const staleNote =
     view.stale && view.updatedAgo
       ? `\nActualizado ${view.updatedAgo}; se refresca cada 5 min o cuando responda un agente.`
@@ -65,9 +73,18 @@ function LimitMeter({
       : noLimitsTooltip(claudeFound, loggedIn)
 
   return (
-    <div className={`flex items-center gap-2 ${view.stale ? 'opacity-50' : ''}`} title={title}>
-      <span className="text-dim">{label}</span>
-      <span className="h-1.5 w-12 overflow-hidden rounded-full bg-raised">
+    <div
+      className={`meter-chip flex h-7 items-center gap-2.5 rounded-md border pr-3 pl-2.5 ${view.stale ? 'opacity-50' : ''}`}
+      style={{ '--meter': colorVar } as React.CSSProperties}
+      title={title}
+    >
+      <span className="flex items-center gap-1.5 whitespace-nowrap">
+        <span className="meter-tick size-1.5 rounded-full" aria-hidden />
+        <span className="text-[11px] font-semibold tracking-wide" style={{ color: colorVar }}>
+          {label}
+        </span>
+      </span>
+      <span className="meter-track h-1 w-16 overflow-hidden rounded-full">
         {view.percent !== null && (
           <span className={`block h-full rounded-full ${barColor}`} style={{ width: `${percent}%` }} />
         )}
@@ -75,9 +92,13 @@ function LimitMeter({
       {view.percent === null ? (
         <span className="text-muted">—</span>
       ) : (
-        <span className="whitespace-nowrap text-muted tabular-nums">
-          {view.percent}% <span className="text-dim">·</span> {view.countdown}
-        </span>
+        <>
+          <span className={`w-9 text-right font-semibold tabular-nums ${percentColor}`}>{view.percent} %</span>
+          <span className="hidden items-center gap-2.5 whitespace-nowrap xl:flex">
+            <span className="h-3.5 w-px bg-line" aria-hidden />
+            <span className="text-[11px] text-muted tabular-nums">se reinicia en {view.countdown}</span>
+          </span>
+        </>
       )}
     </div>
   )
@@ -342,7 +363,7 @@ export function TopBar(): React.JSX.Element {
   const updatedAt = limits?.updatedAt ?? null
 
   return (
-    <header className="flex h-9 shrink-0 items-center gap-6 border-b border-line bg-panel px-4">
+    <header className="surface accent-hairline flex h-11 shrink-0 items-center gap-6 border-b border-line bg-panel px-4">
       <div className="flex items-center gap-2">
         <img src={logoUrl} alt="" className="size-5 rounded" draggable={false} />
         <span className="font-semibold tracking-wide text-fg">Orquesta</span>
@@ -351,17 +372,19 @@ export function TopBar(): React.JSX.Element {
         )}
       </div>
 
-      <div className="flex flex-1 items-center justify-center gap-6">
+      <div className="flex flex-1 items-center justify-center gap-3">
         <LimitMeter
-          label="5h"
+          label="Sesión · 5 h"
           longLabel="Límite de 5 horas"
+          colorVar="var(--color-limit-session)"
           limit={limits?.fiveHour ?? null}
           updatedAt={updatedAt}
           now={now}
         />
         <LimitMeter
-          label="7d"
+          label="Semana · 7 d"
           longLabel="Límite de 7 días"
+          colorVar="var(--color-limit-week)"
           limit={limits?.sevenDay ?? null}
           updatedAt={updatedAt}
           now={now}

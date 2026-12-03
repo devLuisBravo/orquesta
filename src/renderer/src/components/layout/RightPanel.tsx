@@ -41,11 +41,11 @@ export function RightPanel(): React.JSX.Element {
   const agents = selectedProjectPath ? agentsOfProject(allAgents, selectedProjectPath, windows) : []
 
   return (
-    <aside className="flex w-72 shrink-0 flex-col border-l border-line bg-panel">
-      <div className="shrink-0 px-3 pt-3 pb-2">
+    <aside className="surface flex w-72 shrink-0 flex-col border-l border-line bg-panel">
+      <div className="shrink-0 px-3.5 pt-3.5 pb-2.5">
         <div className="section-label">Proyecto</div>
         <div
-          className={`mt-1 truncate ${projectName ? 'text-fg' : 'text-dim'}`}
+          className={`mt-1.5 truncate text-[13px] ${projectName ? 'text-fg' : 'text-dim'}`}
           title={selectedProjectPath ?? undefined}
         >
           {projectName ?? 'Ninguno seleccionado'}
@@ -60,8 +60,10 @@ export function RightPanel(): React.JSX.Element {
             role="tab"
             aria-selected={tab === t.id}
             onClick={() => setTab(t.id)}
-            className={`-mb-px flex items-center gap-1 border-b px-2 py-1.5 ${
-              tab === t.id ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg'
+            className={`-mb-px flex items-center gap-1 rounded-t-md border-b px-2 py-2 ${
+              tab === t.id
+                ? 'border-accent bg-linear-to-t from-accent/12 to-transparent text-fg'
+                : 'border-transparent text-muted hover:text-fg'
             }`}
           >
             <t.Icon className="size-3" />
@@ -95,7 +97,7 @@ export function RightPanel(): React.JSX.Element {
               {agents.length === 0 ? (
                 <p className="p-3 text-dim">Este proyecto no tiene agentes abiertos.</p>
               ) : (
-                <ul className="flex flex-col gap-1.5 p-2">
+                <ul className="flex flex-col gap-2 p-2.5">
                   {agents.map((agent) => (
                     <li key={agent.record.id} data-agent-id={agent.record.id}>
                       <AgentCard
