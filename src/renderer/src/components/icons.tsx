@@ -43,8 +43,9 @@ export function BellIcon({ className }: IconProps): React.JSX.Element {
 export function GearIcon({ className }: IconProps): React.JSX.Element {
   return (
     <svg {...base} className={className}>
-      <circle cx="8" cy="8" r="2.2" />
-      <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4" />
+      {/* Rueda dentada de 8 dientes (raíz r=5, punta r=6.5) con el eje en el centro. */}
+      <path d="M6.88 3.13L7.04 1.57h1.92l.16 1.56A5 5 0 0 1 10.65 3.76l1.22-.99 1.36 1.36-.99 1.22A5 5 0 0 1 12.87 6.88l1.56.16v1.92l-1.56.16A5 5 0 0 1 12.24 10.65l.99 1.22-1.36 1.36-1.22-.99A5 5 0 0 1 9.12 12.87l-.16 1.56H7.04l-.16-1.56A5 5 0 0 1 5.35 12.24l-1.22.99-1.36-1.36.99-1.22A5 5 0 0 1 3.13 9.12l-1.56-.16V7.04l1.56-.16A5 5 0 0 1 3.76 5.35l-.99-1.22 1.36-1.36 1.22.99A5 5 0 0 1 6.88 3.13z" />
+      <circle cx="8" cy="8" r="2" />
     </svg>
   )
 }
