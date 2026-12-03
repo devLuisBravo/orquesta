@@ -192,12 +192,35 @@ describe('AgentHistory', () => {
     expect(after.runtime.errorMessage).toMatch(/^La conversación ya no existe/)
   })
 
-  it('reanudar: con worktree solo si su carpeta existe', async () => {
+  it('reanudar: si la carpeta del worktree ya no existe, se niega', async () => {
     const worktree = { slug: 'wt', path: 'C:\\dev\\a\\.claude\\worktrees\\wt', baseRef: null }
     const { history, ptys, records } = setup({ pathExists: async (p) => p !== worktree.path })
     ;(records[0] as AgentRecord).worktree = worktree
-    await history.resume(SLEEPY, 80, 24)
-    expect(ptys[0]?.options.args).not.toContain('--worktree')
+    await expect(history.resume(SLEEPY, 80, 24)).rejects.toThrow('El worktree de este agente ya no existe')
+    expect(ptys).toHaveLength(0)
+    expect(history.list().map((r) => r.id)).toContain(SLEEPY)
+  })
+
+  it('borrar un worktree mientras otro agente se reanuda en él: se niega', async () => {
+    const worktree = { slug: 'wt', path: 'C:\\dev\\a\\.claude\\worktrees\\wt', baseRef: null }
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((r) => (release = r))
+    let envCalls = 0
+    const { history, records } = setup({
+      getEnv: async () => {
+        // Solo la primera llamada (la reanudación) se queda esperando.
+        if (envCalls++ === 0) await gate
+        return {}
+      }
+    })
+    ;(records[0] as AgentRecord).worktree = worktree
+    ;(records[1] as AgentRecord).worktree = { ...worktree }
+    const resuming = history.resume(SLEEPY, 80, 24)
+    await vi.advanceTimersByTimeAsync(0)
+    await expect(history.removeWorktree(ARCHIVED, true)).rejects.toThrow('Se está reanudando un agente en ese worktree.')
+    release()
+    await resuming
+    await expect(history.removeWorktree(ARCHIVED, true)).rejects.toThrow('Hay un agente en marcha en ese worktree.')
   })
 
   it('reanudar: error si la carpeta del proyecto ya no existe', async () => {
@@ -224,7 +247,9 @@ describe('AgentHistory', () => {
       path: null,
       branch: null,
       uncommitted: [],
-      unpushed: null
+      unpushed: null,
+      checked: true,
+      ignored: []
     })
     await expect(history.removeWorktree(SLEEPY, false)).rejects.toThrow('no tiene worktree')
     manager.launch(launchPlan)

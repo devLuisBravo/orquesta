@@ -17,7 +17,9 @@ export const NO_WORKTREE_STATUS: WorktreeStatus = {
   path: null,
   branch: null,
   uncommitted: [],
-  unpushed: null
+  unpushed: null,
+  checked: true,
+  ignored: []
 }
 
 interface GitRun {
@@ -71,8 +73,6 @@ async function isCheckoutRoot(dir: string, env?: Env): Promise<boolean> {
 /** Estado más lo que hace falta para decidir y explicar un borrado. */
 export interface WorktreeInspection {
   status: WorktreeStatus
-  /** false si `git status` falló (no se sabe si hay cambios). */
-  statusOk: boolean
   /** Si el repo tiene remotos; null si no se pudo saber. */
   hasRemotes: boolean | null
   /** Sin remotos: rama (o `HEAD`) de la raíz del repo con la que se comparan los commits. */
@@ -110,36 +110,73 @@ async function countUnpushed(
   return { unpushed: r.ok && Number.isFinite(n) ? n : null, hasRemotes, rootBranch }
 }
 
+/**
+ * Carpetas que se regeneran (dependencias, compilados, cachés): si git las ignora no cuentan como
+ * algo que se perdería al borrar el worktree.
+ */
+export const REGENERABLE_DIRS = new Set([
+  'node_modules',
+  'dist',
+  'build',
+  'out',
+  '.next',
+  '.turbo',
+  'coverage',
+  '.cache',
+  'target',
+  '__pycache__',
+  '.venv',
+  'venv'
+])
+
+/** ¿Está la ruta (de `git status`, con `/`) dentro de una carpeta que se regenera? */
+export function isRegenerable(path: string): boolean {
+  return path.split('/').some((segment) => REGENERABLE_DIRS.has(segment))
+}
+
+/** `git status --porcelain --ignored=matching -uall` (cada archivo y no solo su carpeta) → cambios (todo menos `!!`) e ignorados que importan (sin el `!! `). */
+export function parseStatusLines(stdout: string): { uncommitted: string[]; ignored: string[] } {
+  const uncommitted: string[] = []
+  const ignored: string[] = []
+  for (const line of stdout.split(/\r?\n/)) {
+    if (line.trim() === '') continue
+    if (line.startsWith('!! ')) {
+      const path = unquoteGitText(line.slice(3))
+      if (!isRegenerable(path) && ignored.length < MAX_UNCOMMITTED_LINES) ignored.push(path)
+    } else if (uncommitted.length < MAX_UNCOMMITTED_LINES) {
+      uncommitted.push(line)
+    }
+  }
+  return { uncommitted, ignored }
+}
+
 export async function inspectWorktree(repo: string, worktree: AgentWorktree | null, env?: Env): Promise<WorktreeInspection> {
-  if (!worktree) return { status: { ...NO_WORKTREE_STATUS }, statusOk: true, hasRemotes: null, rootBranch: null }
+  if (!worktree) return { status: { ...NO_WORKTREE_STATUS }, hasRemotes: null, rootBranch: null }
   const base: WorktreeStatus = { ...NO_WORKTREE_STATUS, path: worktree.path }
   if (!(await isDirectory(worktree.path))) {
-    return { status: base, statusOk: true, hasRemotes: null, rootBranch: null }
+    // No hay nada que perder: comprobado.
+    return { status: base, hasRemotes: null, rootBranch: null }
   }
   if (!(await isCheckoutRoot(worktree.path, env))) {
     // La carpeta existe pero no es un worktree (Claude no lo llegó a crear o se rompió).
-    return { status: { ...base, exists: true }, statusOk: false, hasRemotes: null, rootBranch: null }
+    return { status: { ...base, exists: true, checked: false }, hasRemotes: null, rootBranch: null }
   }
   const [branchRun, statusRun, counted] = await Promise.all([
     git(worktree.path, ['rev-parse', '--abbrev-ref', 'HEAD'], env),
-    git(worktree.path, ['status', '--porcelain'], env),
+    git(worktree.path, ['status', '--porcelain', '--ignored=matching', '--untracked-files=all'], env),
     countUnpushed(repo, worktree.path, env)
   ])
-  const uncommitted = statusRun.ok
-    ? statusRun.stdout
-        .split(/\r?\n/)
-        .filter((line) => line.trim() !== '')
-        .slice(0, MAX_UNCOMMITTED_LINES)
-    : []
+  const lists = statusRun.ok ? parseStatusLines(statusRun.stdout) : { uncommitted: [], ignored: [] }
   return {
     status: {
       exists: true,
       path: worktree.path,
       branch: branchRun.ok ? branchRun.stdout.trim() || null : null,
-      uncommitted,
-      unpushed: counted.unpushed
+      uncommitted: lists.uncommitted,
+      unpushed: counted.unpushed,
+      checked: statusRun.ok,
+      ignored: lists.ignored
     },
-    statusOk: statusRun.ok,
     hasRemotes: counted.hasRemotes,
     rootBranch: counted.rootBranch
   }
@@ -153,15 +190,20 @@ function plural(n: number, one: string, many: string): string {
   return n === 1 ? `1 ${one}` : `${n} ${many}`
 }
 
+const IGNORED_SHOWN = 5
+
 /** Por qué no se borra sin `force`; null si se puede. */
 export function removalBlocker(inspection: WorktreeInspection): string | null {
   const { status } = inspection
-  if (!inspection.statusOk) return 'No se pudo comprobar si el worktree tiene cambios sin commitear.'
+  if (!status.checked) return 'No se pudo comprobar si el worktree tiene cambios sin commitear.'
+  if (status.unpushed === null && status.branch === 'HEAD') {
+    return 'El worktree no está en ninguna rama (HEAD desacoplado) y no se pudo saber si tiene commits que se perderían.'
+  }
   const reasons: string[] = []
+  const atLimit = (n: number): string => (n >= MAX_UNCOMMITTED_LINES ? `${n} o más` : String(n))
   if (status.uncommitted.length > 0) {
     const n = status.uncommitted.length
-    const count = n >= MAX_UNCOMMITTED_LINES ? `${n} o más` : String(n)
-    reasons.push(`${count} ${n === 1 ? 'cambio sin commitear' : 'cambios sin commitear'}`)
+    reasons.push(`${atLimit(n)} ${n === 1 ? 'cambio sin commitear' : 'cambios sin commitear'}`)
   }
   if (status.unpushed !== null && status.unpushed > 0) {
     const commits = plural(status.unpushed, 'commit', 'commits')
@@ -172,8 +214,15 @@ export function removalBlocker(inspection: WorktreeInspection): string | null {
       reasons.push(`${commits} sin subir a ningún remoto`)
     }
   }
+  if (status.ignored.length > 0) {
+    const n = status.ignored.length
+    const shown = status.ignored.slice(0, IGNORED_SHOWN).join(', ') + (n > IGNORED_SHOWN ? '…' : '')
+    reasons.push(
+      `${atLimit(n)} ${n === 1 ? 'archivo ignorado por git que también se borraría' : 'archivos ignorados por git que también se borrarían'}: ${shown}`
+    )
+  }
   if (reasons.length === 0) return null
-  return `El worktree tiene ${reasons.join(' y ')}. La rama se conserva, pero los cambios sin commitear se pierden. Confirma el borrado forzado si aun así quieres borrarlo.`
+  return `El worktree tiene ${reasons.join('; ')}. La rama se conserva, pero lo que no está commiteado en ella se pierde. Confirma el borrado forzado si aun así quieres borrarlo.`
 }
 
 /** Bloqueo de `git worktree lock`: null si no está bloqueado; `reason` '' si se bloqueó sin motivo. */

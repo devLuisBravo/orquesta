@@ -111,7 +111,7 @@ export interface AgentLaunchPlan {
 export interface AgentResumePlan {
   claudePath: string
   env: Env
-  /** ¿Sigue existiendo la carpeta del worktree del registro? Si no, se reanuda sin `--worktree`. */
+  /** ¿Sigue existiendo la carpeta del worktree del registro? Si no, no se reanuda (iría a la rama de la raíz). */
   worktreeExists: boolean
   cols?: number
   rows?: number
@@ -165,7 +165,10 @@ interface AgentEntry {
   /** Solo al reanudar: últimos caracteres de salida mientras se busca «No conversation found»; null si no se busca. */
   missingTail: string | null
   missingTimer: NodeJS.Timeout | null
+  /** Se vio «No conversation found» en los primeros `resumeCheckMs` (solo cuenta si además sale pronto). */
   conversationMissing: boolean
+  /** Solo al reanudar: hasta cuándo (`Date.now()`) una salida cuenta como «la conversación no existe». */
+  resumeDeadline: number | null
 }
 
 /** Datos del lanzamiento del PTY (comunes a `launch` y `resume`). */
@@ -310,6 +313,11 @@ export class AgentManager {
       throw new Error('Ese agente ya está en marcha.')
     }
     const record = previous ? previous.record : structuredClone(stored)
+    if (record.worktree && !plan.worktreeExists) {
+      throw new Error(
+        `El worktree de este agente ya no existe (${record.worktree.path}). Archívalo, o vuelve a crear el worktree con git si quieres reanudarlo.`
+      )
+    }
     delete record.archivedAt
     delete record.endedWithApp
     record.lastStatus = 'running'
@@ -330,7 +338,7 @@ export class AgentManager {
     }
     this.agents.set(record.id, entry)
 
-    const worktree = record.worktree && plan.worktreeExists ? record.worktree : null
+    const worktree = record.worktree
     const args = buildResumeArgs({
       sessionId,
       worktreeSlug: worktree?.slug ?? null,
@@ -338,6 +346,7 @@ export class AgentManager {
       settingsPath: plan.session?.settingsPath ?? null
     })
     entry.missingTail = ''
+    entry.resumeDeadline = Date.now() + this.opts.resumeCheckMs
     entry.missingTimer = setTimeout(() => this.stopMissingCheck(entry), this.opts.resumeCheckMs)
     return this.start(entry, { ...plan, args }, worktree)
   }
@@ -385,7 +394,8 @@ export class AgentManager {
       lastSubagentEmit: Number.NEGATIVE_INFINITY,
       missingTail: null,
       missingTimer: null,
-      conversationMissing: false
+      conversationMissing: false,
+      resumeDeadline: null
     }
     return entry
   }
@@ -757,10 +767,10 @@ export class AgentManager {
       e.missingTail = tail
       return
     }
+    // Solo se anota: la propia conversación puede contener la frase y la TUI la repinta al reanudar.
+    // Decide la salida (ver `onExit`); mientras siga vivo no hay error.
     this.stopMissingCheck(e)
     e.conversationMissing = true
-    e.runtime.errorMessage = CONVERSATION_MISSING_MESSAGE
-    this.deps.emitUpdate(this.info(e))
   }
 
   private stopMissingCheck(e: AgentEntry): void {
@@ -816,8 +826,10 @@ export class AgentManager {
     e.runtime.exitCode = exitCode
     const { state, alert } = nextActivity(e.activityState, { type: 'exit', exitCode, closedByUs: e.closedByUs })
     this.setActivity(e, state)
-    if (e.conversationMissing) {
-      // Aunque saliera con 0: no se pudo reanudar.
+    const missing =
+      e.conversationMissing && !e.closedByUs && e.resumeDeadline !== null && Date.now() <= e.resumeDeadline
+    if (missing) {
+      // Vio el aviso y salió enseguida sin que lo cerráramos: no se pudo reanudar (aunque saliera con 0).
       e.runtime.errorMessage = CONVERSATION_MISSING_MESSAGE
       this.setStatus(e, 'error')
     } else if (e.closedByUs || exitCode === 0) {

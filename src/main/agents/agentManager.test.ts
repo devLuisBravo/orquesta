@@ -595,11 +595,21 @@ describe('AgentManager: reanudar y cierre de la app (Fase 5)', () => {
     expect(manager.isLive(STORED.id)).toBe(true)
   })
 
-  it('sin la carpeta del worktree se reanuda sin --worktree; sin currentSessionId, con el id', () => {
+  it('sin currentSessionId reanuda con el id; sin worktree, sin --worktree', () => {
     const { manager, ptys } = setup()
     const { currentSessionId: _omit, ...noCurrent } = STORED
-    manager.resume({ ...noCurrent, permissionMode: null }, { ...RESUME, session: null, worktreeExists: false })
+    manager.resume({ ...noCurrent, worktree: null, permissionMode: null }, { ...RESUME, session: null, worktreeExists: false })
     expect((ptys[0] as FakePty).options.args).toBe(`--resume ${STORED.id}`)
+  })
+
+  it('si la carpeta del worktree ya no existe se niega (no reanuda en la rama de la raíz) y no toca el registro', () => {
+    const { manager, ptys, persisted } = setup()
+    expect(() => manager.resume(STORED, { ...RESUME, worktreeExists: false })).toThrow(
+      `El worktree de este agente ya no existe (${STORED.worktree?.path}). Archívalo, o vuelve a crear el worktree con git si quieres reanudarlo.`
+    )
+    expect(ptys).toHaveLength(0)
+    expect(persisted).toHaveLength(0)
+    expect(manager.has(STORED.id)).toBe(false)
   })
 
   it('no reanuda un agente vivo', () => {
@@ -626,26 +636,54 @@ describe('AgentManager: reanudar y cierre de la app (Fase 5)', () => {
     expect(manager.getBuffer(info.record.id).data).toBe('holaotra vez')
   })
 
-  it('«No conversation found» al principio: mensaje en español y, al salir, error', () => {
+  const PLAIN: AgentRecord = { ...STORED, worktree: null }
+
+  it('«No conversation found» y sale a los 2 s: error en español aunque salga con 0', () => {
     const { manager, ptys } = setup()
-    manager.resume(STORED, { ...RESUME, worktreeExists: false })
+    manager.resume(PLAIN, { ...RESUME, worktreeExists: false })
     const pty = ptys[0] as FakePty
     pty.emit('\x1b[31mNo conversation fo')
     pty.emit('und with session ID: x\x1b[39m\r\n')
-    expect(manager.get(STORED.id).runtime.errorMessage).toContain('La conversación ya no existe')
+    vi.advanceTimersByTime(2000)
     pty.exit(0)
-    const after = manager.get(STORED.id)
+    const after = manager.get(PLAIN.id)
     expect(after.runtime.status).toBe('error')
-    expect(after.runtime.errorMessage).toContain('Puedes archivar este agente')
+    expect(after.runtime.errorMessage).toBe(
+      'La conversación ya no existe (Claude Code borra las conversaciones de más de 30 días). Puedes archivar este agente.'
+    )
     expect(after.record.lastStatus).toBe('error')
+  })
+
+  it('la frase en la propia conversación con el proceso vivo no es un error', () => {
+    const { manager, ptys, updates } = setup()
+    manager.resume(PLAIN, { ...RESUME, worktreeExists: false })
+    const pty = ptys[0] as FakePty
+    pty.emit('> busca dónde imprimimos "No conversation found"\r\n')
+    vi.advanceTimersByTime(2000)
+    expect(manager.get(PLAIN.id).runtime).toMatchObject({ status: 'running', errorMessage: null })
+    expect(updates.every((u) => u.runtime.errorMessage === null)).toBe(true)
+    // Pasado el margen, salir con 0 es un cierre normal.
+    vi.advanceTimersByTime(14000)
+    pty.exit(0)
+    expect(manager.get(PLAIN.id).runtime).toMatchObject({ status: 'closed', errorMessage: null })
+  })
+
+  it('cerrado por nosotros con la frase en pantalla: closed, no error', async () => {
+    const { manager, ptys } = setup()
+    manager.resume(PLAIN, { ...RESUME, worktreeExists: false })
+    ;(ptys[0] as FakePty).emit('No conversation found')
+    const closing = manager.close(PLAIN.id)
+    await vi.advanceTimersByTimeAsync(200)
+    expect((await closing).runtime).toMatchObject({ status: 'closed', errorMessage: null })
   })
 
   it('pasados ~15 s ya no se busca el aviso', () => {
     const { manager, ptys } = setup()
-    manager.resume(STORED, { ...RESUME, worktreeExists: false })
+    manager.resume(PLAIN, { ...RESUME, worktreeExists: false })
     vi.advanceTimersByTime(15001)
     ;(ptys[0] as FakePty).emit('No conversation found')
-    expect(manager.get(STORED.id).runtime.errorMessage).toBeNull()
+    ;(ptys[0] as FakePty).exit(1)
+    expect(manager.get(PLAIN.id).runtime.errorMessage).toBe('claude terminó con código 1.')
   })
 
   it('closeAll del cierre de la app marca endedWithApp en los vivos antes de guardar', async () => {

@@ -242,6 +242,13 @@ export interface WorktreeStatus {
   uncommitted: string[]
   /** Commits de la rama que no están en ningún remoto (`git log <rama> --not --remotes`); null si no se pudo saber. */
   unpushed: number | null
+  /** false si git no pudo comprobar el estado: entonces las listas vacías no significan «limpio». */
+  checked: boolean
+  /**
+   * Archivos que git ignora y que `git worktree remove` también borraría (p. ej. `.env`), sin contar
+   * carpetas que se regeneran (node_modules, dist, build…). Como mucho 50.
+   */
+  ignored: string[]
 }
 
 /** running = en marcha (azul), done = terminó (verde), interrupted = su agente paró o murió antes (gris). */
