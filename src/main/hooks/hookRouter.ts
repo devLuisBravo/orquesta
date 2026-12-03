@@ -80,6 +80,7 @@ export function createHookRouter(deps: HookRouterDeps): HookServerHandlers {
         sessionId: status.sessionId,
         model: status.model,
         contextPercent: status.contextPercent,
+        effort: status.effort,
         costUsd: status.costUsd
       })
       if (status.transcriptPath) {

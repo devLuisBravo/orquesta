@@ -91,13 +91,14 @@ describe('createHookRouter', () => {
       session_id: SESSION,
       transcript_path: '/p/s.jsonl',
       model: { display_name: 'Opus 5.5' },
+      effort: { level: 'xhigh' },
       context_window: { used_percentage: 42 },
       cost: { total_cost_usd: 0.12 },
       rate_limits: { five_hour: { used_percentage: 23.5, resets_at: resetsAt }, seven_day: { used_percentage: 41, resets_at: resetsAt + 86400 } }
     }
     t.router.onStatus({ agentHeader: AGENT, body })
     t.router.onStatus({ agentHeader: AGENT, body })
-    expect(t.statuses[0]).toEqual([AGENT, { sessionId: SESSION, model: 'Opus 5.5', contextPercent: 42, costUsd: 0.12 }])
+    expect(t.statuses[0]).toEqual([AGENT, { sessionId: SESSION, model: 'Opus 5.5', contextPercent: 42, effort: 'xhigh', costUsd: 0.12 }])
     expect(t.tracked[0]).toEqual([AGENT, '/p/s.jsonl'])
     expect(t.refreshed).toEqual([AGENT, AGENT])
     expect(t.emitted).toEqual([
@@ -155,6 +156,13 @@ describe('createHookRouter', () => {
 })
 
 describe('parseStatusPayload', () => {
+  it('effort.level (JSON real de la status line); sin effort pero con model → null; nada → undefined', () => {
+    const real = { effort: { level: 'high' }, model: { id: 'claude-haiku-5-5', display_name: 'Haiku 5.5' } }
+    expect(parseStatusPayload(real).effort).toBe('high')
+    expect(parseStatusPayload({ effort: { level: 'turbo' }, model: {} }).effort).toBeNull()
+    expect(parseStatusPayload({ model: { id: 'x' } }).effort).toBeNull()
+    expect(parseStatusPayload({}).effort).toBeUndefined()
+  })
   it('context_window.used_percentage null → null; ausente → undefined', () => {
     expect(parseStatusPayload({ context_window: { used_percentage: null } }).contextPercent).toBeNull()
     expect(parseStatusPayload({ context_window: {} }).contextPercent).toBeUndefined()
