@@ -1,0 +1,42 @@
+# Empaquetado de Orquesta. `npm run dist:win` (instalador NSIS), `dist:mac` (dmg, en un Mac) o `dist:linux` (AppImage).
+# Sin firma de código: la primera vez Windows (SmartScreen) y macOS (Gatekeeper) piden confirmación.
+appId: com.orquesta.app
+productName: Orquesta
+copyright: Copyright © 2026 Orquesta
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**
+  - package.json
+  - '!**/*.map'
+# node-pty carga binarios nativos y lanza conpty/OpenConsole: tienen que estar fuera del asar.
+asarUnpack:
+  - node_modules/node-pty/**
+# node-pty 1.1 trae binarios N-API precompilados: no hay que recompilar (ni hacen falta Build Tools).
+npmRebuild: false
+win:
+  target: nsis
+  icon: build/icon.png
+  artifactName: ${productName}-Setup-${version}.${ext}
+nsis:
+  # Un clic, por usuario y sin pedir administrador.
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Orquesta
+  runAfterFinish: true
+  # Al desinstalar se conservan los spaces y ajustes (%APPDATA%\Orquesta).
+  deleteAppDataOnUninstall: false
+mac:
+  target: dmg
+  icon: build/icon.png
+  category: public.app-category.developer-tools
+  identity: null
+  artifactName: ${productName}-${version}-${arch}.${ext}
+linux:
+  target: AppImage
+  icon: build/icon.png
+  category: Development
+  artifactName: ${productName}-${version}-${arch}.${ext}
