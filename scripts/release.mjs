@@ -65,8 +65,16 @@ if (typeof repo !== 'string' || !REPO_RE.test(repo)) {
 const tag = `v${version}`
 console.log(`Publicando Orquesta ${version} en ${repo}`)
 
-// 2. Árbol de git limpio.
+// 2. Árbol de git limpio y HEAD ya subido a main (el tag y el ZIP salen de lo que hay en GitHub).
 if (run('git', ['status', '--porcelain']) !== '') fail('Hay cambios sin commit. Haz commit o descártalos antes de publicar.')
+run('git', ['fetch', 'origin', 'main', '--quiet'])
+if (run('git', ['rev-parse', 'HEAD']) !== run('git', ['rev-parse', 'origin/main'])) {
+  fail('HEAD no coincide con origin/main. Sube primero los cambios a main (git push origin HEAD:main).')
+}
+
+// CLI de GitHub: en el PATH o, en Windows, donde la deja el instalador (las shells abiertas antes no la ven).
+const GH_WINDOWS = 'C:\\Program Files\\GitHub CLI\\gh.exe'
+const gh = run('gh', ['--version'], { allowFail: true }) !== null ? 'gh' : isWindows && existsSync(GH_WINDOWS) ? GH_WINDOWS : null
 
 // 3. ZIP de Windows.
 run('npm', ['run', 'dist:win'], { inherit: true })
@@ -82,26 +90,27 @@ const commits = run('git', logArgs)
 const notes = [
   `Orquesta ${version}`,
   '',
-  'Para actualizar: cierra Orquesta y descomprime el ZIP nuevo encima de la carpeta actual. No se pierde nada de lo guardado.',
+  'Para actualizar: en Orquesta, «Actualizar ahora». O cierra Orquesta y descomprime el ZIP nuevo encima de la carpeta actual. No se pierde nada de lo guardado.',
   '',
   lastTag && lastTag !== tag ? `Cambios desde ${lastTag}:` : 'Últimos cambios:',
   '',
   ...(commits ? commits.split('\n').map((line) => `- ${line}`) : ['- (sin commits nuevos)'])
 ].join('\n')
 
-// 6. Tag local si no existe.
+// 6. Tag local si no existe, y subido (si no, `gh release create` lo crearía por su cuenta en otro commit).
+if (!gh) ghMissing(zipPath, repo, version)
 if (run('git', ['rev-parse', '-q', '--verify', `refs/tags/${tag}`], { allowFail: true }) === null) {
   run('git', ['tag', tag])
   console.log(`Creado el tag ${tag}.`)
 }
+run('git', ['push', 'origin', `refs/tags/${tag}`], { inherit: true })
 
 // 7. gh release create.
-if (run('gh', ['--version'], { allowFail: true }) === null) ghMissing(zipPath, repo, version)
 const tmp = mkdtempSync(join(tmpdir(), 'orquesta-release-'))
 const notesFile = join(tmp, 'notes.md')
 writeFileSync(notesFile, notes, 'utf8')
 try {
-  run('gh', ['release', 'create', tag, zipPath, '--repo', repo, '--title', `Orquesta ${version}`, '--notes-file', notesFile], {
+  run(gh, ['release', 'create', tag, zipPath, '--repo', repo, '--title', `Orquesta ${version}`, '--notes-file', notesFile, '--verify-tag'], {
     inherit: true
   })
 } finally {
