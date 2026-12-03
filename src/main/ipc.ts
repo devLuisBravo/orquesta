@@ -1,7 +1,8 @@
 // Handlers IPC. Todo lo que llega se valida con zod y solo se atiende a nuestra ventana.
 
 import { randomUUID } from 'node:crypto'
-import { basename, resolve } from 'node:path'
+import { promises as fs } from 'node:fs'
+import { basename, dirname, resolve } from 'node:path'
 import { clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 import { ZodError } from 'zod'
@@ -9,7 +10,7 @@ import { INVOKE, SEND } from '@shared/ipc'
 import type { InvokeContract, IpcResult, SendContract } from '@shared/ipc'
 import { invokeArgSchemas, sendArgSchemas } from '@shared/schemas'
 import { slugify, uniqueSlug } from '@shared/slug'
-import type { AppInfo, AppSettings, ClaudeAuthStatus, RateLimits, Space } from '@shared/types'
+import type { AppInfo, AppSettings, ClaudeAuthStatus, Project, RateLimits, Space } from '@shared/types'
 import { WORKTREE_NO_COMMITS_MESSAGE } from '@shared/types'
 import type { AgentHistory } from './agents/agentHistory'
 import type { AgentManager, AgentSessionHooks } from './agents/agentManager'
@@ -20,7 +21,8 @@ import type { Env } from './env/shellEnv'
 import type { ProcRunner } from './procs/procRunner'
 import type { SetupManager } from './procs/setupTasks'
 import type { ServerManager } from './servers/serverManager'
-import { findRegisteredRepo, samePath, scanRepos } from './spaces/scanRepos'
+import { createProjectFolder, findParentRepo, gitInit, PendingInitStore } from './spaces/projects'
+import { findRegisteredRepo, isGitRepo, isScanLocation, samePath, scanRepos } from './spaces/scanRepos'
 import type { AppStore } from './store/appStore'
 import { nativeThemeSource } from './store/appStore'
 import type { UpdateChecker } from './updates/updateChecker'
@@ -171,6 +173,73 @@ export function registerIpc(deps: IpcDeps): void {
       env: await deps.getEnv(),
       liveAgents: liveIn(repo).map((r) => ({ worktreeSlug: r.worktree?.slug ?? null }))
     })
+  })
+
+  const requireSpace = (spaceId: string): Space => {
+    const space = store.getSpace(spaceId)
+    if (!space) throw new Error('Ese space no existe.')
+    return space
+  }
+
+  /** Engancha `path` (ya comprobado como repo) si `scanRepos` no lo encontraría y devuelve su proyecto. */
+  const registerProject = async (spaceId: string, path: string): Promise<Project> => {
+    const space = requireSpace(spaceId)
+    if (!isScanLocation(space.path, path)) store.addExtraProject(space.id, path)
+    const project = (await scanRepos(requireSpace(spaceId))).find((p) => samePath(p.path, path))
+    if (!project) throw new Error('No se pudo añadir el proyecto al space.')
+    return project
+  }
+
+  handle(INVOKE.projectCreate, getWindow, async (spaceId, name) => {
+    const space = requireSpace(spaceId)
+    const env = await deps.getEnv()
+    const path = await createProjectFolder(space.path, name, (dir) => gitInit(dir, env))
+    return registerProject(space.id, path)
+  })
+
+  // La ruta solo sale del diálogo nativo; si no es repo, se guarda aquí hasta que el renderer confirme.
+  const pendingInit = new PendingInitStore()
+
+  handle(INVOKE.projectAddExisting, getWindow, async (spaceId) => {
+    const space = requireSpace(spaceId)
+    const win = getWindow()
+    const options: Electron.OpenDialogOptions = {
+      title: 'Añadir carpeta existente',
+      buttonLabel: 'Añadir',
+      defaultPath: space.path,
+      properties: ['openDirectory']
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    const picked = result.filePaths[0]
+    if (result.canceled || !picked) return { kind: 'canceled' }
+    const path = resolve(picked)
+    if (dirname(path) === path) throw new Error('No se puede añadir la raíz de una unidad como proyecto.')
+    const stat = await fs.stat(path).catch(() => null)
+    if (!stat?.isDirectory()) throw new Error('Esa carpeta no existe.')
+
+    if (await isGitRepo(path)) {
+      const before = await scanRepos(space).catch(() => [])
+      const alreadyAdded = before.some((p) => samePath(p.path, path))
+      return { kind: 'added', project: await registerProject(space.id, path), alreadyAdded }
+    }
+    const token = pendingInit.put({ spaceId: space.id, path })
+    return { kind: 'needs-init', token, name: basename(path), path, parentRepo: await findParentRepo(path) }
+  })
+
+  handle(INVOKE.projectInitPending, getWindow, async (token) => {
+    const pending = pendingInit.take(token)
+    if (!pending) throw new Error('La petición ha caducado. Vuelve a elegir la carpeta.')
+    const stat = await fs.stat(pending.path).catch(() => null)
+    if (!stat?.isDirectory()) throw new Error('Esa carpeta ya no existe.')
+    if (!(await isGitRepo(pending.path))) await gitInit(pending.path, await deps.getEnv())
+    return registerProject(pending.spaceId, pending.path)
+  })
+
+  handle(INVOKE.projectRemoveExternal, getWindow, (spaceId, projectPath) => {
+    requireSpace(spaceId)
+    if (!store.removeExtraProject(spaceId, projectPath)) {
+      throw new Error('Ese proyecto no se añadió desde fuera de este space.')
+    }
   })
 
   handle(INVOKE.agentsList, getWindow, () => manager.list())
