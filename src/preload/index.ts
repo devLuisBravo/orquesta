@@ -74,7 +74,15 @@ const api: OrquestaApi = {
     onFocusRequest: (listener) => subscribe(EVENT.focusAgent, listener),
     peekSubagent: (agentId, subagentId) => invoke(INVOKE.agentSubagentPeek, agentId, subagentId),
     setColor: (agentId, color) => invoke(INVOKE.agentSetColor, agentId, color),
-    rename: (agentId, title) => invoke(INVOKE.agentRename, agentId, title)
+    rename: (agentId, title) => invoke(INVOKE.agentRename, agentId, title),
+    history: () => invoke(INVOKE.agentsHistory),
+    resume: (agentId, cols, rows) => invoke(INVOKE.agentResume, agentId, cols, rows),
+    restart: (agentId, cols, rows) => invoke(INVOKE.agentRestart, agentId, cols, rows),
+    archive: (agentId) => invoke(INVOKE.agentArchive, agentId),
+    restore: (agentId) => invoke(INVOKE.agentRestore, agentId),
+    forget: (agentId) => invoke(INVOKE.agentForget, agentId),
+    worktreeStatus: (agentId) => invoke(INVOKE.worktreeStatus, agentId),
+    removeWorktree: (agentId, force) => invoke(INVOKE.worktreeRemove, agentId, force)
   },
   config: {
     overview: (projectPath) => invoke(INVOKE.configOverview, projectPath),
