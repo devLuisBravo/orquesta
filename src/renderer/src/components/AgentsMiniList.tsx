@@ -4,7 +4,8 @@ import { useNow } from '@renderer/lib/clock'
 import { baseName } from '@renderer/lib/format'
 import { agentPlace, trayAgents } from '@renderer/lib/tray'
 import { doneSummary } from '@renderer/lib/summary'
-import { formatElapsed, needsInputCount, stateLabel, STATE_STYLE, visibleState } from '@renderer/lib/agentState'
+import { displayState, formatElapsed, needsInputCount, stateLabel, STATE_STYLE } from '@renderer/lib/agentState'
+import { isMacPlatform, nextPendingKeys } from '@renderer/lib/shortcuts'
 import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { ChevronIcon } from './icons'
 import { StatusDot } from './StatusDot'
@@ -36,11 +37,13 @@ export function AgentsMiniList(): React.JSX.Element {
   const spaces = useStore((s) => s.spaces)
   const windows = useStore((s) => s.isWindows())
   const activeAgentId = useStore((s) => s.activeAgentId)
+  const seenDone = useStore((s) => s.seenDone)
+  const mac = useStore((s) => (s.appInfo ? s.appInfo.platform === 'darwin' : isMacPlatform()))
   const activateAgent = useStore((s) => s.activateAgent)
   const now = useNow()
   const [collapsed, setCollapsed] = useState(readCollapsed)
 
-  const list = useMemo(() => trayAgents(agents), [agents])
+  const list = useMemo(() => trayAgents(agents, seenDone), [agents, seenDone])
   const needYou = needsInputCount(list.map((a) => a.runtime))
 
   const toggle = (): void => {
@@ -65,7 +68,7 @@ export function AgentsMiniList(): React.JSX.Element {
         {needYou > 0 && (
           <span
             className="ml-auto shrink-0 rounded-full bg-status-needs-input/15 px-1.5 text-[10px] leading-4 text-status-needs-input tabular-nums"
-            title={`${needYou} ${needYou === 1 ? 'agente te necesita' : 'agentes te necesitan'}`}
+            title={`${needYou} ${needYou === 1 ? 'agente te necesita' : 'agentes te necesitan'} · ${nextPendingKeys(mac)} para ir`}
           >
             {needYou}
           </span>
@@ -79,7 +82,7 @@ export function AgentsMiniList(): React.JSX.Element {
           <ul className="min-h-0 overflow-y-auto">
             {list.map((agent) => {
               const { record, runtime } = agent
-              const state = visibleState(runtime)
+              const state = displayState(agent, seenDone)
               const elapsed = formatElapsed(runtime.activitySince, now)
               const summary = doneSummary(runtime)
               const active = record.id === activeAgentId

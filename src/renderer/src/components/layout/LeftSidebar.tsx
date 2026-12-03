@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import type { AgentInfo, DevServerInfo } from '@shared/types'
 import { useStore } from '@renderer/state/store'
-import { mostUrgentState, STATE_STYLE, visibleState, type VisibleState } from '@renderer/lib/agentState'
+import { displayState, mostUrgentState, STATE_STYLE, visibleState, type SeenDone, type VisibleState } from '@renderer/lib/agentState'
 import { containerOf, samePath } from '@renderer/lib/paths'
 import { sortProjectsByUse, sortSpacesByUse } from '@renderer/lib/recent'
 import { projectServerState, SERVER_STYLE, type ProjectServerState } from '@renderer/lib/servers'
@@ -9,9 +9,9 @@ import { CloseIcon, FolderIcon, PlusIcon } from '../icons'
 import { StatusDot } from '../StatusDot'
 import { AgentsMiniList } from '../AgentsMiniList'
 
-/** Estado más urgente de un grupo de agentes: naranja > rojo > azul > verde > gris. */
-function groupState(agents: AgentInfo[]): VisibleState | null {
-  return mostUrgentState(agents.map((a) => visibleState(a.runtime)))
+/** Estado más urgente de un grupo de agentes: naranja > rojo > verde > azul > verde apagado > gris. */
+function groupState(agents: AgentInfo[], seenDone: SeenDone): VisibleState | null {
+  return mostUrgentState(agents.map((a) => displayState(a, seenDone)))
 }
 
 const SERVER_DOT_TITLE: Record<ProjectServerState, string> = {
@@ -55,7 +55,8 @@ function EmptyDot(): React.JSX.Element {
 
 /** Punto con el estado más urgente de un grupo de agentes (o vacío si no hay ninguno). */
 function GroupDot({ agents }: { agents: AgentInfo[] }): React.JSX.Element {
-  const state = groupState(agents)
+  const seenDone = useStore((s) => s.seenDone)
+  const state = groupState(agents, seenDone)
   return state ? (
     <StatusDot state={state} title={`Agente más urgente: ${STATE_STYLE[state].label}`} />
   ) : (

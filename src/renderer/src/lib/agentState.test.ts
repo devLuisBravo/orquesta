@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentActivity, AgentStatus } from '@shared/types'
 import {
+  displayState,
   formatElapsed,
+  markSeen,
   mostUrgentState,
+  seenAfterChange,
   needsInputCount,
   stateLabel,
   visibleState,
@@ -27,16 +30,19 @@ describe('visibleState', () => {
 })
 
 describe('mostUrgentState', () => {
-  it('naranja > rojo > azul > verde > gris', () => {
+  it('naranja > rojo > verde sin ver > azul > azul hueco > verde visto > gris', () => {
     expect(mostUrgentState(['done', 'working', 'needs-input', 'failed', 'idle'])).toBe('needs-input')
     expect(mostUrgentState(['done', 'working', 'failed'])).toBe('failed')
-    expect(mostUrgentState(['done', 'idle', 'working'])).toBe('working')
+    expect(mostUrgentState(['done', 'idle', 'working'])).toBe('done')
+    expect(mostUrgentState(['seen', 'idle', 'working'])).toBe('working')
     expect(mostUrgentState(['idle', 'done'])).toBe('done')
+    expect(mostUrgentState(['idle', 'seen'])).toBe('seen')
   })
 
-  it('esperando (azul hueco) va entre trabajando y terminado', () => {
+  it('esperando (azul hueco) va entre trabajando y visto', () => {
     expect(mostUrgentState(['waiting', 'working'])).toBe('working')
-    expect(mostUrgentState(['done', 'waiting', 'idle'])).toBe('waiting')
+    expect(mostUrgentState(['seen', 'waiting', 'idle'])).toBe('waiting')
+    expect(mostUrgentState(['done', 'waiting'])).toBe('done')
     expect(mostUrgentState(['waiting', 'failed'])).toBe('failed')
   })
 
@@ -137,5 +143,73 @@ describe('cuenta e instalación', () => {
   it('installCommand según plataforma', () => {
     expect(installCommand('win32')).toBe('irm https://claude.ai/install.ps1 | iex')
     expect(installCommand('darwin')).toBe('curl -fsSL https://claude.ai/install.sh | bash')
+  })
+})
+
+const T1 = '2026-01-01T10:00:00.000Z'
+const T2 = '2026-01-01T11:00:00.000Z'
+const ag = (id: string, activity: AgentActivity, activitySince = T1, status: AgentStatus = 'running') => ({
+  record: { id },
+  runtime: { status, activity, activitySince }
+})
+
+describe('displayState (terminado sin ver y visto)', () => {
+  it('terminado sin marca: sin ver (done)', () => {
+    expect(displayState(ag('a', 'done'), {})).toBe('done')
+  })
+
+  it('visto solo si la marca es de ese mismo terminado', () => {
+    expect(displayState(ag('a', 'done', T1), { a: T1 })).toBe('seen')
+    expect(displayState(ag('a', 'done', T2), { a: T1 })).toBe('done')
+  })
+
+  it('la marca no afecta a otros estados', () => {
+    expect(displayState(ag('a', 'working', T1), { a: T1 })).toBe('working')
+    expect(displayState(ag('a', 'done', T1, 'closed'), { a: T1 })).toBe('closed')
+  })
+})
+
+describe('markSeen', () => {
+  it('marca el terminado actual y devuelve el mismo objeto si no cambia', () => {
+    const seen = markSeen({}, ag('a', 'done', T1))
+    expect(seen).toEqual({ a: T1 })
+    expect(markSeen(seen, ag('a', 'done', T1))).toBe(seen)
+  })
+
+  it('no marca si no está terminado', () => {
+    const empty = {}
+    expect(markSeen(empty, ag('a', 'working'))).toBe(empty)
+    expect(markSeen(empty, undefined)).toBe(empty)
+  })
+})
+
+describe('seenAfterChange', () => {
+  it('recibir el foco marca como visto (aunque la ventana no tenga el foco)', () => {
+    const agents = [ag('a', 'done'), ag('b', 'done')]
+    expect(seenAfterChange({}, { activeAgentId: 'b', agents }, { activeAgentId: 'a', agents }, false)).toEqual({ a: T1 })
+  })
+
+  it('terminar con el foco y la ventana enfocada: visto', () => {
+    const prev = { activeAgentId: 'a', agents: [ag('a', 'working')] }
+    const next = { activeAgentId: 'a', agents: [ag('a', 'done', T2)] }
+    expect(seenAfterChange({}, prev, next, true)).toEqual({ a: T2 })
+  })
+
+  it('terminar con la ventana en segundo plano o en otro panel: sin ver', () => {
+    const prev = { activeAgentId: 'a', agents: [ag('a', 'working'), ag('b', 'working')] }
+    const next = { activeAgentId: 'a', agents: [ag('a', 'done', T2), ag('b', 'done', T2)] }
+    expect(seenAfterChange({}, prev, next, false)).toEqual({})
+    expect(seenAfterChange({}, { ...prev, activeAgentId: 'a' }, next, true)).toEqual({ a: T2 })
+  })
+
+  it('un cambio cualquiera con un terminado ya en foco no lo marca (terminó en segundo plano)', () => {
+    const prev = { activeAgentId: 'a', agents: [ag('a', 'done', T1)] }
+    const next = { activeAgentId: 'a', agents: [ag('a', 'done', T1), ag('b', 'idle')] }
+    expect(seenAfterChange({}, prev, next, true)).toEqual({})
+  })
+
+  it('un terminado nuevo vuelve a estar sin ver', () => {
+    const seen = { a: T1 }
+    expect(displayState(ag('a', 'done', T2), seen)).toBe('done')
   })
 })

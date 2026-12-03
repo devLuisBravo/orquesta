@@ -3,7 +3,7 @@ import type { AgentInfo, DevServerInfo, SetupTaskInfo } from '@shared/types'
 import { selectedLayout, useStore } from '@renderer/state/store'
 import { useSettingsStore } from '@renderer/state/settingsStore'
 import { errorBanner, isAlive } from '@renderer/lib/format'
-import { STATE_STYLE, stateLabel, visibleState } from '@renderer/lib/agentState'
+import { STATE_STYLE, seenState, stateLabel } from '@renderer/lib/agentState'
 import { SERVER_STYLE, isServerActive } from '@renderer/lib/servers'
 import { useNow } from '@renderer/lib/clock'
 import { SETUP_TASK_LABEL, setupStatusText } from '@renderer/lib/setup'
@@ -134,7 +134,8 @@ function AgentPaneHeader({
   const [editing, setEditing] = useState(false)
   const now = useNow()
   const { record, runtime } = agent
-  const state = visibleState(runtime)
+  const seenSince = useStore((s) => s.seenDone[record.id])
+  const state = seenState(runtime, seenSince)
   const label = stateLabel(state, runtime, now)
   const alive = isAlive(runtime.status)
   const color = agentColor(record)

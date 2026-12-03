@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { allowedWhileTyping, isTextField, matchShortcut, type KeyLike } from './shortcuts'
+import { allowedWhileTyping, isTextField, matchShortcut, shortcutList, type KeyLike } from './shortcuts'
 
 function key(k: string, code: string, mods: Partial<KeyLike> = {}): KeyLike {
   return { key: k, code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, ...mods }
@@ -79,5 +79,21 @@ describe('isTextField y allowedWhileTyping', () => {
     expect(allowedWhileTyping({ type: 'agent-n', index: 0 })).toBe(false)
     expect(allowedWhileTyping({ type: 'close-agent' })).toBe(false)
     expect(allowedWhileTyping({ type: 'open-beside' })).toBe(false)
+  })
+})
+
+describe('atajo «siguiente que me necesita»', () => {
+  it('Ctrl+Mayús+J en Windows y Linux; Ctrl+J sigue siendo de la terminal', () => {
+    expect(matchShortcut(key('J', 'KeyJ', { ctrlKey: true, shiftKey: true }), false)).toEqual({ type: 'next-pending' })
+    expect(matchShortcut(key('j', 'KeyJ', { ctrlKey: true }), false)).toBeNull()
+  })
+
+  it('Cmd+J en macOS', () => {
+    expect(matchShortcut(key('j', 'KeyJ', { metaKey: true }), true)).toEqual({ type: 'next-pending' })
+  })
+
+  it('sale en la ayuda de atajos', () => {
+    expect(shortcutList(false).some((s) => s.keys === 'Ctrl+Mayús+J')).toBe(true)
+    expect(shortcutList(true).some((s) => s.keys === '⌘J')).toBe(true)
   })
 })
