@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs'
+import { existsSync, promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, session, shell } from 'electron'
@@ -20,6 +20,7 @@ import { HookServer } from './hooks/hookServer'
 import { findNode, writeSessionFiles } from './hooks/sessionSettings'
 import { registerIpc } from './ipc'
 import { appUserModelId, Notifier } from './notify'
+import { ensureStartMenuShortcut } from './startMenu'
 import { ProcRunner } from './procs/procRunner'
 import { SetupManager } from './procs/setupTasks'
 import { nodePtyFactory } from './pty/ptyFactory'
@@ -237,8 +238,17 @@ async function confirmAndCloseAgents(win: BrowserWindow): Promise<boolean> {
   return true
 }
 
+/** Icono propio: en Windows el .exe empaquetado es el electron.exe oficial (ver build/afterPack.cjs). */
+function appIconPath(): string | null {
+  const file = process.platform === 'win32' ? 'icon.ico' : 'icon.png'
+  const path = app.isPackaged ? join(process.resourcesPath, file) : join(app.getAppPath(), 'build', file)
+  return existsSync(path) ? path : null
+}
+
 function createWindow(): void {
+  const icon = appIconPath()
   const win = new BrowserWindow({
+    ...(icon ? { icon } : {}),
     width: 1400,
     height: 900,
     minWidth: 900,
@@ -305,6 +315,22 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(async () => {
     hardenSessions()
+    // Versión en ZIP: sin acceso en el menú Inicio, Windows no muestra sus notificaciones.
+    // No con un --user-data-dir propio (perfil secundario o de pruebas): el acceso es de la copia principal.
+    try {
+      if (!app.commandLine.hasSwitch('user-data-dir')) ensureStartMenuShortcut({
+        platform: process.platform,
+        isPackaged: app.isPackaged,
+        execPath: process.execPath,
+        appDataDir: app.getPath('appData'),
+        appUserModelId: appUserModelId(app.isPackaged, process.execPath),
+        iconPath: appIconPath(),
+        shell,
+        exists: existsSync
+      })
+    } catch (error) {
+      console.warn('[app] No se pudo crear el acceso del menú Inicio:', error)
+    }
     try {
       await store.load()
     } catch (error) {
