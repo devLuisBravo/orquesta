@@ -10,13 +10,12 @@ import { SETUP_TASK_LABEL, setupStatusText } from '@renderer/lib/setup'
 import { clampPercent, CONTEXT_TOOLTIP } from '@renderer/lib/metrics'
 import { agentColor, agentColorMix } from '@renderer/lib/agentColors'
 import { paneIndex, paneRects, type CellRect, type Pane } from '@renderer/lib/panes'
-import { doneSummary } from '@renderer/lib/summary'
 import { BranchIcon, CloseIcon, MaximizeIcon, PowerIcon, RestoreIcon } from '../icons'
 import { StatusDot } from '../StatusDot'
 import { AgentColorPicker } from '../AgentColorPicker'
 import { EffortBars } from '../EffortBars'
 import { NewAgentButton } from '../NewAgentButton'
-import { TitleEditor } from '../TitleEditor'
+import { editAfterFocus, TitleEditor } from '../TitleEditor'
 import { VoiceButton } from '../VoiceButton'
 import { TerminalView } from '../terminal/TerminalView'
 import { SettingsView } from '../settings/SettingsView'
@@ -139,7 +138,6 @@ function AgentPaneHeader({
   const label = stateLabel(state, runtime, now)
   const alive = isAlive(runtime.status)
   const color = agentColor(record)
-  const summary = doneSummary(runtime)
   const recording = useStore((s) => s.recordingAgentId === record.id)
   const closeTitle = runtime.status === 'closing' ? 'Cerrando…' : alive ? 'Cerrar agente' : 'Quitar agente'
 
@@ -171,10 +169,12 @@ function AgentPaneHeader({
         />
       ) : (
         <span
-          className={`min-w-12 truncate text-fg ${alive ? '' : 'opacity-70'}`}
+          className={`min-w-12 cursor-text truncate text-fg decoration-dim underline-offset-2 hover:underline ${
+            alive ? '' : 'opacity-70'
+          }`}
           title={`${record.title}
-Doble clic para renombrar`}
-          onDoubleClick={() => setEditing(true)}
+Clic para renombrar`}
+          onClick={() => editAfterFocus(() => setEditing(true))}
         >
           {record.title}
         </span>
@@ -182,11 +182,6 @@ Doble clic para renombrar`}
       <EffortBars level={runtime.effort ?? record.effort ?? null} size="sm" />
       <span className={`hidden shrink-0 text-[11px] @2xs:inline ${STATE_STYLE[state].text}`}>{label}</span>
       {recording && <span className="hidden shrink-0 text-[11px] text-danger @2xs:inline">🎙 grabando…</span>}
-      {summary && (
-        <span className="hidden min-w-0 flex-1 truncate text-[11px] text-muted @md:inline">
-          {summary}
-        </span>
-      )}
       {record.branch && (
         <span className="hidden min-w-0 items-center gap-1 text-[11px] text-dim @md:flex" title={record.branch}>
           <BranchIcon className="size-3 shrink-0" />

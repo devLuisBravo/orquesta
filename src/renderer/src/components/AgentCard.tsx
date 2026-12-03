@@ -14,12 +14,12 @@ import {
 import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { doneSummary } from '@renderer/lib/summary'
 import { useStore } from '@renderer/state/store'
-import { BranchIcon, PencilIcon, SplitIcon } from './icons'
+import { BranchIcon, SplitIcon } from './icons'
 import { StatusDot } from './StatusDot'
 import { SubagentList } from './SubagentList'
 import { AgentColorPicker } from './AgentColorPicker'
 import { EffortBars } from './EffortBars'
-import { TitleEditor } from './TitleEditor'
+import { editAfterFocus, TitleEditor } from './TitleEditor'
 import { VoiceButton } from './VoiceButton'
 import { SummaryPopover } from './SummaryPopover'
 
@@ -31,7 +31,8 @@ interface AgentCardProps {
   shown: boolean
   now: number
   onActivate(): void
-  onOpenBeside(): void
+  /** Sin él no hay «Abrir al lado» (p. ej. el proyecto solo tiene este agente). */
+  onOpenBeside?(): void
   onColorChange(color: AgentColor): void
   /** Vacío o igual: no cambia (lo filtra el store). */
   onRename(title: string): void
@@ -68,6 +69,7 @@ function MetricRow({ label, percent, text, barClass, title }: MetricRowProps): R
  * Tarjeta de un agente en el panel derecho, por filas: título; estado y rama; modelo, esfuerzo y tokens;
  * contexto; parte del límite de 5 h; y subagentes. La parte de arriba es el botón que muestra el agente;
  * el color, «Abrir al lado» y los subagentes van aparte (sin botones anidados). La barra de la izquierda es el color propio del agente.
+ * Un clic en el nombre muestra el agente y entra a renombrarlo.
  */
 export function AgentCard({
   agent,
@@ -94,6 +96,8 @@ export function AgentCard({
   const [editing, setEditing] = useState(false)
   const recording = useStore((s) => s.recordingAgentId === record.id)
   const summary = doneSummary(runtime)
+  // Hueco a la derecha para los botones de arriba (voz, color y, si hay, «abrir al lado»).
+  const buttonsPad = onOpenBeside ? 'pr-[4.5rem]' : 'pr-[3.25rem]'
 
   const statusAndTitle = (
     <>
@@ -109,7 +113,12 @@ export function AgentCard({
           onCancel={() => setEditing(false)}
         />
       ) : (
-        <span className="truncate text-fg" onDoubleClick={() => setEditing(true)}>
+        // El clic sigue hasta el botón de la tarjeta, que muestra el agente.
+        <span
+          className="cursor-text truncate text-fg decoration-dim underline-offset-2 hover:underline"
+          title="Clic para renombrar"
+          onClick={() => editAfterFocus(() => setEditing(true))}
+        >
           {record.title}
         </span>
       )}
@@ -129,7 +138,7 @@ export function AgentCard({
       <span className="w-1 shrink-0" style={{ backgroundColor: agentColorVar(color) }} aria-hidden />
       <div className="min-w-0 flex-1">
         {/* Al renombrar, la fila del título sale del botón: un campo de texto no puede ir dentro. */}
-        {editing && <div className="flex items-center gap-2 pt-2 pr-[5.5rem] pl-2">{statusAndTitle}</div>}
+        {editing && <div className={`flex items-center gap-2 pt-2 pl-2 ${buttonsPad}`}>{statusAndTitle}</div>}
         <button
           type="button"
           onClick={onActivate}
@@ -139,7 +148,7 @@ export function AgentCard({
           }`}
         >
           {/* 1. Estado y título (a la derecha, fuera del botón: color y «abrir al lado»). */}
-          {!editing && <span className="flex items-center gap-2 pr-[5.5rem]">{statusAndTitle}</span>}
+          {!editing && <span className={`flex items-center gap-2 ${buttonsPad}`}>{statusAndTitle}</span>}
 
           {/* 2. Estado con tiempo y rama. */}
           <span className={`${editing ? '' : 'mt-1'} flex items-center gap-2 pl-4 text-[11px] text-dim`}>
@@ -224,27 +233,18 @@ ${LIMIT_SHARE_EMPTY_TOOLTIP}`}
 
       <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5">
         <VoiceButton agentId={record.id} agentTitle={record.title} />
-        <button
-          type="button"
-          onClick={() => setEditing(true)}
-          className={`flex size-5 items-center justify-center rounded text-dim opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100 ${
-            editing ? 'invisible' : ''
-          }`}
-          title="Renombrar (o doble clic en el título)"
-          aria-label={`Renombrar: ${record.title}`}
-        >
-          <PencilIcon className="size-3" />
-        </button>
         <AgentColorPicker color={color} agentTitle={record.title} onChange={onColorChange} />
-        <button
-          type="button"
-          onClick={onOpenBeside}
-          className="flex size-5 items-center justify-center rounded text-dim hover:bg-hover hover:text-fg"
-          title="Abrir al lado"
-          aria-label={`Abrir al lado: ${record.title}`}
-        >
-          <SplitIcon className="size-3" />
-        </button>
+        {onOpenBeside && (
+          <button
+            type="button"
+            onClick={onOpenBeside}
+            className="flex size-5 items-center justify-center rounded text-dim hover:bg-hover hover:text-fg"
+            title="Abrir al lado"
+            aria-label={`Abrir al lado: ${record.title}`}
+          >
+            <SplitIcon className="size-3" />
+          </button>
+        )}
       </div>
     </div>
   )

@@ -10,6 +10,14 @@ interface TitleEditorProps {
   className?: string
 }
 
+/**
+ * Entra a renombrar tras el clic que además muestra el agente o enfoca su panel: la terminal se lleva el
+ * teclado en el frame siguiente (y el blur guardaría al instante), así que el campo se abre después.
+ */
+export function editAfterFocus(start: () => void): void {
+  requestAnimationFrame(() => requestAnimationFrame(start))
+}
+
 /** Campo para renombrar un agente: Enter o perder el foco guarda, Esc cancela. */
 export function TitleEditor({ initial, onCommit, onCancel, className = '' }: TitleEditorProps): React.JSX.Element {
   // Enter guarda y desmonta: el blur que llega después no debe guardar otra vez.
