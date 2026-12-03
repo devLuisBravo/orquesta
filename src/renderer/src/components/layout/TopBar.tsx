@@ -5,7 +5,7 @@ import { useNow } from '@renderer/lib/clock'
 import { playSound } from '@renderer/lib/sounds'
 import { accountLabel, baseName } from '@renderer/lib/format'
 import { limitView } from '@renderer/lib/limits'
-import { trayAgents } from '@renderer/lib/tray'
+import { trayGroups } from '@renderer/lib/tray'
 import { doneSummary } from '@renderer/lib/summary'
 import { isInstalling } from '@renderer/lib/updateInstall'
 import { VOICE_LANGUAGE_OPTIONS, voiceLanguageFromValue, voiceLanguageValue } from '@renderer/lib/voiceLanguage'
@@ -13,7 +13,7 @@ import { formatElapsed, needsInputCount, STATE_STYLE, visibleState } from '@rend
 import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { THEME_LABELS } from '@renderer/lib/theme'
 import { isMacPlatform, shortcutList } from '@renderer/lib/shortcuts'
-import { BellIcon, GearIcon, InboxIcon, RobotIcon } from '../icons'
+import { BellIcon, FolderIcon, GearIcon, InboxIcon, RobotIcon } from '../icons'
 import { StatusDot } from '../StatusDot'
 import { Popover } from '../Popover'
 import { inputClass } from '../settings/ui'
@@ -22,14 +22,6 @@ import logoUrl from '@renderer/assets/logo.png'
 
 const NO_LIMITS_TOOLTIP =
   'Tu plan no informa de los límites (solo Pro, Max y Ultra) o aún no ha llegado la primera respuesta'
-
-function resetText(resetsAt: number, now: number): string {
-  const date = new Date(resetsAt * 1000)
-  const time = date.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })
-  if (date.toDateString() === new Date(now).toDateString()) return `hoy a las ${time}`
-  const day = date.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' })
-  return `el ${day} a las ${time}`
-}
 
 /** «5h 32% · 3 h 37 min», siempre a la vista. Atenuado si los datos tienen más de 30 min. */
 function LimitMeter({
@@ -47,81 +39,102 @@ function LimitMeter({
 }): React.JSX.Element {
   const view = limitView(limit, updatedAt, now)
   const percent = view.percent ?? 0
-  const barColor = percent >= 90 ? 'bg-danger' : percent >= 75 ? 'bg-warn' : 'bg-accent'
+  const danger = percent >= 90
   const staleNote =
     view.stale && view.updatedAgo ? `\nActualizado ${view.updatedAgo}, cuando un agente responda se refresca.` : ''
   const title =
     view.percent !== null && limit
-      ? `${longLabel}: ${view.percent} % usado. Se reinicia ${resetText(limit.resetsAt, now)} (en ${view.countdown ?? ''}).${staleNote}`
+      ? `${longLabel}: ${view.percent} %${view.countdown ? ` · ${view.countdown}` : ''}${staleNote}`
       : NO_LIMITS_TOOLTIP
 
   return (
     <div className={`flex items-center gap-2 ${view.stale ? 'opacity-50' : ''}`} title={title}>
       <span className="text-dim">{label}</span>
-      <span className="h-1.5 w-12 overflow-hidden rounded-full bg-raised">
+      <span className="h-1 w-12 overflow-hidden rounded-full bg-line">
         {view.percent !== null && (
-          <span className={`block h-full rounded-full ${barColor}`} style={{ width: `${percent}%` }} />
+          <span className={`block h-full rounded-full ${danger ? 'bg-danger' : 'bg-muted'}`} style={{ width: `${percent}%` }} />
         )}
       </span>
       {view.percent === null ? (
         <span className="text-muted">—</span>
       ) : (
         <span className="whitespace-nowrap text-muted tabular-nums">
-          {view.percent}% <span className="text-dim">·</span> {view.countdown}
+          {view.percent}%
+          {view.countdown && (
+            <>
+              {' '}
+              <span className="text-dim">·</span> {view.countdown}
+            </>
+          )}
         </span>
       )}
     </div>
   )
 }
 
-/** Bandeja: todos los agentes vivos de todos los proyectos, del más urgente al menos. */
+/** Bandeja: todos los agentes vivos, agrupados por space y del más urgente al menos. */
 function TrayPanel({ now, onPick }: { now: number; onPick(): void }): React.JSX.Element {
   const agents = useStore((s) => s.agents)
+  const spaces = useStore((s) => s.spaces)
+  const activeSpaceId = useStore((s) => s.activeSpaceId)
+  const windows = useStore((s) => s.isWindows())
   const activateAgent = useStore((s) => s.activateAgent)
-  const list = trayAgents(agents)
+  const groups = trayGroups(agents, spaces, windows, activeSpaceId)
 
-  if (list.length === 0) {
+  if (groups.length === 0) {
     return <p className="p-3 text-dim">No hay agentes abiertos.</p>
   }
   return (
-    <ul className="flex max-h-[60vh] flex-col overflow-y-auto py-1">
-      {list.map((agent) => {
-        const state = visibleState(agent.runtime)
-        const elapsed = formatElapsed(agent.runtime.activitySince, now)
-        const summary = doneSummary(agent.runtime)
-        return (
-          <li key={agent.record.id}>
-            <button
-              type="button"
-              onClick={() => {
-                activateAgent(agent.record.id)
-                onPick()
-              }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-hover"
-              title={agent.record.projectPath}
-            >
-              <span
-                className="h-6 w-1 shrink-0 rounded-full"
-                style={{ backgroundColor: agentColorVar(agentColor(agent.record)) }}
-                aria-hidden
-              />
-              <StatusDot state={state} />
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-fg">{agent.record.title}</span>
-                <span className="truncate text-[11px] text-dim">{baseName(agent.record.projectPath)}</span>
-                {summary && (
-                  <span className="line-clamp-2 text-[11px] text-muted">{summary}</span>
-                )}
-              </span>
-              <span className={`shrink-0 text-[11px] ${STATE_STYLE[state].text}`}>
-                {STATE_STYLE[state].label}
-                {elapsed ? ` · ${elapsed}` : ''}
-              </span>
-            </button>
-          </li>
-        )
-      })}
-    </ul>
+    <div className="flex max-h-[60vh] flex-col overflow-y-auto pb-1">
+      {groups.map((group, index) => (
+        <section key={group.space?.id ?? 'none'} className={index > 0 ? 'border-t border-line' : ''}>
+          <h3
+            className="section-label flex items-center gap-1.5 px-3 pt-2.5 pb-1"
+            title={group.space?.path ?? 'Proyectos fuera de cualquier space'}
+          >
+            <FolderIcon className="size-3 shrink-0" />
+            <span className="min-w-0 truncate">{group.space?.name ?? 'Sin space'}</span>
+            {group.state && <StatusDot state={group.state} />}
+          </h3>
+          <ul className="flex flex-col">
+            {group.agents.map((agent) => {
+              const state = visibleState(agent.runtime)
+              const elapsed = formatElapsed(agent.runtime.activitySince, now)
+              const summary = doneSummary(agent.runtime)
+              return (
+                <li key={agent.record.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      activateAgent(agent.record.id)
+                      onPick()
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-hover"
+                    title={agent.record.projectPath}
+                  >
+                    <span
+                      className="h-6 w-1 shrink-0 rounded-full"
+                      style={{ backgroundColor: agentColorVar(agentColor(agent.record)) }}
+                      aria-hidden
+                    />
+                    <StatusDot state={state} />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-fg">{agent.record.title}</span>
+                      <span className="truncate text-[11px] text-dim">{baseName(agent.record.projectPath)}</span>
+                      {summary && <span className="line-clamp-2 text-[11px] text-muted">{summary}</span>}
+                    </span>
+                    <span className={`shrink-0 text-[11px] ${STATE_STYLE[state].text}`}>
+                      {STATE_STYLE[state].label}
+                      {elapsed ? ` · ${elapsed}` : ''}
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      ))}
+    </div>
   )
 }
 
