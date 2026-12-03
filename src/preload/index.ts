@@ -120,7 +120,9 @@ const api: OrquestaApi = {
   updates: {
     check: () => invoke(INVOKE.updatesCheck),
     open: (kind) => invoke(INVOKE.updatesOpen, kind),
-    onAvailable: (listener) => subscribe(EVENT.updateAvailable, listener)
+    onAvailable: (listener) => subscribe(EVENT.updateAvailable, listener),
+    install: () => invoke(INVOKE.updatesInstall),
+    onProgress: (listener) => subscribe(EVENT.updateProgress, listener)
   }
 }
 

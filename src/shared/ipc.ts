@@ -36,6 +36,7 @@ import type {
   SubagentPeek,
   UpdateCheckResult,
   UpdateOpenKind,
+  UpdateProgress,
   WorktreeStatus
 } from './types'
 
@@ -127,7 +128,9 @@ export const INVOKE = {
   /** Comprueba ahora si hay versión nueva (aunque `checkUpdates` esté desactivado). */
   updatesCheck: 'updates:check',
   /** Abre la descarga o la página de la última comprobación; la URL la pone main. */
-  updatesOpen: 'updates:open'
+  updatesOpen: 'updates:open',
+  /** Descarga la versión nueva, cierra la app, la descomprime encima y la vuelve a abrir. Solo si `canInstall`. */
+  updatesInstall: 'updates:install'
 } as const
 
 /** Canales renderer → main sin respuesta (`ipcRenderer.send` / `ipcMain.on`). */
@@ -156,7 +159,8 @@ export const EVENT = {
   setupUpdate: 'setup:update',
   configChanged: 'config:changed',
   /** Hay una versión nueva (como mucho una vez por versión y por arranque). */
-  updateAvailable: 'update:available'
+  updateAvailable: 'update:available',
+  updateProgress: 'update:progress'
 } as const
 
 type Values<T> = T[keyof T]
@@ -221,6 +225,7 @@ export interface InvokeContract {
   [INVOKE.configWatch]: { args: [projectPath: string | null]; result: void }
   [INVOKE.updatesCheck]: { args: []; result: UpdateCheckResult }
   [INVOKE.updatesOpen]: { args: [kind: UpdateOpenKind]; result: void }
+  [INVOKE.updatesInstall]: { args: []; result: void }
 }
 
 export interface SendContract {
@@ -242,6 +247,7 @@ export interface EventContract {
   [EVENT.setupUpdate]: SetupTaskInfo
   [EVENT.configChanged]: ConfigChangedEvent
   [EVENT.updateAvailable]: UpdateCheckResult
+  [EVENT.updateProgress]: UpdateProgress
 }
 
 /**
@@ -349,5 +355,7 @@ export interface OrquestaApi {
     check(): Promise<UpdateCheckResult>
     open(kind: UpdateOpenKind): Promise<void>
     onAvailable(listener: (result: UpdateCheckResult) => void): () => void
+    install(): Promise<void>
+    onProgress(listener: (progress: UpdateProgress) => void): () => void
   }
 }
