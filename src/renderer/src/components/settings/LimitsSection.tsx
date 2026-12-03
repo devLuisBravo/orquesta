@@ -1,0 +1,251 @@
+import { useEffect, useState } from 'react'
+import type { ConfigFileSnapshot, SettingsScope } from '@shared/config'
+import { SUBAGENT_MODELS } from '@shared/config'
+import {
+  limitsChanges,
+  limitsFromSettings,
+  MAX_CONCURRENT_RANGE,
+  MAX_DEPTH_RANGE,
+  validateLimits,
+  type LimitsFormValues
+} from '@renderer/lib/settings/limitsForm'
+import { sameValues } from '@renderer/lib/settings/agentForm'
+import { parseJsonObject } from '@renderer/lib/settings/text'
+import { useSettingsStore } from '@renderer/state/settingsStore'
+import { RawFileEditor } from './RawFileEditor'
+import { useConfigFile } from './useConfigFile'
+import {
+  EffortSelect,
+  ErrorList,
+  ExternalChangeBanner,
+  FieldGroup,
+  inputClass,
+  Loading,
+  ModelPicker,
+  Notice,
+  SaveBar,
+  SectionHeader,
+  Segmented,
+  VIEW_MODES,
+  type ViewMode
+} from './ui'
+
+export const SCOPE_OPTIONS: { value: SettingsScope; label: string }[] = [
+  { value: 'shared', label: 'Compartido (.claude/settings.json)' },
+  { value: 'local', label: 'Solo yo (.claude/settings.local.json)' }
+]
+
+const SESSION_MODELS = SUBAGENT_MODELS.filter((m) => m !== 'inherit')
+
+export function LimitsSection({ projectPath }: { projectPath: string }): React.JSX.Element {
+  const [scope, setScope] = useState<SettingsScope>('shared')
+  const [mode, setMode] = useState<ViewMode>('form')
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <SectionHeader title="Límites y modelo" subtitle="Subagentes y modelo de las sesiones de este proyecto.">
+        <Segmented label="Ámbito" value={scope} onChange={setScope} options={SCOPE_OPTIONS} />
+        <Segmented label="Vista" value={mode} onChange={setMode} options={VIEW_MODES} />
+      </SectionHeader>
+      <div className={mode === 'form' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+        <LimitsEditor key={scope} projectPath={projectPath} scope={scope} />
+      </div>
+      <div className={mode === 'raw' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+        <RawFileEditor key={scope} projectPath={projectPath} fileRef={{ kind: 'settings', scope }} json />
+      </div>
+    </div>
+  )
+}
+
+function LimitsEditor({ projectPath, scope }: { projectPath: string; scope: SettingsScope }): React.JSX.Element {
+  const file = useConfigFile(projectPath, { kind: 'settings', scope })
+  if (!file.snap) return <Loading error={file.error} />
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {file.external && <ExternalChangeBanner onReload={() => void file.reload()} onKeep={file.keepMine} />}
+      <LimitsForm
+        key={file.version}
+        projectPath={projectPath}
+        scope={scope}
+        snap={file.snap}
+        onDirty={file.setDirty}
+        onReload={file.reload}
+      />
+    </div>
+  )
+}
+
+function LimitsForm({
+  projectPath,
+  scope,
+  snap,
+  onDirty,
+  onReload
+}: {
+  projectPath: string
+  scope: SettingsScope
+  snap: ConfigFileSnapshot
+  onDirty(dirty: boolean): void
+  onReload(): Promise<void>
+}): React.JSX.Element {
+  const requestSave = useSettingsStore((s) => s.requestSave)
+  const [parsed] = useState(() => parseJsonObject(snap.content))
+  const [initial] = useState<LimitsFormValues>(() => limitsFromSettings(parsed.ok ? parsed.value : {}))
+  const [values, setValues] = useState(initial)
+  const [errors, setErrors] = useState<string[]>([])
+  const dirty = !sameValues(initial, values)
+
+  useEffect(() => onDirty(dirty), [dirty, onDirty])
+
+  if (!parsed.ok) {
+    return (
+      <div className="p-5">
+        <Notice tone="error">
+          {snap.relPath}: {parsed.error} Corrígelo en la vista «JSON / texto crudo».
+        </Notice>
+      </div>
+    )
+  }
+
+  function update(patch: Partial<LimitsFormValues>): void {
+    setValues((v) => ({ ...v, ...patch }))
+  }
+
+  async function save(): Promise<void> {
+    const problems = validateLimits(values)
+    setErrors(problems)
+    if (problems.length > 0) return
+    const outcome = await requestSave(
+      projectPath,
+      { kind: 'settingsSet', scope, changes: limitsChanges(initial, values) },
+      { title: `Guardar ${snap.relPath}` }
+    )
+    if (outcome !== 'cancelled') await onReload()
+  }
+
+  return (
+    <>
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        <div className="flex max-w-xl flex-col gap-5">
+          {!snap.exists && <Notice>{snap.relPath} no existe: se creará al guardar.</Notice>}
+          <NumberSetting
+            label="Subagentes a la vez"
+            help="Subagentes a la vez en una sesión. Por defecto, al menos 20."
+            value={values.maxConcurrent}
+            onChange={(maxConcurrent) => update({ maxConcurrent })}
+            range={MAX_CONCURRENT_RANGE}
+            suggested={MAX_CONCURRENT_RANGE.max}
+            defaultLabel="Por defecto"
+          />
+          <NumberSetting
+            label="Profundidad de anidamiento"
+            help="Niveles de subagentes por debajo de la conversación. Con 1, los subagentes no lanzan otros."
+            value={values.maxDepth}
+            onChange={(maxDepth) => update({ maxDepth })}
+            range={MAX_DEPTH_RANGE}
+            suggested={3}
+            defaultLabel="Por defecto (3)"
+          />
+          <FieldGroup label="Modelo de los subagentes" help="Para los subagentes que no fijan el suyo.">
+            <ModelPicker
+              ariaLabel="Modelo de los subagentes"
+              value={values.subagentModel}
+              onChange={(subagentModel) => update({ subagentModel })}
+              defaultLabel="Por defecto (inherit)"
+              aliases={SESSION_MODELS}
+            />
+          </FieldGroup>
+          <FieldGroup label="Esfuerzo de los subagentes" help="Esfuerzo por defecto de los subagentes.">
+            <EffortSelect
+              ariaLabel="Esfuerzo de los subagentes"
+              value={values.subagentEffort}
+              onChange={(subagentEffort) => update({ subagentEffort })}
+              defaultLabel="Por defecto"
+            />
+          </FieldGroup>
+          <FieldGroup label="Modelo de la sesión" help="Modelo de las sesiones de Claude en este proyecto. Necesita una sesión nueva.">
+            <ModelPicker
+              ariaLabel="Modelo de la sesión"
+              value={values.model}
+              onChange={(model) => update({ model })}
+              defaultLabel="Por defecto"
+              aliases={SESSION_MODELS}
+            />
+          </FieldGroup>
+          <p className="text-[11px] leading-snug text-dim">
+            El esfuerzo de la sesión se elige al lanzar cada agente en Orquesta (los modelos 5.5 ignoran{' '}
+            <code>effortLevel</code>; sigue disponible en la vista cruda).
+          </p>
+          <ErrorList errors={errors} />
+        </div>
+      </div>
+      <SaveBar
+        dirty={dirty}
+        disabled={!dirty}
+        onDiscard={() => {
+          setValues(initial)
+          setErrors([])
+        }}
+        onSave={() => void save()}
+      />
+    </>
+  )
+}
+
+function NumberSetting({
+  label,
+  help,
+  value,
+  onChange,
+  range,
+  defaultLabel,
+  suggested
+}: {
+  label: string
+  help: string
+  value: string
+  onChange(value: string): void
+  range: { min: number; max: number }
+  defaultLabel: string
+  /** Valor al quitar «por defecto». */
+  suggested: number
+}): React.JSX.Element {
+  const isDefault = value.trim() === ''
+  const numeric = Number(value)
+  const sliderValue = Number.isFinite(numeric) ? Math.min(range.max, Math.max(range.min, numeric)) : range.min
+  return (
+    <FieldGroup label={label} help={help}>
+      <div className="flex items-center gap-3">
+        <label className="flex shrink-0 items-center gap-1.5 text-muted">
+          <input
+            type="checkbox"
+            checked={isDefault}
+            onChange={(e) => onChange(e.target.checked ? '' : String(suggested))}
+          />
+          {defaultLabel}
+        </label>
+        <input
+          type="range"
+          aria-label={label}
+          min={range.min}
+          max={range.max}
+          step={1}
+          disabled={isDefault}
+          value={sliderValue}
+          onChange={(e) => onChange(e.target.value)}
+          className="min-w-0 flex-1 accent-accent disabled:opacity-40"
+        />
+        <input
+          type="number"
+          aria-label={`${label} (número)`}
+          min={range.min}
+          step={1}
+          disabled={isDefault}
+          value={isDefault ? '' : value}
+          placeholder="—"
+          onChange={(e) => onChange(e.target.value)}
+          className={`${inputClass} w-20 shrink-0`}
+        />
+      </div>
+    </FieldGroup>
+  )
+}
