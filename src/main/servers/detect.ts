@@ -3,6 +3,9 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import type { DevServerSuggestion } from '@shared/types'
+import { packageScriptKey, parseDocCommands } from './docCommands'
+import { detectPythonApps } from './detectPython'
+import type { PythonApp } from './detectPython'
 
 const IGNORED_DIRS = new Set(['node_modules', 'dist', 'build'])
 const MAX_SUBDIRS = 30
@@ -10,6 +13,9 @@ const MAX_FILE_BYTES = 512 * 1024
 const COMPOSE_FILES = ['docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml']
 const MAKE_TARGETS = ['dev', 'run', 'serve']
 const PACKAGE_SCRIPTS = ['dev', 'start']
+const DOC_FILES = ['CLAUDE.md', 'README.md', 'AGENTS.md']
+const MAX_DOC_BYTES = 128 * 1024
+const PYTHON_SOURCES: Record<PythonApp['kind'], string> = { fastapi: 'FastAPI', flask: 'Flask', streamlit: 'Streamlit' }
 
 type PackageManager = 'pnpm' | 'yarn' | 'bun' | 'npm'
 
@@ -71,8 +77,58 @@ export function makeTarget(makefile: string): string | null {
 
 const label = (sub: string, name: string): string => (sub ? `${sub} · ${name}` : name)
 
-async function detectIn(dir: string, sub: string, rootManager: PackageManager | null): Promise<DevServerSuggestion[]> {
+/** Propuestas de una carpeta, por grupos (el orden final se arma en `detectServers`). */
+interface FolderSuggestions {
+  packages: DevServerSuggestion[]
+  docs: DevServerSuggestion[]
+  others: DevServerSuggestion[]
+}
+
+/** Primeros `MAX_DOC_BYTES` de un archivo (los README largos se cortan, no se descartan). */
+async function readHead(path: string): Promise<string | null> {
+  let handle
+  try {
+    handle = await fs.open(path, 'r')
+  } catch {
+    return null
+  }
+  try {
+    const buffer = Buffer.alloc(MAX_DOC_BYTES)
+    const { bytesRead } = await handle.read(buffer, 0, MAX_DOC_BYTES, 0)
+    return buffer.subarray(0, bytesRead).toString('utf8')
+  } catch {
+    return null
+  } finally {
+    await handle.close()
+  }
+}
+
+/** Documentos de la carpeta (README.md, CLAUDE.md, AGENTS.md), sin distinguir mayúsculas. */
+async function docFiles(dir: string): Promise<{ name: string; path: string }[]> {
+  let names: string[]
+  try {
+    names = (await fs.readdir(dir, { withFileTypes: true })).filter((e) => e.isFile()).map((e) => e.name)
+  } catch {
+    return []
+  }
+  const out: { name: string; path: string }[] = []
+  for (const doc of DOC_FILES) {
+    const found = names.find((n) => n.toLowerCase() === doc.toLowerCase())
+    if (found) out.push({ name: doc, path: join(dir, found) })
+  }
+  return out
+}
+
+async function detectIn(
+  dir: string,
+  sub: string,
+  rootManager: PackageManager | null,
+  platform: NodeJS.Platform
+): Promise<FolderSuggestions> {
+  const packages: DevServerSuggestion[] = []
+  const docs: DevServerSuggestion[] = []
   const out: DevServerSuggestion[] = []
+  const proposedScripts = new Set<string>()
 
   const pkgText = await readSmall(join(dir, 'package.json'))
   if (pkgText) {
@@ -90,13 +146,25 @@ async function detectIn(dir: string, sub: string, rootManager: PackageManager | 
     for (const name of PACKAGE_SCRIPTS) {
       const script = scripts[name]
       if (typeof script !== 'string' || script.trim() === '') continue
-      out.push({
+      proposedScripts.add(name)
+      packages.push({
         name: label(sub, name),
         command: scriptCommand(manager, name),
         cwd: sub,
         port: portFromScript(script),
         source: `package.json · ${manager}`
       })
+    }
+  }
+
+  for (const doc of await docFiles(dir)) {
+    const text = await readHead(doc.path)
+    if (!text) continue
+    for (const found of parseDocCommands(text, platform)) {
+      // `npm run dev` documentado y `pnpm dev` de package.json son el mismo servidor.
+      const script = packageScriptKey(found.command)
+      if (script && proposedScripts.has(script)) continue
+      docs.push({ name: label(sub, found.name), command: found.command, cwd: sub, port: found.port, source: doc.name })
     }
   }
 
@@ -121,13 +189,19 @@ async function detectIn(dir: string, sub: string, rootManager: PackageManager | 
       source: 'manage.py'
     })
   }
-  return out
+  return { packages, docs, others: out }
 }
 
-/** Propuestas de la raíz y de las subcarpetas de primer nivel (máx. 30, sin ocultas ni de build). */
-export async function detectServers(projectPath: string): Promise<DevServerSuggestion[]> {
+/**
+ * Propuestas de la raíz y de las subcarpetas de primer nivel (máx. 30, sin ocultas ni de build), en este
+ * orden: package.json, comandos documentados, compose/Makefile/manage.py y apps Python por código.
+ * Solo lee archivos: nunca ejecuta nada del repo.
+ */
+export async function detectServers(
+  projectPath: string,
+  platform: NodeJS.Platform = process.platform
+): Promise<DevServerSuggestion[]> {
   const rootManager = await lockfileManager(projectPath)
-  const suggestions = await detectIn(projectPath, '', rootManager)
 
   let names: string[] = []
   try {
@@ -140,6 +214,29 @@ export async function detectServers(projectPath: string): Promise<DevServerSugge
   } catch {
     // Carpeta ilegible: solo la raíz.
   }
-  for (const name of names) suggestions.push(...(await detectIn(join(projectPath, name), name, rootManager)))
-  return suggestions
+  const folders = [await detectIn(projectPath, '', rootManager, platform)]
+  for (const name of names) folders.push(await detectIn(join(projectPath, name), name, rootManager, platform))
+
+  const python: DevServerSuggestion[] = (await detectPythonApps(projectPath, platform)).map((app) => ({
+    name: app.name,
+    command: app.command,
+    cwd: '',
+    port: app.port,
+    source: `${app.file} · ${PYTHON_SOURCES[app.kind]}`
+  }))
+
+  const ordered = [
+    ...folders.flatMap((f) => f.packages),
+    ...folders.flatMap((f) => f.docs),
+    ...folders.flatMap((f) => f.others),
+    ...python
+  ]
+  // Sin repetidos (misma carpeta y mismo comando): se queda el primero, que es el de más prioridad.
+  const seen = new Set<string>()
+  return ordered.filter((s) => {
+    const key = `${s.cwd}\u0000${s.command}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
