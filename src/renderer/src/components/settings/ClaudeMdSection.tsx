@@ -6,7 +6,7 @@ import { useSettingsStore } from '@renderer/state/settingsStore'
 import { CodeTextarea } from './CodeTextarea'
 import { MarkdownPreview } from './MarkdownPreview'
 import { useConfigFile } from './useConfigFile'
-import { ExternalChangeBanner, Loading, SaveBar, SectionHeader, Segmented } from './ui'
+import { cardClass, ExternalChangeBanner, Loading, SaveBar, SectionHeader, Segmented } from './ui'
 
 type Which = 'main' | 'local'
 type Layout = 'edit' | 'split' | 'preview'
@@ -115,11 +115,11 @@ function ClaudeMdInner({
 
   return (
     <>
-      <div className="px-5 pt-2 text-[11px] text-dim select-text">
+      <div className="px-6 pt-4 text-[11px] text-dim select-text">
         {snap.relPath}
         {!snap.exists && ' · no existe: se creará al guardar'}
       </div>
-      <div className={`grid min-h-0 flex-1 gap-3 px-5 py-2 ${layout === 'split' ? 'grid-cols-2' : 'grid-cols-1'}`}>
+      <div className={`grid min-h-0 flex-1 gap-4 px-6 pt-2 pb-5 ${layout === 'split' ? 'grid-cols-2' : 'grid-cols-1'}`}>
         {layout !== 'preview' && (
           <CodeTextarea
             ariaLabel={`Contenido de ${snap.relPath}`}
@@ -133,7 +133,7 @@ function ClaudeMdInner({
           <div
             role="region"
             aria-label="Vista previa"
-            className="min-h-[240px] overflow-y-auto rounded border border-line bg-panel px-4 py-2"
+            className={`min-h-[240px] overflow-y-auto px-5 py-3 ${cardClass}`}
           >
             {draft.trim() ? <MarkdownPreview text={draft} /> : <p className="py-2 text-dim">Vacío.</p>}
           </div>

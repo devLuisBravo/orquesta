@@ -2,10 +2,10 @@ import { useState } from 'react'
 import { PROJECT_NAME_MAX } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { errorMessage } from '@renderer/lib/api'
-import { buttonClass, Modal } from './Modal'
+import { buttonClass, inputClass } from '../settings/ui'
+import { Modal } from './Modal'
 
-const fieldClass =
-  'w-full rounded border border-line bg-bg px-2 py-1.5 text-fg outline-none placeholder:text-dim focus:border-accent/60'
+const fieldClass = inputClass
 
 /** «Crear proyecto»: carpeta nueva dentro del space activo con `git init`. El nombre lo valida main. */
 export function NewProjectDialog({ onClose }: { onClose(): void }): React.JSX.Element | null {
@@ -42,8 +42,8 @@ export function NewProjectDialog({ onClose }: { onClose(): void }): React.JSX.El
           void submit()
         }}
       >
-        <div className="flex flex-col gap-2 px-4 py-4">
-          <label className="flex flex-col gap-1">
+        <div className="flex flex-col gap-2.5 px-5 py-5">
+          <label className="flex flex-col gap-1.5">
             <span className="text-[11px] text-muted">Nombre de la carpeta</span>
             <input
               autoFocus
@@ -65,7 +65,7 @@ export function NewProjectDialog({ onClose }: { onClose(): void }): React.JSX.El
           <p className="text-[11px] text-dim">Se crea la carpeta y se ejecuta git init.</p>
           {error && <p className="text-danger select-text">{error}</p>}
         </div>
-        <div className="flex justify-end gap-2 border-t border-line px-4 py-3">
+        <div className="flex justify-end gap-2 border-t border-line px-5 py-3.5">
           <button type="button" className={buttonClass.ghost} onClick={onClose}>
             Cancelar
           </button>

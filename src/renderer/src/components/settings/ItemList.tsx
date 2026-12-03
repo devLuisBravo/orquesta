@@ -1,3 +1,5 @@
+import { navItemClass } from './ui'
+
 export interface ListItem {
   id: string
   title: string
@@ -20,11 +22,11 @@ export function ItemList({
   empty: string
 }): React.JSX.Element {
   return (
-    <nav aria-label={label} className="w-60 shrink-0 overflow-y-auto border-r border-line py-1">
+    <nav aria-label={label} className="w-60 shrink-0 overflow-y-auto border-r border-line bg-panel/40 px-2 py-3">
       {items.length === 0 ? (
-        <p className="px-3 py-2 text-dim">{empty}</p>
+        <p className="px-2 py-2 text-dim">{empty}</p>
       ) : (
-        <ul>
+        <ul className="flex flex-col gap-1">
           {items.map((item) => {
             const active = item.id === selected
             return (
@@ -33,9 +35,7 @@ export function ItemList({
                   type="button"
                   aria-current={active ? 'true' : undefined}
                   onClick={() => onSelect(item.id)}
-                  className={`flex w-full flex-col items-start gap-0.5 px-3 py-1.5 text-left ${
-                    active ? 'bg-hover text-fg' : 'text-muted hover:bg-hover hover:text-fg'
-                  }`}
+                  className={`${navItemClass(active)} flex-col items-start gap-0.5`}
                 >
                   <span className="w-full truncate">{item.title}</span>
                   {item.detail && (
