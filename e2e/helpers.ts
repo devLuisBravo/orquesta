@@ -3,7 +3,7 @@ import { _electron as electron } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
@@ -12,6 +12,16 @@ const require = createRequire(__filename)
 const electronPath: string = require('electron')
 export const ROOT = resolve(__dirname, '..')
 const FAKE_CLAUDE_DIR = join(__dirname, 'fixtures', 'fake-claude')
+
+/** Todos los temporales creados (un test puede crear más de un perfil). */
+const created: string[] = []
+
+/** Borra los temporales; llamar después de cerrar la app (en Windows pueden seguir bloqueados un momento). */
+export function cleanupEnvs(): void {
+  for (const dir of created.splice(0)) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
+}
 
 export interface SeedAgent {
   id: string
@@ -26,6 +36,8 @@ export interface Env {
   spaceDir: string
   repoDir: string
   userData: string
+  /** Carpeta temporal raíz del perfil y los repos. */
+  base: string
   /** El `claude` falso anota aquí los argumentos de cada arranque (una línea JSON). */
   claudeLog: string
 }
@@ -33,6 +45,7 @@ export interface Env {
 /** Perfil y repo nuevos: space con `repo-e2e` (git real con un commit). */
 export function createEnv(agents: SeedAgent[] = []): Env {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'orquesta-e2e-')))
+  created.push(base)
   const spaceDir = join(base, 'space-e2e')
   const repoDir = join(spaceDir, 'repo-e2e')
   const userData = join(base, 'userdata')
@@ -77,7 +90,7 @@ export function createEnv(agents: SeedAgent[] = []): Env {
       settings: { soundEnabled: false, volume: 0, theme: 'dark' }
     })
   )
-  return { spaceDir, repoDir, userData, claudeLog: join(base, 'fake-claude.log') }
+  return { base, spaceDir, repoDir, userData, claudeLog: join(base, 'fake-claude.log') }
 }
 
 export interface Launched {
