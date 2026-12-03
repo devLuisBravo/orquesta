@@ -21,6 +21,26 @@ if (args[0] === 'auth' && args[1] === 'status') {
   process.exit(0)
 }
 
+// `claude -p /usage --output-format json`: el uso de la cuenta, local y sin modelo (lo consulta la app al arrancar).
+if (args.includes('-p') && args.includes('/usage')) {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+  const at = (hours) => {
+    const d = new Date(Date.now() + hours * 3_600_000)
+    const h = d.getHours()
+    return `${months[d.getMonth()]} ${d.getDate()}, ${h % 12 === 0 ? 12 : h % 12}${h < 12 ? 'am' : 'pm'}`
+  }
+  const result = [
+    'You are currently using your subscription to power your Claude Code usage',
+    '',
+    `Current session: 12% used · resets ${at(3)}`,
+    `Current week (all models): 34% used · resets ${at(72)}`
+  ].join('\n')
+  console.log(
+    JSON.stringify({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, total_cost_usd: 0, local_command: 'usage', result })
+  )
+  process.exit(0)
+}
+
 logArgs()
 
 // `--resume <id>` con un id que no existe (contiene «deadbeef»): falla como el Claude real.

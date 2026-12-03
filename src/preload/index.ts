@@ -58,7 +58,11 @@ const api: OrquestaApi = {
     scan: (spaceId) => invoke(INVOKE.spacesScan, spaceId)
   },
   projects: {
-    inspect: (projectPath) => invoke(INVOKE.projectInspect, projectPath)
+    inspect: (projectPath) => invoke(INVOKE.projectInspect, projectPath),
+    create: (spaceId, name) => invoke(INVOKE.projectCreate, spaceId, name),
+    addExisting: (spaceId) => invoke(INVOKE.projectAddExisting, spaceId),
+    initPending: (token) => invoke(INVOKE.projectInitPending, token),
+    removeExternal: (spaceId, projectPath) => invoke(INVOKE.projectRemoveExternal, spaceId, projectPath)
   },
   agents: {
     list: () => invoke(INVOKE.agentsList),

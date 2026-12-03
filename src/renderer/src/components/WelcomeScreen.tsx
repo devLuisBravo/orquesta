@@ -23,7 +23,7 @@ function Step({
     <li className={`flex gap-3 ${disabled ? 'opacity-50' : ''}`}>
       <span
         className={`flex size-6 shrink-0 items-center justify-center rounded-full border text-[11px] ${
-          done ? 'border-status-done/60 bg-status-done/15 text-status-done' : 'border-line text-muted'
+          done ? 'border-status-done/60 bg-status-done/15 text-status-done' : 'edge-lit border-accent/40 bg-accent/10 text-accent'
         }`}
         aria-label={done ? 'Hecho' : `Paso ${number}`}
       >
@@ -41,7 +41,7 @@ function SetupTerminal({ info }: { info: SetupTaskInfo }): React.JSX.Element {
   return (
     <div className="flex flex-col gap-1">
       <span className="text-[11px] text-dim">Terminal · {setupStatusText(info)}</span>
-      <div className="h-64 overflow-hidden rounded border border-line bg-bg">
+      <div className="edge-lit h-64 overflow-hidden rounded-md border border-line bg-bg">
         <TerminalView kind="proc" id={info.id} visible alive={info.status === 'running'} inline />
       </div>
     </div>
@@ -76,13 +76,13 @@ export function WelcomeScreen(): React.JSX.Element {
     <main className="min-w-0 flex-1 overflow-y-auto bg-bg">
       <div className="mx-auto flex max-w-2xl flex-col gap-6 px-6 py-10">
         <div>
-          <h1 className="text-[16px] text-fg">Bienvenido a Orquesta</h1>
-          <p className="mt-1 text-muted">Tres pasos y podrás lanzar agentes de Claude Code en tus repos.</p>
+          <h1 className="text-[18px] font-semibold tracking-wide text-fg">Bienvenido a Orquesta</h1>
+          <p className="mt-1.5 text-muted">Tres pasos y podrás lanzar agentes de Claude Code en tus repos.</p>
         </div>
 
         {notice && <p className="rounded border border-danger/30 bg-danger/10 px-3 py-2 text-danger select-text">{notice}</p>}
 
-        <ol className="flex flex-col gap-6">
+        <ol className="surface edge-lit flex flex-col gap-6 rounded-lg border border-line bg-panel/60 p-5">
           <Step number={1} title="Claude Code" done={hasClaude}>
             {hasClaude ? (
               <span className="text-muted">Instalado: {appInfo?.claudeVersion ?? appInfo?.claudePath}</span>
@@ -104,7 +104,7 @@ export function WelcomeScreen(): React.JSX.Element {
                 </div>
                 <div className="text-[11px] text-dim">
                   O a mano, con el comando oficial:
-                  <code className="mt-1 block rounded border border-line bg-panel px-2 py-1 text-muted select-text">
+                  <code className="mt-1 block rounded-md border border-line bg-panel px-2 py-1 text-muted select-text">
                     {installCommand(appInfo?.platform)}
                   </code>
                 </div>

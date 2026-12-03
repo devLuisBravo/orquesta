@@ -15,6 +15,7 @@ import { PencilIcon, TrashIcon } from './icons'
 import { RawFileEditor } from './RawFileEditor'
 import {
   buttonClass,
+  cardClass,
   ErrorList,
   Field,
   iconButton,
@@ -54,8 +55,8 @@ export function McpSection({
       <SectionHeader title="MCP" subtitle=".mcp.json · servidores MCP del proyecto (se versiona)">
         <Segmented label="Vista" value={mode} onChange={setMode} options={VIEW_MODES} />
       </SectionHeader>
-      <div className={mode === 'form' ? 'min-h-0 flex-1 overflow-y-auto px-5 py-4' : 'hidden'}>
-        <div className="flex max-w-4xl flex-col gap-4">
+      <div className={mode === 'form' ? 'min-h-0 flex-1 overflow-y-auto px-6 py-6' : 'hidden'}>
+        <div className="flex max-w-4xl flex-col gap-5">
           <Notice>Claude te pedirá aprobar los servidores del proyecto la primera vez.</Notice>
           {mcp.error && (
             <Notice tone="error">.mcp.json: {mcp.error} Corrígelo en la vista «JSON / texto crudo».</Notice>
@@ -76,13 +77,13 @@ export function McpSection({
           {mcp.servers.length === 0 ? (
             <p className="text-dim">{mcp.exists ? 'No hay servidores.' : 'No existe .mcp.json: se creará al añadir uno.'}</p>
           ) : (
-            <ul className="rounded border border-line">
+            <ul className={`overflow-hidden ${cardClass}`}>
               {mcp.servers.map((server) => {
                 const values = mcpFormFromConfig(server.name, server.config)
                 return (
                   <li
                     key={server.name}
-                    className="flex items-center gap-3 border-b border-line px-3 py-1.5 last:border-b-0"
+                    className="flex items-center gap-3 border-b border-line/70 px-4 py-2 transition-colors last:border-b-0 hover:bg-hover/50"
                   >
                     <span className="w-40 shrink-0 truncate text-fg">{server.name}</span>
                     <span className="w-24 shrink-0 text-[11px] text-dim">{KIND_LABEL[server.kind]}</span>
@@ -178,13 +179,13 @@ function McpFormDialog({
   return (
     <Modal title={editing ? 'Editar servidor MCP' : 'Nuevo servidor MCP'} subtitle=".mcp.json" onClose={onClose} width="w-[580px]">
       <form
-        className="flex flex-col gap-3 px-4 py-4"
+        className="flex flex-col gap-4 px-5 py-5"
         onSubmit={(e) => {
           e.preventDefault()
           void submit()
         }}
       >
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-4">
           <Field label="Nombre">
             <input
               autoFocus
@@ -256,7 +257,7 @@ function McpFormDialog({
           </>
         )}
         <ErrorList errors={errors} />
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="flex justify-end gap-2 border-t border-line pt-4">
           <button type="button" className={buttonClass.ghost} onClick={onClose}>
             Cancelar
           </button>

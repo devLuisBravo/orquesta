@@ -2,7 +2,7 @@ import { memo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentsOfProject, selectedLayout, useStore } from '@renderer/state/store'
 import { baseName } from '@renderer/lib/format'
-import { containerOf } from '@renderer/lib/paths'
+import { spaceOfProject } from '@renderer/lib/paths'
 import { useNow } from '@renderer/lib/clock'
 import { conversationGone } from '@renderer/lib/history'
 import type { RightTab } from '@renderer/lib/uiMemory'
@@ -52,6 +52,7 @@ const AgentCardItem = memo(function AgentCardItem({
       onOpenBeside={multiple ? () => openBeside({ kind: 'agent', id: agentId }) : undefined}
       onColorChange={(color) => void setAgentColor(agentId, color)}
       onRename={(title) => void renameAgent(agentId, title)}
+      onRequestDelete={() => requestDelete(agentId)}
       onDelete={conversationGone(agent) ? () => requestDelete(agentId) : undefined}
     />
   )
@@ -73,15 +74,15 @@ export function RightPanel(): React.JSX.Element {
 
   const project = projects.find((p) => p.path === selectedProjectPath)
   const projectName = project?.name ?? (selectedProjectPath ? baseName(selectedProjectPath) : null)
-  // Space más interior que contiene el proyecto: «self / orquesta», con el space atenuado.
-  const space = selectedProjectPath ? containerOf(spaces, selectedProjectPath, windows) : null
+  // Space del proyecto (el que lo tiene como externo o el más interior que lo contiene): «self / orquesta», con el space atenuado.
+  const space = selectedProjectPath ? spaceOfProject(spaces, selectedProjectPath, windows) : null
 
   return (
-    <aside className="flex w-72 shrink-0 flex-col border-l border-line bg-panel">
-      <div className="shrink-0 px-3 pt-3 pb-2">
+    <aside className="surface flex w-72 shrink-0 flex-col border-l border-line bg-panel">
+      <div className="shrink-0 px-3.5 pt-3.5 pb-2.5">
         <div className="section-label">Repositorio</div>
         <div
-          className={`mt-1 truncate ${projectName ? 'text-fg' : 'text-dim'}`}
+          className={`mt-1.5 truncate text-[13px] ${projectName ? 'text-fg' : 'text-dim'}`}
           title={selectedProjectPath ?? undefined}
         >
           {space && projectName && (
@@ -104,8 +105,10 @@ export function RightPanel(): React.JSX.Element {
             role="tab"
             aria-selected={tab === t.id}
             onClick={() => setTab(t.id)}
-            className={`-mb-px flex items-center gap-1 border-b px-2 py-1.5 ${
-              tab === t.id ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg'
+            className={`-mb-px flex items-center gap-1 rounded-t-md border-b px-2 py-2 ${
+              tab === t.id
+                ? 'border-accent bg-linear-to-t from-accent/12 to-transparent text-fg'
+                : 'border-transparent text-muted hover:text-fg'
             }`}
           >
             <t.Icon className="size-3" />
@@ -139,7 +142,7 @@ export function RightPanel(): React.JSX.Element {
               {agentIds.length === 0 ? (
                 <p className="p-3 text-dim">Este repositorio no tiene agentes abiertos.</p>
               ) : (
-                <ul className="flex flex-col gap-1.5 p-2">
+                <ul className="flex flex-col gap-2 p-2.5">
                   {agentIds.map((id) => (
                     <li key={id} data-agent-id={id}>
                       <AgentCardItem agentId={id} multiple={agentIds.length > 1} />

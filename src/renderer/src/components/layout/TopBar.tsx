@@ -3,7 +3,6 @@ import { useStore } from '@renderer/state/store'
 import { useUpdateStore } from '@renderer/state/updateStore'
 import { useNow } from '@renderer/lib/clock'
 import { playSound } from '@renderer/lib/sounds'
-import { accountLabel } from '@renderer/lib/format'
 import { limitView } from '@renderer/lib/limits'
 import { isInstalling } from '@renderer/lib/updateInstall'
 import { VOICE_LANGUAGE_OPTIONS, voiceLanguageFromValue, voiceLanguageValue } from '@renderer/lib/voiceLanguage'
@@ -14,8 +13,13 @@ import { Popover } from '../Popover'
 import { UpdateActions } from '../UpdateBanner'
 import logoUrl from '@renderer/assets/logo.png'
 
-const NO_LIMITS_TOOLTIP =
-  'Tu plan no informa de los límites (solo Pro, Max y Ultra) o aún no ha llegado la primera respuesta'
+/** Por qué no hay límites: sin `claude`, sin sesión o un plan que no los tiene (API key, Team/Enterprise…). */
+function noLimitsTooltip(claudeFound: boolean | null, loggedIn: boolean | null | undefined): string {
+  if (claudeFound === false) return 'No se encontró Claude Code: sin él no se pueden consultar los límites'
+  if (loggedIn === false) return 'Sin sesión en Claude Code: inicia sesión (abajo a la izquierda) para ver los límites'
+  if (claudeFound === null || loggedIn === undefined) return 'Consultando los límites…'
+  return 'Tu cuenta no informa de límites de 5 h y 7 d (solo las suscripciones Pro, Max y Ultra los tienen) o aún no se han podido consultar'
+}
 
 /** «5h 32% · 3 h 37 min», siempre a la vista. Atenuado si los datos tienen más de 30 min. */
 function LimitMeter({
@@ -31,15 +35,19 @@ function LimitMeter({
   updatedAt: string | null
   now: number
 }): React.JSX.Element {
+  const claudeFound = useStore((s) => (s.appInfo ? s.appInfo.claudePath !== null : null))
+  const loggedIn = useStore((s) => (s.authStatus === null ? undefined : s.authStatus.loggedIn))
   const view = limitView(limit, updatedAt, now)
   const percent = view.percent ?? 0
   const danger = percent >= 90
   const staleNote =
-    view.stale && view.updatedAgo ? `\nActualizado ${view.updatedAgo}, cuando un agente responda se refresca.` : ''
+    view.stale && view.updatedAgo
+      ? `\nActualizado ${view.updatedAgo}; se refresca cada 5 min o cuando responda un agente.`
+      : ''
   const title =
     view.percent !== null && limit
       ? `${longLabel}: ${view.percent} %${view.countdown ? ` · ${view.countdown}` : ''}${staleNote}`
-      : NO_LIMITS_TOOLTIP
+      : noLimitsTooltip(claudeFound, loggedIn)
 
   return (
     <div className={`flex items-center gap-2 ${view.stale ? 'opacity-50' : ''}`} title={title}>
@@ -95,46 +103,6 @@ function Row({
       <span className="min-w-0 truncate text-muted">{label}</span>
       {children}
     </div>
-  )
-}
-
-function AccountSection(): React.JSX.Element {
-  const appInfo = useStore((s) => s.appInfo)
-  const authStatus = useStore((s) => s.authStatus)
-  const loginTask = useStore((s) => s.setupTasks.login)
-  const runSetup = useStore((s) => s.runSetup)
-  const showProc = useStore((s) => s.showProc)
-  const hasSpaces = useStore((s) => s.spaces.length > 0)
-  const loggingIn = loginTask?.status === 'running'
-
-  if (authStatus?.loggedIn) {
-    const label = accountLabel(authStatus)
-    return (
-      <Section label="Cuenta">
-        <span className="truncate text-fg select-text" title={label}>
-          {label}
-        </span>
-      </Section>
-    )
-  }
-  const status =
-    authStatus === null ? 'Comprobando…' : authStatus.loggedIn === false ? 'Sin sesión' : 'No se pudo comprobar la sesión'
-  return (
-    <Section label="Cuenta">
-      <Row label={status}>
-        {appInfo?.claudePath && authStatus !== null && (
-          <button
-            type="button"
-            className="shrink-0 rounded px-1.5 py-0.5 text-accent hover:bg-hover"
-            onClick={() =>
-              loggingIn && loginTask ? showProc({ kind: 'setup', id: loginTask.id }) : void runSetup('login', hasSpaces)
-            }
-          >
-            {loggingIn ? 'Ver terminal' : 'Iniciar sesión'}
-          </button>
-        )}
-      </Row>
-    </Section>
   )
 }
 
@@ -330,7 +298,6 @@ function AppSettingsPanel({ onClose }: { onClose(): void }): React.JSX.Element {
   const appInfo = useStore((s) => s.appInfo)
   return (
     <div className="flex max-h-[80vh] flex-col gap-4 overflow-y-auto p-3">
-      <AccountSection />
       <SoundSection />
       <AgentsSection onClose={onClose} />
       <ThemeSection />

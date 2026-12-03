@@ -35,6 +35,7 @@ import { findRegisteredRepo } from './spaces/scanRepos'
 import { LimitShare } from './stats/limitShare'
 import { RateLimitsState } from './stats/rateLimits'
 import { claudeProjectsDir, UsageTracker } from './stats/transcriptUsage'
+import { probeUsage, UsagePoller } from './stats/usageProbe'
 import { AppStore, nativeThemeSource } from './store/appStore'
 import { parseReleasesRepo, UpdateChecker } from './updates/updateChecker'
 import { UpdateInstaller } from './updates/updateInstaller'
@@ -103,6 +104,27 @@ const usage = new UsageTracker({
 // Se guardan en `orquesta.json` para verlos al arrancar, antes de que responda ningún agente.
 const rateLimits = new RateLimitsState(Date.now, { onPersist: (limits) => store.setRateLimits(limits) })
 const limitShare = new LimitShare()
+let lastStatusLineLimitsMs: number | null = null
+
+// Sin agentes, los límites salen de `claude -p /usage` (local, sin modelo), en una carpeta vacía de la app.
+const usagePoller = new UsagePoller({
+  probe: async () => {
+    const { claudePath } = await getAppInfo()
+    if (!claudePath) return null
+    const cwd = join(app.getPath('userData'), 'usage-probe')
+    await fs.mkdir(cwd, { recursive: true })
+    return probeUsage(claudePath, buildPtyEnv(await envPromise), cwd)
+  },
+  apply: (windows) => {
+    if (rateLimits.update(windows)) send(EVENT.rateLimits, rateLimits.get())
+  },
+  lastStatusLineMs: () => lastStatusLineLimitsMs,
+  // `raw()`: también las ventanas recién vencidas, para consultar justo después del reset.
+  knownResets: () => {
+    const { fiveHour, sevenDay } = rateLimits.raw()
+    return [fiveHour?.resetsAt, sevenDay?.resetsAt].filter((r): r is number => typeof r === 'number')
+  }
+})
 
 async function pathExists(path: string): Promise<boolean> {
   try {
@@ -257,7 +279,10 @@ const hookServer = new HookServer(
     usage,
     rateLimits,
     limitShare,
-    emitRateLimits: (limits) => send(EVENT.rateLimits, limits)
+    emitRateLimits: (limits) => send(EVENT.rateLimits, limits),
+    onStatusRateLimits: () => {
+      lastStatusLineLimitsMs = Date.now()
+    }
   })
 )
 let sessionHooksPromise: Promise<AgentSessionHooks | null> | null = null
@@ -471,6 +496,7 @@ if (!app.requestSingleInstanceLock()) {
     void getSessionHooks()
     createWindow()
     updates.start()
+    usagePoller.start()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })
@@ -485,6 +511,7 @@ if (!app.requestSingleInstanceLock()) {
     event.preventDefault()
     usage.dispose()
     updates.stop()
+    usagePoller.stop()
     void hookServer.stop()
     void configWatcher.close()
     // Si se sale sin pasar por la confirmación de la ventana, no pueden quedar agentes ni servidores vivos.

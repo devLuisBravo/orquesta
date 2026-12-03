@@ -14,7 +14,7 @@ import {
 import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { doneSummary } from '@renderer/lib/summary'
 import { useStore } from '@renderer/state/store'
-import { BranchIcon, SplitIcon } from './icons'
+import { BranchIcon, SplitIcon, TrashIcon } from './icons'
 import { StatusDot } from './StatusDot'
 import { SubagentList } from './SubagentList'
 import { AgentColorPicker } from './AgentColorPicker'
@@ -36,7 +36,9 @@ interface AgentCardProps {
   onColorChange(color: AgentColor): void
   /** Vacío o igual: no cambia (lo filtra el store). */
   onRename(title: string): void
-  /** Si se pasa, la tarjeta ofrece «Eliminar» (p. ej. al reanudar, la conversación ya no existía). */
+  /** Abre el diálogo de eliminar (botón de la papelera, para cualquier agente; si está vivo, se cierra antes). */
+  onRequestDelete(): void
+  /** Si se pasa, la tarjeta ofrece además la fila «No se puede reanudar · Eliminar» (la conversación ya no existía). */
   onDelete?(): void
 }
 
@@ -55,7 +57,7 @@ function MetricRow({ label, percent, text, barClass, title }: MetricRowProps): R
   return (
     <span className="flex items-center gap-2" title={title}>
       <span className="w-[4.5rem] shrink-0 text-dim">{label}</span>
-      <span className="h-1.5 min-w-8 flex-1 overflow-hidden rounded-full bg-hover">
+      <span className="h-1 min-w-8 flex-1 overflow-hidden rounded-full bg-hover">
         <span className={`block h-full rounded-full ${barClass}`} style={{ width: `${width}%` }} />
       </span>
       <span className={`w-10 shrink-0 text-right tabular-nums ${text ? 'text-muted' : 'text-dim'}`}>
@@ -68,7 +70,7 @@ function MetricRow({ label, percent, text, barClass, title }: MetricRowProps): R
 /**
  * Tarjeta de un agente en el panel derecho, por filas: título; estado y rama; modelo, esfuerzo y tokens;
  * contexto; parte del límite de 5 h; y subagentes. La parte de arriba es el botón que muestra el agente;
- * el color, «Abrir al lado» y los subagentes van aparte (sin botones anidados). La barra de la izquierda es el color propio del agente.
+ * el color, la papelera, «Abrir al lado» y los subagentes van aparte (sin botones anidados). La barra de la izquierda es el color propio del agente.
  * Un clic en el nombre muestra el agente y entra a renombrarlo.
  */
 export function AgentCard({
@@ -80,6 +82,7 @@ export function AgentCard({
   onOpenBeside,
   onColorChange,
   onRename,
+  onRequestDelete,
   onDelete
 }: AgentCardProps): React.JSX.Element {
   const { runtime, record } = agent
@@ -97,8 +100,9 @@ export function AgentCard({
   const [editing, setEditing] = useState(false)
   const recording = useStore((s) => s.recordingAgentId === record.id)
   const summary = doneSummary(runtime)
-  // Hueco a la derecha para los botones de arriba (voz, color y, si hay, «abrir al lado»).
-  const buttonsPad = onOpenBeside ? 'pr-[4.5rem]' : 'pr-[3.25rem]'
+  // Hueco a la derecha para los botones de arriba (voz, color, papelera y, si hay, «abrir al lado»):
+  // cada uno mide 1.25rem con 0.125rem entre ellos, a 0.375rem del borde, y un margen para el texto.
+  const buttonsPad = onOpenBeside ? 'pr-[6rem]' : 'pr-[4.75rem]'
 
   const statusAndTitle = (
     <>
@@ -132,8 +136,12 @@ export function AgentCard({
   return (
     <div
       data-agent-card
-      className={`group relative flex overflow-hidden rounded border ${
-        active ? 'border-accent/40 bg-raised' : shown ? 'border-dim/60' : 'border-line hover:border-dim'
+      className={`group relative flex overflow-hidden rounded-md border ${
+        active
+          ? 'glow-accent border-accent/50 bg-raised'
+          : shown
+            ? 'edge-lit border-dim/60 bg-panel'
+            : 'edge-lit border-line bg-panel hover:border-dim'
       } ${alive ? '' : 'opacity-60'}`}
     >
       <span className="w-1 shrink-0" style={{ backgroundColor: agentColorVar(color) }} aria-hidden />
@@ -148,7 +156,7 @@ export function AgentCard({
             active ? '' : 'hover:bg-hover'
           }`}
         >
-          {/* 1. Estado y título (a la derecha, fuera del botón: color y «abrir al lado»). */}
+          {/* 1. Estado y título (a la derecha, fuera del botón: voz, color, papelera y «abrir al lado»). */}
           {!editing && <span className={`flex items-center gap-2 ${buttonsPad}`}>{statusAndTitle}</span>}
 
           {/* 2. Estado con tiempo y rama. */}
@@ -235,6 +243,15 @@ ${LIMIT_SHARE_EMPTY_TOOLTIP}`}
       <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5">
         <VoiceButton agentId={record.id} agentTitle={record.title} />
         <AgentColorPicker color={color} agentTitle={record.title} onChange={onColorChange} />
+        <button
+          type="button"
+          onClick={onRequestDelete}
+          className="flex size-5 items-center justify-center rounded text-dim opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-danger focus-visible:opacity-100"
+          title={alive ? 'Eliminar (antes se cierra)' : 'Eliminar'}
+          aria-label={`Eliminar: ${record.title}`}
+        >
+          <TrashIcon className="size-3" />
+        </button>
         {onOpenBeside && (
           <button
             type="button"

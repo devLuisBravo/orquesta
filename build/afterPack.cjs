@@ -12,9 +12,21 @@ const { join } = require('node:path')
 
 const X64 = 1 // Arch.x64 de electron-builder
 
+/** El electron.exe que resuelve Node (en un worktree, `node_modules` puede estar en el repo de arriba). */
+function electronExe() {
+  try {
+    const path = require('electron')
+    return typeof path === 'string' ? path : null
+  } catch {
+    return null
+  }
+}
+
+exports.electronExe = electronExe
+
 exports.default = async function afterPack(context) {
   if (context.electronPlatformName !== 'win32') return
-  const source = join(__dirname, '..', 'node_modules', 'electron', 'dist', 'electron.exe')
+  const source = electronExe() ?? join(__dirname, '..', 'node_modules', 'electron', 'dist', 'electron.exe')
   if (context.arch !== X64 || process.arch !== 'x64' || !existsSync(source)) {
     console.warn('  • afterPack: se mantiene el ejecutable de electron-builder (arquitectura distinta o sin electron.exe)')
     return

@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { agentsOfProject, useStore } from '@renderer/state/store'
 import { useSettingsStore } from '@renderer/state/settingsStore'
 import { isAlive } from '@renderer/lib/format'
-import { buttonClass, Modal } from '../dialogs/Modal'
+import { Modal } from '../dialogs/Modal'
+import { buttonClass } from './ui'
 
 /**
  * Tras guardar una configuración con avisos, ofrece reiniciar los agentes vivos del proyecto para que la
@@ -35,7 +36,7 @@ function RestartAgentsContent({ projectPath }: { projectPath: string }): React.J
 
   return (
     <Modal title="Reiniciar los agentes de este proyecto" onClose={() => !busy && close()} width="w-[460px]">
-      <div className="flex flex-col gap-3 px-4 py-4 text-muted">
+      <div className="flex flex-col gap-4 px-5 py-5 text-muted">
         <p>
           Algunos cambios solo se aplican al arrancar. Reinicia los agentes para que los vean: se cierran y se
           reanudan con la misma conversación.
@@ -61,7 +62,7 @@ function RestartAgentsContent({ projectPath }: { projectPath: string }): React.J
           })}
         </ul>
       </div>
-      <div className="flex justify-end gap-2 border-t border-line px-4 py-3">
+      <div className="flex justify-end gap-2 border-t border-line px-5 py-3.5">
         <button type="button" className={buttonClass.ghost} disabled={busy} onClick={close}>
           Ahora no
         </button>

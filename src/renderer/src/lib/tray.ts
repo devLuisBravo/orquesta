@@ -1,7 +1,7 @@
 // Lista global de agentes: los agentes vivos de todos los proyectos y spaces, del más urgente al menos.
 import type { AgentInfo, Space } from '@shared/types'
 import { baseName, isAlive } from './format'
-import { containerOf } from './paths'
+import { spaceOfProject } from './paths'
 import { displayState, type SeenDone, type VisibleState } from './agentState'
 
 /**
@@ -31,7 +31,7 @@ export function trayAgents(agents: readonly AgentInfo[], seenDone: SeenDone = {}
 
 /** De dónde es un agente: «space · proyecto», o solo el proyecto si está fuera de cualquier space. */
 export function agentPlace(projectPath: string, spaces: readonly Space[], windows: boolean): string {
-  const space = containerOf(spaces, projectPath, windows)
+  const space = spaceOfProject(spaces, projectPath, windows)
   const project = baseName(projectPath)
   return space ? `${space.name} · ${project}` : project
 }

@@ -1,14 +1,17 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { AgentInfo, DevServerInfo, Project, Space } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { displayState, mostUrgentState, STATE_STYLE, visibleState, type SeenDone, type VisibleState } from '@renderer/lib/agentState'
-import { containerOf, samePath } from '@renderer/lib/paths'
+import { samePath, spaceOfProject } from '@renderer/lib/paths'
 import { sortProjectsByUse, sortSpacesByUse } from '@renderer/lib/recent'
 import { projectServerState, SERVER_STYLE, type ProjectServerState } from '@renderer/lib/servers'
 import { CloseIcon, FolderIcon, PlusIcon } from '../icons'
+import { Popover } from '../Popover'
+import { NewProjectDialog } from '../dialogs/NewProjectDialog'
 import { StatusDot } from '../StatusDot'
 import { AgentsMiniList } from '../AgentsMiniList'
+import { AccountFooter } from '../AccountFooter'
 
 /** Estado más urgente de un grupo de agentes: naranja > rojo > verde > azul > verde apagado > gris. */
 function groupState(agents: AgentInfo[], seenDone: SeenDone): VisibleState | null {
@@ -51,8 +54,8 @@ function groupSummaries(
 ): Record<string, string> {
   const bySpace = new Map<string, AgentInfo[]>()
   for (const agent of agents) {
-    // Cada agente cuenta en el space más interior que contiene su proyecto.
-    const space = containerOf(spaces, agent.record.projectPath, windows)
+    // Cada agente cuenta en el space que tiene su proyecto como externo o, si no, el más interior que lo contiene.
+    const space = spaceOfProject(spaces, agent.record.projectPath, windows)
     if (!space) continue
     const list = bySpace.get(space.id)
     if (list) list.push(agent)
@@ -95,10 +98,58 @@ function SectionHeader({
   action?: React.ReactNode
 }): React.JSX.Element {
   return (
-    <div className="flex h-7 items-center justify-between px-3">
+    <div className="flex h-8 items-center justify-between px-3">
       <span className="section-label">{label}</span>
       {action}
     </div>
+  )
+}
+
+const MENU_ITEM = 'block w-full rounded-md px-2.5 py-1.5 text-left text-muted hover:bg-hover hover:text-fg'
+
+/** «+» de Repositorios: crear uno nuevo o añadir una carpeta existente al space activo. */
+function AddProjectMenu(): React.JSX.Element {
+  const addExistingProject = useStore((s) => s.addExistingProject)
+  const [creating, setCreating] = useState(false)
+  return (
+    <>
+      <Popover
+        label="Añadir repositorio"
+        triggerTitle="Añadir repositorio al space"
+        triggerAriaLabel="Añadir repositorio"
+        triggerClassName="rounded p-0.5 text-dim hover:bg-hover hover:text-fg"
+        panelClassName="w-52 p-1.5"
+        trigger={<PlusIcon />}
+      >
+        {(close) => (
+          <div role="menu">
+            <button
+              type="button"
+              role="menuitem"
+              className={MENU_ITEM}
+              onClick={() => {
+                close()
+                setCreating(true)
+              }}
+            >
+              Crear repositorio…
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={MENU_ITEM}
+              onClick={() => {
+                close()
+                void addExistingProject()
+              }}
+            >
+              Añadir carpeta existente…
+            </button>
+          </div>
+        )}
+      </Popover>
+      {creating && <NewProjectDialog onClose={() => setCreating(false)} />}
+    </>
   )
 }
 
@@ -141,6 +192,7 @@ export function LeftSidebar(): React.JSX.Element {
   const removeSpace = useStore((s) => s.removeSpace)
   const setActiveSpace = useStore((s) => s.setActiveSpace)
   const selectProject = useStore((s) => s.selectProject)
+  const removeExternalProject = useStore((s) => s.removeExternalProject)
   const projectUsedAt = useStore((s) => s.projectUsedAt)
   const summaries = useStore(
     useShallow((s) => groupSummaries(s.agents, s.seenDone, s.spaces, s.projects, s.isWindows()))
@@ -157,7 +209,7 @@ export function LeftSidebar(): React.JSX.Element {
   )
 
   return (
-    <aside className="flex w-60 shrink-0 flex-col overflow-hidden border-r border-line bg-panel">
+    <aside className="surface flex w-60 shrink-0 flex-col overflow-hidden border-r border-line bg-panel">
       <div className="max-h-[40%] shrink-0 overflow-y-auto pt-2 pb-3">
         <SectionHeader
           label="Spaces"
@@ -177,12 +229,12 @@ export function LeftSidebar(): React.JSX.Element {
           <button
             type="button"
             onClick={() => void addSpace()}
-            className="mx-3 mt-1 w-[calc(100%-1.5rem)] rounded border border-dashed border-line px-2 py-2 text-left text-muted hover:border-dim hover:text-fg"
+            className="mx-3 mt-1 w-[calc(100%-1.5rem)] rounded-md border border-dashed border-line px-2.5 py-2.5 text-left text-muted hover:border-accent/50 hover:bg-accent/5 hover:text-fg"
           >
             Añade una carpeta con tus repos
           </button>
         ) : (
-          <ul>
+          <ul className="flex flex-col gap-px px-1.5">
             {sortedSpaces.map((space) => {
               const active = space.id === activeSpaceId
               const summary = parseSummary(summaries[`s:${space.id}`])
@@ -191,8 +243,8 @@ export function LeftSidebar(): React.JSX.Element {
                   <button
                     type="button"
                     onClick={() => void setActiveSpace(space.id)}
-                    className={`flex w-full items-center gap-2 py-1 pr-8 pl-3 text-left ${
-                      active ? 'bg-raised text-fg' : 'text-muted hover:bg-hover hover:text-fg'
+                    className={`flex w-full items-center gap-2 rounded-md py-1.5 pr-8 pl-2.5 text-left ${
+                      active ? 'select-bar edge-lit bg-raised text-fg' : 'text-muted hover:bg-hover hover:text-fg'
                     }`}
                     title={space.path}
                     aria-current={active ? 'true' : undefined}
@@ -220,7 +272,7 @@ export function LeftSidebar(): React.JSX.Element {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto border-t border-line pt-2 pb-3">
-        <SectionHeader label="Repositorios" />
+        <SectionHeader label="Repositorios" action={activeSpaceId ? <AddProjectMenu /> : undefined} />
         {!activeSpaceId ? (
           <p className="px-3 text-dim">Sin space activo.</p>
         ) : projectsLoading && projects.length === 0 ? (
@@ -230,29 +282,45 @@ export function LeftSidebar(): React.JSX.Element {
         ) : projects.length === 0 ? (
           <p className="px-3 text-dim">No hay repos git en este space.</p>
         ) : (
-          <ul>
+          <ul className="flex flex-col gap-px px-1.5">
             {sortedProjects.map((project) => {
               const selected = project.path === selectedProjectPath
               const summary = parseSummary(summaries[`p:${project.path}`])
               const projectServers = servers.filter((s) => samePath(s.config.projectPath, project.path, windows))
               return (
-                <li key={project.path}>
+                <li key={project.path} className="group relative">
                   <button
                     type="button"
                     onClick={() => selectProject(project.path)}
-                    className={`flex w-full items-center gap-2 px-3 py-1 text-left ${
-                      selected ? 'bg-raised text-fg' : 'text-muted hover:bg-hover hover:text-fg'
-                    }`}
+                    className={`flex w-full items-center gap-2 rounded-md py-1.5 pl-2.5 text-left ${
+                      project.isExternal ? 'pr-8' : 'pr-2'
+                    } ${selected ? 'select-bar edge-lit bg-raised text-fg' : 'text-muted hover:bg-hover hover:text-fg'}`}
                     title={project.path}
                   >
                     <GroupDot state={summary.state} />
                     <span className="truncate">{project.name}</span>
                     {project.isSpaceRoot && <span className="text-[10px] text-dim">raíz</span>}
+                    {project.isExternal && (
+                      <span className="text-[10px] text-dim" title="Añadido desde fuera de la carpeta del space">
+                        externo
+                      </span>
+                    )}
                     <span className="ml-auto flex shrink-0 items-center gap-1.5">
                       <NeedsYouBadge count={summary.needYou} />
                       <ServerDot servers={projectServers} />
                     </span>
                   </button>
+                  {project.isExternal && (
+                    <button
+                      type="button"
+                      onClick={() => void removeExternalProject(project)}
+                      className="absolute top-1/2 right-2 hidden -translate-y-1/2 rounded p-0.5 text-dim group-hover:block hover:bg-hover hover:text-danger"
+                      title="Quitar del space (no borra nada del disco)"
+                      aria-label={`Quitar ${project.name} del space`}
+                    >
+                      <CloseIcon className="size-3" />
+                    </button>
+                  )}
                 </li>
               )
             })}
@@ -261,6 +329,7 @@ export function LeftSidebar(): React.JSX.Element {
       </div>
 
       <AgentsMiniList />
+      <AccountFooter />
     </aside>
   )
 }

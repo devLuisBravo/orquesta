@@ -27,6 +27,7 @@ import type {
   ProcBufferSnapshot,
   ProcDataEvent,
   Project,
+  ProjectAddResult,
   ProjectInspection,
   RateLimits,
   SetupTask,
@@ -51,6 +52,14 @@ export const INVOKE = {
   spacesSetActive: 'spaces:set-active',
   spacesScan: 'spaces:scan',
   projectInspect: 'project:inspect',
+  /** Crea `<carpeta del space>/<nombre>` y hace `git init`. El nombre lo valida main. */
+  projectCreate: 'project:create',
+  /** Abre el diálogo de carpeta en main. Si no es repo, devuelve un token para `projectInitPending`. */
+  projectAddExisting: 'project:add-existing',
+  /** `git init` en la carpeta guardada con ese token (un solo uso) y la añade al space. */
+  projectInitPending: 'project:init-pending',
+  /** Quita del space un proyecto externo (solo de la lista; no toca el disco). */
+  projectRemoveExternal: 'project:remove-external',
   agentsList: 'agents:list',
   agentLaunch: 'agent:launch',
   /** Salida limpia con tiempo límite y luego kill. Resuelve cuando el proceso ha terminado. */
@@ -177,6 +186,10 @@ export interface InvokeContract {
   [INVOKE.spacesSetActive]: { args: [spaceId: string]; result: SpacesState }
   [INVOKE.spacesScan]: { args: [spaceId: string]; result: Project[] }
   [INVOKE.projectInspect]: { args: [projectPath: string]; result: ProjectInspection }
+  [INVOKE.projectCreate]: { args: [spaceId: string, name: string]; result: Project }
+  [INVOKE.projectAddExisting]: { args: [spaceId: string]; result: ProjectAddResult }
+  [INVOKE.projectInitPending]: { args: [token: string]; result: Project }
+  [INVOKE.projectRemoveExternal]: { args: [spaceId: string, projectPath: string]; result: void }
   [INVOKE.agentsList]: { args: []; result: AgentInfo[] }
   [INVOKE.agentLaunch]: { args: [request: LaunchRequest]; result: AgentInfo }
   [INVOKE.agentClose]: { args: [agentId: string]; result: AgentInfo }
@@ -287,6 +300,10 @@ export interface OrquestaApi {
   }
   projects: {
     inspect(projectPath: string): Promise<ProjectInspection>
+    create(spaceId: string, name: string): Promise<Project>
+    addExisting(spaceId: string): Promise<ProjectAddResult>
+    initPending(token: string): Promise<Project>
+    removeExternal(spaceId: string, projectPath: string): Promise<void>
   }
   agents: {
     list(): Promise<AgentInfo[]>

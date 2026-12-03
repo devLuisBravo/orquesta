@@ -22,12 +22,12 @@ import {
 import { agentColor } from '@renderer/lib/agentColors'
 import { BranchIcon, ChevronIcon } from '../icons'
 import { ColorSwatches } from '../AgentColorPicker'
-import { buttonClass, Modal } from './Modal'
+import { buttonClass, cardClass, inputClass } from '../settings/ui'
+import { Modal } from './Modal'
 
 const CUSTOM_MODEL = '__custom__'
 
-const fieldClass =
-  'w-full rounded border border-line bg-bg px-2 py-1.5 text-fg outline-none placeholder:text-dim focus:border-accent/60'
+const fieldClass = inputClass
 
 /** Opción del selector de modelo para un modelo guardado: alias conocido, «otro» o el de Claude Code. */
 function modelChoiceOf(model: string | null): string {
@@ -37,7 +37,7 @@ function modelChoiceOf(model: string | null): string {
 
 function Field({ label, children }: { label: string; children: React.ReactNode }): React.JSX.Element {
   return (
-    <label className="flex flex-col gap-1">
+    <label className="flex flex-col gap-1.5">
       <span className="text-[11px] text-muted">{label}</span>
       {children}
     </label>
@@ -59,8 +59,10 @@ function KindOption({
 }): React.JSX.Element {
   return (
     <label
-      className={`flex flex-1 cursor-pointer items-start gap-2 rounded border px-2.5 py-2 ${
-        checked ? 'border-accent/50 bg-accent/10' : 'border-line hover:bg-hover'
+      className={`flex flex-1 cursor-pointer items-start gap-2 rounded-md border px-3 py-2.5 transition-colors ${
+        checked
+          ? 'border-accent/50 bg-accent/10 shadow-[0_0_12px_-4px_color-mix(in_srgb,var(--color-accent)_50%,transparent)]'
+          : 'border-line hover:bg-hover'
       } ${disabled ? 'cursor-not-allowed opacity-45 hover:bg-transparent' : ''}`}
     >
       <input
@@ -207,7 +209,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
           void launch()
         }}
       >
-        <div className="flex flex-col gap-4 px-4 py-4">
+        <div className="flex flex-col gap-5 px-5 py-5">
           <Field label="Título">
             <input
               autoFocus
@@ -221,20 +223,20 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
             />
           </Field>
 
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1.5">
             <span className="text-[11px] text-muted">Color</span>
             <ColorSwatches value={color} onChange={setColor} />
           </div>
 
           {inspectError ? (
-            <p className="rounded border border-danger/30 bg-danger/10 px-2.5 py-2 text-danger">
+            <p className="rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-danger">
               No se pudo inspeccionar el repo: {inspectError}
             </p>
           ) : !inspection ? (
             <p className="text-dim">Inspeccionando el repo…</p>
           ) : (
             <>
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-col gap-1.5">
                 <span className="text-[11px] text-muted">Tipo</span>
                 <div className="flex gap-2">
                   <KindOption
@@ -257,7 +259,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
                 </div>
               </div>
 
-              <label className="flex cursor-pointer items-start gap-2 rounded border border-line px-2.5 py-2">
+              <label className={`flex cursor-pointer items-start gap-2 px-3 py-2.5 ${cardClass}`}>
                 <input
                   type="checkbox"
                   role="switch"
@@ -276,7 +278,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
               </label>
 
               <div
-                className={`flex flex-col gap-2 rounded border border-line px-2.5 py-2 ${
+                className={`flex flex-col gap-2 px-3 py-2.5 ${cardClass} ${
                   canWorktree ? '' : 'opacity-70'
                 }`}
               >
@@ -342,7 +344,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
                 </button>
 
                 {showAdvanced && (
-                  <div className="grid grid-cols-2 gap-3 pl-4">
+                  <div className="grid grid-cols-2 gap-4 pl-4">
                     <Field label="Modelo">
                       <select
                         className={fieldClass}
@@ -408,13 +410,13 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
           )}
 
           {launchError && (
-            <p className="rounded border border-danger/30 bg-danger/10 px-2.5 py-2 text-danger select-text">
+            <p className="rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-danger select-text">
               {launchError}
             </p>
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-line px-4 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3.5">
           <label
             className="mr-auto flex items-center gap-1.5 text-[11px] text-muted"
             title="Guarda el modelo, el esfuerzo, los permisos y el aislamiento elegidos para los próximos agentes"
