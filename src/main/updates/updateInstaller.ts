@@ -19,6 +19,8 @@ export const PROGRESS_INTERVAL_MS = 250
 export const STALL_TIMEOUT_MS = 60_000
 export const WAIT_FOR_EXIT_S = 60
 export const EXTRACT_RETRIES = 5
+/** Lo que puede tardar el PowerShell que lanza el script (normalmente menos de 1 s). */
+export const LAUNCHER_TIMEOUT_MS = 20_000
 
 /** Dónde está instalada la app: la carpeta de `Orquesta.exe`. */
 export interface InstallLocation {
@@ -250,7 +252,38 @@ export async function downloadZip(opts: DownloadOptions): Promise<number> {
 }
 
 export interface SpawnedProcess {
-  unref(): void
+  on(event: 'exit', listener: (code: number | null) => void): unknown
+  on(event: 'error', listener: (error: Error) => void): unknown
+  kill(): unknown
+}
+
+/**
+ * Orden de PowerShell que lanza `update.ps1` fuera de Orquesta. Ni `detached` (PowerShell 5.1 sin consola
+ * sale con 0 sin ejecutar nada) ni un hijo normal (libuv lo mete en un job que lo mata al cerrarse la app):
+ * un PowerShell normal lo lanza con `Start-Process`; ese nieto queda fuera del job (libuv permite el
+ * «silent breakaway») y tiene su propia consola, oculta.
+ */
+export function launcherCommand(powershell: string, scriptPath: string): string {
+  const inner = `-NoProfile -ExecutionPolicy Bypass -File ${quoteWindowsArg(scriptPath)}`
+  return `Start-Process -FilePath ${psQuote(powershell)} -WindowStyle Hidden -ArgumentList ${psQuote(inner)}`
+}
+
+/** Código de salida del proceso; error si no arranca o si tarda más de `timeoutMs` (entonces se mata). */
+export function waitForExit(child: SpawnedProcess, timeoutMs: number): Promise<number | null> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill()
+      reject(new Error('No se pudo lanzar la actualización: PowerShell no respondió.'))
+    }, timeoutMs)
+    child.on('error', (error) => {
+      clearTimeout(timer)
+      reject(error)
+    })
+    child.on('exit', (code) => {
+      clearTimeout(timer)
+      resolve(code)
+    })
+  })
 }
 
 export interface UpdateInstallerDeps extends InstallLocation {
@@ -264,11 +297,7 @@ export interface UpdateInstallerDeps extends InstallLocation {
   lastCheck(): UpdateCheckResult | null
   fetch: DownloadFetch
   emitProgress(progress: UpdateProgress): void
-  spawn(
-    file: string,
-    args: string[],
-    options: { detached: true; stdio: 'ignore'; windowsHide: true; cwd: string }
-  ): SpawnedProcess
+  spawn(file: string, args: string[], options: { stdio: 'ignore'; windowsHide: true; cwd: string }): SpawnedProcess
   /** Cierre de siempre (agentes con `endedWithApp`, servidores) y `app.quit()`, sin diálogo. */
   quit(): void
   fs?: {
@@ -336,10 +365,12 @@ export class UpdateInstaller {
       const powershell = join(this.deps.systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
       const child = this.deps.spawn(
         powershell,
-        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
-        { detached: true, stdio: 'ignore', windowsHide: true, cwd: this.deps.tmpDir }
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', launcherCommand(powershell, scriptPath)],
+        { stdio: 'ignore', windowsHide: true, cwd: this.deps.tmpDir }
       )
-      child.unref()
+      // Hay que esperarlo: si la app se cierra antes de que lance el script, el job se lo lleva por delante.
+      const code = await waitForExit(child, LAUNCHER_TIMEOUT_MS)
+      if (code !== 0) throw new Error(`No se pudo lanzar la actualización (PowerShell salió con ${String(code)}).`)
     } catch (error) {
       this.running = false
       const message = error instanceof Error && error.message ? error.message : 'No se pudo actualizar.'
