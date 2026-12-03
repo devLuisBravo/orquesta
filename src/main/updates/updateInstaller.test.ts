@@ -9,6 +9,7 @@ import {
   canInstallUpdate,
   downloadZip,
   installDirFor,
+  launcherCommand,
   MIN_ZIP_BYTES,
   psQuote,
   quoteWindowsArg,
@@ -17,8 +18,23 @@ import {
   type DownloadFs,
   type DownloadResponse,
   type InstallLocation,
+  type SpawnedProcess,
   type UpdateInstallerDeps
 } from './updateInstaller'
+
+/** Proceso falso que sale con `code` (o falla al arrancar con `error`). */
+function fakeChild(code: number | null, error?: Error): SpawnedProcess {
+  return {
+    on: (event: 'exit' | 'error', listener: (arg: never) => void) => {
+      queueMicrotask(() => {
+        if (event === 'exit' && !error) (listener as (c: number | null) => void)(code)
+        if (event === 'error' && error) (listener as (e: Error) => void)(error)
+      })
+      return undefined
+    },
+    kill: vi.fn()
+  } as SpawnedProcess
+}
 
 const URL_OK = 'https://github.com/acme/orquesta/releases/download/v1.2.0/Orquesta-1.2.0-win-x64.zip'
 const INSTALL = 'C:\\Program Files\\Mis Apps\\Orquesta'
@@ -184,7 +200,7 @@ describe('UpdateInstaller', () => {
     const progress: UpdateProgress[] = []
     const files = new Map<string, string>()
     const removed: string[] = []
-    const spawn = vi.fn<UpdateInstallerDeps['spawn']>(() => ({ unref: vi.fn() }))
+    const spawn = vi.fn<UpdateInstallerDeps['spawn']>(() => fakeChild(0))
     const quit = vi.fn()
     const last: UpdateCheckResult = {
       current: '1.0.3',
@@ -235,10 +251,11 @@ describe('UpdateInstaller', () => {
     expect(script.startsWith('\uFEFF')).toBe(true)
     expect(script).toContain('$OrquestaPid = 999')
     expect(script).toContain(`$ArgLine = '"--user-data-dir=C:\\Mis datos"'`)
+    const ps = join('C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     expect(spawn).toHaveBeenCalledWith(
-      join('C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
-      { detached: true, stdio: 'ignore', windowsHide: true, cwd: 'C:\\Temp' }
+      ps,
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', launcherCommand(ps, scriptPath)],
+      { stdio: 'ignore', windowsHide: true, cwd: 'C:\\Temp' }
     )
     expect(progress.map((p) => p.phase)).toEqual(['downloading', 'installing', 'restarting'])
     expect(quit).not.toHaveBeenCalled()
@@ -256,6 +273,19 @@ describe('UpdateInstaller', () => {
     await expect(installer.install()).rejects.toThrow('no es un ZIP')
   })
 
+  it('si el lanzador falla o no arranca: error, no cierra y se puede reintentar', async () => {
+    const failing = makeInstaller({ spawn: vi.fn<UpdateInstallerDeps['spawn']>(() => fakeChild(1)) })
+    await expect(failing.installer.install()).rejects.toThrow('salió con 1')
+    expect(failing.progress.at(-1)?.phase).toBe('error')
+    expect(failing.quit).not.toHaveBeenCalled()
+    const broken = makeInstaller({
+      spawn: vi.fn<UpdateInstallerDeps['spawn']>(() => fakeChild(null, new Error('spawn ENOENT')))
+    })
+    await expect(broken.installer.install()).rejects.toThrow('ENOENT')
+    expect(broken.quit).not.toHaveBeenCalled()
+    await expect(broken.installer.install()).rejects.toThrow('ENOENT')
+  })
+
   it('sin canInstall: error en español y ninguna descarga', async () => {
     const fetch = vi.fn<DownloadFetch>()
     const { installer } = makeInstaller({ isPackaged: false, fetch })
@@ -263,6 +293,15 @@ describe('UpdateInstaller', () => {
     expect(fetch).not.toHaveBeenCalled()
     const other = makeInstaller({ lastCheck: () => null, fetch })
     await expect(other.installer.install()).rejects.toThrow('no se puede actualizar sola')
+  })
+})
+
+describe('launcherCommand', () => {
+  it('rutas con espacios y comillas simples (también tipográficas)', () => {
+    expect(launcherCommand('C:\\Windows\\ps.exe', "C:\\Temp\\O'Brien \u2019\\update.ps1")).toBe(
+      "Start-Process -FilePath 'C:\\Windows\\ps.exe' -WindowStyle Hidden -ArgumentList " +
+        "'-NoProfile -ExecutionPolicy Bypass -File \"C:\\Temp\\O''Brien \u2019\u2019\\update.ps1\"'"
+    )
   })
 })
 
@@ -326,5 +365,36 @@ describe.skipIf(process.platform !== 'win32')('update.ps1 de verdad (Windows)', 
     expect(await fs.readFile(marker, 'utf8')).toBe('viejo')
     // Todo fue bien: la carpeta temporal (con el ZIP, el script y sin update.log) ya no está.
     expect(existsSync(workDir)).toBe(false)
+  }, 60_000)
+
+  it('el lanzador deja el script corriendo aunque el proceso que lo lanzó salga enseguida', async () => {
+    const marker = join(root, 'ejecutado de verdad.txt')
+    const scriptPath = join(root, 'tarea.ps1')
+    await fs.writeFile(
+      scriptPath,
+      `\uFEFFStart-Sleep -Seconds 3\r\nSet-Content -LiteralPath ${psQuote(marker)} -Value 'ok'\r\n`,
+      'utf8'
+    )
+    // Como la app: un proceso Node lanza el lanzador, espera a que salga y termina enseguida.
+    const parent = spawnSync(
+      process.execPath,
+      [
+        '-e',
+        [
+          "const { spawn } = require('node:child_process')",
+          'const c = spawn(process.env.ORQ_PS, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", process.env.ORQ_CMD], { stdio: "ignore", windowsHide: true })',
+          "c.on('exit', (code) => process.exit(code ?? 1))"
+        ].join('\n')
+      ],
+      {
+        env: { ...process.env, ORQ_PS: powershell, ORQ_CMD: launcherCommand(powershell, scriptPath), ELECTRON_RUN_AS_NODE: '1' },
+        windowsHide: true,
+        encoding: 'utf8'
+      }
+    )
+    expect(parent.status, parent.stderr).toBe(0)
+    expect(existsSync(marker)).toBe(false)
+    for (let i = 0; i < 150 && !existsSync(marker); i++) await new Promise((r) => setTimeout(r, 100))
+    expect(existsSync(marker)).toBe(true)
   }, 60_000)
 })
