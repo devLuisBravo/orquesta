@@ -2,6 +2,27 @@
 
 @theme {
   --font-mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+
+  /* Superficies y texto */
+  --color-bg: #0b0d12;
+  --color-panel: #0f1218;
+  --color-raised: #161a22;
+  --color-hover: #1c212b;
+  --color-line: #222734;
+  --color-fg: #d7dce5;
+  --color-muted: #8a93a6;
+  --color-dim: #5b6375;
+  --color-accent: #7aa2f7;
+  --color-danger: #f7768e;
+  --color-warn: #e0af68;
+
+  /* Estados de agente. Fase 1: en espera, cerrando, cerrado y error.
+     Fase 2 añadirá: --color-status-working (azul), --color-status-needs-you (naranja),
+     --color-status-done (verde). */
+  --color-status-idle: #8b93a3;
+  --color-status-closing: #5a6170;
+  --color-status-closed: #343a47;
+  --color-status-error: #f7768e;
 }
 
 html,
@@ -12,7 +33,42 @@ body,
 
 body {
   margin: 0;
-  background: #0d1117;
-  color: #e6edf3;
+  overflow: hidden;
+  background: var(--color-bg);
+  color: var(--color-fg);
   font-family: var(--font-mono);
+  font-size: 12px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+input,
+select,
+textarea {
+  user-select: text;
+}
+
+::selection {
+  background: #2e3a55;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2a3040 transparent;
+}
+
+.xterm .xterm-viewport {
+  scrollbar-color: #2a3040 transparent;
+}
+
+.section-label {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--color-dim);
+}
+
+:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 1px;
 }
