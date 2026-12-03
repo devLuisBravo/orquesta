@@ -266,6 +266,58 @@ describe('ServerManager', () => {
     expect(t.manager.liveCount()).toBe(0)
   })
 
+  it('parar o borrar mientras se prepara el arranque: espera al PTY y lo para', async () => {
+    for (const action of ['stop', 'delete'] as const) {
+      let release: ((busy: boolean) => void) | null = null
+      const t = setup({ probePort: () => new Promise<boolean>((r) => (release = r)) })
+      const { config } = await t.manager.save(input({ port: 3000 }))
+      const starting = t.manager.start(config.id, false, 80, 24)
+      const ending = action === 'stop' ? t.manager.stop(config.id) : t.manager.delete(config.id)
+      await vi.waitFor(() => expect(release).not.toBeNull()) // el arranque está comprobando el puerto
+      release!(false) // estaba libre: se lanza el PTY
+      await starting
+      await vi.waitFor(() => expect(t.killed).toHaveLength(1))
+      ;(t.ptys[0] as FakePty).exit(0)
+      await ending
+      expect(t.procs.isRunning(config.id)).toBe(false)
+      expect(t.manager.liveCount()).toBe(0)
+      if (action === 'delete') expect(t.getServers()).toEqual([])
+      else expect(t.manager.get(config.id).runtime.status).toBe('stopped')
+    }
+  })
+
+  it('un sondeo en vuelo de un arranque anterior no deja una segunda cadena de sondeo', async () => {
+    vi.useFakeTimers()
+    let calls = 0
+    let hold = true
+    let release: (up: boolean) => void = () => undefined
+    const t = setup({
+      probePort: () => {
+        calls++
+        if (hold) {
+          hold = false
+          return new Promise<boolean>((r) => (release = r))
+        }
+        return Promise.resolve(false)
+      },
+      options: { pollMs: 100 }
+    })
+    const { config } = await t.manager.save(input({ port: 3000 }))
+    await t.manager.start(config.id, true, 80, 24)
+    await vi.advanceTimersByTimeAsync(100) // primer sondeo, que se queda colgado
+    expect(calls).toBe(1)
+    const stopping = t.manager.stop(config.id)
+    await vi.waitFor(() => expect(t.killed).toHaveLength(1))
+    ;(t.ptys[0] as FakePty).exit(0)
+    await stopping
+    await t.manager.start(config.id, true, 80, 24)
+    release(false) // el sondeo viejo termina ahora, con el arranque nuevo ya en 'starting'
+    await vi.advanceTimersByTimeAsync(0)
+    calls = 0
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(calls).toBe(10) // una sola cadena: un sondeo cada 100 ms
+  })
+
   it('stop con foto del árbol: reapSurvivors mata los supervivientes', async () => {
     const tree: ProcInfo[] = [
       { pid: 5150, ppid: 1, name: 'cmd.exe', created: 'a' },

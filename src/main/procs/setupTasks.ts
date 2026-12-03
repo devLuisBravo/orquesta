@@ -62,6 +62,17 @@ export class SetupManager {
     return promise
   }
 
+  /** Al cerrar la app: termina las tareas que sigan en marcha (instalación o inicio de sesión a medias). */
+  async killAll(graceMs = 2000): Promise<void> {
+    const running = [...this.tasks.values()].filter((t) => t.status === 'running')
+    await Promise.allSettled(
+      running.map(async (t) => {
+        this.deps.procs.kill(t.id)
+        if (!(await this.deps.procs.waitExit(t.id, graceMs))) this.deps.procs.abandon(t.id)
+      })
+    )
+  }
+
   private async start(task: SetupTask, cols: number, rows: number): Promise<SetupTaskInfo> {
     const env = await this.deps.getEnv()
     const claudePath = task === 'login' ? await this.deps.getClaudePath() : null
