@@ -1,13 +1,21 @@
-import type { AgentRuntimeState } from '@shared/types'
+import type { AgentRuntimeState, AgentWaiting } from '@shared/types'
 
 /**
  * Estado que se pinta: combina el del proceso y la actividad de los hooks.
  * Un proceso cerrado o cerrándose va apagado; uno en error, rojo. Si está vivo, manda la actividad.
  */
-export type VisibleState = 'idle' | 'working' | 'needs-input' | 'done' | 'failed' | 'closing' | 'closed'
+export type VisibleState =
+  | 'idle'
+  | 'working'
+  | 'waiting'
+  | 'needs-input'
+  | 'done'
+  | 'failed'
+  | 'closing'
+  | 'closed'
 
 export interface VisibleStateStyle {
-  /** Fondo del punto. */
+  /** Clases del punto: fondo (relleno) o borde (hueco, «esperando»). */
   dot: string
   /** Color del texto de la etiqueta. */
   text: string
@@ -19,6 +27,13 @@ export interface VisibleStateStyle {
 export const STATE_STYLE: Record<VisibleState, VisibleStateStyle> = {
   idle: { dot: 'bg-status-idle', text: 'text-muted', label: 'en espera', pulse: false },
   working: { dot: 'bg-status-working', text: 'text-status-working', label: 'trabajando', pulse: true },
+  // Hueco: terminó su turno pero volverá a trabajar solo (tareas en segundo plano, programadas o /goal).
+  waiting: {
+    dot: 'border-[1.5px] border-status-working',
+    text: 'text-status-working',
+    label: 'esperando',
+    pulse: false
+  },
   'needs-input': {
     dot: 'bg-status-needs-input',
     text: 'text-status-needs-input',
@@ -46,11 +61,12 @@ export function visibleState(runtime: RuntimeLike): VisibleState {
   }
 }
 
-/** Urgencia para el punto del proyecto: naranja > rojo > azul > verde > gris > apagado. */
+/** Urgencia para el punto del proyecto: naranja > rojo > azul > azul hueco > verde > gris > apagado. */
 const URGENCY: Record<VisibleState, number> = {
-  'needs-input': 5,
-  failed: 4,
-  working: 3,
+  'needs-input': 6,
+  failed: 5,
+  working: 4,
+  waiting: 3,
   done: 2,
   idle: 1,
   closing: 0,
@@ -78,13 +94,50 @@ export function formatElapsed(since: string, now: number): string | null {
   return `${hours}h ${String(minutes % 60).padStart(2, '0')}m`
 }
 
-/** Etiqueta completa: "trabajando · 4m" cuando trabaja; si no, la etiqueta del estado. */
+const TASK_NOUNS: Record<string, [singular: string, plural: string]> = {
+  subagent: ['subagente', 'subagentes'],
+  shell: ['comando', 'comandos'],
+  monitor: ['monitor', 'monitores'],
+  workflow: ['flujo', 'flujos'],
+  teammate: ['compañero', 'compañeros']
+}
+
+function countOf(n: number, [singular, plural]: [string, string]): string {
+  return `${n} ${n === 1 ? singular : plural}`
+}
+
+/**
+ * Qué espera un agente en `waiting`, corto: «2 subagentes», «1 comando», «3 tareas» (tipos mezclados o
+ * desconocidos), «programado», «objetivo»; varias cosas, separadas por comas. null si no hay nada.
+ */
+export function waitingDetail(waiting: AgentWaiting | null | undefined): string | null {
+  if (!waiting) return null
+  const parts: string[] = []
+  const { tasks } = waiting
+  if (tasks.length > 0) {
+    const types = new Set(tasks.map((t) => t.type))
+    const noun = types.size === 1 ? TASK_NOUNS[tasks[0].type] : undefined
+    parts.push(countOf(tasks.length, noun ?? ['tarea', 'tareas']))
+  }
+  if (waiting.crons > 0) parts.push('programado')
+  if (waiting.goal) parts.push('objetivo')
+  return parts.length > 0 ? parts.join(', ') : null
+}
+
+/**
+ * Etiqueta completa: "trabajando · 4m" cuando trabaja, "esperando · 2 subagentes" cuando espera; si no,
+ * la etiqueta del estado.
+ */
 export function stateLabel(
   state: VisibleState,
-  runtime: Pick<AgentRuntimeState, 'activitySince'>,
+  runtime: Pick<AgentRuntimeState, 'activitySince'> & Partial<Pick<AgentRuntimeState, 'waiting'>>,
   now: number
 ): string {
   const { label } = STATE_STYLE[state]
+  if (state === 'waiting') {
+    const detail = waitingDetail(runtime.waiting)
+    return detail ? `${label} · ${detail}` : label
+  }
   if (state !== 'working') return label
   const elapsed = formatElapsed(runtime.activitySince, now)
   return elapsed ? `${label} · ${elapsed}` : label

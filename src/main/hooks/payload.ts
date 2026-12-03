@@ -1,7 +1,7 @@
 // Lectura defensiva de lo que llega al servidor de hooks: solo los campos que usamos, con tipos y topes.
 
 import { EFFORT_LEVELS } from '@shared/types'
-import type { EffortLevel, RateLimitWindow, RateLimits } from '@shared/types'
+import type { AgentBackgroundTask, EffortLevel, RateLimitWindow, RateLimits } from '@shared/types'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_STRING = 4096
@@ -50,6 +50,12 @@ export interface HookPayload {
   agentToolInput: AgentToolInput | null
   /** `tool_response.agentId` del `PostToolUse` de `Agent`. */
   agentToolResponseId: string | null
+  /** `prompt` de `UserPromptSubmit`, recortado a `MAX_PROMPT` (solo para reconocer `/goal`). */
+  prompt: string | null
+  /** Tareas de `background_tasks` sin terminar (como mucho `MAX_BACKGROUND_TASKS`); null si el campo no vino. */
+  backgroundTasks: AgentBackgroundTask[] | null
+  /** Nº de entradas de `session_crons`; null si el campo no vino. */
+  sessionCrons: number | null
 }
 
 export const MAX_LAST_MESSAGE = 8000
@@ -59,6 +65,31 @@ export const MAX_SUBAGENT_MESSAGE = 2000
 export const MAX_SUMMARY_LINE = 600
 const MAX_SUMMARY = 120
 const MAX_COMMAND_LINE = 80
+const MAX_PROMPT = 200
+export const MAX_BACKGROUND_TASKS = 10
+export const MAX_TASK_DESCRIPTION = 80
+const MAX_TASK_TYPE = 40
+
+/**
+ * `status` de `background_tasks` que ya no cuentan como pendientes. La doc no enumera los valores
+ * («Current task status»); un valor desconocido cuenta como pendiente.
+ */
+const FINISHED_TASK_STATUSES = new Set([
+  'completed',
+  'complete',
+  'done',
+  'succeeded',
+  'success',
+  'finished',
+  'failed',
+  'error',
+  'errored',
+  'killed',
+  'cancelled',
+  'canceled',
+  'stopped',
+  'aborted'
+])
 
 /** Recorta a `max` caracteres con "…" al final. */
 export function truncate(text: string, max: number): string {
@@ -160,6 +191,36 @@ function parseAgentToolInput(toolName: string | null, input: unknown): AgentTool
   }
 }
 
+/** Una entrada de `background_tasks`; null si no es un objeto o ya terminó. */
+function parseBackgroundTask(value: unknown): AgentBackgroundTask | null {
+  if (!isRecord(value)) return null
+  const status = typeof value['status'] === 'string' ? value['status'].trim().toLowerCase() : ''
+  if (FINISHED_TASK_STATUSES.has(status)) return null
+  const description =
+    firstLine(value['description'], MAX_TASK_DESCRIPTION) ??
+    firstLine(value['name'], MAX_TASK_DESCRIPTION) ??
+    firstLine(value['command'], MAX_TASK_DESCRIPTION) ??
+    firstLine(value['agent_type'], MAX_TASK_DESCRIPTION)
+  return { type: clipped(value['type'], MAX_TASK_TYPE) ?? 'task', description }
+}
+
+/** `background_tasks` de `Stop`/`SubagentStop`: null si el campo no vino (Claude Code antiguo); [] si nada pendiente. */
+function parseBackgroundTasks(value: unknown): AgentBackgroundTask[] | null {
+  if (!Array.isArray(value)) return null
+  const tasks: AgentBackgroundTask[] = []
+  for (const item of value) {
+    const task = parseBackgroundTask(item)
+    if (task) tasks.push(task)
+    if (tasks.length >= MAX_BACKGROUND_TASKS) break
+  }
+  return tasks
+}
+
+/** Nº de `session_crons`; null si el campo no vino. */
+function countCrons(value: unknown): number | null {
+  return Array.isArray(value) ? value.filter(isRecord).length : null
+}
+
 export function parseHookPayload(body: unknown): HookPayload {
   const o = isRecord(body) ? body : {}
   const toolName = str(o['tool_name'])
@@ -177,7 +238,10 @@ export function parseHookPayload(body: unknown): HookPayload {
     toolUseId: clipped(o['tool_use_id'], 200),
     toolSummary: toolName ? summarizeTool(toolName, o['tool_input']) : null,
     agentToolInput: parseAgentToolInput(toolName, o['tool_input']),
-    agentToolResponseId: isRecord(response) ? clipped(response['agentId'], 200) : null
+    agentToolResponseId: isRecord(response) ? clipped(response['agentId'], 200) : null,
+    prompt: clipped(o['prompt'], MAX_PROMPT),
+    backgroundTasks: parseBackgroundTasks(o['background_tasks']),
+    sessionCrons: countCrons(o['session_crons'])
   }
 }
 

@@ -44,6 +44,7 @@ describe('doneSummary', () => {
     const runtime = { summary: 'ok', lastMessage: null, status: 'running' as const }
     expect(doneSummary({ ...runtime, activity: 'done' })).toBe('ok')
     expect(doneSummary({ ...runtime, activity: 'working' })).toBeNull()
+    expect(doneSummary({ ...runtime, activity: 'waiting' })).toBeNull()
     expect(doneSummary({ ...runtime, status: 'closed', activity: 'done' })).toBeNull()
   })
 })

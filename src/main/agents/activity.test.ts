@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentActivity } from '@shared/types'
-import { INITIAL_ACTIVITY, MAIN_ORIGIN, nextActivity } from './activity'
+import type { AgentActivity, AgentBackgroundTask } from '@shared/types'
+import { goalChange, INITIAL_ACTIVITY, MAIN_ORIGIN, nextActivity, sameWaiting } from './activity'
 import type { ActivityInput, ActivityState, HookEventName } from './activity'
 
 const hook = (event: HookEventName, extra: Partial<Extract<ActivityInput, { type: 'hook' }>> = {}): ActivityInput => ({
@@ -11,7 +11,9 @@ const hook = (event: HookEventName, extra: Partial<Extract<ActivityInput, { type
 
 const at = (activity: AgentActivity, needsInputOrigin: string | null = null): ActivityState => ({
   activity,
-  needsInputOrigin: activity === 'needs-input' ? (needsInputOrigin ?? MAIN_ORIGIN) : null
+  needsInputOrigin: activity === 'needs-input' ? (needsInputOrigin ?? MAIN_ORIGIN) : null,
+  goalActive: false,
+  waiting: null
 })
 
 /** Aplica una secuencia y devuelve las actividades y los avisos. */
@@ -91,7 +93,7 @@ describe('nextActivity: tabla de estados', () => {
     }
   })
 
-  it('idle_prompt y otras notificaciones se ignoran', () => {
+  it('fuera de waiting, idle_prompt y otras notificaciones se ignoran', () => {
     for (const notificationType of ['idle_prompt', 'auth_success', 'agent_completed', null]) {
       expect(nextActivity(at('done'), hook('Notification', { notificationType }))).toEqual({ state: at('done'), alert: null })
     }
@@ -170,5 +172,167 @@ describe('nextActivity: regla de subagentes', () => {
   it('un subagente que pide permiso con el principal ya en needs-input: sin aviso nuevo y se conserva el origen', () => {
     const r = nextActivity(at('needs-input'), hook('PermissionRequest', { agentId: 'agent-1' }))
     expect(r).toEqual({ state: at('needs-input'), alert: null })
+  })
+})
+
+const SHELL: AgentBackgroundTask = { type: 'shell', description: 'npm run dev' }
+const SUB: AgentBackgroundTask = { type: 'subagent', description: 'Revisar tests' }
+/** Stop de un Claude Code reciente (con `background_tasks` y `session_crons`). */
+const stop = (backgroundTasks: AgentBackgroundTask[] = [], sessionCrons = 0): ActivityInput =>
+  hook('Stop', { backgroundTasks, sessionCrons })
+const idlePrompt = hook('Notification', { notificationType: 'idle_prompt' })
+
+describe('nextActivity: waiting (trabajo en segundo plano)', () => {
+  it('Stop con tareas pendientes → waiting sin aviso, con lo que espera', () => {
+    const r = nextActivity(at('working'), stop([SUB, SHELL]))
+    expect(r.alert).toBeNull()
+    expect(r.state).toEqual({ ...at('waiting'), waiting: { tasks: [SUB, SHELL], crons: 0, goal: false } })
+  })
+
+  it('Stop con crons (/loop, ScheduleWakeup) → waiting', () => {
+    const r = nextActivity(at('working'), stop([], 2))
+    expect(r.alert).toBeNull()
+    expect(r.state.waiting).toEqual({ tasks: [], crons: 2, goal: false })
+  })
+
+  it('Stop con arrays vacíos → done con aviso', () => {
+    expect(nextActivity(at('working'), stop())).toEqual({ state: at('done'), alert: 'done' })
+  })
+
+  it('reactivación: UserPromptSubmit → working; Stop sin nada → done con aviso', () => {
+    const r = run([hook('UserPromptSubmit'), stop([SUB]), hook('UserPromptSubmit'), hook('PreToolUse'), stop()])
+    expect(r.activities).toEqual(['working', 'waiting', 'working', 'working', 'done'])
+    expect(r.alerts).toEqual([null, null, null, null, 'done'])
+    expect(r.state.waiting).toBeNull()
+  })
+
+  it('herramienta propia del principal saca de waiting', () => {
+    expect(nextActivity({ ...at('waiting'), waiting: { tasks: [SUB], crons: 0, goal: false } }, hook('PreToolUse')).state).toEqual(
+      at('working')
+    )
+  })
+
+  it('los eventos de subagentes no sacan de waiting', () => {
+    const start = nextActivity(at('working'), stop([SUB])).state
+    const r = run(
+      [
+        hook('SubagentStart', { agentId: 'sub-1' }),
+        hook('PreToolUse', { agentId: 'sub-1', toolName: 'Read' }),
+        hook('PostToolUse', { agentId: 'sub-1' }),
+        hook('SubagentStop', { agentId: 'sub-1' }),
+        hook('SubagentStop')
+      ],
+      start
+    )
+    expect(r.activities).toEqual(['waiting', 'waiting', 'waiting', 'waiting', 'waiting'])
+    expect(r.alerts.filter(Boolean)).toEqual([])
+    expect(r.state.waiting).toEqual({ tasks: [SUB], crons: 0, goal: false })
+  })
+
+  it('otro Stop estando en waiting actualiza lo que espera, sin aviso', () => {
+    const r = run([stop([SUB, SHELL]), stop([SHELL])])
+    expect(r.activities).toEqual(['waiting', 'waiting'])
+    expect(r.alerts).toEqual([null, null])
+    expect(r.state.waiting).toEqual({ tasks: [SHELL], crons: 0, goal: false })
+  })
+
+  it('needs-input de un subagente manda también desde waiting', () => {
+    const r = nextActivity(nextActivity(at('working'), stop([SUB])).state, hook('PermissionRequest', { agentId: 'sub-1' }))
+    expect(r.alert).toBe('attention')
+    expect(r.state).toEqual(at('needs-input', 'sub-1'))
+  })
+
+  it('idle_prompt en waiting → done con aviso', () => {
+    const r = run([stop([SHELL]), idlePrompt])
+    expect(r.activities).toEqual(['waiting', 'done'])
+    expect(r.alerts).toEqual([null, 'done'])
+    expect(r.state.waiting).toBeNull()
+  })
+
+  it('idle_prompt en waiting con crons pendientes: sigue en waiting (el cron lo despertará)', () => {
+    const r = run([stop([], 1), idlePrompt])
+    expect(r.activities).toEqual(['waiting', 'waiting'])
+    expect(r.alerts).toEqual([null, null])
+  })
+
+  it('SessionEnd por clear desde waiting → idle', () => {
+    expect(nextActivity(nextActivity(at('working'), stop([SUB])).state, hook('SessionEnd', { reason: 'clear' })).state).toEqual(at('idle'))
+  })
+
+  it('StopFailure y salida con error desde waiting → failed', () => {
+    const waiting = nextActivity(at('working'), stop([SUB])).state
+    expect(nextActivity(waiting, hook('StopFailure'))).toEqual({ state: at('failed'), alert: 'error' })
+    expect(nextActivity(waiting, { type: 'exit', exitCode: 1, closedByUs: false }).state).toEqual(at('failed'))
+  })
+})
+
+describe('nextActivity: fallback sin background_tasks (Claude Code antiguo)', () => {
+  it('sin el campo: subagentes en marcha del tracker → waiting', () => {
+    const r = nextActivity(at('working'), hook('Stop', { runningSubagents: [SUB] }))
+    expect(r.alert).toBeNull()
+    expect(r.state.waiting).toEqual({ tasks: [SUB], crons: 0, goal: false })
+  })
+
+  it('sin el campo y sin subagentes en marcha → done', () => {
+    expect(nextActivity(at('working'), hook('Stop', { runningSubagents: [] }))).toEqual({ state: at('done'), alert: 'done' })
+    expect(nextActivity(at('working'), hook('Stop'))).toEqual({ state: at('done'), alert: 'done' })
+  })
+
+  it('con el campo (aunque vacío) manda sobre el tracker', () => {
+    expect(nextActivity(at('working'), hook('Stop', { backgroundTasks: [], runningSubagents: [SUB] })).state.activity).toBe('done')
+  })
+})
+
+describe('nextActivity: /goal', () => {
+  it('goalChange: activar, borrar (con alias), estado y /clear', () => {
+    expect(goalChange('/goal todos los tests pasan')).toBe(true)
+    expect(goalChange('  /GOAL  lint limpio ')).toBe(true)
+    for (const arg of ['clear', 'stop', 'off', 'reset', 'none', 'CANCEL']) expect(goalChange(`/goal ${arg}`)).toBe(false)
+    expect(goalChange('/clear')).toBe(false)
+    expect(goalChange('/goal')).toBeNull()
+    expect(goalChange('/goals x')).toBeNull()
+    expect(goalChange('arregla el /goal')).toBeNull()
+    expect(goalChange(null)).toBeNull()
+  })
+
+  it('con goal activo, Stop sin tareas → waiting con goal; idle_prompt → done y apaga el goal', () => {
+    const r = run([hook('UserPromptSubmit', { prompt: '/goal tests en verde' }), hook('PreToolUse'), stop(), idlePrompt])
+    expect(r.activities).toEqual(['working', 'working', 'waiting', 'done'])
+    expect(r.alerts).toEqual([null, null, null, 'done'])
+    expect(r.state.goalActive).toBe(false)
+    expect(nextActivity(r.state, stop()).state.activity).toBe('done')
+  })
+
+  it('el goal sigue entre vueltas y se refleja en waiting', () => {
+    const r = run([hook('UserPromptSubmit', { prompt: '/goal x' }), stop(), hook('PreToolUse'), stop([SHELL])])
+    expect(r.activities).toEqual(['working', 'waiting', 'working', 'waiting'])
+    expect(r.state.waiting).toEqual({ tasks: [SHELL], crons: 0, goal: true })
+  })
+
+  it('/goal clear apaga el goal (y lo quita de waiting)', () => {
+    const r = run([hook('UserPromptSubmit', { prompt: '/goal x' }), stop([SHELL]), hook('UserPromptSubmit', { prompt: '/goal clear' })])
+    expect(r.state.goalActive).toBe(false)
+    expect(r.state.activity).toBe('working')
+    expect(nextActivity(r.state, stop()).state.activity).toBe('done')
+  })
+
+  it('SessionEnd por clear apaga el goal', () => {
+    const r = run([hook('UserPromptSubmit', { prompt: '/goal x' }), hook('SessionEnd', { reason: 'clear' })])
+    expect(r.state).toEqual(at('idle'))
+  })
+
+  it('el prompt de un subagente no toca el goal', () => {
+    const r = nextActivity(at('working'), hook('UserPromptSubmit', { agentId: 'sub-1', prompt: '/goal x' }))
+    expect(r.state.goalActive).toBe(false)
+  })
+})
+
+describe('sameWaiting', () => {
+  it('compara por valor', () => {
+    expect(sameWaiting(null, null)).toBe(true)
+    expect(sameWaiting(null, { tasks: [], crons: 0, goal: true })).toBe(false)
+    expect(sameWaiting({ tasks: [SUB], crons: 1, goal: false }, { tasks: [{ ...SUB }], crons: 1, goal: false })).toBe(true)
+    expect(sameWaiting({ tasks: [SUB], crons: 1, goal: false }, { tasks: [SHELL], crons: 1, goal: false })).toBe(false)
+    expect(sameWaiting({ tasks: [], crons: 1, goal: false }, { tasks: [], crons: 2, goal: false })).toBe(false)
   })
 })

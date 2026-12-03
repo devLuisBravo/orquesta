@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { AGENT_COLORS } from '@shared/types'
 import type {
   AgentAlert,
+  AgentBackgroundTask,
   AgentDefaults,
   AgentBufferSnapshot,
   AgentColor,
@@ -20,10 +21,10 @@ import type {
 } from '@shared/types'
 import { worktreeBranch } from '@shared/slug'
 import type { Env } from '../env/shellEnv'
-import { extractSummary } from '../hooks/payload'
+import { extractSummary, MAX_BACKGROUND_TASKS, MAX_TASK_DESCRIPTION, truncate } from '../hooks/payload'
 import type { PtyFactory, PtyProcess } from '../pty/ptyFactory'
 import { samePath } from '../spaces/scanRepos'
-import { INITIAL_ACTIVITY, nextActivity } from './activity'
+import { INITIAL_ACTIVITY, nextActivity, sameWaiting } from './activity'
 import type { ActivityState, HookEventName } from './activity'
 import { appendedSystemPrompt, mergeEnv, orchestratorEnv } from './orchestrator'
 import { buildClaudeArgs, buildResumeArgs, buildSpawnCommand, isConversationMissing, resumeSessionId } from './buildArgs'
@@ -142,6 +143,12 @@ export interface AgentHookEvent extends Partial<Omit<SubagentHookInput, 'event' 
   notificationType: string | null
   toolName: string | null
   reason: string | null
+  /** `prompt` de `UserPromptSubmit` (reconoce `/goal`). */
+  prompt?: string | null
+  /** `background_tasks` pendientes de `Stop`; null/omitido = el campo no vino. */
+  backgroundTasks?: AgentBackgroundTask[] | null
+  /** Nº de `session_crons` de `Stop`; null/omitido = no vino. */
+  sessionCrons?: number | null
 }
 
 /** Datos de la status line. `undefined` = no vino y no se toca. */
@@ -401,6 +408,7 @@ export class AgentManager {
         errorMessage: null,
         activity: INITIAL_ACTIVITY.activity,
         activitySince: this.now().toISOString(),
+        waiting: null,
         sessionId,
         model: null,
         contextPercent: null,
@@ -568,7 +576,11 @@ export class AgentManager {
       agentId: hook.agentId,
       notificationType: hook.notificationType,
       toolName: hook.toolName,
-      reason: hook.reason
+      reason: hook.reason,
+      prompt: hook.prompt ?? null,
+      backgroundTasks: hook.backgroundTasks ?? null,
+      sessionCrons: hook.sessionCrons ?? null,
+      runningSubagents: hook.event === 'Stop' && !hook.backgroundTasks ? this.runningSubagentTasks(e) : []
     })
     const activityChanged = this.setActivity(e, state)
     const messageChanged = hook.agentId ? false : this.updateLastMessage(e, hook)
@@ -693,10 +705,21 @@ export class AgentManager {
     return true
   }
 
-  /** true si cambió la actividad visible. */
+  /** Respaldo de `waiting` sin `background_tasks` (Claude Code antiguo): subagentes en marcha del tracker. */
+  private runningSubagentTasks(e: AgentEntry): AgentBackgroundTask[] {
+    return e.subagents
+      .list()
+      .filter((s) => s.status === 'running')
+      .slice(0, MAX_BACKGROUND_TASKS)
+      .map((s) => ({ type: 'subagent', description: s.description ? truncate(s.description, MAX_TASK_DESCRIPTION) : null }))
+  }
+
+  /** true si cambió la actividad visible o lo que espera (`runtime.waiting`). */
   private setActivity(e: AgentEntry, state: ActivityState): boolean {
     e.activityState = state
-    if (state.activity === e.runtime.activity) return false
+    const waitingChanged = !sameWaiting(e.runtime.waiting, state.waiting)
+    if (waitingChanged) e.runtime.waiting = state.waiting
+    if (state.activity === e.runtime.activity) return waitingChanged
     e.runtime.activity = state.activity
     e.runtime.activitySince = this.now().toISOString()
     return true
@@ -952,6 +975,7 @@ export class AgentManager {
       runtime: {
         ...e.runtime,
         tokens: e.runtime.tokens ? { ...e.runtime.tokens } : null,
+        waiting: e.runtime.waiting ? structuredClone(e.runtime.waiting) : null,
         subagents: e.subagents.list()
       }
     }

@@ -49,7 +49,7 @@ export function summaryText(runtime: SummaryRuntime): string | null {
   return message === '' ? null : truncateText(message, SUMMARY_FALLBACK_CHARS)
 }
 
-/** Resumen a la vista: solo con el agente terminado (en verde) y algo que decir. */
+/** Resumen a la vista: solo con el agente terminado (en verde; «esperando» aún no) y algo que decir. */
 export function doneSummary(runtime: SummaryRuntime & Pick<AgentRuntimeState, 'status' | 'activity'>): string | null {
   return visibleState(runtime) === 'done' ? summaryText(runtime) : null
 }

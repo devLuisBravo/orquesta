@@ -61,12 +61,37 @@ describe('createHookRouter', () => {
           toolUseId: null,
           toolSummary: null,
           agentToolInput: null,
-          agentToolResponseId: null
+          agentToolResponseId: null,
+          prompt: null,
+          backgroundTasks: null,
+          sessionCrons: null
         }
       ]
     ])
     expect(t.tracked).toEqual([[AGENT, '/p/s.jsonl']])
     expect(t.refreshed).toEqual([AGENT])
+  })
+
+  it('Stop: background_tasks pendientes y nº de session_crons; UserPromptSubmit: prompt', () => {
+    const t = setup()
+    t.router.onHook('Stop', {
+      agentHeader: AGENT,
+      body: {
+        session_id: SESSION,
+        background_tasks: [
+          { id: 't1', type: 'subagent', status: 'running', description: 'Revisar tests', agent_type: 'Explore' },
+          { id: 't2', type: 'shell', status: 'completed', command: 'npm test' }
+        ],
+        session_crons: [{ id: 'c1', schedule: '*/5 * * * *', recurring: true, prompt: 'check' }]
+      }
+    })
+    t.router.onHook('UserPromptSubmit', { agentHeader: AGENT, body: { session_id: SESSION, prompt: '/goal tests en verde' } })
+    expect(t.hooks[0]?.[1]).toMatchObject({
+      backgroundTasks: [{ type: 'subagent', description: 'Revisar tests' }],
+      sessionCrons: 1,
+      prompt: null
+    })
+    expect(t.hooks[1]?.[1]).toMatchObject({ prompt: '/goal tests en verde', backgroundTasks: null, sessionCrons: null })
   })
 
   it('sin cabecera (variable vacía): por session_id; desconocido se ignora', () => {

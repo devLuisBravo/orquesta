@@ -53,11 +53,12 @@ export function stopsVoice(data: string): boolean {
 
 /**
  * ¿El agente que graba acaba de empezar un turno nuevo? El dictado termina enviando el prompt: si se envió
- * desde la terminal o de otra forma, el botón vuelve a reposo. Solo desde un turno terminado: pasar de
- * «necesita permiso» a «trabajando» es el mismo turno y el dictado puede seguir.
+ * desde la terminal o de otra forma, el botón vuelve a reposo. Solo desde un turno terminado (también
+ * «esperando»: el turno acabó aunque quede trabajo en segundo plano): pasar de «necesita permiso» a
+ * «trabajando» es el mismo turno y el dictado puede seguir.
  */
 export function startedNewTurn(prev: AgentActivity | undefined, next: AgentActivity | undefined): boolean {
-  return next === 'working' && (prev === 'idle' || prev === 'done' || prev === 'failed')
+  return next === 'working' && (prev === 'idle' || prev === 'done' || prev === 'failed' || prev === 'waiting')
 }
 
 /**
