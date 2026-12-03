@@ -1,6 +1,15 @@
 import { create } from 'zustand'
 import type { UpdateCheckResult, UpdateOpenKind } from '@shared/types'
 import { errorMessage, getApi } from '@renderer/lib/api'
+import {
+  canInstallUpdate,
+  INSTALL_IDLE,
+  installConfirmMessage,
+  installReducer,
+  isInstalling,
+  type InstallEvent,
+  type InstallState
+} from '@renderer/lib/updateInstall'
 import { useStore } from './store'
 
 /** Versión cuyo aviso se cerró con la ×: no vuelve a salir hasta que haya otra más nueva. */
@@ -19,7 +28,12 @@ interface UpdateState {
   result: UpdateCheckResult | null
   checking: boolean
   dismissedVersion: string | null
+  /** «Actualizar ahora»: en reposo, en marcha o con error. */
+  install: InstallState
   check(): Promise<void>
+  /** Pide confirmación y actualiza (descarga, cierra, descomprime y vuelve a abrir). */
+  startInstall(): Promise<void>
+  applyInstall(event: InstallEvent): void
   open(kind: UpdateOpenKind): Promise<void>
   dismiss(version: string): void
 }
@@ -28,6 +42,7 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
   result: null,
   checking: false,
   dismissedVersion: readDismissed(),
+  install: INSTALL_IDLE,
 
   async check() {
     if (get().checking) return
@@ -41,12 +56,34 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
           source: get().result?.source ?? null,
           update: null,
           error: errorMessage(err),
-          checkedAt: new Date().toISOString()
+          checkedAt: new Date().toISOString(),
+          canInstall: false
         }
       })
     } finally {
       set({ checking: false })
     }
+  },
+
+  async startInstall() {
+    const { result, install } = get()
+    if (!canInstallUpdate(result) || !result?.update || isInstalling(install)) return
+    const ok = await useStore.getState().askConfirm({
+      title: 'Actualizar Orquesta',
+      message: installConfirmMessage(result.update.version),
+      confirmLabel: 'Actualizar ahora'
+    })
+    if (!ok) return
+    get().applyInstall({ type: 'start' })
+    try {
+      await getApi().updates.install()
+    } catch (err) {
+      get().applyInstall({ type: 'failed', message: errorMessage(err) })
+    }
+  },
+
+  applyInstall(event) {
+    set((state) => ({ install: installReducer(state.install, event) }))
   },
 
   async open(kind) {
@@ -69,5 +106,13 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
 
 /** Aviso de main cuando la comprobación automática encuentra una versión nueva. */
 export function connectUpdates(): () => void {
-  return getApi().updates.onAvailable((result) => useUpdateStore.setState({ result }))
+  const api = getApi()
+  const offAvailable = api.updates.onAvailable((result) => useUpdateStore.setState({ result }))
+  const offProgress = api.updates.onProgress((progress) =>
+    useUpdateStore.getState().applyInstall({ type: 'progress', progress })
+  )
+  return () => {
+    offAvailable()
+    offProgress()
+  }
 }

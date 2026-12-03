@@ -8,6 +8,7 @@ import {
   connectServerUpdates,
   connectSetupUpdates,
   connectUiMemory,
+  connectVoice,
   useStore
 } from '@renderer/state/store'
 import { connectShortcuts, connectTheme } from '@renderer/state/connect'
@@ -47,7 +48,8 @@ export default function App(): React.JSX.Element {
         connectUiMemory,
         connectTheme,
         connectShortcuts,
-        connectUpdates
+        connectUpdates,
+        connectVoice
       ]) {
         disconnects.push(connect())
       }

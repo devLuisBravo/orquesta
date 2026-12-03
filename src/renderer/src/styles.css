@@ -159,6 +159,27 @@ textarea {
   }
 }
 
+/* Micrófono grabando: rojo con un pulso suave. */
+@keyframes voice-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-danger) 55%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-danger) 0%, transparent);
+  }
+}
+
+.voice-pulse {
+  animation: voice-pulse 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-pulse {
+    animation: none;
+  }
+}
+
 /* Deslizador de volumen */
 input[type='range'].volume {
   accent-color: var(--color-accent);

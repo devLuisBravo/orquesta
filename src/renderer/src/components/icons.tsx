@@ -176,3 +176,12 @@ export function InboxIcon({ className }: IconProps): React.JSX.Element {
     </svg>
   )
 }
+
+export function MicIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <rect x="6" y="2" width="4" height="7.5" rx="2" />
+      <path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5" />
+    </svg>
+  )
+}

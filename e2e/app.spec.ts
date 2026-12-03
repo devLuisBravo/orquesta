@@ -174,6 +174,24 @@ test('8. conversación inexistente al reanudar', async () => {
   await expect(page.getByText(/conversación|No conversation found/i).first()).toBeVisible({ timeout: 30_000 })
 })
 
+test('9. micrófono: clic graba y Esc en la terminal lo devuelve a reposo', async () => {
+  const page = await start()
+  await selectProject(page)
+  await page.getByRole('button', { name: 'Nuevo agente', exact: true }).last().click()
+  const mic = page.getByRole('button', { name: /^Dictar: Agente 1/ }).first()
+  await expect(mic).toBeVisible({ timeout: 30_000 })
+  await mic.click()
+  const recording = page.locator('button[aria-pressed="true"][aria-label^="Parar y enviar el dictado: Agente 1"]')
+  await expect(recording.first()).toBeVisible()
+  // Cambiar el foco a la terminal no corta el dictado…
+  await page.locator('.xterm-helper-textarea').first().focus()
+  await expect(recording.first()).toBeVisible()
+  // …pero cancelarlo a mano (Esc) sí: el botón vuelve a reposo.
+  await page.keyboard.press('Escape')
+  await expect(recording).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Dictar: Agente 1/ }).first()).toBeVisible()
+})
+
 function readPid(dir: string): number | null {
   try {
     return Number(readFileSync(join(dir, 'server.pid'), 'utf8')) || null

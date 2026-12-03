@@ -60,6 +60,12 @@ describe('formulario de agentes nuevos', () => {
     expect(validateDefaultsForm({ ...base, instructions: '  ', orchestrate: false })).toEqual([])
   })
 
+  it('resumen al terminar: el del formulario', () => {
+    const form = { ...formFromDefaults(DEFAULT_AGENT_DEFAULTS), summary: false }
+    expect(defaultsFromForm(form).summary).toBe(false)
+    expect(formFromDefaults({ ...DEFAULT_AGENT_DEFAULTS, summary: false }).summary).toBe(false)
+  })
+
   it('instrucciones vacías sin modo orquestador: las de serie', () => {
     const form = { ...formFromDefaults(DEFAULT_AGENT_DEFAULTS), orchestrate: false, instructions: '' }
     expect(defaultsFromForm(form).instructions).toBe(DEFAULT_ORCHESTRATOR_INSTRUCTIONS)

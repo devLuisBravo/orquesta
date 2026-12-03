@@ -12,12 +12,16 @@ import {
   LIMIT_SHARE_TOOLTIP
 } from '@renderer/lib/metrics'
 import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
+import { doneSummary } from '@renderer/lib/summary'
+import { useStore } from '@renderer/state/store'
 import { BranchIcon, PencilIcon, SplitIcon } from './icons'
 import { StatusDot } from './StatusDot'
 import { SubagentList } from './SubagentList'
 import { AgentColorPicker } from './AgentColorPicker'
 import { EffortBars } from './EffortBars'
 import { TitleEditor } from './TitleEditor'
+import { VoiceButton } from './VoiceButton'
+import { SummaryPopover } from './SummaryPopover'
 
 interface AgentCardProps {
   agent: AgentInfo
@@ -88,6 +92,8 @@ export function AgentCard({
   const showMetricRows = alive || context !== null || limitShare !== null
   const color = agentColor(record)
   const [editing, setEditing] = useState(false)
+  const recording = useStore((s) => s.recordingAgentId === record.id)
+  const summary = doneSummary(runtime)
 
   const statusAndTitle = (
     <>
@@ -115,6 +121,7 @@ export function AgentCard({
 
   return (
     <div
+      data-agent-card
       className={`group relative flex overflow-hidden rounded border ${
         active ? 'border-accent/40 bg-raised' : shown ? 'border-dim/60' : 'border-line hover:border-dim'
       } ${alive ? '' : 'opacity-60'}`}
@@ -122,7 +129,7 @@ export function AgentCard({
       <span className="w-1 shrink-0" style={{ backgroundColor: agentColorVar(color) }} aria-hidden />
       <div className="min-w-0 flex-1">
         {/* Al renombrar, la fila del título sale del botón: un campo de texto no puede ir dentro. */}
-        {editing && <div className="flex items-center gap-2 pt-2 pr-16 pl-2">{statusAndTitle}</div>}
+        {editing && <div className="flex items-center gap-2 pt-2 pr-[5.5rem] pl-2">{statusAndTitle}</div>}
         <button
           type="button"
           onClick={onActivate}
@@ -132,11 +139,12 @@ export function AgentCard({
           }`}
         >
           {/* 1. Estado y título (a la derecha, fuera del botón: color y «abrir al lado»). */}
-          {!editing && <span className="flex items-center gap-2 pr-16">{statusAndTitle}</span>}
+          {!editing && <span className="flex items-center gap-2 pr-[5.5rem]">{statusAndTitle}</span>}
 
           {/* 2. Estado con tiempo y rama. */}
           <span className={`${editing ? '' : 'mt-1'} flex items-center gap-2 pl-4 text-[11px] text-dim`}>
             <span className={`shrink-0 ${STATE_STYLE[state].text}`}>{label}</span>
+            {recording && <span className="shrink-0 text-danger">🎙 grabando…</span>}
             {record.branch && (
               <span className="flex min-w-0 items-center gap-1" title={record.branch}>
                 <BranchIcon className="size-3 shrink-0" />
@@ -185,6 +193,17 @@ ${LIMIT_SHARE_EMPTY_TOOLTIP}`}
           )}
         </button>
 
+        {summary && (
+          <div className="flex items-center pr-2.5 pb-2 pl-6 text-[11px]">
+            <SummaryPopover
+              agentId={record.id}
+              agentTitle={record.title}
+              summary={summary}
+              lastMessage={runtime.lastMessage}
+            />
+          </div>
+        )}
+
         {onDelete && (
           <div className="flex items-center gap-2 pr-2.5 pb-2 pl-6 text-[11px]">
             <span className="flex-1 text-dim">No se puede reanudar.</span>
@@ -204,6 +223,7 @@ ${LIMIT_SHARE_EMPTY_TOOLTIP}`}
       </div>
 
       <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5">
+        <VoiceButton agentId={record.id} agentTitle={record.title} />
         <button
           type="button"
           onClick={() => setEditing(true)}
