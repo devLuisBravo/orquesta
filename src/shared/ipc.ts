@@ -2,13 +2,16 @@
 // para que el preload (con sandbox) no arrastre dependencias. Los esquemas zod están en schemas.ts.
 
 import type {
+  AgentAlert,
   AgentBufferSnapshot,
   AgentDataEvent,
   AgentInfo,
   AppInfo,
+  AppSettings,
   LaunchRequest,
   Project,
   ProjectInspection,
+  RateLimits,
   Space,
   SpacesState
 } from './types'
@@ -34,7 +37,16 @@ export const INVOKE = {
   clipboardRead: 'clipboard:read',
   clipboardWrite: 'clipboard:write',
   /** Solo http y https; main lo valida. */
-  openExternal: 'shell:open-external'
+  openExternal: 'shell:open-external',
+  settingsGet: 'settings:get',
+  /** Cambio parcial; devuelve los ajustes completos ya guardados. */
+  settingsSet: 'settings:set',
+  rateLimitsGet: 'rate-limits:get',
+  /**
+   * Contador de agentes que te necesitan en el icono de la app. `pngDataUrl` es la imagen que dibuja
+   * el renderer (Windows la usa como overlay de la barra de tareas); null o count 0 la quita.
+   */
+  setBadge: 'app:set-badge'
 } as const
 
 /** Canales renderer → main sin respuesta (`ipcRenderer.send` / `ipcMain.on`). */
@@ -46,8 +58,13 @@ export const SEND = {
 /** Canales main → renderer (`webContents.send` / `ipcRenderer.on`). */
 export const EVENT = {
   agentData: 'agent:data',
-  /** Cualquier cambio de estado, pid, rama o registro de un agente. */
-  agentUpdate: 'agent:update'
+  /** Cualquier cambio de estado, actividad, pid, rama, tokens, contexto o registro de un agente. */
+  agentUpdate: 'agent:update',
+  /** Un agente entra en "te necesita", "terminado" o "error": el renderer suena (si está activado). */
+  agentAlert: 'agent:alert',
+  rateLimits: 'rate-limits',
+  /** Se pulsó una notificación del sistema: el renderer activa ese agente. */
+  focusAgent: 'agent:focus'
 } as const
 
 type Values<T> = T[keyof T]
@@ -72,6 +89,10 @@ export interface InvokeContract {
   [INVOKE.clipboardRead]: { args: []; result: string }
   [INVOKE.clipboardWrite]: { args: [text: string]; result: void }
   [INVOKE.openExternal]: { args: [url: string]; result: void }
+  [INVOKE.settingsGet]: { args: []; result: AppSettings }
+  [INVOKE.settingsSet]: { args: [patch: Partial<AppSettings>]; result: AppSettings }
+  [INVOKE.rateLimitsGet]: { args: []; result: RateLimits }
+  [INVOKE.setBadge]: { args: [count: number, pngDataUrl: string | null]; result: void }
 }
 
 export interface SendContract {
@@ -82,6 +103,9 @@ export interface SendContract {
 export interface EventContract {
   [EVENT.agentData]: AgentDataEvent
   [EVENT.agentUpdate]: AgentInfo
+  [EVENT.agentAlert]: AgentAlert
+  [EVENT.rateLimits]: RateLimits
+  [EVENT.focusAgent]: string
 }
 
 /**
@@ -94,6 +118,15 @@ export type IpcResult<T> = { ok: true; value: T } | { ok: false; error: string }
 export interface OrquestaApi {
   app: {
     info(): Promise<AppInfo>
+    setBadge(count: number, pngDataUrl: string | null): Promise<void>
+  }
+  settings: {
+    get(): Promise<AppSettings>
+    set(patch: Partial<AppSettings>): Promise<AppSettings>
+  }
+  limits: {
+    get(): Promise<RateLimits>
+    onUpdate(listener: (limits: RateLimits) => void): () => void
   }
   spaces: {
     list(): Promise<SpacesState>
@@ -116,6 +149,9 @@ export interface OrquestaApi {
     /** Devuelve la función para darse de baja. */
     onData(listener: (event: AgentDataEvent) => void): () => void
     onUpdate(listener: (info: AgentInfo) => void): () => void
+    onAlert(listener: (alert: AgentAlert) => void): () => void
+    /** Petición de main (clic en una notificación) para activar un agente. */
+    onFocusRequest(listener: (agentId: string) => void): () => void
   }
   clipboard: {
     readText(): Promise<string>

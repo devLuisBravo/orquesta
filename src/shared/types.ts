@@ -19,6 +19,59 @@ export type AgentKind = 'orchestrator' | 'claude'
 export const AGENT_STATUSES = ['running', 'closing', 'closed', 'error'] as const
 export type AgentStatus = (typeof AGENT_STATUSES)[number]
 
+/**
+ * Qué está haciendo el agente según los hooks (Fase 2). Independiente del estado del proceso:
+ * idle = gris (nuevo o tras /clear), working = azul, needs-input = naranja, done = verde, failed = rojo.
+ * Un proceso `closed`/`error` manda sobre la actividad al pintar.
+ */
+export const AGENT_ACTIVITIES = ['idle', 'working', 'needs-input', 'done', 'failed'] as const
+export type AgentActivity = (typeof AGENT_ACTIVITIES)[number]
+
+/** Tokens acumulados del agente (sesión principal + subagentes), deduplicados por `message.id`. */
+export interface TokenUsage {
+  input: number
+  output: number
+  /** `cache_creation_input_tokens` */
+  cacheCreation: number
+  /** `cache_read_input_tokens` */
+  cacheRead: number
+}
+
+export interface RateLimitWindow {
+  /** 0–100 */
+  usedPercentage: number
+  /** Epoch en segundos. */
+  resetsAt: number
+}
+
+/** Límites de la cuenta (status line). Solo llegan en Pro, Max y Ultra y tras la primera respuesta. */
+export interface RateLimits {
+  fiveHour: RateLimitWindow | null
+  sevenDay: RateLimitWindow | null
+  /** ISO de la última actualización; null si nunca llegaron. */
+  updatedAt: string | null
+}
+
+/** attention = te necesita (naranja), done = terminado (verde), error = rojo. */
+export const AGENT_ALERT_KINDS = ['attention', 'done', 'error'] as const
+export type AgentAlertKind = (typeof AGENT_ALERT_KINDS)[number]
+
+/** Lo decide main al entrar en un estado; el renderer solo suena. Nunca se repite al recargar. */
+export interface AgentAlert {
+  agentId: string
+  kind: AgentAlertKind
+}
+
+export interface AppSettings {
+  soundEnabled: boolean
+  /** 0–1 */
+  volume: number
+  /** Mostrar el coste estimado (precio API) en las tarjetas. */
+  showCost: boolean
+}
+
+export const DEFAULT_APP_SETTINGS: AppSettings = { soundEnabled: true, volume: 0.6, showCost: true }
+
 export const WORKTREE_NO_COMMITS_MESSAGE =
   'Este repo aún no tiene commits; Claude Code no puede crear un worktree. Haz un primer commit.'
 
@@ -129,6 +182,8 @@ export interface AgentRecord {
   permissionMode: PermissionMode | null
   createdAt: string
   lastStatus: AgentStatus
+  /** Último `session_id` visto (cambia tras `/clear`); el que se reanudará en la Fase 5. Si falta, es `id`. */
+  currentSessionId?: string
 }
 
 /** Estado en vivo (solo en memoria) de un agente de esta ejecución de la app. */
@@ -138,6 +193,19 @@ export interface AgentRuntimeState {
   exitCode: number | null
   /** Error al lanzar o al cerrar, en español. */
   errorMessage: string | null
+  activity: AgentActivity
+  /** ISO del último cambio de actividad ("trabajando · 4m"). */
+  activitySince: string
+  /** `session_id` actual (= `record.id` hasta el primer `/clear`). */
+  sessionId: string
+  /** `model.display_name` de la status line. */
+  model: string | null
+  /** `context_window.used_percentage`; null al principio de la sesión. */
+  contextPercent: number | null
+  /** `cost.total_cost_usd`: estimado a precio de API, no es un cobro real. */
+  costUsd: number | null
+  /** null mientras no se haya podido leer el transcript. */
+  tokens: TokenUsage | null
 }
 
 export interface AgentInfo {
