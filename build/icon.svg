@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b2030"/>
+      <stop offset="1" stop-color="#0b0d12"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#bg)"/>
+  <rect x="64.5" y="64.5" width="895" height="895" rx="207.5" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="3"/>
+  <!-- Tres agentes en marcha: trabajando, te necesita y terminado. -->
+  <rect x="242" y="392" width="140" height="400" rx="70" fill="#7aa2f7"/>
+  <rect x="442" y="232" width="140" height="560" rx="70" fill="#ff9e3b"/>
+  <rect x="642" y="472" width="140" height="320" rx="70" fill="#9ece6a"/>
+</svg>
