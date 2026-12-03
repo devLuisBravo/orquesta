@@ -29,7 +29,7 @@ Tú diriges y ellos ejecutan. Es trabajar en ola.
 
 ## Cómo funciona
 
-1. Elige la carpeta donde tienes tus repos.
+1. Elige la carpeta donde tienes tus repos. Con el **+** de Proyectos creas uno nuevo o añades otra carpeta.
 2. Pulsa **+ Nuevo agente** en un proyecto. Nace como orquestador: reparte el trabajo entre sus subagentes y te informa al terminar.
 3. Abre más agentes, en ese proyecto o en otros, y atiende solo a quien te necesita.
 
