@@ -263,7 +263,7 @@ export class ConfigService {
           await fs.mkdir(dirname(op.abs), { recursive: true })
           // Tras crear las carpetas, se comprueba otra vez (por si alguna era un enlace).
           await assertInsideRepo(repo, op.abs, this.forbidden)
-          await writeFileAtomic(op.abs, op.content)
+          await writeFileAtomic(await writeTarget(op.abs), op.content)
           break
         case 'unlink':
           await assertInsideRepo(repo, op.abs, this.forbidden)
@@ -407,14 +407,16 @@ export class ConfigService {
     const result = applyFrontmatterEdit(prev.content, edit.frontmatter, edit.body)
     if (!result.ok) return void b.errors.push(`${prev.relPath}: ${result.error}`)
     b.validate(target, result.value)
-    // Se ve como borrar el SKILL.md de la carpeta vieja y crear el de la nueva; en disco, se actualiza
-    // el SKILL.md y se renombra la carpeta entera (con el resto de sus archivos).
+    // Se ve como borrar el SKILL.md de la carpeta vieja y crear el de la nueva; en disco, se renombra
+    // la carpeta entera (con el resto de sus archivos) y se actualiza el SKILL.md.
     b.changes.push(
       { relPath: prev.relPath, action: 'delete', before: prev.content, after: '', diff: lineDiff(prev.content, '') },
       { relPath: target.relPath, action: 'create', before: '', after: result.value, diff: lineDiff('', result.value) }
     )
-    if (result.value !== prev.content) b.ops.push({ op: 'write', abs: prev.abs, content: result.value })
+    // Primero se renombra; después se escribe en la ruta nueva (que `execute` vuelve a comprobar).
+    // Si el renombrado falla, no queda nada editado con el nombre viejo.
     b.ops.push({ op: 'renameDir', from: dirname(prev.abs), to: targetDir })
+    if (result.value !== prev.content) b.ops.push({ op: 'write', abs: target.abs, content: result.value })
   }
 
   private async planDelete(b: PlanBuilder, ref: Extract<ConfigFileRef, { kind: 'agent' | 'skill' }>): Promise<void> {
@@ -590,6 +592,16 @@ export class ConfigService {
     }
     return skills
   }
+}
+
+/**
+ * Dónde escribir: si el archivo es un enlace simbólico (p. ej. `CLAUDE.md -> AGENTS.md`), en su destino,
+ * para no sustituir el enlace por un archivo normal. `assertInsideRepo` ya comprobó que el destino
+ * real está dentro del repo.
+ */
+export async function writeTarget(abs: string): Promise<string> {
+  const st = await fs.lstat(abs).catch(() => null)
+  return st?.isSymbolicLink() ? fs.realpath(abs) : abs
 }
 
 const RENAME_RETRIES = 10
