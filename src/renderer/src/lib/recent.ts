@@ -3,7 +3,7 @@
  * proyecto, la hora (epoch ms) en que se usó por última vez. Funciones puras.
  */
 import type { AgentRuntimeState } from '@shared/types'
-import { mostUrgentState, visibleState, type VisibleState } from './agentState'
+import { displayState, mostUrgentState, type SeenDone, type VisibleState } from './agentState'
 import { isAlive } from './format'
 import { containerOf, normalizePath, samePath } from './paths'
 
@@ -11,8 +11,8 @@ export type UsedAt = Record<string, number>
 
 /** Lo que hace falta de un agente para elegir proyecto. */
 export interface AgentLike {
-  record: { projectPath: string }
-  runtime: Pick<AgentRuntimeState, 'status' | 'activity'>
+  record: { id: string; projectPath: string }
+  runtime: Pick<AgentRuntimeState, 'status' | 'activity' | 'activitySince'>
 }
 
 /** Como mucho se recuerdan estas entradas (las más recientes). */
@@ -92,7 +92,8 @@ export function projectToOpen<T extends { path: string }>(
   projects: readonly T[],
   usedAt: UsedAt,
   agents: readonly AgentLike[],
-  windows: boolean
+  windows: boolean,
+  seenDone: SeenDone = {}
 ): T | null {
   const [mostRecent] = sortProjectsByUse(projects, usedAt, windows)
   if (mostRecent && projectUsedAt(usedAt, mostRecent.path, windows) !== null) return mostRecent
@@ -102,7 +103,7 @@ export function projectToOpen<T extends { path: string }>(
       (a) => isAlive(a.runtime.status) && samePath(a.record.projectPath, project.path, windows)
     )
     if (live.length === 0) continue
-    const state = mostUrgentState(live.map((a) => visibleState(a.runtime)))
+    const state = mostUrgentState(live.map((a) => displayState(a, seenDone)))
     if (!best || (state !== null && (best.state === null || mostUrgentState([best.state, state]) !== best.state))) {
       best = { project, state }
     }

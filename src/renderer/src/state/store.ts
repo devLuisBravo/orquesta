@@ -19,7 +19,8 @@ import {
 } from '@shared/types'
 import { errorMessage, getApi } from '@renderer/lib/api'
 import { baseName, isAlive } from '@renderer/lib/format'
-import { needsInputCount } from '@renderer/lib/agentState'
+import { markSeen, needsInputCount, seenAfterChange, type SeenDone } from '@renderer/lib/agentState'
+import { nextPendingAgent } from '@renderer/lib/tray'
 import { drawBadge } from '@renderer/lib/badge'
 import { playSound } from '@renderer/lib/sounds'
 import { containerOf, detectWindows, isPathInside, normalizePath, samePath } from '@renderer/lib/paths'
@@ -109,6 +110,8 @@ interface OrquestaState {
    * no se escribe a mano, lo recalcula `syncPanes` en cada cambio.
    */
   activeAgentId: string | null
+  /** Terminados que el usuario ya vio (ver `seenAfterChange`). Solo en memoria. */
+  seenDone: SeenDone
   /** Último agente visto en cada proyecto (clave: ruta del proyecto). */
   lastAgentByProject: Record<string, string>
   /** Paneles del centro de cada proyecto (clave: `normalizePath` de la ruta). */
@@ -254,6 +257,10 @@ interface OrquestaState {
   settleVoice(): void
   /** Se escribió en la terminal de un agente: si es el que graba y se paró o canceló a mano, a reposo. */
   noteTerminalInput(agentId: string, data: string): void
+}
+
+function windowHasFocus(): boolean {
+  return typeof document !== 'undefined' && document.hasFocus()
 }
 
 function applySpaces(state: SpacesState): Pick<OrquestaState, 'spaces' | 'activeSpaceId'> {
@@ -408,11 +415,15 @@ function readSavedUi(): SavedUi | null {
 const savedUi = readSavedUi()
 
 export const useStore = create<OrquestaState>()((rawSet, get) => {
-  /** `set` con los paneles sincronizados (ver `syncPanes`). */
+  /** `set` con los paneles sincronizados (ver `syncPanes`) y los terminados vistos al día. */
   const set = (update: Patch | ((state: OrquestaState) => Patch)): void => {
     rawSet((state) => {
       const patch = typeof update === 'function' ? update(state) : update
-      return { ...patch, ...syncPanes({ ...state, ...patch }) }
+      const merged = { ...state, ...patch }
+      const synced = { ...patch, ...syncPanes(merged) }
+      const next = { ...merged, ...synced }
+      const seenDone = seenAfterChange(next.seenDone, state, next, windowHasFocus())
+      return seenDone === next.seenDone ? synced : { ...synced, seenDone }
     })
   }
 
@@ -519,6 +530,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     projectUsedAt: savedUi?.projectUsedAt ?? {},
     agents: [],
     activeAgentId: null,
+    seenDone: {},
     lastAgentByProject: {},
     paneLayouts: {},
     paneMemory: {},
@@ -699,7 +711,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         if (keep) return
         // Si no, el proyecto en el que estabas trabajando (no el primero de la lista).
         const state = get()
-        const target = projectToOpen(projects, state.projectUsedAt, state.agents, windows)
+        const target = projectToOpen(projects, state.projectUsedAt, state.agents, windows, state.seenDone)
         if (target) {
           get().selectProject(target.path)
         } else {
@@ -1113,6 +1125,11 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
           if (!shown) state.openBeside({ kind: 'agent', id })
           return
         }
+        case 'next-pending': {
+          const id = nextPendingAgent(state.agents, state.seenDone, state.activeAgentId)
+          if (id) state.activateAgent(id)
+          return
+        }
       }
     },
 
@@ -1158,7 +1175,11 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     },
 
     noteTerminalInput(agentId, data) {
-      if (get().recordingAgentId !== agentId || !stopsVoice(data)) return
+      // Escribir en su terminal es mirarlo: su terminado cuenta como visto.
+      const state = get()
+      const seenDone = markSeen(state.seenDone, state.agents.find((a) => a.record.id === agentId))
+      if (seenDone !== state.seenDone) set({ seenDone })
+      if (state.recordingAgentId !== agentId || !stopsVoice(data)) return
       set(VOICE_IDLE)
       scheduleVoiceReset(VOICE_IDLE)
     }

@@ -10,6 +10,8 @@ export type ShortcutAction =
   | { type: 'project-settings' }
   | { type: 'close-agent' }
   | { type: 'open-beside' }
+  /** Salta al siguiente agente pendiente: te necesita, error, terminado sin ver (y vuelta a empezar). */
+  | { type: 'next-pending' }
 
 export interface KeyLike {
   key: string
@@ -63,11 +65,13 @@ export function matchShortcut(event: KeyLike, mac: boolean): ShortcutAction | nu
     if (event.key === ',' || event.code === 'Comma') return { type: 'project-settings' }
   }
 
-  // En macOS, Cmd+N/W/D (con o sin Mayús); en el resto, siempre con Mayús.
+  // En macOS, Cmd+N/W/D/J (con o sin Mayús); en el resto, siempre con Mayús (Ctrl+J es salto de línea en
+  // el prompt de Claude Code).
   if (!mac && !event.shiftKey) return null
   if (letter(event, 'n')) return { type: 'new-agent' }
   if (letter(event, 'w')) return { type: 'close-agent' }
   if (letter(event, 'd')) return { type: 'open-beside' }
+  if (letter(event, 'j')) return { type: 'next-pending' }
   return null
 }
 
@@ -85,8 +89,14 @@ export function shortcutList(mac: boolean): ShortcutHelp[] {
     { keys: `${plain}1…9`, label: 'Ir al agente vivo N del proyecto' },
     { keys: `${plain},`, label: 'Ajustes del proyecto' },
     { keys: `${mod}W`, label: 'Cerrar el agente del panel con foco' },
-    { keys: `${mod}D`, label: 'Abrir al lado el agente con foco' }
+    { keys: `${mod}D`, label: 'Abrir al lado el agente con foco' },
+    { keys: nextPendingKeys(mac), label: 'Siguiente agente que te necesita (o terminado sin ver)' }
   ]
+}
+
+/** Tecla del atajo «siguiente que me necesita», para mostrarla en la interfaz. */
+export function nextPendingKeys(mac: boolean): string {
+  return mac ? '⌘J' : 'Ctrl+Mayús+J'
 }
 
 /** macOS según el navegador (sin datos de main, p. ej. en una terminal). */

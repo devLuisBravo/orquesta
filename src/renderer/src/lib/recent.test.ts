@@ -12,8 +12,8 @@ import {
 
 const p = (path: string): { path: string } => ({ path })
 const agent = (projectPath: string, status: AgentStatus, activity: AgentActivity = 'idle') => ({
-  record: { projectPath },
-  runtime: { status, activity }
+  record: { id: projectPath, projectPath },
+  runtime: { status, activity, activitySince: '2026-01-01T00:00:00.000Z' }
 })
 
 describe('trimUsedAt', () => {

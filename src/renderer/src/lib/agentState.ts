@@ -10,6 +10,8 @@ export type VisibleState =
   | 'waiting'
   | 'needs-input'
   | 'done'
+  /** Terminado y ya visto por el usuario: verde apagado, menos urgente que trabajando. */
+  | 'seen'
   | 'failed'
   | 'closing'
   | 'closed'
@@ -41,6 +43,7 @@ export const STATE_STYLE: Record<VisibleState, VisibleStateStyle> = {
     pulse: false
   },
   done: { dot: 'bg-status-done', text: 'text-status-done', label: 'terminado', pulse: false },
+  seen: { dot: 'bg-status-done/40', text: 'text-status-done/60', label: 'visto', pulse: false },
   failed: { dot: 'bg-status-error', text: 'text-status-error', label: 'error', pulse: false },
   closing: { dot: 'bg-status-closing', text: 'text-muted', label: 'cerrando…', pulse: false },
   closed: { dot: 'bg-status-closed', text: 'text-dim', label: 'cerrado', pulse: false }
@@ -61,13 +64,79 @@ export function visibleState(runtime: RuntimeLike): VisibleState {
   }
 }
 
-/** Urgencia para el punto del proyecto: naranja > rojo > azul > azul hueco > verde > gris > apagado. */
+/**
+ * Terminados ya vistos: id del agente → `activitySince` del `done` que se vio. Cada terminado nuevo trae
+ * otro `activitySince` y vuelve a estar sin ver. Solo en memoria.
+ */
+export type SeenDone = Readonly<Record<string, string>>
+
+interface AgentLike {
+  record: { id: string }
+  runtime: RuntimeLike & Pick<AgentRuntimeState, 'activitySince'>
+}
+
+/** Como `visibleState`, pero un terminado que el usuario ya vio pasa a `seen`. */
+export function displayState(agent: AgentLike, seenDone: SeenDone): VisibleState {
+  return seenState(agent.runtime, seenDone[agent.record.id])
+}
+
+/** `displayState` con el `activitySince` visto de ese agente (para leer del store solo lo suyo). */
+export function seenState(
+  runtime: RuntimeLike & Pick<AgentRuntimeState, 'activitySince'>,
+  seenSince: string | undefined
+): VisibleState {
+  const state = visibleState(runtime)
+  return state === 'done' && seenSince === runtime.activitySince ? 'seen' : state
+}
+
+/** Marca como visto el terminado actual del agente; el mismo objeto si no cambia nada. */
+export function markSeen(seenDone: SeenDone, agent: AgentLike | undefined): SeenDone {
+  if (!agent || visibleState(agent.runtime) !== 'done') return seenDone
+  const { id } = agent.record
+  const since = agent.runtime.activitySince
+  return seenDone[id] === since ? seenDone : { ...seenDone, [id]: since }
+}
+
+interface FocusSnapshot {
+  activeAgentId: string | null
+  agents: readonly AgentLike[]
+}
+
+/**
+ * Tras un cambio: el agente del panel con foco cuenta como visto si acaba de recibir el foco, o si acaba
+ * de terminar con la ventana enfocada. Si termina en segundo plano o en otro panel, queda sin ver.
+ */
+export function seenAfterChange(
+  seenDone: SeenDone,
+  prev: FocusSnapshot,
+  next: FocusSnapshot,
+  windowFocused: boolean
+): SeenDone {
+  const id = next.activeAgentId
+  if (!id || (id === prev.activeAgentId && next.agents === prev.agents)) return seenDone
+  const agent = next.agents.find((a) => a.record.id === id)
+  if (!agent || visibleState(agent.runtime) !== 'done') return seenDone
+  if (id === prev.activeAgentId) {
+    if (!windowFocused) return seenDone
+    const before = prev.agents.find((a) => a.record.id === id)
+    const justDone =
+      !before || visibleState(before.runtime) !== 'done' || before.runtime.activitySince !== agent.runtime.activitySince
+    if (!justDone) return seenDone
+  }
+  return markSeen(seenDone, agent)
+}
+
+/**
+ * Urgencia para el punto del proyecto: naranja > rojo > verde (sin ver) > azul > azul hueco > verde
+ * apagado (visto) > gris > apagado.
+ */
 const URGENCY: Record<VisibleState, number> = {
-  'needs-input': 6,
-  failed: 5,
+  'needs-input': 7,
+  failed: 6,
+  done: 5,
   working: 4,
   waiting: 3,
-  done: 2,
+  seen: 2,
   idle: 1,
   closing: 0,
   closed: 0

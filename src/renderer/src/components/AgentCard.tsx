@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { AgentColor, AgentInfo } from '@shared/types'
-import { STATE_STYLE, stateLabel, visibleState } from '@renderer/lib/agentState'
+import { STATE_STYLE, seenState, stateLabel } from '@renderer/lib/agentState'
 import { formatTokens, isAlive, tokensTooltip, visibleTokens } from '@renderer/lib/format'
 import {
   clampPercent,
@@ -83,7 +83,8 @@ export function AgentCard({
   onDelete
 }: AgentCardProps): React.JSX.Element {
   const { runtime, record } = agent
-  const state = visibleState(runtime)
+  const seenSince = useStore((s) => s.seenDone[record.id])
+  const state = seenState(runtime, seenSince)
   const label = stateLabel(state, runtime, now)
   const alive = isAlive(runtime.status)
   const effort = runtime.effort ?? record.effort ?? null
