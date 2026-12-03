@@ -1,78 +1,223 @@
 import type { AgentInfo, DevServerInfo, SetupTaskInfo } from '@shared/types'
-import { useStore } from '@renderer/state/store'
+import { selectedLayout, useStore } from '@renderer/state/store'
+import { useSettingsStore } from '@renderer/state/settingsStore'
 import { errorBanner, isAlive } from '@renderer/lib/format'
 import { STATE_STYLE, stateLabel, visibleState } from '@renderer/lib/agentState'
 import { SERVER_STYLE, isServerActive } from '@renderer/lib/servers'
 import { useNow } from '@renderer/lib/clock'
 import { SETUP_TASK_LABEL, setupStatusText } from '@renderer/lib/setup'
-import { BranchIcon, CloseIcon, PlusIcon } from '../icons'
+import { clampPercent, CONTEXT_TOOLTIP } from '@renderer/lib/metrics'
+import { AGENT_COLOR_HEX, agentColor, withAlpha } from '@renderer/lib/agentColors'
+import { paneIndex, paneRects, type CellRect, type Pane } from '@renderer/lib/panes'
+import { BranchIcon, CloseIcon, MaximizeIcon, PlusIcon, PowerIcon, RestoreIcon } from '../icons'
 import { StatusDot } from '../StatusDot'
+import { AgentColorPicker } from '../AgentColorPicker'
 import { TerminalView } from '../terminal/TerminalView'
+import { SettingsView } from '../settings/SettingsView'
 
 const headerButton = 'rounded px-2 py-0.5 text-muted hover:bg-hover hover:text-fg disabled:opacity-40'
+const iconButton =
+  'flex size-6 shrink-0 items-center justify-center rounded text-dim hover:bg-hover hover:text-fg disabled:opacity-40'
 
-function AgentHeader({ agent }: { agent: AgentInfo }): React.JSX.Element {
+/** Separación entre paneles (px a cada lado de la celda). */
+const PANE_GAP = 2
+/** Borde de cada panel (px). */
+const PANE_BORDER = 1
+/** Cabecera de un panel (`h-9`). */
+const HEADER_HEIGHT = 36
+/** Aviso de una línea bajo la cabecera (agente cerrado, error del servidor). */
+const BANNER_HEIGHT = 24
+
+interface Inset {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}
+
+/** Rectángulo de una celda (fracciones del área) reducido por `inset` (px), en CSS absoluto. */
+function rectStyle(rect: CellRect, inset: Inset): React.CSSProperties {
+  const pct = (value: number): string => `${value * 100}%`
+  return {
+    left: `calc(${pct(rect.left)} + ${inset.left}px)`,
+    top: `calc(${pct(rect.top)} + ${inset.top}px)`,
+    width: `calc(${pct(rect.width)} - ${inset.left + inset.right}px)`,
+    height: `calc(${pct(rect.height)} - ${inset.top + inset.bottom}px)`
+  }
+}
+
+const FRAME_INSET: Inset = { top: PANE_GAP, right: PANE_GAP, bottom: PANE_GAP, left: PANE_GAP }
+
+/** Hueco de la terminal dentro del panel: debajo de la cabecera (y del aviso, si lo hay). */
+function terminalInset(headerHeight: number): Inset {
+  const side = PANE_GAP + PANE_BORDER
+  return { top: side + headerHeight, right: side, bottom: side, left: side }
+}
+
+function agentBanner(agent: AgentInfo): { text: string; error: boolean } | null {
+  if (isAlive(agent.runtime.status)) return null
+  if (agent.runtime.status === 'error') {
+    return { text: errorBanner(agent.runtime.exitCode, agent.runtime.errorMessage), error: true }
+  }
+  return { text: 'El agente está cerrado. La salida sigue aquí para consultarla.', error: false }
+}
+
+function Banner({ text, error }: { text: string; error: boolean }): React.JSX.Element {
+  return (
+    <div
+      className={`flex shrink-0 items-center truncate border-b border-line px-3 text-[11px] select-text ${
+        error ? 'text-status-error' : 'text-dim'
+      }`}
+      style={{ height: BANNER_HEIGHT }}
+      title={text}
+    >
+      <span className="truncate">{text}</span>
+    </div>
+  )
+}
+
+interface PaneControlsProps {
+  index: number
+  maximized: boolean
+  /** Se puede cerrar el panel (el único panel de un agente volvería a aparecer solo). */
+  closable: boolean
+  title: string
+}
+
+function PaneControls({ index, maximized, closable, title }: PaneControlsProps): React.JSX.Element {
+  const toggleMaximize = useStore((s) => s.toggleMaximize)
+  const closePane = useStore((s) => s.closePane)
+  const maxLabel = maximized ? 'Restaurar panel' : 'Maximizar panel'
+  return (
+    <>
+      <button
+        type="button"
+        className={iconButton}
+        onClick={() => toggleMaximize(index)}
+        title={maxLabel}
+        aria-label={`${maxLabel}: ${title}`}
+      >
+        {maximized ? <RestoreIcon className="size-3" /> : <MaximizeIcon className="size-3" />}
+      </button>
+      {closable && (
+        <button
+          type="button"
+          className={iconButton}
+          onClick={() => closePane(index)}
+          title="Cerrar panel (sigue abierto)"
+          aria-label={`Cerrar panel: ${title}`}
+        >
+          <CloseIcon className="size-3" />
+        </button>
+      )}
+    </>
+  )
+}
+
+function AgentPaneHeader({
+  agent,
+  focused,
+  controls
+}: {
+  agent: AgentInfo
+  focused: boolean
+  controls: PaneControlsProps
+}): React.JSX.Element {
   const closeOrDismissAgent = useStore((s) => s.closeOrDismissAgent)
+  const setAgentColor = useStore((s) => s.setAgentColor)
   const now = useNow()
   const { record, runtime } = agent
   const state = visibleState(runtime)
   const label = stateLabel(state, runtime, now)
   const alive = isAlive(runtime.status)
+  const color = agentColor(record)
+  const hex = AGENT_COLOR_HEX[color]
   const closeTitle = runtime.status === 'closing' ? 'Cerrando…' : alive ? 'Cerrar agente' : 'Quitar agente'
 
   return (
-    <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
+    <div
+      // @container: en paneles estrechos el título manda y lo secundario (estado, ctx, rama, modelo) se oculta.
+      className="@container flex shrink-0 items-center gap-2 border-b border-line pr-1 pl-1.5"
+      style={{
+        height: HEADER_HEIGHT,
+        backgroundColor: withAlpha(hex, focused ? 0.16 : 0.06),
+        boxShadow: `inset 3px 0 0 ${withAlpha(hex, focused ? 1 : 0.55)}`
+      }}
+    >
+      <AgentColorPicker
+        color={color}
+        agentTitle={record.title}
+        onChange={(next) => void setAgentColor(record.id, next)}
+      />
       <StatusDot state={state} title={label} />
-      <span className={`truncate text-fg ${alive ? '' : 'opacity-70'}`} title={record.projectPath}>
+      <span className={`min-w-12 truncate text-fg ${alive ? '' : 'opacity-70'}`} title={record.title}>
         {record.title}
       </span>
-      <span className={`shrink-0 text-[11px] ${STATE_STYLE[state].text}`}>{label}</span>
+      <span className={`hidden shrink-0 text-[11px] @2xs:inline ${STATE_STYLE[state].text}`}>{label}</span>
       {record.branch && (
-        <span className="flex min-w-0 items-center gap-1 text-[11px] text-dim" title={record.branch}>
+        <span className="hidden min-w-0 items-center gap-1 text-[11px] text-dim @md:flex" title={record.branch}>
           <BranchIcon className="size-3 shrink-0" />
           <span className="truncate">{record.branch}</span>
         </span>
       )}
       {runtime.model && (
-        <span className="min-w-0 truncate text-[11px] text-dim" title={runtime.model}>
+        <span className="hidden min-w-0 truncate text-[11px] text-dim @lg:inline" title={runtime.model}>
           {runtime.model}
         </span>
       )}
-      <button
-        type="button"
-        disabled={runtime.status === 'closing'}
-        onClick={() => void closeOrDismissAgent(record.id)}
-        className="ml-auto shrink-0 rounded p-1 text-dim hover:bg-hover hover:text-fg disabled:opacity-40"
-        title={closeTitle}
-        aria-label={`${closeTitle}: ${record.title}`}
-      >
-        <CloseIcon className="size-3" />
-      </button>
+      {runtime.contextPercent !== null && (
+        <span className="hidden shrink-0 text-[11px] text-dim @xs:inline" title={CONTEXT_TOOLTIP}>
+          ctx {Math.round(clampPercent(runtime.contextPercent))}%
+        </span>
+      )}
+      <div className="ml-auto flex shrink-0 items-center">
+        <PaneControls {...controls} />
+        <button
+          type="button"
+          disabled={runtime.status === 'closing'}
+          onClick={() => void closeOrDismissAgent(record.id)}
+          className={`${iconButton} hover:text-danger`}
+          title={closeTitle}
+          aria-label={`${closeTitle}: ${record.title}`}
+        >
+          <PowerIcon className="size-3" />
+        </button>
+      </div>
     </div>
   )
 }
 
-function ServerHeader({ server }: { server: DevServerInfo }): React.JSX.Element {
+function ServerPaneHeader({
+  server,
+  focused,
+  controls
+}: {
+  server: DevServerInfo
+  focused: boolean
+  controls: PaneControlsProps
+}): React.JSX.Element {
   const stopServer = useStore((s) => s.stopServer)
   const restartServer = useStore((s) => s.restartServer)
   const startServer = useStore((s) => s.startServer)
   const openServer = useStore((s) => s.openServer)
-  const backToAgent = useStore((s) => s.backToAgent)
   const { config, runtime } = server
   const style = SERVER_STYLE[runtime.status]
   const active = isServerActive(runtime.status)
 
   return (
-    <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
+    <div
+      className={`@container flex shrink-0 items-center gap-2 border-b border-line pr-1 pl-3 ${focused ? 'bg-raised' : 'bg-panel'}`}
+      style={{ height: HEADER_HEIGHT }}
+    >
       <span
         className={`inline-block size-2 shrink-0 rounded-full ${style.dot} ${style.pulse ? 'status-pulse' : ''}`}
         title={style.label}
       />
-      <span className="truncate text-fg">
+      <span className="min-w-0 truncate text-fg">
         Servidor · {config.name}
         {runtime.port !== null && ` · :${runtime.port}`}
       </span>
-      <span className={`shrink-0 text-[11px] ${style.text}`}>{style.label}</span>
+      <span className={`hidden shrink-0 text-[11px] @2xs:inline ${style.text}`}>{style.label}</span>
       <div className="ml-auto flex shrink-0 items-center gap-1">
         {active ? (
           <>
@@ -108,9 +253,7 @@ function ServerHeader({ server }: { server: DevServerInfo }): React.JSX.Element 
             Abrir
           </button>
         )}
-        <button type="button" className={headerButton} onClick={backToAgent}>
-          Volver al agente
-        </button>
+        <PaneControls {...controls} />
       </div>
     </div>
   )
@@ -129,7 +272,7 @@ function SetupHeader({ info }: { info: SetupTaskInfo }): React.JSX.Element {
       <span className="truncate text-fg">{SETUP_TASK_LABEL[info.task]}</span>
       <span className="shrink-0 text-[11px] text-dim">{setupStatusText(info)}</span>
       <button type="button" className={`ml-auto ${headerButton}`} onClick={backToAgent}>
-        Volver al agente
+        Volver a las terminales
       </button>
     </div>
   )
@@ -154,85 +297,187 @@ function Notice(): React.JSX.Element | null {
   )
 }
 
+/** Lo que muestra un panel, ya resuelto; null si su agente o servidor ya no existe. */
+type ResolvedPane = { kind: 'agent'; agent: AgentInfo } | { kind: 'server'; server: DevServerInfo }
+
+function resolvePane(pane: Pane, agents: AgentInfo[], servers: DevServerInfo[]): ResolvedPane | null {
+  if (pane.kind === 'agent') {
+    const agent = agents.find((a) => a.record.id === pane.id)
+    return agent ? { kind: 'agent', agent } : null
+  }
+  const server = servers.find((s) => s.config.id === pane.id)
+  return server ? { kind: 'server', server } : null
+}
+
+function headerHeight(resolved: ResolvedPane): number {
+  const banner =
+    resolved.kind === 'agent' ? agentBanner(resolved.agent) !== null : Boolean(resolved.server.runtime.errorMessage)
+  return HEADER_HEIGHT + (banner ? BANNER_HEIGHT : 0)
+}
+
+function PaneFrame({
+  index,
+  resolved,
+  rect,
+  focused,
+  maximized,
+  closable
+}: {
+  index: number
+  resolved: ResolvedPane
+  rect: CellRect
+  focused: boolean
+  maximized: boolean
+  closable: boolean
+}): React.JSX.Element {
+  const focusPane = useStore((s) => s.focusPane)
+  const title = resolved.kind === 'agent' ? resolved.agent.record.title : `Servidor ${resolved.server.config.name}`
+  const controls: PaneControlsProps = { index, maximized, closable, title }
+  const hex = resolved.kind === 'agent' ? AGENT_COLOR_HEX[agentColor(resolved.agent.record)] : null
+  const borderColor = hex
+    ? withAlpha(hex, focused ? 0.85 : 0.3)
+    : focused
+      ? 'var(--color-accent)'
+      : 'var(--color-line)'
+  const banner =
+    resolved.kind === 'agent'
+      ? agentBanner(resolved.agent)
+      : resolved.server.runtime.errorMessage
+        ? { text: resolved.server.runtime.errorMessage, error: true }
+        : null
+
+  return (
+    <section
+      aria-label={title}
+      className="absolute flex flex-col rounded-sm bg-bg"
+      style={{ ...rectStyle(rect, FRAME_INSET), border: `${PANE_BORDER}px solid ${borderColor}` }}
+      onMouseDown={() => focusPane(index)}
+    >
+      {resolved.kind === 'agent' ? (
+        <AgentPaneHeader agent={resolved.agent} focused={focused} controls={controls} />
+      ) : (
+        <ServerPaneHeader server={resolved.server} focused={focused} controls={controls} />
+      )}
+      {banner && <Banner text={banner.text} error={banner.error} />}
+    </section>
+  )
+}
+
 /**
- * Centro sin pestañas: el agente activo del proyecto seleccionado o, si se pidió, la terminal de un
- * servidor o de una tarea de bienvenida. Todas las terminales siguen montadas (ocultas las demás).
+ * Centro: rejilla de hasta seis paneles (agentes o salida de servidores) del proyecto seleccionado.
+ * Todas las terminales siguen montadas en un mismo contenedor: las de un panel se colocan en el
+ * rectángulo de su celda y las demás quedan ocultas. Encima pueden ir los ajustes del proyecto o la
+ * terminal de una tarea de bienvenida.
  */
 export function CenterView(): React.JSX.Element {
   const agents = useStore((s) => s.agents)
-  const activeAgentId = useStore((s) => s.activeAgentId)
   const centerProc = useStore((s) => s.centerProc)
   const servers = useStore((s) => s.servers)
   const openedServerIds = useStore((s) => s.openedServerIds)
   const setupTasks = useStore((s) => s.setupTasks)
   const selectedProjectPath = useStore((s) => s.selectedProjectPath)
+  const layout = useStore(selectedLayout)
   const openNewAgent = useStore((s) => s.openNewAgent)
+  const focusPane = useStore((s) => s.focusPane)
+  const settingsFor = useSettingsStore((s) => s.openFor)
 
   const setupList = Object.values(setupTasks).filter((t): t is SetupTaskInfo => t !== undefined)
-  const viewedServer =
-    centerProc?.kind === 'server' ? (servers.find((s) => s.config.id === centerProc.id) ?? null) : null
   const viewedSetup =
     centerProc?.kind === 'setup' ? (setupList.find((t) => t.id === centerProc.id) ?? null) : null
-  const showingProc = viewedServer !== null || viewedSetup !== null
-  const active = showingProc ? null : (agents.find((a) => a.record.id === activeAgentId) ?? null)
+  const showSettings = selectedProjectPath !== null && settingsFor === selectedProjectPath
+  const covered = viewedSetup !== null || showSettings
   const mountedServers = servers.filter((s) => openedServerIds.includes(s.config.id))
+
+  const resolved = layout.panes.map((pane) => resolvePane(pane, agents, servers))
+  const rects = paneRects(layout.panes.length, layout.maximized)
+  const single = layout.panes.length === 1
+
+  /** Dónde va la terminal de un panel; null = oculta. */
+  function placement(pane: Pane): { index: number; style: React.CSSProperties } | null {
+    if (covered) return null
+    const index = paneIndex(layout, pane)
+    const rect = index === -1 ? null : rects[index]
+    const target = index === -1 ? null : resolved[index]
+    if (!rect || !target) return null
+    return { index, style: rectStyle(rect, terminalInset(headerHeight(target))) }
+  }
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-bg">
-      {viewedServer && <ServerHeader server={viewedServer} />}
       {viewedSetup && <SetupHeader info={viewedSetup} />}
-      {active && <AgentHeader agent={active} />}
 
       <Notice />
 
-      {active && !isAlive(active.runtime.status) && (
-        <div
-          className={`shrink-0 border-b border-line px-4 py-1.5 text-[11px] ${
-            active.runtime.status === 'error' ? 'text-status-error' : 'text-dim'
-          }`}
-        >
-          {active.runtime.status === 'error'
-            ? errorBanner(active.runtime.exitCode, active.runtime.errorMessage)
-            : 'El agente está cerrado. La salida sigue aquí para consultarla.'}
-        </div>
-      )}
-      {viewedServer?.runtime.errorMessage && (
-        <div className="shrink-0 border-b border-line px-4 py-1.5 text-[11px] text-status-error select-text">
-          {viewedServer.runtime.errorMessage}
-        </div>
-      )}
-
       <div className="relative min-h-0 flex-1">
-        {agents.map((agent) => (
-          <TerminalView
-            key={`agent:${agent.record.id}`}
-            kind="agent"
-            id={agent.record.id}
-            visible={agent.record.id === active?.record.id}
-            alive={agent.runtime.status === 'running'}
-            closing={agent.runtime.status === 'closing'}
-          />
-        ))}
-        {mountedServers.map((server) => (
-          <TerminalView
-            key={`server:${server.config.id}`}
-            kind="proc"
-            id={server.config.id}
-            visible={server.config.id === viewedServer?.config.id}
-            alive={server.runtime.status === 'starting' || server.runtime.status === 'up'}
-          />
-        ))}
+        {layout.panes.map((pane, index) => {
+          const target = resolved[index]
+          const rect = rects[index]
+          if (!target || !rect) return null
+          return (
+            <PaneFrame
+              key={`${pane.kind}:${pane.id}`}
+              index={index}
+              resolved={target}
+              rect={rect}
+              focused={index === layout.focused}
+              maximized={layout.maximized === index}
+              closable={!(single && pane.kind === 'agent')}
+            />
+          )
+        })}
+
+        {agents.map((agent) => {
+          const place = placement({ kind: 'agent', id: agent.record.id })
+          return (
+            <TerminalView
+              key={`agent:${agent.record.id}`}
+              kind="agent"
+              id={agent.record.id}
+              visible={place !== null}
+              rect={place?.style}
+              focused={place !== null && place.index === layout.focused}
+              onActivate={place ? () => focusPane(place.index) : undefined}
+              alive={agent.runtime.status === 'running'}
+              closing={agent.runtime.status === 'closing'}
+            />
+          )
+        })}
+        {mountedServers.map((server) => {
+          const place = placement({ kind: 'server', id: server.config.id })
+          return (
+            <TerminalView
+              key={`server:${server.config.id}`}
+              kind="proc"
+              id={server.config.id}
+              visible={place !== null}
+              rect={place?.style}
+              focused={place !== null && place.index === layout.focused}
+              onActivate={place ? () => focusPane(place.index) : undefined}
+              alive={server.runtime.status === 'starting' || server.runtime.status === 'up'}
+            />
+          )
+        })}
         {setupList.map((task) => (
           <TerminalView
             key={`setup:${task.id}`}
             kind="proc"
             id={task.id}
             visible={task.id === viewedSetup?.id}
+            focused={task.id === viewedSetup?.id}
             alive={task.status === 'running'}
           />
         ))}
 
-        {!showingProc && !active && (
+        {showSettings && !viewedSetup && (
+          <div className="absolute inset-0 z-20 bg-bg">
+            <SettingsView
+              projectPath={selectedProjectPath}
+              onClose={() => useSettingsStore.getState().close()}
+            />
+          </div>
+        )}
+
+        {!covered && layout.panes.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-dim">
             {selectedProjectPath ? (
               <>
