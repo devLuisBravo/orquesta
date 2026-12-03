@@ -14,7 +14,7 @@ import {
 import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { doneSummary } from '@renderer/lib/summary'
 import { useStore } from '@renderer/state/store'
-import { BranchIcon, PencilIcon, SplitIcon } from './icons'
+import { BranchIcon, PencilIcon, SplitIcon, TrashIcon } from './icons'
 import { StatusDot } from './StatusDot'
 import { SubagentList } from './SubagentList'
 import { AgentColorPicker } from './AgentColorPicker'
@@ -35,7 +35,9 @@ interface AgentCardProps {
   onColorChange(color: AgentColor): void
   /** Vacío o igual: no cambia (lo filtra el store). */
   onRename(title: string): void
-  /** Si se pasa, la tarjeta ofrece «Eliminar» (p. ej. al reanudar, la conversación ya no existía). */
+  /** Abre el diálogo de eliminar (botón de la papelera, para cualquier agente; si está vivo, se cierra antes). */
+  onRequestDelete(): void
+  /** Si se pasa, la tarjeta ofrece además la fila «No se puede reanudar · Eliminar» (la conversación ya no existía). */
   onDelete?(): void
 }
 
@@ -78,6 +80,7 @@ export function AgentCard({
   onOpenBeside,
   onColorChange,
   onRename,
+  onRequestDelete,
   onDelete
 }: AgentCardProps): React.JSX.Element {
   const { runtime, record } = agent
@@ -129,7 +132,7 @@ export function AgentCard({
       <span className="w-1 shrink-0" style={{ backgroundColor: agentColorVar(color) }} aria-hidden />
       <div className="min-w-0 flex-1">
         {/* Al renombrar, la fila del título sale del botón: un campo de texto no puede ir dentro. */}
-        {editing && <div className="flex items-center gap-2 pt-2 pr-[5.5rem] pl-2">{statusAndTitle}</div>}
+        {editing && <div className="flex items-center gap-2 pt-2 pr-[7rem] pl-2">{statusAndTitle}</div>}
         <button
           type="button"
           onClick={onActivate}
@@ -139,7 +142,7 @@ export function AgentCard({
           }`}
         >
           {/* 1. Estado y título (a la derecha, fuera del botón: color y «abrir al lado»). */}
-          {!editing && <span className="flex items-center gap-2 pr-[5.5rem]">{statusAndTitle}</span>}
+          {!editing && <span className="flex items-center gap-2 pr-[7rem]">{statusAndTitle}</span>}
 
           {/* 2. Estado con tiempo y rama. */}
           <span className={`${editing ? '' : 'mt-1'} flex items-center gap-2 pl-4 text-[11px] text-dim`}>
@@ -236,6 +239,15 @@ ${LIMIT_SHARE_EMPTY_TOOLTIP}`}
           <PencilIcon className="size-3" />
         </button>
         <AgentColorPicker color={color} agentTitle={record.title} onChange={onColorChange} />
+        <button
+          type="button"
+          onClick={onRequestDelete}
+          className="flex size-5 items-center justify-center rounded text-dim opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-danger focus-visible:opacity-100"
+          title={alive ? 'Eliminar (antes se cierra)' : 'Eliminar'}
+          aria-label={`Eliminar: ${record.title}`}
+        >
+          <TrashIcon className="size-3" />
+        </button>
         <button
           type="button"
           onClick={onOpenBeside}

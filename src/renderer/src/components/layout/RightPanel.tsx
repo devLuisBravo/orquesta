@@ -107,6 +107,7 @@ export function RightPanel(): React.JSX.Element {
                         onOpenBeside={() => openBeside({ kind: 'agent', id: agent.record.id })}
                         onColorChange={(color) => void setAgentColor(agent.record.id, color)}
                         onRename={(title) => void renameAgent(agent.record.id, title)}
+                        onRequestDelete={() => requestDelete(agent.record.id)}
                         onDelete={conversationGone(agent) ? () => requestDelete(agent.record.id) : undefined}
                       />
                     </li>
