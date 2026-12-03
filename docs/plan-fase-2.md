@@ -1,5 +1,8 @@
 # Orquesta: plan de la Fase 2 (estados, colores, sonidos y tokens)
 
+> **Estado (03/12/2026):** Fase 2 implementada, integrada y verificada (typecheck, lint, 199 tests, build y prueba real con `claude`). Se confirmó en la práctica que el 204 no decide (el diálogo de permiso aparece) y que con plan Team sí llegan los límites 5h/7d. Tras la verificación, desde un estado de reposo solo el agente principal reabre el trabajo: Claude Code lanza subagentes internos después de `Stop`.
+> **Pendiente:** la verificación manual de Luis (sección Verificación).
+
 ## Contexto
 
 La Fase 1 está aceptada: agentes `claude` reales en pestañas que no mueren. La Fase 2 hace que cada agente **diga qué está haciendo**:

@@ -22,17 +22,17 @@ Electron 45 + electron-vite 6 + React 19 + TypeScript 6 estricto + Tailwind 4 ·
 ## Estructura
 
 - `src/shared/`: tipos del dominio (`types.ts`), contrato IPC (`ipc.ts`, sin dependencias en ejecución), esquemas zod (`schemas.ts`, solo para main) y slugs. Sin Node ni DOM.
-- `src/main/`: ventana y ciclo de vida (`index.ts`), handlers IPC validados (`ipc.ts`), `agents/` (PTYs, argv, worktrees, árbol de procesos), `env/` (PATH y binario de `claude`), `spaces/`, `store/` (`orquesta.json`), `pty/`.
+- `src/main/`: ventana y ciclo de vida (`index.ts`), handlers IPC validados (`ipc.ts`), `agents/` (PTYs, argv, worktrees, árbol de procesos, máquina de estados `activity.ts`), `hooks/` (servidor de hooks en `127.0.0.1`, `claude-session-settings.json` que se pasa con `--settings`, script de status line), `stats/` (tokens de los transcripts y límites 5h/7d), `notify.ts` (notificaciones e insignia), `env/` (PATH y binario de `claude`), `spaces/`, `store/` (`orquesta.json`), `pty/`.
 - `src/preload/`: `window.orquesta` por `contextBridge`. Va con sandbox: solo importa constantes de `@shared/ipc`, nunca zod ni `node_modules`.
 - `src/renderer/`: React + zustand (`state/`), `components/` (layout, terminal, diálogos), `lib/`.
-- Tests junto al código (`*.test.ts`) en `main/` y `shared/`.
+- Tests junto al código (`*.test.ts`) en `main/`, `shared/` y la lógica pura de `renderer/src/lib/`.
 
 ## Comandos
 
 - `npm run dev`: app en desarrollo. Main no se recarga en caliente: reiniciar tras cambiar `src/main/`.
 - `npm run typecheck` · `npm run lint` · `npm test` · `npm run build`.
 - `npm run rebuild:pty`: solo en Linux.
-- Probar sin tocar los datos reales: `npx electron-vite dev --remoteDebuggingPort 9333 -- --user-data-dir=<carpeta temporal>` y manejarla por CDP, nunca simulando ratón o teclado del sistema.
+- Probar sin tocar los datos reales: `npx electron-vite dev --remoteDebuggingPort 9333 -- --user-data-dir=<carpeta temporal>` y manejarla por CDP, nunca simulando ratón o teclado del sistema. Con agentes reales: sonido silenciado en ese userData y notificaciones sustituidas desde el inspector de main (`--inspect`).
 
 ## Forma de trabajar
 
