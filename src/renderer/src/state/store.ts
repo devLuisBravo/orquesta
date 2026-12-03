@@ -107,6 +107,11 @@ interface OrquestaState {
   rightTab: RightTab
   /** Registros guardados que no están en esta sesión: dormidos y archivados. */
   history: AgentRecord[]
+  /**
+   * El historial llegó de main al menos una vez. Hasta entonces (o si falló la carga) no se sabe quién
+   * está dormido: se conservan todos los paneles reservados de agentes que no están en la sesión.
+   */
+  historyLoaded: boolean
   /** Se cerró el aviso de «agentes de la última vez». */
   lastSessionDismissed: boolean
   /** Agentes que se están reanudando (evita el doble clic). */
@@ -313,7 +318,8 @@ function syncPanes(state: OrquestaState): Patch {
 
   // Paneles reservados: agentes dormidos que no están en la sesión. El resto se olvida.
   const dormant = dormantIds(state.history)
-  const reservable = (pane: Pane): boolean => pane.kind === 'agent' && !agentIds.has(pane.id) && dormant.has(pane.id)
+  const reservable = (pane: Pane): boolean =>
+    pane.kind === 'agent' && !agentIds.has(pane.id) && (!state.historyLoaded || dormant.has(pane.id))
   let memory = state.paneMemory
   for (const key of new Set([...Object.keys(layouts), ...Object.keys(memory)])) {
     const visible = layouts[key]?.panes ?? []
@@ -419,7 +425,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     await api.agents.dismiss(agentId)
     const history = await api.agents.history().catch(() => null)
     set((state) => ({
-      ...(history ? { history } : {}),
+      ...(history ? { history, historyLoaded: true } : {}),
       agents: state.agents.filter((a) => a.record.id !== agentId),
       lastAgentByProject: Object.fromEntries(
         Object.entries(state.lastAgentByProject).filter(([, id]) => id !== agentId)
@@ -485,6 +491,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     terminalEpoch: {},
     rightTab: savedUi?.rightTab ?? 'agents',
     history: [],
+    historyLoaded: false,
     lastSessionDismissed: false,
     resuming: [],
     archiveFor: null,
@@ -918,7 +925,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
 
     async loadHistory() {
       try {
-        set({ history: await getApi().agents.history() })
+        set({ historyLoaded: true, history: await getApi().agents.history() })
       } catch (err) {
         set({ notice: `No se pudo cargar el historial de agentes: ${errorMessage(err)}` })
       }
@@ -962,7 +969,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
           if (isAlive(inSession.runtime.status)) return false
           await dismissFromSession(agentId)
         }
-        set({ history: await api.agents.archive(agentId) })
+        set({ historyLoaded: true, history: await api.agents.archive(agentId) })
         return true
       } catch (err) {
         set({ notice: errorMessage(err) })
@@ -980,7 +987,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
 
     async restoreAgent(agentId) {
       try {
-        set({ history: await getApi().agents.restore(agentId) })
+        set({ historyLoaded: true, history: await getApi().agents.restore(agentId) })
       } catch (err) {
         set({ notice: errorMessage(err) })
       }
@@ -997,7 +1004,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       })
       if (!ok) return
       try {
-        set({ history: await getApi().agents.forget(agentId) })
+        set({ historyLoaded: true, history: await getApi().agents.forget(agentId) })
       } catch (err) {
         set({ notice: errorMessage(err) })
       }

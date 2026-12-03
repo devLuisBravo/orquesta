@@ -10,9 +10,17 @@ type StatusState =
   | { phase: 'ready'; status: WorktreeStatus }
   | { phase: 'error'; message: string }
 
-/** Hay cambios sin commitear o commits sin subir: borrar exige confirmarlo a propósito. */
+/**
+ * Borrar exige confirmarlo a propósito (`force`): no se pudo comprobar, hay cambios sin commitear,
+ * commits sin subir o archivos ignorados que se perderían.
+ */
 function isDirty(status: WorktreeStatus): boolean {
-  return status.uncommitted.length > 0 || (status.unpushed ?? 0) > 0
+  return (
+    !status.checked ||
+    status.uncommitted.length > 0 ||
+    (status.unpushed ?? 0) > 0 ||
+    status.ignored.length > 0
+  )
 }
 
 /**
@@ -96,6 +104,7 @@ function ArchiveDialogContent({ agentId }: { agentId: string }): React.JSX.Eleme
             )}
             {dirty && ready && (
               <div className="flex flex-col gap-1.5 rounded border border-danger/40 bg-danger/10 px-3 py-2 text-danger">
+                {!ready.checked && <span>No se pudo comprobar el estado del worktree.</span>}
                 {ready.uncommitted.length > 0 && (
                   <>
                     <span>Cambios sin commitear ({ready.uncommitted.length}):</span>
@@ -109,7 +118,17 @@ function ArchiveDialogContent({ agentId }: { agentId: string }): React.JSX.Eleme
                     {ready.unpushed} {ready.unpushed === 1 ? 'commit sin subir' : 'commits sin subir'}
                   </span>
                 )}
-                <span>Si lo borras, los cambios sin commitear se pierden.</span>
+                {ready.ignored.length > 0 && (
+                  <>
+                    <span>
+                      Archivos ignorados por git que también se borrarán (p. ej. <code>.env</code>) ({ready.ignored.length}):
+                    </span>
+                    <pre className="max-h-32 overflow-auto font-mono text-[11px] whitespace-pre text-fg select-text">
+                      {ready.ignored.join('\n')}
+                    </pre>
+                  </>
+                )}
+                <span>Si lo borras, lo que no esté en commits subidos se pierde.</span>
               </div>
             )}
             <span className="text-[11px] text-dim">

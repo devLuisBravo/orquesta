@@ -29,6 +29,28 @@ function digit(event: KeyLike): number | null {
   return match ? Number(match[1]) : null
 }
 
+export interface TargetLike {
+  tagName?: string
+  isContentEditable?: boolean
+  classList?: { contains(name: string): boolean }
+}
+
+/**
+ * El foco está en un campo de texto de la interfaz (no en una terminal: xterm escribe en su propio
+ * `textarea.xterm-helper-textarea`).
+ */
+export function isTextField(target: TargetLike | null | undefined): boolean {
+  if (!target) return false
+  if (target.classList?.contains('xterm-helper-textarea')) return false
+  const tag = target.tagName?.toUpperCase()
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable === true
+}
+
+/** Mientras se escribe en un campo solo vale Ctrl+, (el resto de teclas son del campo). */
+export function allowedWhileTyping(action: ShortcutAction): boolean {
+  return action.type === 'project-settings'
+}
+
 /** Acción de un `keydown`; null si no es un atajo de la app. */
 export function matchShortcut(event: KeyLike, mac: boolean): ShortcutAction | null {
   if (event.altKey) return null
