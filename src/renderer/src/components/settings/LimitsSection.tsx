@@ -15,11 +15,12 @@ import { useSettingsStore } from '@renderer/state/settingsStore'
 import { RawFileEditor } from './RawFileEditor'
 import { useConfigFile } from './useConfigFile'
 import {
+  Card,
   EffortSelect,
   ErrorList,
   ExternalChangeBanner,
   FieldGroup,
-  inputClass,
+  inputBase,
   Loading,
   ModelPicker,
   Notice,
@@ -98,7 +99,7 @@ function LimitsForm({
 
   if (!parsed.ok) {
     return (
-      <div className="p-5">
+      <div className="px-6 py-5">
         <Notice tone="error">
           {snap.relPath}: {parsed.error} Corrígelo en la vista «JSON / texto crudo».
         </Notice>
@@ -124,57 +125,61 @@ function LimitsForm({
 
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        <div className="flex max-w-xl flex-col gap-5">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+        <div className="flex max-w-xl flex-col gap-6">
           {!snap.exists && <Notice>{snap.relPath} no existe: se creará al guardar.</Notice>}
-          <NumberSetting
-            label="Subagentes a la vez"
-            help="Subagentes a la vez en una sesión. Por defecto, al menos 20."
-            value={values.maxConcurrent}
-            onChange={(maxConcurrent) => update({ maxConcurrent })}
-            range={MAX_CONCURRENT_RANGE}
-            suggested={MAX_CONCURRENT_RANGE.max}
-            defaultLabel="Por defecto"
-          />
-          <NumberSetting
-            label="Profundidad de anidamiento"
-            help="Niveles de subagentes por debajo de la conversación. Con 1, los subagentes no lanzan otros."
-            value={values.maxDepth}
-            onChange={(maxDepth) => update({ maxDepth })}
-            range={MAX_DEPTH_RANGE}
-            suggested={3}
-            defaultLabel="Por defecto (3)"
-          />
-          <FieldGroup label="Modelo de los subagentes" help="Para los subagentes que no fijan el suyo.">
-            <ModelPicker
-              ariaLabel="Modelo de los subagentes"
-              value={values.subagentModel}
-              onChange={(subagentModel) => update({ subagentModel })}
-              defaultLabel="Por defecto (inherit)"
-              aliases={SESSION_MODELS}
-            />
-          </FieldGroup>
-          <FieldGroup label="Esfuerzo de los subagentes" help="Esfuerzo por defecto de los subagentes.">
-            <EffortSelect
-              ariaLabel="Esfuerzo de los subagentes"
-              value={values.subagentEffort}
-              onChange={(subagentEffort) => update({ subagentEffort })}
+          <Card title="Subagentes" help="Cuántos, hasta qué profundidad y con qué modelo.">
+            <NumberSetting
+              label="Subagentes a la vez"
+              help="Subagentes a la vez en una sesión. Por defecto, al menos 20."
+              value={values.maxConcurrent}
+              onChange={(maxConcurrent) => update({ maxConcurrent })}
+              range={MAX_CONCURRENT_RANGE}
+              suggested={MAX_CONCURRENT_RANGE.max}
               defaultLabel="Por defecto"
             />
-          </FieldGroup>
-          <FieldGroup label="Modelo de la sesión" help="Modelo de las sesiones de Claude en este proyecto. Necesita una sesión nueva.">
-            <ModelPicker
-              ariaLabel="Modelo de la sesión"
-              value={values.model}
-              onChange={(model) => update({ model })}
-              defaultLabel="Por defecto"
-              aliases={SESSION_MODELS}
+            <NumberSetting
+              label="Profundidad de anidamiento"
+              help="Niveles de subagentes por debajo de la conversación. Con 1, los subagentes no lanzan otros."
+              value={values.maxDepth}
+              onChange={(maxDepth) => update({ maxDepth })}
+              range={MAX_DEPTH_RANGE}
+              suggested={3}
+              defaultLabel="Por defecto (3)"
             />
-          </FieldGroup>
-          <p className="text-[11px] leading-snug text-dim">
-            El esfuerzo de la sesión se elige al lanzar cada agente en Orquesta (los modelos 5.5 ignoran{' '}
-            <code>effortLevel</code>; sigue disponible en la vista cruda).
-          </p>
+            <FieldGroup label="Modelo de los subagentes" help="Para los subagentes que no fijan el suyo.">
+              <ModelPicker
+                ariaLabel="Modelo de los subagentes"
+                value={values.subagentModel}
+                onChange={(subagentModel) => update({ subagentModel })}
+                defaultLabel="Por defecto (inherit)"
+                aliases={SESSION_MODELS}
+              />
+            </FieldGroup>
+            <FieldGroup label="Esfuerzo de los subagentes" help="Esfuerzo por defecto de los subagentes.">
+              <EffortSelect
+                ariaLabel="Esfuerzo de los subagentes"
+                value={values.subagentEffort}
+                onChange={(subagentEffort) => update({ subagentEffort })}
+                defaultLabel="Por defecto"
+              />
+            </FieldGroup>
+          </Card>
+          <Card title="Sesión" help="Las sesiones de Claude que abres en este proyecto.">
+            <FieldGroup label="Modelo de la sesión" help="Modelo de las sesiones de Claude en este proyecto. Necesita una sesión nueva.">
+              <ModelPicker
+                ariaLabel="Modelo de la sesión"
+                value={values.model}
+                onChange={(model) => update({ model })}
+                defaultLabel="Por defecto"
+                aliases={SESSION_MODELS}
+              />
+            </FieldGroup>
+            <p className="text-[11px] leading-snug text-dim">
+              El esfuerzo de la sesión se elige al lanzar cada agente en Orquesta (los modelos 5.5 ignoran{' '}
+              <code>effortLevel</code>; sigue disponible en la vista cruda).
+            </p>
+          </Card>
           <ErrorList errors={errors} />
         </div>
       </div>
@@ -243,7 +248,7 @@ function NumberSetting({
           value={isDefault ? '' : value}
           placeholder="—"
           onChange={(e) => onChange(e.target.value)}
-          className={`${inputClass} w-20 shrink-0`}
+          className={`${inputBase} w-20 shrink-0`}
         />
       </div>
     </FieldGroup>

@@ -21,7 +21,7 @@ Tú diriges y ellos ejecutan. Es trabajar en ola.
 
 - **Más ángulos en el mismo proyecto.** Varios orquestadores en paralelo, cada uno aislado en su rama para que no se pisen. Al final lo juntas todo.
 - **Más proyectos al mismo tiempo.** Saltas de un repo a otro sin perder el hilo: cada agente sigue trabajando y te avisa cuando te necesita.
-- **Todo a la vista.** Quién trabaja, quién te espera y quién ha terminado: colores, sonidos y una bandeja con lo urgente primero.
+- **Todo a la vista.** Quién trabaja, quién te espera y quién ha terminado: colores, sonidos y una lista de agentes con lo urgente primero.
 - **Contesta sin abrir nada.** Al terminar, cada agente te deja un resumen de dos o tres frases en su tarjeta. Pulsa el micrófono y respóndele de viva voz.
 - **Control del consumo.** El contexto de cada agente, tu límite de 5 horas y cuánto falta para que se reinicie.
 - **Tu Claude de siempre.** Cada agente es el `claude` real, con tu cuenta, tus ajustes y tus MCP. Orquesta solo lo organiza.
@@ -29,7 +29,7 @@ Tú diriges y ellos ejecutan. Es trabajar en ola.
 
 ## Cómo funciona
 
-1. Elige la carpeta donde tienes tus repos.
+1. Elige la carpeta donde tienes tus repos. Con el **+** de Repositorios creas uno nuevo o añades otra carpeta.
 2. Pulsa **+ Nuevo agente** en un proyecto. Nace como orquestador: reparte el trabajo entre sus subagentes y te informa al terminar.
 3. Abre más agentes, en ese proyecto o en otros, y atiende solo a quien te necesita.
 
@@ -39,7 +39,7 @@ Tú diriges y ellos ejecutan. Es trabajar en ola.
 2. Clic derecho en el ZIP → **Propiedades** → marca **Desbloquear** → Aceptar.
 3. Descomprímelo fuera de OneDrive, por ejemplo en `%LOCALAPPDATA%\Programs\Orquesta`.
 4. Abre `Orquesta.exe`. La primera vez crea su acceso en el menú Inicio.
-5. La bienvenida te guía: instalar Claude Code si no lo tienes, iniciar sesión con tu cuenta de Claude y elegir tu carpeta de proyectos.
+5. La bienvenida te guía: instalar Claude Code si no lo tienes, iniciar sesión con tu cuenta de Claude y elegir tu carpeta de repositorios.
 
 **Necesitas** una cuenta de Claude con acceso a Claude Code (Pro, Max, Team…). Se recomienda tener [Git para Windows](https://git-scm.com).
 

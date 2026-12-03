@@ -1,4 +1,5 @@
-// Repos de un space: subcarpetas de primer nivel con `.git` (carpeta o archivo) y la raíz si es repo.
+// Repos de un space: subcarpetas de primer nivel con `.git` (carpeta o archivo), la raíz si es repo
+// y los externos añadidos a mano (`Space.extraProjects`).
 
 import { promises as fs } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -24,12 +25,20 @@ function isIgnoredName(name: string): boolean {
   return name.startsWith('.') || IGNORED.has(name.toLowerCase())
 }
 
-export async function scanRepos(space: Pick<Space, 'id' | 'path'>): Promise<Project[]> {
+/** `path` está donde `scanRepos` busca repos: la raíz del space o una subcarpeta de primer nivel no ignorada. */
+export function isScanLocation(spaceRoot: string, path: string): boolean {
+  const root = resolve(spaceRoot)
+  const target = resolve(path)
+  if (samePath(target, root)) return true
+  return samePath(dirname(target), root) && !isIgnoredName(basename(target))
+}
+
+export async function scanRepos(space: Pick<Space, 'id' | 'path' | 'extraProjects'>): Promise<Project[]> {
   const root = resolve(space.path)
   const projects: Project[] = []
 
   if (await isGitRepo(root)) {
-    projects.push({ path: root, name: basename(root) || root, spaceId: space.id, isSpaceRoot: true })
+    projects.push({ path: root, name: basename(root) || root, spaceId: space.id, isSpaceRoot: true, isExternal: false })
   }
 
   let entries
@@ -52,7 +61,25 @@ export async function scanRepos(space: Pick<Space, 'id' | 'path'>): Promise<Proj
     .filter((p): p is string => p !== null)
     .sort((a, b) => basename(a).localeCompare(basename(b), 'es', { sensitivity: 'base' }))
   for (const path of found) {
-    projects.push({ path, name: basename(path), spaceId: space.id, isSpaceRoot: false })
+    projects.push({ path, name: basename(path), spaceId: space.id, isSpaceRoot: false, isExternal: false })
+  }
+
+  // Externos: los que siguen existiendo y siendo repo, sin repetir los ya encontrados.
+  const extras = await Promise.all(
+    (space.extraProjects ?? []).map(async (p) => {
+      const path = resolve(p)
+      return (await isGitRepo(path)) ? path : null
+    })
+  )
+  const external: string[] = []
+  for (const path of extras) {
+    if (path === null) continue
+    if (projects.some((p) => samePath(p.path, path)) || external.some((e) => samePath(e, path))) continue
+    external.push(path)
+  }
+  external.sort((a, b) => basename(a).localeCompare(basename(b), 'es', { sensitivity: 'base' }))
+  for (const path of external) {
+    projects.push({ path, name: basename(path) || path, spaceId: space.id, isSpaceRoot: false, isExternal: true })
   }
   return projects
 }
@@ -68,8 +95,9 @@ export function samePath(a: string, b: string, platform: NodeJS.Platform = proce
 }
 
 /**
- * Si `projectPath` es un repo de alguno de los spaces (la raíz o una subcarpeta de primer nivel
- * no ignorada), devuelve la ruta canónica (como la da `scanRepos`). Si no, null.
+ * Si `projectPath` es un repo de alguno de los spaces (la raíz, una subcarpeta de primer nivel
+ * no ignorada o uno de sus `extraProjects`), devuelve la ruta canónica (como la da `scanRepos`). Si no, null.
+ * Es la única puerta por la que una ruta del renderer llega a usarse en main.
  */
 export async function findRegisteredRepo(projectPath: string, spaces: Space[]): Promise<string | null> {
   const target = resolve(projectPath)
@@ -77,10 +105,14 @@ export async function findRegisteredRepo(projectPath: string, spaces: Space[]): 
     const root = resolve(space.path)
     if (samePath(target, root)) {
       if (await isGitRepo(root)) return root
-      continue
-    }
-    if (samePath(dirname(target), root) && !isIgnoredName(basename(target))) {
+    } else if (samePath(dirname(target), root) && !isIgnoredName(basename(target))) {
       const canonical = join(root, basename(target))
+      if (await isGitRepo(canonical)) return canonical
+    }
+    // Solo coincidencia exacta con una ruta guardada (elegida en el diálogo de main): nada de subcarpetas.
+    for (const extra of space.extraProjects ?? []) {
+      if (!samePath(target, extra)) continue
+      const canonical = resolve(extra)
       if (await isGitRepo(canonical)) return canonical
     }
   }

@@ -21,9 +21,10 @@ import { errorMessage, getApi } from '@renderer/lib/api'
 import { baseName, isAlive } from '@renderer/lib/format'
 import { markSeen, needsInputCount, seenAfterChange, type SeenDone } from '@renderer/lib/agentState'
 import { nextPendingAgent } from '@renderer/lib/tray'
+import { waitForState } from '@renderer/lib/waitFor'
 import { drawBadge } from '@renderer/lib/badge'
 import { playSound } from '@renderer/lib/sounds'
-import { containerOf, detectWindows, isPathInside, normalizePath, samePath } from '@renderer/lib/paths'
+import { belongsToSpace, detectWindows, normalizePath, samePath, spaceOfProject } from '@renderer/lib/paths'
 import { isServerActive } from '@renderer/lib/servers'
 import { getLastTerminalSize } from '@renderer/lib/terminalBus'
 import * as panes from '@renderer/lib/panes'
@@ -182,6 +183,12 @@ interface OrquestaState {
   removeSpace(space: Space): Promise<void>
   setActiveSpace(spaceId: string): Promise<void>
   loadProjects(): Promise<void>
+  /** Crea `<carpeta del space activo>/<nombre>` con `git init` y lo selecciona. Lanza el error para el formulario. */
+  createProject(name: string): Promise<void>
+  /** Diálogo de carpeta (en main); si no es repo, confirma `git init`. Los errores van a `notice`. */
+  addExistingProject(): Promise<void>
+  /** Confirma y lo quita del space activo (no borra nada del disco). */
+  removeExternalProject(project: Project): Promise<void>
   /** Selecciona el proyecto y vuelve a su último agente visto (o al primero vivo). */
   selectProject(path: string): void
 
@@ -238,8 +245,9 @@ interface OrquestaState {
   /** Borra el worktree del agente (la rama se conserva). Los errores van a `notice`. Devuelve si se pudo. */
   removeWorktree(agentId: string, force: boolean): Promise<boolean>
   /**
-   * Elimina el agente de Orquesta: archivar → borrar su worktree (si se pide) → olvidar el registro.
-   * La conversación sigue en Claude Code. Los errores van a `notice`.
+   * Elimina el agente de Orquesta: si está vivo, lo cierra (sin otra confirmación) y espera a que se cierre;
+   * luego archivar → borrar su worktree (si se pide) → olvidar el registro. La conversación sigue en
+   * Claude Code. Los errores van a `notice`.
    */
   deleteAgent(agentId: string, worktree: { remove: boolean; force: boolean }): Promise<void>
   setAgentDefaultsOpen(open: boolean): void
@@ -389,6 +397,12 @@ function closeSettingsOf(projectPath: string): void {
   if (settings.openFor !== null && samePath(settings.openFor, projectPath, useStore.getState().isWindows())) settings.close()
 }
 
+/**
+ * Al eliminar un agente vivo, cuánto se espera a que se cierre. Main tarda como mucho ~5 s (salida limpia,
+ * kill y gracia); con margen.
+ */
+const DELETE_CLOSE_TIMEOUT_MS = 10_000
+
 /** Registro de un agente, en la sesión o en el historial. */
 function findRecord(state: Pick<OrquestaState, 'agents' | 'history'>, agentId: string): AgentRecord | null {
   return (
@@ -504,7 +518,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       }
     })
     const state = get()
-    const space = containerOf(state.spaces, projectPath, state.isWindows())
+    const space = spaceOfProject(state.spaces, projectPath, state.isWindows())
     if (space && space.id !== state.activeSpaceId) void state.setActiveSpace(space.id)
   }
 
@@ -568,7 +582,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         // Se empieza en un agente vivo del space activo, si lo hay.
         const candidate = activeSpace
           ? merged.find(
-              (a) => isAlive(a.runtime.status) && isPathInside(a.record.projectPath, activeSpace.path, windows)
+              (a) => isAlive(a.runtime.status) && belongsToSpace(a.record.projectPath, activeSpace, windows)
             )
           : undefined
         set({
@@ -705,7 +719,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         const space = get().spaces.find((s) => s.id === spaceId)
         const selected = get().selectedProjectPath
         // La selección se conserva si es de este space (p. ej. al activar un agente de otro space).
-        const keep = selected !== null && space !== undefined && isPathInside(selected, space.path, windows)
+        const keep = selected !== null && space !== undefined && belongsToSpace(selected, space, windows)
         set({ projects, projectsLoading: false })
         // Si se conserva, sus paneles siguen como estaban (`syncPanes` muestra un agente si no hay ninguno).
         if (keep) return
@@ -720,6 +734,63 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       } catch (err) {
         if (get().activeSpaceId !== spaceId) return
         set({ projects: [], projectsLoading: false, projectsError: errorMessage(err) })
+      }
+    },
+
+    async createProject(name) {
+      const spaceId = get().activeSpaceId
+      if (!spaceId) throw new Error('No hay ningún space activo.')
+      const project = await getApi().projects.create(spaceId, name)
+      await get().loadProjects()
+      get().selectProject(project.path)
+    },
+
+    async addExistingProject() {
+      const spaceId = get().activeSpaceId
+      if (!spaceId) return
+      try {
+        const api = getApi()
+        const result = await api.projects.addExisting(spaceId)
+        if (result.kind === 'canceled') return
+        let project = result.kind === 'added' ? result.project : null
+        if (result.kind === 'needs-init') {
+          const nested = result.parentRepo ? ` Está dentro del repo ${result.parentRepo}: quedará como un repo aparte.` : ''
+          const ok = await get().askConfirm({
+            title: 'Inicializar git',
+            message: `«${result.name}» (${result.path}) no es un repo git. ¿Ejecutar git init en ella y añadirla al space?${nested}`,
+            confirmLabel: 'Inicializar y añadir'
+          })
+          if (!ok) return
+          project = await api.projects.initPending(result.token)
+        }
+        if (!project) return
+        // Los externos van en `extraProjects` del space: se recargan los spaces y luego los proyectos.
+        set(applySpaces(await api.spaces.list()))
+        if (get().activeSpaceId === spaceId) {
+          await get().loadProjects()
+          get().selectProject(project.path)
+        }
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      }
+    },
+
+    async removeExternalProject(project) {
+      const ok = await get().askConfirm({
+        title: 'Quitar del space',
+        message: `Se quitará "${project.name}" de este space. La carpeta no se toca y los agentes abiertos siguen vivos.`,
+        confirmLabel: 'Quitar',
+        danger: true
+      })
+      if (!ok) return
+      try {
+        const api = getApi()
+        await api.projects.removeExternal(project.spaceId, project.path)
+        set(applySpaces(await api.spaces.list()))
+        if (get().selectedProjectPath === project.path) set({ selectedProjectPath: null })
+        await get().loadProjects()
+      } catch (err) {
+        set({ notice: errorMessage(err) })
       }
     },
 
@@ -755,7 +826,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       const { projectPath } = agent.record
       closeSettingsOf(projectPath)
       updateItemLayout({ kind: 'agent', id: agentId }, panes.showInFocused)
-      const space = containerOf(state.spaces, projectPath, state.isWindows())
+      const space = spaceOfProject(state.spaces, projectPath, state.isWindows())
       if (space && space.id !== state.activeSpaceId) void get().setActiveSpace(space.id)
     },
 
@@ -1059,6 +1130,25 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     },
 
     async deleteAgent(agentId, worktree) {
+      // Vivo: se cierra primero (el diálogo ya fue la confirmación) y se espera a que deje de estarlo.
+      const live = get().agents.find((a) => a.record.id === agentId)
+      if (live && isAlive(live.runtime.status)) {
+        const { title } = live.record
+        try {
+          if (live.runtime.status === 'running') get().upsertAgent(await getApi().agents.close(agentId))
+        } catch (err) {
+          set({ notice: `No se pudo cerrar "${title}": ${errorMessage(err)}` })
+          return
+        }
+        const stillAlive = (state: OrquestaState): boolean => {
+          const agent = state.agents.find((a) => a.record.id === agentId)
+          return agent !== undefined && isAlive(agent.runtime.status)
+        }
+        if (!(await waitForState(useStore, (state) => !stillAlive(state), DELETE_CLOSE_TIMEOUT_MS))) {
+          set({ notice: `"${title}" no se cerró a tiempo y no se ha eliminado. Ciérralo y vuelve a intentarlo.` })
+          return
+        }
+      }
       if (!(await get().archiveAgent(agentId))) return
       // El worktree antes de olvidar: main lo busca por el registro del agente.
       if (worktree.remove) await get().removeWorktree(agentId, worktree.force)

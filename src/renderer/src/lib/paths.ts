@@ -36,6 +36,24 @@ export function containerOf<T extends { path: string }>(
   return best
 }
 
+interface SpaceLike {
+  path: string
+  extraProjects?: readonly string[]
+}
+
+/** `path` es un proyecto externo de `space` o está dentro de su carpeta. */
+export function belongsToSpace(path: string, space: SpaceLike, windows: boolean): boolean {
+  return (
+    isPathInside(path, space.path, windows) || (space.extraProjects ?? []).some((p) => samePath(p, path, windows))
+  )
+}
+
+/** El space de un proyecto: el que lo tiene como externo y, si no, el que lo contiene (el más interior). */
+export function spaceOfProject<T extends SpaceLike>(spaces: readonly T[], path: string, windows: boolean): T | null {
+  const external = spaces.find((s) => (s.extraProjects ?? []).some((p) => samePath(p, path, windows)))
+  return external ?? containerOf(spaces, path, windows)
+}
+
 /** ¿Corre en Windows? Mientras no haya `appInfo`, se deduce del navegador. */
 export function detectWindows(platform: string | null | undefined): boolean {
   if (platform) return platform === 'win32'

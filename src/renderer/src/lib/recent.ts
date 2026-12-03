@@ -5,7 +5,7 @@
 import type { AgentRuntimeState } from '@shared/types'
 import { displayState, mostUrgentState, type SeenDone, type VisibleState } from './agentState'
 import { isAlive } from './format'
-import { containerOf, normalizePath, samePath } from './paths'
+import { normalizePath, samePath, spaceOfProject } from './paths'
 
 export type UsedAt = Record<string, number>
 
@@ -61,8 +61,15 @@ export function sortProjectsByUse<T extends { path: string }>(
   return sortByTime(projects, (p) => projectUsedAt(usedAt, p.path, windows))
 }
 
-/** Hora de uso de un space: la más reciente de los proyectos cuyo space más interior es este. */
-export function spaceUsedAt<T extends { id: string; path: string }>(
+/** Lo que hace falta de un space para ordenarlo: sus proyectos externos cuentan como suyos. */
+interface SpaceItem {
+  id: string
+  path: string
+  extraProjects?: readonly string[]
+}
+
+/** Hora de uso de un space: la más reciente de sus proyectos (externos o cuyo space más interior es este). */
+export function spaceUsedAt<T extends SpaceItem>(
   space: T,
   spaces: readonly T[],
   usedAt: UsedAt,
@@ -71,12 +78,12 @@ export function spaceUsedAt<T extends { id: string; path: string }>(
   let best: number | null = null
   for (const [key, time] of Object.entries(usedAt)) {
     if (best !== null && time <= best) continue
-    if (containerOf(spaces, key, windows)?.id === space.id) best = time
+    if (spaceOfProject(spaces, key, windows)?.id === space.id) best = time
   }
   return best
 }
 
-export function sortSpacesByUse<T extends { id: string; path: string }>(
+export function sortSpacesByUse<T extends SpaceItem>(
   spaces: readonly T[],
   usedAt: UsedAt,
   windows: boolean

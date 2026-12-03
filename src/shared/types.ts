@@ -262,6 +262,11 @@ export interface Space {
   /** Nombre visible (basename de la ruta). */
   name: string
   addedAt: string
+  /**
+   * Repos añadidos a mano que `scanRepos` no encontraría (fuera de la carpeta o a más de un nivel).
+   * Rutas absolutas elegidas en el diálogo nativo de main. Opcional: los `orquesta.json` antiguos no lo tienen.
+   */
+  extraProjects?: string[]
 }
 
 export interface SpacesState {
@@ -276,7 +281,21 @@ export interface Project {
   spaceId: string
   /** La propia carpeta del space es un repo. */
   isSpaceRoot: boolean
+  /** Añadido a mano desde fuera de la carpeta del space (`Space.extraProjects`); se puede quitar. */
+  isExternal: boolean
 }
+
+/** Longitud máxima del nombre de un proyecto nuevo (la validación completa está en `ProjectNameSchema`). */
+export const PROJECT_NAME_MAX = 100
+
+/**
+ * Resultado de «Añadir carpeta existente». Si no es un repo, main guarda la ruta y devuelve un
+ * `token` de un solo uso: el renderer confirma y llama a `projects.initPending(token)` (nunca manda la ruta).
+ */
+export type ProjectAddResult =
+  | { kind: 'canceled' }
+  | { kind: 'added'; project: Project; alreadyAdded: boolean }
+  | { kind: 'needs-init'; token: string; name: string; path: string; parentRepo: string | null }
 
 export type WorktreeBaseMode = 'fresh' | 'head'
 export type WorktreeBaseModeSource = 'settings.local' | 'settings' | 'user' | 'default'

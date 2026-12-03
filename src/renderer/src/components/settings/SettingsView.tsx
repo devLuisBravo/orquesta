@@ -20,7 +20,7 @@ import { McpSection } from './McpSection'
 import { OrchestratorSection } from './OrchestratorSection'
 import { SavePreviewDialog } from './SavePreviewDialog'
 import { SkillsSection } from './SkillsSection'
-import { Loading } from './ui'
+import { headerGradient, Loading, navItemClass } from './ui'
 
 export interface SettingsViewProps {
   projectPath: string
@@ -56,11 +56,11 @@ export function SettingsView({ projectPath, onClose }: SettingsViewProps): React
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
-      <header className="flex items-center gap-3 border-b border-line px-4 py-2">
+      <header className={`flex items-center gap-3 border-b border-line px-4 py-2.5 ${headerGradient}`}>
         <button
           type="button"
           onClick={onClose}
-          className="flex items-center gap-1.5 rounded px-2 py-1 text-muted hover:bg-hover hover:text-fg"
+          className="flex items-center gap-1.5 rounded-md border border-transparent px-2.5 py-1 text-muted transition-colors hover:border-line hover:bg-hover hover:text-fg"
         >
           <ArrowLeftIcon />
           Volver a las terminales
@@ -70,8 +70,8 @@ export function SettingsView({ projectPath, onClose }: SettingsViewProps): React
         </span>
       </header>
       <div className="flex min-h-0 flex-1">
-        <nav aria-label="Secciones de ajustes" className="w-48 shrink-0 overflow-y-auto border-r border-line py-2">
-          <ul>
+        <nav aria-label="Secciones de ajustes" className="w-52 shrink-0 overflow-y-auto border-r border-line bg-panel/40 px-2 py-3">
+          <ul className="flex flex-col gap-1">
             {SETTINGS_SECTIONS.map((id) => {
               const active = id === section
               const status = overview ? sectionStatus(id, overview) : null
@@ -81,9 +81,7 @@ export function SettingsView({ projectPath, onClose }: SettingsViewProps): React
                     type="button"
                     aria-current={active ? 'page' : undefined}
                     onClick={() => open(projectPath, id)}
-                    className={`flex w-full flex-col items-start px-3 py-1.5 text-left ${
-                      active ? 'bg-hover text-fg' : 'text-muted hover:bg-hover hover:text-fg'
-                    }`}
+                    className={`${navItemClass(active)} flex-col items-start gap-0.5`}
                   >
                     <span>{SECTION_LABELS[id]}</span>
                     {status && (

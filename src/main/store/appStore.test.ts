@@ -145,6 +145,25 @@ describe('writeFileAtomic', () => {
   })
 })
 
+describe('AppStore: proyectos externos de un space', () => {
+  it('añadir sin repetir, quitar y guardar (ida y vuelta)', async () => {
+    const a = new AppStore(dir)
+    await a.load()
+    a.addSpace({ ...space })
+    expect(a.addExtraProject(space.id, 'D:\\otros\\web')).toBe(true)
+    expect(a.addExtraProject(space.id, 'D:\\otros\\web\\')).toBe(false)
+    expect(a.addExtraProject(space.id, 'D:\\otros\\api')).toBe(true)
+    expect(a.addExtraProject('99999999-2222-4333-8444-555555555555', 'D:\\x')).toBe(false)
+    expect(a.removeExtraProject(space.id, 'D:\\otros\\api')).toBe(true)
+    expect(a.removeExtraProject(space.id, 'D:\\otros\\api')).toBe(false)
+    await a.flush()
+
+    const b = new AppStore(dir)
+    await b.load()
+    expect(b.getSpacesState().spaces[0]?.extraProjects).toEqual(['D:\\otros\\web'])
+  })
+})
+
 describe('AppStore: ajustes y migración desde la Fase 1', () => {
   it('orquesta.json de la Fase 1 (sin settings ni currentSessionId) carga con los valores por defecto', async () => {
     const phase1 = {

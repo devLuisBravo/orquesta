@@ -3,10 +3,9 @@ import { useStore } from '@renderer/state/store'
 import { errorMessage } from '@renderer/lib/api'
 import { validateServerForm, type ServerFormValues } from '@renderer/lib/serverForm'
 import { CloseIcon, PlusIcon } from '../icons'
-import { buttonClass, Modal } from './Modal'
+import { buttonClass, inputBase, inputClass } from '../settings/ui'
+import { Modal } from './Modal'
 
-const inputClass =
-  'w-full rounded border border-line bg-bg px-2 py-1.5 text-fg placeholder:text-dim focus:border-accent/60 focus:outline-none'
 
 interface ServerFormDialogProps {
   projectPath: string
@@ -68,9 +67,9 @@ export function ServerFormDialog({
           e.preventDefault()
           void submit()
         }}
-        className="flex flex-col gap-3 px-4 py-4"
+        className="flex flex-col gap-4 px-5 py-5"
       >
-        <label className="flex flex-col gap-1">
+        <label className="flex flex-col gap-1.5">
           <span className="text-muted">Nombre</span>
           <input
             autoFocus
@@ -80,7 +79,7 @@ export function ServerFormDialog({
             onChange={(e) => update({ name: e.target.value })}
           />
         </label>
-        <label className="flex flex-col gap-1">
+        <label className="flex flex-col gap-1.5">
           <span className="text-muted">Comando</span>
           <input
             className={inputClass}
@@ -91,7 +90,7 @@ export function ServerFormDialog({
           />
         </label>
         <div className="flex gap-3">
-          <label className="flex flex-1 flex-col gap-1">
+          <label className="flex flex-1 flex-col gap-1.5">
             <span className="text-muted">Subcarpeta</span>
             <input
               className={inputClass}
@@ -101,7 +100,7 @@ export function ServerFormDialog({
               onChange={(e) => update({ cwd: e.target.value })}
             />
           </label>
-          <label className="flex w-28 flex-col gap-1">
+          <label className="flex w-28 flex-col gap-1.5">
             <span className="text-muted">Puerto</span>
             <input
               className={inputClass}
@@ -113,12 +112,12 @@ export function ServerFormDialog({
           </label>
         </div>
 
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1.5">
           <span className="text-muted">Variables de entorno</span>
           {values.env.map((row, index) => (
             <div key={index} className="flex items-center gap-1.5">
               <input
-                className={`${inputClass} w-2/5`}
+                className={`${inputBase} w-2/5`}
                 value={row.key}
                 placeholder="CLAVE"
                 spellCheck={false}
@@ -127,7 +126,7 @@ export function ServerFormDialog({
               />
               <span className="text-dim">=</span>
               <input
-                className={`${inputClass} flex-1`}
+                className={`${inputBase} min-w-0 flex-1`}
                 value={row.value}
                 placeholder="valor"
                 spellCheck={false}
@@ -137,7 +136,7 @@ export function ServerFormDialog({
               <button
                 type="button"
                 onClick={() => setValues((v) => ({ ...v, env: v.env.filter((_, i) => i !== index) }))}
-                className="rounded p-1 text-dim hover:bg-hover hover:text-danger"
+                className="rounded-md p-1 text-dim hover:bg-hover hover:text-danger"
                 aria-label={`Quitar variable ${row.key || index + 1}`}
                 title="Quitar variable"
               >
@@ -148,7 +147,7 @@ export function ServerFormDialog({
           <button
             type="button"
             onClick={() => setValues((v) => ({ ...v, env: [...v.env, { key: '', value: '' }] }))}
-            className="flex w-fit items-center gap-1 rounded px-1.5 py-0.5 text-muted hover:bg-hover hover:text-fg"
+            className="flex w-fit items-center gap-1 rounded-md px-1.5 py-0.5 text-muted hover:bg-hover hover:text-fg"
           >
             <PlusIcon className="size-3" />
             Añadir variable
@@ -159,14 +158,14 @@ export function ServerFormDialog({
         {running && <p className="text-[11px] text-warn">Está en marcha: los cambios se aplican al reiniciarlo.</p>}
 
         {errors.length > 0 && (
-          <ul className="rounded border border-danger/30 bg-danger/10 px-3 py-2 text-danger select-text">
+          <ul className="rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-danger select-text">
             {errors.map((error) => (
               <li key={error}>{error}</li>
             ))}
           </ul>
         )}
 
-        <div className="-mx-4 -mb-4 flex justify-end gap-2 border-t border-line px-4 py-3">
+        <div className="-mx-5 -mb-5 mt-1 flex justify-end gap-2 border-t border-line px-5 py-3.5">
           <button type="button" className={buttonClass.ghost} onClick={onClose}>
             Cancelar
           </button>

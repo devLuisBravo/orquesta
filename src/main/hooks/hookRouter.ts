@@ -30,6 +30,8 @@ export interface HookRouterDeps {
   /** Reparto del límite de 5 h entre agentes. */
   limitShare: LimitShare
   emitRateLimits(limits: RateLimits): void
+  /** Llegaron límites por la status line (aunque no cambien): pausa la consulta periódica de `/usage`. */
+  onStatusRateLimits?(): void
 }
 
 /** Eventos tras los que puede haber tokens nuevos en el transcript. */
@@ -73,6 +75,7 @@ export function createHookRouter(deps: HookRouterDeps): HookServerHandlers {
       // Primero el coste del agente y luego la ventana de 5 h, que reparte la subida entre los costes pendientes.
       if (id) deps.limitShare.observeCost(id, status.costUsd)
       if (status.rateLimits) {
+        deps.onStatusRateLimits?.()
         for (const changed of deps.limitShare.observeFiveHour(status.rateLimits.fiveHour)) {
           deps.agents.setLimitShare(changed, deps.limitShare.share(changed))
         }
