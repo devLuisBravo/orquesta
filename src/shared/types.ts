@@ -111,7 +111,15 @@ export interface AgentDefaults {
   maxSpawnDepth: number | null
   /** `CLAUDE_CODE_SUBAGENT_MODEL`; null = heredan el modelo del agente. */
   subagentModel: string | null
+  /**
+   * Pedir al agente que acabe sus respuestas con una línea «Resumen: …» (`SUMMARY_INSTRUCTION`), que
+   * Orquesta enseña en su tarjeta al terminar. Se añade aunque el modo orquestador esté apagado.
+   */
+  summary: boolean
 }
+
+/** Lo que se añade al prompt de sistema para tener el resumen ejecutivo al terminar. */
+export const SUMMARY_INSTRUCTION = `Cuando termines y le devuelvas el turno al usuario, acaba siempre tu mensaje con una sola línea aparte que empiece por «Resumen:». En 2 o 3 frases cortas (entre 30 y 60 palabras) cuenta lo concreto: qué has hecho y con qué resultado (qué cambió, qué encontraste o qué falló) y qué necesitas ahora de él (una decisión, una prueba, una respuesta) o que no necesitas nada. Sin adornos ni generalidades: el usuario tiene TDAH, la leerá de un vistazo y tiene que poder contestar sin leer el resto del mensaje.`
 
 export const DEFAULT_AGENT_DEFAULTS: AgentDefaults = {
   model: 'opus',
@@ -122,7 +130,8 @@ export const DEFAULT_AGENT_DEFAULTS: AgentDefaults = {
   instructions: DEFAULT_ORCHESTRATOR_INSTRUCTIONS,
   maxConcurrentSubagents: 3,
   maxSpawnDepth: null,
-  subagentModel: null
+  subagentModel: null,
+  summary: true
 }
 
 export interface AppSettings {
@@ -135,6 +144,11 @@ export interface AppSettings {
   checkUpdates: boolean
   /** Cómo nacen los agentes nuevos (orquestador global). */
   agentDefaults: AgentDefaults
+  /**
+   * Idioma del dictado por voz de los agentes de Orquesta (ajuste `language` de Claude Code, que también
+   * es el idioma en que responde). null = no se fija y manda el de Claude Code (por defecto, inglés).
+   */
+  voiceLanguage: string | null
 }
 
 /** Un `orquesta.json` antiguo puede traer más claves (p. ej. `showCost`): se ignoran al cargar. */
@@ -143,7 +157,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   volume: 0.6,
   theme: 'dark',
   checkUpdates: true,
-  agentDefaults: DEFAULT_AGENT_DEFAULTS
+  agentDefaults: DEFAULT_AGENT_DEFAULTS,
+  voiceLanguage: 'spanish'
 }
 
 /** Una versión publicada más nueva que la instalada. Las URLs son siempre de `https://github.com/`. */
@@ -170,6 +185,17 @@ export interface UpdateCheckResult {
   error: string | null
   /** ISO 8601. */
   checkedAt: string
+  /** Se puede actualizar sola (app empaquetada en Windows y versión con ZIP para descargar). */
+  canInstall: boolean
+}
+
+/** Progreso de «Actualizar ahora». Tras `restarting`, la app se cierra y vuelve a abrirse sola. */
+export interface UpdateProgress {
+  phase: 'downloading' | 'installing' | 'restarting' | 'error'
+  /** 0–100 mientras descarga; null si no se sabe. */
+  percent: number | null
+  /** En español; solo con `error`. */
+  message: string | null
 }
 
 export const UPDATE_OPEN_KINDS = ['download', 'page'] as const
@@ -420,6 +446,10 @@ export interface AgentRuntimeState {
   limitSharePercent: number | null
   /** Subagentes (en marcha y terminados, como mucho 50), del más antiguo al más reciente. Sin los internos. */
   subagents: SubagentSummary[]
+  /** Último mensaje del agente al terminar (`last_assistant_message` del hook `Stop`), recortado; null si aún no. */
+  lastMessage: string | null
+  /** Su línea «Resumen: …» (sin el prefijo); null si no la puso. */
+  summary: string | null
 }
 
 export interface AgentInfo {

@@ -128,7 +128,8 @@ export const AgentDefaultsSchema: z.ZodType<AgentDefaults> = z.object({
   instructions: z.string().max(20_000),
   maxConcurrentSubagents: z.int().min(1).max(50).nullable(),
   maxSpawnDepth: z.int().min(1).max(10).nullable(),
-  subagentModel: ModelSchema.nullable()
+  subagentModel: ModelSchema.nullable(),
+  summary: z.boolean()
 })
 
 export const AppSettingsSchema: z.ZodType<AppSettings> = z.object({
@@ -136,7 +137,8 @@ export const AppSettingsSchema: z.ZodType<AppSettings> = z.object({
   volume: z.number().min(0).max(1),
   theme: z.enum(APP_THEMES),
   checkUpdates: z.boolean(),
-  agentDefaults: AgentDefaultsSchema
+  agentDefaults: AgentDefaultsSchema,
+  voiceLanguage: z.string().regex(/^[A-Za-z][A-Za-z -]{1,39}$/).nullable()
 })
 
 /** Cambio parcial de ajustes: solo claves conocidas. `agentDefaults` va completo. */
@@ -146,7 +148,8 @@ export const AppSettingsPatchSchema: z.ZodType<Partial<AppSettings>> = z
     volume: z.number().min(0).max(1).optional(),
     theme: z.enum(APP_THEMES).optional(),
     checkUpdates: z.boolean().optional(),
-    agentDefaults: AgentDefaultsSchema.optional()
+    agentDefaults: AgentDefaultsSchema.optional(),
+    voiceLanguage: z.string().regex(/^[A-Za-z][A-Za-z -]{1,39}$/).nullable().optional()
   })
   .strict()
 
@@ -434,7 +437,8 @@ export const invokeArgSchemas: InvokeArgSchemas = {
   [INVOKE.configApply]: z.tuple([PathSchema, ConfigEditSchema, BaseHashesSchema]),
   [INVOKE.configWatch]: z.tuple([PathSchema.nullable()]),
   [INVOKE.updatesCheck]: z.tuple([]),
-  [INVOKE.updatesOpen]: z.tuple([z.enum(UPDATE_OPEN_KINDS)])
+  [INVOKE.updatesOpen]: z.tuple([z.enum(UPDATE_OPEN_KINDS)]),
+  [INVOKE.updatesInstall]: z.tuple([])
 }
 
 type SendArgSchemas = {
