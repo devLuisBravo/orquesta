@@ -3,18 +3,13 @@ import { useStore } from '@renderer/state/store'
 import { useUpdateStore } from '@renderer/state/updateStore'
 import { useNow } from '@renderer/lib/clock'
 import { playSound } from '@renderer/lib/sounds'
-import { accountLabel, baseName } from '@renderer/lib/format'
+import { accountLabel } from '@renderer/lib/format'
 import { limitView } from '@renderer/lib/limits'
-import { trayGroups } from '@renderer/lib/tray'
-import { doneSummary } from '@renderer/lib/summary'
 import { isInstalling } from '@renderer/lib/updateInstall'
 import { VOICE_LANGUAGE_OPTIONS, voiceLanguageFromValue, voiceLanguageValue } from '@renderer/lib/voiceLanguage'
-import { formatElapsed, needsInputCount, STATE_STYLE, visibleState } from '@renderer/lib/agentState'
-import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { THEME_LABELS } from '@renderer/lib/theme'
 import { isMacPlatform, shortcutList } from '@renderer/lib/shortcuts'
-import { ChevronIcon, FolderIcon, GearIcon, InboxIcon } from '../icons'
-import { StatusDot } from '../StatusDot'
+import { ChevronIcon, GearIcon } from '../icons'
 import { Popover } from '../Popover'
 import { UpdateActions } from '../UpdateBanner'
 import logoUrl from '@renderer/assets/logo.png'
@@ -67,72 +62,6 @@ function LimitMeter({
           )}
         </span>
       )}
-    </div>
-  )
-}
-
-/** Bandeja: todos los agentes vivos, agrupados por space y del más urgente al menos. */
-function TrayPanel({ now, onPick }: { now: number; onPick(): void }): React.JSX.Element {
-  const agents = useStore((s) => s.agents)
-  const spaces = useStore((s) => s.spaces)
-  const activeSpaceId = useStore((s) => s.activeSpaceId)
-  const windows = useStore((s) => s.isWindows())
-  const activateAgent = useStore((s) => s.activateAgent)
-  const groups = trayGroups(agents, spaces, windows, activeSpaceId)
-
-  if (groups.length === 0) {
-    return <p className="p-3 text-dim">No hay agentes abiertos.</p>
-  }
-  return (
-    <div className="flex max-h-[60vh] flex-col overflow-y-auto pb-1">
-      {groups.map((group, index) => (
-        <section key={group.space?.id ?? 'none'} className={index > 0 ? 'border-t border-line' : ''}>
-          <h3
-            className="section-label flex items-center gap-1.5 px-3 pt-2.5 pb-1"
-            title={group.space?.path ?? 'Proyectos fuera de cualquier space'}
-          >
-            <FolderIcon className="size-3 shrink-0" />
-            <span className="min-w-0 truncate">{group.space?.name ?? 'Sin space'}</span>
-            {group.state && <StatusDot state={group.state} />}
-          </h3>
-          <ul className="flex flex-col">
-            {group.agents.map((agent) => {
-              const state = visibleState(agent.runtime)
-              const elapsed = formatElapsed(agent.runtime.activitySince, now)
-              const summary = doneSummary(agent.runtime)
-              return (
-                <li key={agent.record.id}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      activateAgent(agent.record.id)
-                      onPick()
-                    }}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-hover"
-                    title={agent.record.projectPath}
-                  >
-                    <span
-                      className="h-6 w-1 shrink-0 rounded-full"
-                      style={{ backgroundColor: agentColorVar(agentColor(agent.record)) }}
-                      aria-hidden
-                    />
-                    <StatusDot state={state} />
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-fg">{agent.record.title}</span>
-                      <span className="truncate text-[11px] text-dim">{baseName(agent.record.projectPath)}</span>
-                      {summary && <span className="line-clamp-2 text-[11px] text-muted">{summary}</span>}
-                    </span>
-                    <span className={`shrink-0 text-[11px] ${STATE_STYLE[state].text}`}>
-                      {STATE_STYLE[state].label}
-                      {elapsed ? ` · ${elapsed}` : ''}
-                    </span>
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        </section>
-      ))}
     </div>
   )
 }
@@ -417,7 +346,6 @@ function AppSettingsPanel({ onClose }: { onClose(): void }): React.JSX.Element {
 export function TopBar(): React.JSX.Element {
   const appInfo = useStore((s) => s.appInfo)
   const limits = useStore((s) => s.limits)
-  const needYou = useStore((s) => needsInputCount(s.agents.map((a) => a.runtime)))
   const now = useNow()
   const updatedAt = limits?.updatedAt ?? null
 
@@ -449,28 +377,6 @@ export function TopBar(): React.JSX.Element {
       </div>
 
       <div className="flex items-center gap-1 text-muted">
-        <Popover
-          label="Bandeja"
-          triggerTitle={
-            needYou > 0
-              ? `${needYou} agente${needYou === 1 ? ' te necesita' : 's te necesitan'}`
-              : 'Agentes de todos los proyectos'
-          }
-          panelClassName="w-96 p-0"
-          trigger={
-            <>
-              <InboxIcon />
-              <span>Bandeja</span>
-              {needYou > 0 && (
-                <span className="min-w-4 rounded-full bg-status-needs-input px-1 text-center text-[10px] leading-4 font-semibold text-bg tabular-nums">
-                  {needYou}
-                </span>
-              )}
-            </>
-          }
-        >
-          {(close) => <TrayPanel now={now} onPick={close} />}
-        </Popover>
         <Popover
           label="Ajustes"
           triggerTitle="Ajustes"
