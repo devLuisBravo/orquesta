@@ -16,13 +16,13 @@ interface PopoverProps {
   side?: 'below' | 'left'
   /** Sustituye las clases del botón. */
   triggerClassName?: string
-  /** Sustituye ancho y relleno del panel (por defecto `w-64 p-3`). */
+  /** Sustituye ancho y relleno del panel (por defecto `w-72 p-3.5`). */
   panelClassName?: string
   /** Etiqueta accesible del botón si su contenido no basta. */
   triggerAriaLabel?: string
 }
 
-const PANEL_BASE = 'rounded-md border border-line bg-panel text-fg shadow-2xl shadow-black/60'
+const PANEL_BASE = 'floating rounded-lg border border-line bg-panel text-fg'
 const LEFT_PANEL_MAX_HEIGHT = 380
 const MARGIN = 8
 
@@ -34,7 +34,7 @@ export function Popover({
   children,
   side = 'below',
   triggerClassName,
-  panelClassName = 'w-64 p-3',
+  panelClassName = 'w-72 p-3.5',
   triggerAriaLabel
 }: PopoverProps): React.JSX.Element {
   const [open, setOpen] = useState(false)
@@ -106,7 +106,7 @@ export function Popover({
         ref={panelRef}
         role="dialog"
         aria-label={label}
-        className={`absolute top-full right-0 z-40 mt-1 ${PANEL_BASE} ${panelClassName}`}
+        className={`absolute top-full right-0 z-40 mt-1.5 ${PANEL_BASE} ${panelClassName}`}
       >
         {content}
       </div>
@@ -123,7 +123,7 @@ export function Popover({
         onClick={toggle}
         className={
           triggerClassName ??
-          `flex items-center gap-1.5 rounded px-2 py-1 hover:bg-hover hover:text-fg ${open ? 'bg-hover text-fg' : ''}`
+          `flex items-center gap-1.5 rounded-md px-2 py-1 hover:bg-hover hover:text-fg ${open ? 'edge-lit bg-hover text-fg' : ''}`
         }
         title={triggerTitle}
       >

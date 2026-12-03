@@ -56,7 +56,7 @@ function MetricRow({ label, percent, text, barClass, title }: MetricRowProps): R
   return (
     <span className="flex items-center gap-2" title={title}>
       <span className="w-[4.5rem] shrink-0 text-dim">{label}</span>
-      <span className="h-1.5 min-w-8 flex-1 overflow-hidden rounded-full bg-hover">
+      <span className="h-1 min-w-8 flex-1 overflow-hidden rounded-full bg-hover">
         <span className={`block h-full rounded-full ${barClass}`} style={{ width: `${width}%` }} />
       </span>
       <span className={`w-10 shrink-0 text-right tabular-nums ${text ? 'text-muted' : 'text-dim'}`}>
@@ -125,8 +125,12 @@ export function AgentCard({
   return (
     <div
       data-agent-card
-      className={`group relative flex overflow-hidden rounded border ${
-        active ? 'border-accent/40 bg-raised' : shown ? 'border-dim/60' : 'border-line hover:border-dim'
+      className={`group relative flex overflow-hidden rounded-md border ${
+        active
+          ? 'glow-accent border-accent/50 bg-raised'
+          : shown
+            ? 'edge-lit border-dim/60 bg-panel'
+            : 'edge-lit border-line bg-panel hover:border-dim'
       } ${alive ? '' : 'opacity-60'}`}
     >
       <span className="w-1 shrink-0" style={{ backgroundColor: agentColorVar(color) }} aria-hidden />
