@@ -92,6 +92,8 @@ export const INVOKE = {
   /** Buffer de repetición de un proceso auxiliar (servidor o tarea de bienvenida). */
   procBuffer: 'proc:buffer',
   agentSetColor: 'agent:set-color',
+  /** Cambia el título en Orquesta (no el `--name` de la sesión de Claude, que se fijó al lanzar). */
+  agentRename: 'agent:rename',
   /** Fase 4. Qué archivos de configuración tiene el proyecto, con su resumen. */
   configOverview: 'config:overview',
   configRead: 'config:read',
@@ -173,6 +175,7 @@ export interface InvokeContract {
   [INVOKE.serverOpen]: { args: [serverId: string]; result: void }
   [INVOKE.procBuffer]: { args: [procId: string]; result: ProcBufferSnapshot }
   [INVOKE.agentSetColor]: { args: [agentId: string, color: AgentColor]; result: AgentInfo }
+  [INVOKE.agentRename]: { args: [agentId: string, title: string]; result: AgentInfo }
   [INVOKE.configOverview]: { args: [projectPath: string]; result: ProjectConfigOverview }
   [INVOKE.configRead]: { args: [projectPath: string, ref: ConfigFileRef]; result: ConfigFileSnapshot }
   [INVOKE.configPreview]: { args: [projectPath: string, edit: ConfigEdit]; result: ConfigPreview }
@@ -257,6 +260,7 @@ export interface OrquestaApi {
     onFocusRequest(listener: (agentId: string) => void): () => void
     peekSubagent(agentId: string, subagentId: string): Promise<SubagentPeek>
     setColor(agentId: string, color: AgentColor): Promise<AgentInfo>
+    rename(agentId: string, title: string): Promise<AgentInfo>
   }
   /** Fase 4: ajustes del proyecto (archivos reales de Claude Code del repo). */
   config: {

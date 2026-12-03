@@ -336,6 +336,19 @@ export class AgentManager {
     return info
   }
 
+  /** Cambia el título en Orquesta (vivo o cerrado de esta sesión), lo persiste y avisa. El zod ya lo validó. */
+  rename(id: string, title: string): AgentInfo {
+    const e = this.require(id)
+    const next = title.trim()
+    if (next && e.record.title !== next) {
+      e.record.title = next
+      this.deps.persist(e.record)
+    }
+    const info = this.info(e)
+    this.deps.emitUpdate(info)
+    return info
+  }
+
   write(id: string, data: string): void {
     const e = this.agents.get(id)
     if (!e?.pty || (e.runtime.status !== 'running' && e.runtime.status !== 'closing')) return
