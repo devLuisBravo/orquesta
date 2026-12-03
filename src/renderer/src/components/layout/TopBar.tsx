@@ -128,6 +128,9 @@ function ThemePicker(): React.JSX.Element {
           </button>
         ))}
       </div>
+      <span className="text-[11px] text-dim">
+        Los colores del propio Claude dentro de la terminal se cambian en cada agente con <code>/theme</code>.
+      </span>
     </div>
   )
 }
