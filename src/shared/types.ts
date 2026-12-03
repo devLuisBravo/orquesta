@@ -225,6 +225,8 @@ export interface AgentRecord {
   color?: AgentColor
   /** ISO. Archivado: no aparece entre los dormidos (Fase 5). */
   archivedAt?: string
+  /** Seguía vivo cuando se cerró la app: es de «la última vez» (aviso al abrir). Se quita al reanudar o archivar. */
+  endedWithApp?: boolean
 }
 
 /**
