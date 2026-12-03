@@ -21,6 +21,13 @@ function finite(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
+/** Datos del `PreToolUse` de la herramienta `Agent` del principal (con qué se lanza un subagente). */
+export interface AgentToolInput {
+  description: string | null
+  subagentType: string | null
+  model: string | null
+}
+
 /** Campos comunes de un hook que nos interesan. */
 export interface HookPayload {
   sessionId: string | null
@@ -29,17 +36,124 @@ export interface HookPayload {
   notificationType: string | null
   toolName: string | null
   reason: string | null
+  /** `agent_type` (subagentes y herramientas dentro de un subagente). */
+  agentType: string | null
+  /** `agent_transcript_path` de `SubagentStop`. */
+  agentTranscriptPath: string | null
+  /** `last_assistant_message` de `SubagentStop`, recortado a `MAX_LAST_MESSAGE`. */
+  lastAssistantMessage: string | null
+  toolUseId: string | null
+  /** Resumen de una línea de la herramienta: "Read agentManager.ts", "Bash npm test"… */
+  toolSummary: string | null
+  /** Solo en la herramienta `Agent` con `tool_input`. */
+  agentToolInput: AgentToolInput | null
+  /** `tool_response.agentId` del `PostToolUse` de `Agent`. */
+  agentToolResponseId: string | null
+}
+
+export const MAX_LAST_MESSAGE = 2000
+const MAX_SUMMARY = 120
+const MAX_COMMAND_LINE = 80
+
+/** Recorta a `max` caracteres con "…" al final. */
+export function truncate(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`
+}
+
+/** Cadena recortada (no se descarta por larga). Vacía → null. */
+function clipped(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') return null
+  const t = value.trim()
+  return t === '' ? null : truncate(t, max)
+}
+
+/** Primera línea no vacía, recortada. */
+function firstLine(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') return null
+  const line = value
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l !== '')
+  return line ? truncate(line, max) : null
+}
+
+function baseName(path: unknown): string | null {
+  if (typeof path !== 'string' || path.trim() === '') return null
+  const parts = path.trim().split(/[\\/]+/).filter(Boolean)
+  return parts.length > 0 ? (parts[parts.length - 1] as string) : null
+}
+
+function hostOf(url: unknown): string | null {
+  if (typeof url !== 'string') return null
+  try {
+    return new URL(url).host || null
+  } catch {
+    return null
+  }
+}
+
+/** Una línea legible de lo que hace una herramienta. Sin `tool_input` útil, solo el nombre. */
+export function summarizeTool(toolName: string, input: unknown): string {
+  const o = isRecord(input) ? input : {}
+  let detail: string | null = null
+  switch (toolName) {
+    case 'Read':
+    case 'Edit':
+    case 'Write':
+    case 'MultiEdit':
+      detail = baseName(o['file_path'])
+      break
+    case 'NotebookEdit':
+      detail = baseName(o['notebook_path'] ?? o['file_path'])
+      break
+    case 'Bash':
+    case 'PowerShell':
+      detail = firstLine(o['command'], MAX_COMMAND_LINE)
+      break
+    case 'Grep':
+    case 'Glob':
+      detail = firstLine(o['pattern'], MAX_COMMAND_LINE)
+      break
+    case 'WebFetch':
+      detail = hostOf(o['url'])
+      break
+    case 'Agent':
+    case 'Task':
+      detail = firstLine(o['description'], MAX_COMMAND_LINE)
+      break
+    default:
+      break
+  }
+  return truncate(detail ? `${toolName} ${detail}` : toolName, MAX_SUMMARY)
+}
+
+function parseAgentToolInput(toolName: string | null, input: unknown): AgentToolInput | null {
+  if ((toolName !== 'Agent' && toolName !== 'Task') || !isRecord(input)) return null
+  return {
+    description: clipped(input['description'], 200),
+    subagentType: clipped(input['subagent_type'], 200),
+    model: clipped(input['model'], 100)
+  }
 }
 
 export function parseHookPayload(body: unknown): HookPayload {
   const o = isRecord(body) ? body : {}
+  const toolName = str(o['tool_name'])
+  const response = o['tool_response']
   return {
     sessionId: isUuid(o['session_id']) ? (o['session_id'] as string) : null,
     transcriptPath: str(o['transcript_path']),
     agentId: str(o['agent_id']),
     notificationType: str(o['notification_type']),
-    toolName: str(o['tool_name']),
-    reason: str(o['reason'])
+    toolName,
+    reason: str(o['reason']),
+    agentType: clipped(o['agent_type'], 200),
+    agentTranscriptPath: str(o['agent_transcript_path']),
+    lastAssistantMessage: clipped(o['last_assistant_message'], MAX_LAST_MESSAGE),
+    toolUseId: clipped(o['tool_use_id'], 200),
+    toolSummary: toolName ? summarizeTool(toolName, o['tool_input']) : null,
+    agentToolInput: parseAgentToolInput(toolName, o['tool_input']),
+    agentToolResponseId: isRecord(response) ? clipped(response['agentId'], 200) : null
   }
 }
 

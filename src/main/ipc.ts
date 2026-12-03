@@ -9,11 +9,14 @@ import { INVOKE, SEND } from '@shared/ipc'
 import type { InvokeContract, IpcResult, SendContract } from '@shared/ipc'
 import { invokeArgSchemas, sendArgSchemas } from '@shared/schemas'
 import { slugify, uniqueSlug } from '@shared/slug'
-import type { AppInfo, RateLimits, Space } from '@shared/types'
+import type { AppInfo, ClaudeAuthStatus, RateLimits, Space } from '@shared/types'
 import { WORKTREE_NO_COMMITS_MESSAGE } from '@shared/types'
 import type { AgentManager, AgentSessionHooks } from './agents/agentManager'
 import { inspectProject, worktreePath } from './agents/worktree'
 import type { Env } from './env/shellEnv'
+import type { ProcRunner } from './procs/procRunner'
+import type { SetupManager } from './procs/setupTasks'
+import type { ServerManager } from './servers/serverManager'
 import { findRegisteredRepo, samePath, scanRepos } from './spaces/scanRepos'
 import type { AppStore } from './store/appStore'
 
@@ -28,6 +31,13 @@ export interface IpcDeps {
   getSessionHooks(): Promise<AgentSessionHooks | null>
   getRateLimits(): RateLimits
   setBadge(count: number, pngDataUrl: string | null): void
+  /** Vacía la caché de `getAppInfo()` y vuelve a buscar `claude`. */
+  recheckClaude(): Promise<AppInfo>
+  claudeAuthStatus(): Promise<ClaudeAuthStatus>
+  setup: SetupManager
+  servers: ServerManager
+  /** Terminales de los procesos auxiliares (servidores y tareas de la bienvenida). */
+  procs: ProcRunner
 }
 
 type InvokeHandler<C extends keyof InvokeContract> = (
@@ -210,6 +220,24 @@ export function registerIpc(deps: IpcDeps): void {
   handle(INVOKE.rateLimitsGet, getWindow, () => deps.getRateLimits())
   handle(INVOKE.setBadge, getWindow, (count, pngDataUrl) => deps.setBadge(count, pngDataUrl))
 
+  handle(INVOKE.claudeRecheck, getWindow, () => deps.recheckClaude())
+  handle(INVOKE.claudeAuthStatus, getWindow, () => deps.claudeAuthStatus())
+  handle(INVOKE.setupRun, getWindow, (task, cols, rows) => deps.setup.run(task, cols, rows))
+  handle(INVOKE.agentSubagentPeek, getWindow, (agentId, subagentId) => manager.peekSubagent(agentId, subagentId))
+
+  const { servers, procs } = deps
+  handle(INVOKE.serversList, getWindow, () => servers.list())
+  handle(INVOKE.serverSave, getWindow, (input) => servers.save(input))
+  handle(INVOKE.serverDelete, getWindow, (serverId) => servers.delete(serverId))
+  handle(INVOKE.serverDetect, getWindow, (projectPath) => servers.detect(projectPath))
+  handle(INVOKE.serverStart, getWindow, (serverId, force, cols, rows) => servers.start(serverId, force, cols, rows))
+  handle(INVOKE.serverStop, getWindow, (serverId) => servers.stop(serverId))
+  handle(INVOKE.serverRestart, getWindow, (serverId, cols, rows) => servers.restart(serverId, cols, rows))
+  handle(INVOKE.serverOpen, getWindow, (serverId) => servers.open(serverId))
+  handle(INVOKE.procBuffer, getWindow, (procId) => procs.getBuffer(procId))
+
   on(SEND.agentWrite, getWindow, (agentId, data) => manager.write(agentId, data))
   on(SEND.agentResize, getWindow, (agentId, cols, rows) => manager.resize(agentId, cols, rows))
+  on(SEND.procWrite, getWindow, (procId, data) => procs.write(procId, data))
+  on(SEND.procResize, getWindow, (procId, cols, rows) => procs.resize(procId, cols, rows))
 }

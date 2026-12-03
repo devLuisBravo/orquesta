@@ -3,8 +3,8 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { AgentRecordSchema, AppSettingsSchema, SpaceSchema } from '@shared/schemas'
-import type { AgentRecord, AppSettings, Space, SpacesState } from '@shared/types'
+import { AgentRecordSchema, AppSettingsSchema, DevServerConfigSchema, SpaceSchema } from '@shared/schemas'
+import type { AgentRecord, AppSettings, DevServerConfig, Space, SpacesState } from '@shared/types'
 import { DEFAULT_APP_SETTINGS } from '@shared/types'
 
 export const STORE_FILE = 'orquesta.json'
@@ -19,13 +19,35 @@ const StoreFileSchema = z.object({
   agents: z.array(AgentRecordSchema),
   // Fase 2. Opcional (un orquesta.json de la Fase 1 no lo tiene) y laxo: unos ajustes raros
   // no deben hacer que se aparte todo el archivo como corrupto; se normalizan al cargar.
-  settings: z.unknown().optional()
+  settings: z.unknown().optional(),
+  // Fase 3. Opcional; cada servidor se valida por separado y los que no valgan se descartan.
+  servers: z.array(z.unknown()).optional()
 })
 
-export type StoreData = Omit<z.infer<typeof StoreFileSchema>, 'settings'> & { settings: AppSettings }
+export type StoreData = Omit<z.infer<typeof StoreFileSchema>, 'settings' | 'servers'> & {
+  settings: AppSettings
+  servers: DevServerConfig[]
+}
 
 export function emptyStoreData(): StoreData {
-  return { version: 1, spaces: [], activeSpaceId: null, agents: [], settings: { ...DEFAULT_APP_SETTINGS } }
+  return { version: 1, spaces: [], activeSpaceId: null, agents: [], settings: { ...DEFAULT_APP_SETTINGS }, servers: [] }
+}
+
+/** Servidores guardados que validan; el resto se descarta uno a uno (sin apartar el archivo). */
+export function normalizeServers(raw: unknown[] | undefined): { servers: DevServerConfig[]; dropped: number } {
+  const servers: DevServerConfig[] = []
+  let dropped = 0
+  const seen = new Set<string>()
+  for (const item of raw ?? []) {
+    const parsed = DevServerConfigSchema.safeParse(item)
+    if (parsed.success && !seen.has(parsed.data.id)) {
+      seen.add(parsed.data.id)
+      servers.push(parsed.data)
+    } else {
+      dropped++
+    }
+  }
+  return { servers, dropped }
 }
 
 /** Ajustes guardados sobre los valores por defecto; lo que no valga se queda con el valor por defecto. */
@@ -94,8 +116,11 @@ export class AppStore {
     }
 
     try {
-      const parsed = StoreFileSchema.parse(JSON.parse(raw))
-      this.data = { ...parsed, settings: normalizeSettings(parsed.settings) }
+      // Un BOM (p. ej. si se editó con el Bloc de notas o PowerShell 5.1) no hace el archivo inválido.
+      const parsed = StoreFileSchema.parse(JSON.parse(raw.replace(/^\uFEFF/, '')))
+      const { servers, dropped } = normalizeServers(parsed.servers)
+      if (dropped > 0) console.warn(`[appStore] Se descartan ${dropped} servidores no válidos de ${STORE_FILE}.`)
+      this.data = { ...parsed, settings: normalizeSettings(parsed.settings), servers }
     } catch (error) {
       const backup = `${this.file}.corrupt-${timestampForFile(new Date())}`
       console.warn(`[appStore] ${STORE_FILE} no es válido; se copia a ${backup} y se empieza vacío.`, error)
@@ -156,6 +181,15 @@ export class AppStore {
     const i = this.data.agents.findIndex((a) => a.id === record.id)
     if (i === -1) this.data.agents.push(copy)
     else this.data.agents[i] = copy
+    this.scheduleSave()
+  }
+
+  getServers(): DevServerConfig[] {
+    return this.data.servers.map((s) => structuredClone(s))
+  }
+
+  setServers(servers: DevServerConfig[]): void {
+    this.data.servers = servers.map((s) => structuredClone(s))
     this.scheduleSave()
   }
 

@@ -1,6 +1,9 @@
 // Localiza el ejecutable de `claude` y su versión.
 
 import { execFile } from 'node:child_process'
+import { promises as fs } from 'node:fs'
+import { homedir } from 'node:os'
+import { posix, win32 } from 'node:path'
 import { buildExecCommand } from '../agents/buildArgs'
 import type { Env } from './shellEnv'
 
@@ -55,21 +58,48 @@ const defaultRun: RunFn = (file, args, options) =>
     )
   })
 
+/** Dónde deja `claude` el instalador nativo (aunque el PATH de esta sesión aún no lo incluya). */
+export function nativeInstallPath(home: string, platform: NodeJS.Platform): string {
+  return platform === 'win32' ? win32.join(home, '.local', 'bin', 'claude.exe') : posix.join(home, '.local', 'bin', 'claude')
+}
+
+export interface FindClaudeFallback {
+  home: string
+  /** ¿Existe y es un archivo? */
+  isFile(path: string): Promise<boolean>
+}
+
+const defaultFallback: FindClaudeFallback = {
+  home: homedir(),
+  isFile: async (path) => {
+    try {
+      return (await fs.stat(path)).isFile()
+    } catch {
+      return false
+    }
+  }
+}
+
+/** `where`/`which`; si falla o no da nada, `~/.local/bin/claude(.exe)`. */
 export async function findClaude(
   env: Env,
   platform: NodeJS.Platform = process.platform,
-  run: RunFn = defaultRun
+  run: RunFn = defaultRun,
+  fallback: FindClaudeFallback = defaultFallback
 ): Promise<string | null> {
+  let found: string | null = null
   try {
     if (platform === 'win32') {
-      const out = await run('where.exe', ['claude'], { env, timeout: LOOKUP_TIMEOUT_MS })
-      return pickWindowsClaude(out)
+      found = pickWindowsClaude(await run('where.exe', ['claude'], { env, timeout: LOOKUP_TIMEOUT_MS }))
+    } else {
+      found = pickUnixClaude(await run('which', ['claude'], { env, timeout: LOOKUP_TIMEOUT_MS }))
     }
-    const out = await run('which', ['claude'], { env, timeout: LOOKUP_TIMEOUT_MS })
-    return pickUnixClaude(out)
   } catch {
-    return null
+    // Sin where/which o sin resultado: se prueba la ruta del instalador nativo.
   }
+  if (found) return found
+  const native = nativeInstallPath(fallback.home, platform)
+  return (await fallback.isFile(native)) ? native : null
 }
 
 /** `claude --version` → p. ej. "2.1.335 (Claude Code)". */

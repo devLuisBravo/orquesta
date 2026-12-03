@@ -3,6 +3,7 @@
 import type { RateLimits } from '@shared/types'
 import type { HookEventName } from '../agents/activity'
 import type { AgentHookEvent, AgentStatusUpdate } from '../agents/agentManager'
+import type { LimitShare } from '../stats/limitShare'
 import type { RateLimitsState } from '../stats/rateLimits'
 import type { HookRequest, HookServerHandlers } from './hookServer'
 import { parseHookPayload, parseStatusPayload } from './payload'
@@ -12,6 +13,8 @@ export interface HookTarget {
   resolveAgentId(agentHeader: string | null, sessionId: string | null): string | null
   applyHook(id: string, hook: AgentHookEvent): void
   applyStatus(id: string, status: AgentStatusUpdate): void
+  /** Parte estimada del límite de 5 h de un agente. */
+  setLimitShare(id: string, percent: number | null): void
 }
 
 /** Lo que el router necesita del `UsageTracker`. */
@@ -24,6 +27,8 @@ export interface HookRouterDeps {
   agents: HookTarget
   usage: UsageSink
   rateLimits: RateLimitsState
+  /** Reparto del límite de 5 h entre agentes. */
+  limitShare: LimitShare
   emitRateLimits(limits: RateLimits): void
 }
 
@@ -45,7 +50,15 @@ export function createHookRouter(deps: HookRouterDeps): HookServerHandlers {
         agentId: payload.agentId,
         notificationType: payload.notificationType,
         toolName: payload.toolName,
-        reason: payload.reason
+        reason: payload.reason,
+        agentType: payload.agentType,
+        transcriptPath: payload.transcriptPath,
+        agentTranscriptPath: payload.agentTranscriptPath,
+        lastAssistantMessage: payload.lastAssistantMessage,
+        toolUseId: payload.toolUseId,
+        toolSummary: payload.toolSummary,
+        agentToolInput: payload.agentToolInput,
+        agentToolResponseId: payload.agentToolResponseId
       })
       if (payload.transcriptPath) deps.usage.track(id, payload.transcriptPath)
       if (USAGE_EVENTS.has(event)) deps.usage.refresh(id)
@@ -53,10 +66,15 @@ export function createHookRouter(deps: HookRouterDeps): HookServerHandlers {
 
     onStatus(request) {
       const status = parseStatusPayload(request.body)
-      if (status.rateLimits && deps.rateLimits.update(status.rateLimits)) {
-        deps.emitRateLimits(deps.rateLimits.get())
-      }
       const id = agentFor(request, status.sessionId)
+      // Primero el coste del agente y luego la ventana de 5 h, que reparte la subida entre los costes pendientes.
+      if (id) deps.limitShare.observeCost(id, status.costUsd)
+      if (status.rateLimits) {
+        for (const changed of deps.limitShare.observeFiveHour(status.rateLimits.fiveHour)) {
+          deps.agents.setLimitShare(changed, deps.limitShare.share(changed))
+        }
+        if (deps.rateLimits.update(status.rateLimits)) deps.emitRateLimits(deps.rateLimits.get())
+      }
       if (!id) return
       deps.agents.applyStatus(id, {
         sessionId: status.sessionId,

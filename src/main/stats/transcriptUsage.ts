@@ -27,12 +27,22 @@ export function isInside(root: string, file: string, platform: NodeJS.Platform =
 }
 
 /** Ruta real del transcript si es un `.jsonl` dentro de `projects`; si no, null. */
-export async function resolveTranscript(
+export function resolveTranscript(
   file: string,
   projectsDir: string,
   platform: NodeJS.Platform = process.platform
 ): Promise<string | null> {
-  if (!isAbsolute(file) || !/\.jsonl$/i.test(file)) return null
+  return resolveProjectFile(file, projectsDir, /\.jsonl$/i, platform)
+}
+
+/** Ruta real de un archivo con la extensión pedida si está dentro de `projects`; si no, null. */
+export async function resolveProjectFile(
+  file: string,
+  projectsDir: string,
+  extension: RegExp,
+  platform: NodeJS.Platform = process.platform
+): Promise<string | null> {
+  if (!isAbsolute(file) || !extension.test(file)) return null
   try {
     const [realRoot, realFile] = await Promise.all([fs.realpath(projectsDir), fs.realpath(file)])
     return isInside(realRoot, realFile, platform) ? realFile : null

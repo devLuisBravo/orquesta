@@ -1,8 +1,8 @@
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { AgentRecord, Space } from '@shared/types'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AgentRecord, DevServerConfig, Space } from '@shared/types'
 import { DEFAULT_APP_SETTINGS } from '@shared/types'
 import { AppStore, STORE_FILE, writeFileAtomic } from './appStore'
 
@@ -88,6 +88,14 @@ describe('AppStore', () => {
     expect(await fs.readFile(join(dir, backup as string), 'utf8')).toBe('{ esto no es json')
   })
 
+  it('un BOM al principio no lo hace corrupto', async () => {
+    const data = { version: 1, spaces: [], activeSpaceId: null, agents: [] }
+    await fs.writeFile(join(dir, STORE_FILE), '\uFEFF' + JSON.stringify(data), 'utf8')
+    const s = new AppStore(dir)
+    await s.load()
+    expect((await fs.readdir(dir)).some((f) => f.includes('.corrupt-'))).toBe(false)
+  })
+
   it('JSON válido con esquema inválido también cuenta como corrupto', async () => {
     await fs.writeFile(join(dir, STORE_FILE), JSON.stringify({ version: 1, spaces: [{ id: 'x' }] }), 'utf8')
     const s = new AppStore(dir)
@@ -162,5 +170,46 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
     await s.load()
     expect(() => s.setSettings({ volume: 2 })).toThrow()
     expect(s.getSettings()).toEqual(DEFAULT_APP_SETTINGS)
+  })
+
+  it('servers: opcional, se descartan uno a uno los no válidos y hacen ida y vuelta', async () => {
+    const good: DevServerConfig = {
+      id: 'cccccccc-2222-4333-8444-555555555555',
+      projectPath: 'C:\\dev\\a',
+      name: 'web · dev',
+      command: 'pnpm dev',
+      cwd: 'web',
+      port: 3000,
+      env: { NODE_ENV: 'development' }
+    }
+    const bad = [
+      { ...good, id: 'no-uuid' },
+      { ...good, id: 'dddddddd-2222-4333-8444-555555555555', cwd: '../fuera' },
+      { ...good, id: 'eeeeeeee-2222-4333-8444-555555555555', command: 'a\nb' },
+      'basura'
+    ]
+    const data = { version: 1, spaces: [], activeSpaceId: null, agents: [], servers: [good, ...bad] }
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(data), 'utf8')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const a = new AppStore(dir)
+    await a.load()
+    warn.mockRestore()
+    expect(a.getServers()).toEqual([good])
+    expect((await fs.readdir(dir)).some((f) => f.includes('.corrupt-'))).toBe(false)
+
+    a.setServers([...a.getServers(), { ...good, id: 'ffffffff-2222-4333-8444-555555555555', port: null }])
+    await a.flush()
+    const b = new AppStore(dir)
+    await b.load()
+    expect(b.getServers().map((s) => [s.id, s.port])).toEqual([
+      [good.id, 3000],
+      ['ffffffff-2222-4333-8444-555555555555', null]
+    ])
+
+    // Un archivo de la Fase 2 (sin `servers`) carga con la lista vacía.
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify({ version: 1, spaces: [], activeSpaceId: null, agents: [] }), 'utf8')
+    const c = new AppStore(dir)
+    await c.load()
+    expect(c.getServers()).toEqual([])
   })
 })
