@@ -277,6 +277,11 @@ export interface AgentRuntimeState {
   model: string | null
   /** `context_window.used_percentage`; null al principio de la sesión. */
   contextPercent: number | null
+  /**
+   * Esfuerzo de la sesión según la status line (`effort.level`): cambia si el usuario hace `/effort`.
+   * null mientras no llega o si el modelo no admite esfuerzo. Por defecto, `medium` en los modelos 5.5.
+   */
+  effort: EffortLevel | null
   /** `cost.total_cost_usd`: estimado a precio de API. No se muestra; sirve para repartir el uso de 5 h. */
   costUsd: number | null
   /** null mientras no se haya podido leer el transcript. */

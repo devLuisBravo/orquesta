@@ -123,6 +123,7 @@ describe('AgentManager', () => {
       sessionId: IDS[0],
       model: null,
       contextPercent: null,
+      effort: null,
       costUsd: null,
       tokens: null,
       limitSharePercent: null,

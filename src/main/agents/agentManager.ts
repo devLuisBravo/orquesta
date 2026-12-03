@@ -119,6 +119,7 @@ export interface AgentStatusUpdate {
   sessionId: string | null
   model?: string | null
   contextPercent?: number | null
+  effort?: EffortLevel | null
   costUsd?: number | null
 }
 
@@ -250,6 +251,7 @@ export class AgentManager {
         sessionId: id,
         model: null,
         contextPercent: null,
+        effort: null,
         costUsd: null,
         tokens: null,
         limitSharePercent: null,
@@ -464,6 +466,10 @@ export class AgentManager {
     }
     if (status.contextPercent !== undefined && status.contextPercent !== r.contextPercent) {
       r.contextPercent = status.contextPercent
+      changed = true
+    }
+    if (status.effort !== undefined && status.effort !== r.effort) {
+      r.effort = status.effort
       changed = true
     }
     if (status.costUsd !== undefined && status.costUsd !== r.costUsd) {
