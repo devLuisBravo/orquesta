@@ -22,16 +22,20 @@ export function clampPercent(percent: number): number {
 }
 
 export const CONTEXT_TOOLTIP =
-  'Uso de la ventana de contexto. Cerca del 100 % Claude compacta la conversación'
+  'Contexto: cuánto de la ventana de contexto de este agente está ocupado. Cerca del 100 % Claude compacta la conversación'
 
 export const LIMIT_SHARE_TOOLTIP =
-  'Estimación: parte del límite de 5 h que ha gastado este agente en la ventana actual. Se calcula repartiendo cada subida del % de 5 h entre los agentes que estaban trabajando; el uso de fuera de Orquesta en ese momento también cuenta'
+  'Sesión 5 h: parte del límite de 5 horas de tu cuenta que ha gastado este agente (estimación).\n' +
+  'Se calcula repartiendo cada subida del % de 5 h entre los agentes que estaban trabajando; ' +
+  'el uso de fuera de Orquesta en ese momento también cuenta'
 
-/** "~4 % de 5h"; con un decimal por debajo de 1 ("~0,4 % de 5h"). null si no hay dato. */
+export const LIMIT_SHARE_EMPTY_TOOLTIP = 'Aún no se ha movido el % de 5 h desde que empezó este agente'
+
+/** "~4 %"; con un decimal por debajo de 1 ("~0,4 %"). null si no hay dato. */
 export function formatLimitShare(percent: number | null): string | null {
   if (percent === null || !Number.isFinite(percent)) return null
   const value = Math.max(0, percent)
   const text =
     value < 1 ? value.toLocaleString('es-ES', { maximumFractionDigits: 1 }) : String(Math.round(value))
-  return `~${text} % de 5h`
+  return `~${text} %`
 }

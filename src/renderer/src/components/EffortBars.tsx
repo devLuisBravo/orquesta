@@ -1,0 +1,63 @@
+import type { EffortLevel } from '@shared/types'
+import { EFFORT_RAINBOW, effortBars, effortGlow, effortLabelColor, effortTooltip } from '@renderer/lib/effort'
+
+interface EffortBarsProps {
+  level: EffortLevel | null
+  size?: 'sm' | 'md'
+  showLabel?: boolean
+}
+
+/** Alto de cada barra (px), de la más baja a la más alta. */
+const HEIGHTS: Record<'sm' | 'md', number[]> = {
+  sm: [3, 4.5, 6, 7.5, 9],
+  md: [4, 6, 8, 10, 12]
+}
+const WIDTH = { sm: 2.5, md: 3 }
+const GAP = { sm: 1, md: 1.5 }
+
+const RAINBOW_TEXT: React.CSSProperties = {
+  backgroundImage: `linear-gradient(90deg, ${EFFORT_RAINBOW.join(', ')})`,
+  backgroundClip: 'text',
+  WebkitBackgroundClip: 'text',
+  color: 'transparent'
+}
+
+/**
+ * Esfuerzo como un indicador de señal: 5 barras de altura creciente, rellenas según el nivel
+ * (low 1 … max 5). Solo spans: puede ir dentro de un botón.
+ */
+export function EffortBars({ level, size = 'md', showLabel = false }: EffortBarsProps): React.JSX.Element {
+  const tooltip = effortTooltip(level)
+  const glow = effortGlow(level)
+  const labelColor = level ? effortLabelColor(level) : null
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1" title={tooltip} aria-label={tooltip} role="img">
+      <span
+        className="inline-flex items-end"
+        style={{ gap: GAP[size], height: HEIGHTS[size][4], filter: glow ?? undefined }}
+        aria-hidden
+      >
+        {effortBars(level).map((bar, i) => (
+          <span
+            key={i}
+            className={`block rounded-[1px] ${bar.filled ? '' : 'bg-dim/35'}`}
+            style={{
+              width: WIDTH[size],
+              height: HEIGHTS[size][i],
+              backgroundColor: bar.color ?? undefined
+            }}
+          />
+        ))}
+      </span>
+      {showLabel && level && (
+        <span
+          className="text-[10px] leading-none"
+          style={labelColor ? { color: labelColor } : RAINBOW_TEXT}
+          aria-hidden
+        >
+          {level}
+        </span>
+      )}
+    </span>
+  )
+}

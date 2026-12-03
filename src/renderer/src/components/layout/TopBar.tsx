@@ -3,6 +3,7 @@ import { useStore } from '@renderer/state/store'
 import { useNow } from '@renderer/lib/clock'
 import { playSound } from '@renderer/lib/sounds'
 import { accountLabel } from '@renderer/lib/format'
+import { formatCountdown } from '@renderer/lib/countdown'
 import { BellIcon, GearIcon } from '../icons'
 import { Popover } from '../Popover'
 
@@ -27,18 +28,22 @@ function LimitMeter({
   label,
   longLabel,
   limit,
-  now
+  now,
+  showCountdown = false
 }: {
   label: string
   longLabel: string
   limit: RateLimitWindow | null
   now: number
+  /** Muestra a la vista cuánto falta para el reinicio (la ventana de 5 h). */
+  showCountdown?: boolean
 }): React.JSX.Element {
   const active = activeWindow(limit, now)
   const percent = active ? Math.min(100, Math.max(0, active.usedPercentage)) : 0
   const barColor = percent >= 90 ? 'bg-danger' : percent >= 75 ? 'bg-warn' : 'bg-accent'
+  const countdown = active ? formatCountdown(active.resetsAt, now) : null
   const title = active
-    ? `${longLabel}: ${Math.round(percent)} % usado. Se reinicia ${resetText(active.resetsAt, now)}.`
+    ? `${longLabel}: ${Math.round(percent)} % usado. Se reinicia ${resetText(active.resetsAt, now)}${countdown ? ` (en ${countdown})` : ''}.`
     : NO_LIMITS_TOOLTIP
 
   return (
@@ -48,6 +53,11 @@ function LimitMeter({
         {active && <span className={`block h-full rounded-full ${barColor}`} style={{ width: `${percent}%` }} />}
       </span>
       <span className="w-8 text-muted">{active ? `${Math.round(percent)}%` : '—'}</span>
+      {showCountdown && countdown && (
+        <span className="text-[11px] text-dim">
+          reinicio en <span className="text-muted tabular-nums">{countdown}</span>
+        </span>
+      )}
     </div>
   )
 }
@@ -158,7 +168,7 @@ export function TopBar(): React.JSX.Element {
       </div>
 
       <div className="flex flex-1 items-center justify-center gap-6">
-        <LimitMeter label="5h" longLabel="Límite de 5 horas" limit={limits?.fiveHour ?? null} now={now} />
+        <LimitMeter label="5h" longLabel="Límite de 5 horas" limit={limits?.fiveHour ?? null} now={now} showCountdown />
         <LimitMeter label="7d" longLabel="Límite de 7 días" limit={limits?.sevenDay ?? null} now={now} />
       </div>
 

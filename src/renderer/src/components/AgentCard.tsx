@@ -7,6 +7,7 @@ import {
   CONTEXT_TOOLTIP,
   contextLevel,
   formatLimitShare,
+  LIMIT_SHARE_EMPTY_TOOLTIP,
   LIMIT_SHARE_TOOLTIP
 } from '@renderer/lib/metrics'
 import { AGENT_COLOR_HEX, agentColor } from '@renderer/lib/agentColors'
@@ -14,6 +15,7 @@ import { BranchIcon, SplitIcon } from './icons'
 import { StatusDot } from './StatusDot'
 import { SubagentList } from './SubagentList'
 import { AgentColorPicker } from './AgentColorPicker'
+import { EffortBars } from './EffortBars'
 
 interface AgentCardProps {
   agent: AgentInfo
@@ -27,26 +29,35 @@ interface AgentCardProps {
   onColorChange(color: AgentColor): void
 }
 
-function ContextBar({ percent }: { percent: number }): React.JSX.Element {
-  const value = clampPercent(percent)
+interface MetricRowProps {
+  label: string
+  /** 0–100, o null sin dato (barra vacía y «—»). */
+  percent: number | null
+  text: string | null
+  barClass: string
+  title: string
+}
+
+/** Fila etiquetada: «Contexto ▬▬▬── 42 %». Etiqueta y cifra de ancho fijo para que las barras se alineen. */
+function MetricRow({ label, percent, text, barClass, title }: MetricRowProps): React.JSX.Element {
+  const width = percent === null ? 0 : clampPercent(percent)
   return (
-    <span className="flex shrink-0 items-center gap-1.5" title={CONTEXT_TOOLTIP}>
-      <span className="text-dim">ctx</span>
-      <span className="h-1 w-14 overflow-hidden rounded-full bg-hover">
-        <span
-          className={`block h-full rounded-full ${CONTEXT_BAR_CLASS[contextLevel(value)]}`}
-          style={{ width: `${value}%` }}
-        />
+    <span className="flex items-center gap-2" title={title}>
+      <span className="w-[4.5rem] shrink-0 text-dim">{label}</span>
+      <span className="h-1.5 min-w-8 flex-1 overflow-hidden rounded-full bg-hover">
+        <span className={`block h-full rounded-full ${barClass}`} style={{ width: `${width}%` }} />
       </span>
-      <span className="text-muted">{Math.round(value)}%</span>
+      <span className={`w-10 shrink-0 text-right tabular-nums ${text ? 'text-muted' : 'text-dim'}`}>
+        {text ?? '—'}
+      </span>
     </span>
   )
 }
 
 /**
- * Tarjeta de un agente en el panel derecho: estado, tokens, modelo, contexto, parte del límite de 5 h
- * y subagentes. La parte de arriba es el botón que muestra el agente; el color, «Abrir al lado» y los
- * subagentes van aparte (sin botones anidados). La barra de la izquierda es el color propio del agente.
+ * Tarjeta de un agente en el panel derecho, por filas: título; estado y rama; modelo, esfuerzo y tokens;
+ * contexto; parte del límite de 5 h; y subagentes. La parte de arriba es el botón que muestra el agente;
+ * el color, «Abrir al lado» y los subagentes van aparte (sin botones anidados). La barra de la izquierda es el color propio del agente.
  */
 export function AgentCard({
   agent,
@@ -60,15 +71,20 @@ export function AgentCard({
   const { runtime, record } = agent
   const state = visibleState(runtime)
   const label = stateLabel(state, runtime, now)
+  const alive = isAlive(runtime.status)
+  const effort = runtime.effort ?? record.effort ?? null
   const limitShare = formatLimitShare(runtime.limitSharePercent)
-  const hasMetrics = runtime.model !== null || runtime.contextPercent !== null || limitShare !== null
+  const context = runtime.contextPercent === null ? null : clampPercent(runtime.contextPercent)
+  // Vivos: filas fijas (con «—» sin dato) para que la tarjeta no salte. Cerrados: solo si quedó algo.
+  const showModelRow = alive || runtime.model !== null || effort !== null || runtime.tokens !== null
+  const showMetricRows = alive || context !== null || limitShare !== null
   const color = agentColor(record)
 
   return (
     <div
       className={`relative flex overflow-hidden rounded border ${
         active ? 'border-accent/40 bg-raised' : shown ? 'border-dim/60' : 'border-line hover:border-dim'
-      } ${isAlive(runtime.status) ? '' : 'opacity-60'}`}
+      } ${alive ? '' : 'opacity-60'}`}
     >
       <span className="w-1 shrink-0" style={{ backgroundColor: AGENT_COLOR_HEX[color] }} aria-hidden />
       <div className="min-w-0 flex-1">
@@ -78,19 +94,16 @@ export function AgentCard({
           aria-current={active ? 'true' : undefined}
           className={`block w-full py-2 pr-2.5 pl-2 text-left ${active ? '' : 'hover:bg-hover'}`}
         >
+          {/* 1. Estado y título (a la derecha, fuera del botón: color y «abrir al lado»). */}
           <span className="flex items-center gap-2 pr-11">
             <StatusDot state={state} title={label} />
             <span className="truncate text-fg">{record.title}</span>
             {record.kind === 'orchestrator' && (
               <span className="shrink-0 rounded bg-hover px-1 text-[10px] text-muted">orquestador</span>
             )}
-            {runtime.tokens && (
-              <span className="ml-auto shrink-0 text-[11px] text-muted" title={tokensTooltip(runtime.tokens)}>
-                {formatTokens(visibleTokens(runtime.tokens))}
-              </span>
-            )}
           </span>
 
+          {/* 2. Estado con tiempo y rama. */}
           <span className="mt-1 flex items-center gap-2 pl-4 text-[11px] text-dim">
             <span className={`shrink-0 ${STATE_STYLE[state].text}`}>{label}</span>
             {record.branch && (
@@ -101,19 +114,42 @@ export function AgentCard({
             )}
           </span>
 
-          {hasMetrics && (
-            <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 pl-4 text-[11px] text-dim">
+          {/* 3. Modelo, esfuerzo y tokens. */}
+          {showModelRow && (
+            <span className="mt-1.5 flex items-center gap-2 pl-4 text-[11px] text-dim">
               {runtime.model && (
-                <span className="max-w-full min-w-0 truncate" title={runtime.model}>
+                <span className="min-w-0 truncate text-muted" title={runtime.model}>
                   {runtime.model}
                 </span>
               )}
-              {runtime.contextPercent !== null && <ContextBar percent={runtime.contextPercent} />}
-              {limitShare && (
-                <span className="shrink-0" title={LIMIT_SHARE_TOOLTIP}>
-                  {limitShare}
+              <EffortBars level={effort} showLabel />
+              {runtime.tokens && (
+                <span className="ml-auto shrink-0 text-muted" title={tokensTooltip(runtime.tokens)}>
+                  {formatTokens(visibleTokens(runtime.tokens), 'tokens')}
                 </span>
               )}
+            </span>
+          )}
+
+          {/* 4 y 5. Contexto y parte del límite de 5 h. */}
+          {showMetricRows && (
+            <span className="mt-1.5 flex flex-col gap-1 pl-4 text-[11px]">
+              <MetricRow
+                label="Contexto"
+                percent={context}
+                text={context === null ? null : `${Math.round(context)} %`}
+                barClass={context === null ? '' : CONTEXT_BAR_CLASS[contextLevel(context)]}
+                title={CONTEXT_TOOLTIP}
+              />
+              <MetricRow
+                label="Sesión 5 h"
+                percent={runtime.limitSharePercent}
+                text={limitShare}
+                barClass="bg-accent/60"
+                title={limitShare ? LIMIT_SHARE_TOOLTIP : `${LIMIT_SHARE_TOOLTIP}
+
+${LIMIT_SHARE_EMPTY_TOOLTIP}`}
+              />
             </span>
           )}
         </button>
