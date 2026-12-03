@@ -16,8 +16,10 @@ import {
   BASE_SOURCE_LABELS,
   baseName,
   EFFORT_LABELS,
+  isAlive,
   PERMISSION_LABELS
 } from '@renderer/lib/format'
+import { agentColor } from '@renderer/lib/agentColors'
 import { BranchIcon, ChevronIcon } from '../icons'
 import { ColorSwatches } from '../AgentColorPicker'
 import { buttonClass, Modal } from './Modal'
@@ -96,7 +98,13 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
   })
   // Predeterminados de la app al abrir (⚙ app → Agentes nuevos).
   const [prefs] = useState(() => useStore.getState().settings.agentDefaults)
-  const [initial] = useState(() => agentDefaults(null, projectAgents, prefs))
+  // Colores de los agentes vivos de los demás proyectos, fijados al abrir para que el color aleatorio no cambie.
+  const [usedElsewhere] = useState(() => {
+    const state = useStore.getState()
+    const own = new Set(agentsOfProject(state.agents, projectPath, state.isWindows()).map((a) => a.record.id))
+    return state.agents.filter((a) => isAlive(a.runtime.status) && !own.has(a.record.id)).map((a) => agentColor(a.record))
+  })
+  const [initial] = useState(() => agentDefaults(null, projectAgents, prefs, usedElsewhere))
   const [title, setTitle] = useState(initial.title)
   const [color, setColor] = useState<AgentColor>(initial.color)
   const [kind, setKind] = useState<AgentKind>('claude')

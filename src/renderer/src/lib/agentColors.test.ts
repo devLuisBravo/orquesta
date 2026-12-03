@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AGENT_COLORS } from '@shared/types'
-import { AGENT_COLOR_HEX, AGENT_COLOR_HEX_LIGHT, agentColor, agentPalette, firstUnusedColor, withAlpha } from './agentColors'
+import { AGENT_COLOR_HEX, AGENT_COLOR_HEX_LIGHT, agentColor, agentPalette, pickNewAgentColor, withAlpha } from './agentColors'
 
 /** Colores de estado de styles.css: trabajando, te necesita, terminado y error. */
 const STATUS_HEX = ['#7aa2f7', '#ff9e3b', '#9ece6a', '#f7768e']
@@ -60,16 +60,25 @@ describe('agentColor', () => {
   })
 })
 
-describe('firstUnusedColor', () => {
-  it('el primero libre', () => {
-    expect(firstUnusedColor([])).toBe('violet')
-    expect(firstUnusedColor(['violet', 'pink'])).toBe('teal')
+describe('pickNewAgentColor', () => {
+  const free = AGENT_COLORS.filter((c) => c !== 'violet' && c !== 'pink')
+
+  it('elige solo entre los libres', () => {
+    expect(pickNewAgentColor(['violet', 'pink'], () => 0)).toBe(free[0])
+    expect(pickNewAgentColor(['violet', 'pink'], () => 0.999)).toBe(free[free.length - 1])
+    for (let i = 0; i < 20; i++) expect(free).toContain(pickNewAgentColor(['violet', 'pink'], () => i / 20))
   })
 
-  it('con todos usados, el menos usado', () => {
-    const all = [...AGENT_COLORS, ...AGENT_COLORS.filter((c) => c !== 'cyan')]
-    expect(firstUnusedColor(all)).toBe('cyan')
-    expect(firstUnusedColor(AGENT_COLORS)).toBe('violet')
+  it('sin usados, cualquiera según random', () => {
+    expect(pickNewAgentColor([], () => 0)).toBe(AGENT_COLORS[0])
+    expect(pickNewAgentColor([], () => 0.999)).toBe(AGENT_COLORS[AGENT_COLORS.length - 1])
+  })
+
+  it('con todos usados, entre los menos usados', () => {
+    const all = [...AGENT_COLORS, ...AGENT_COLORS.filter((c) => c !== 'cyan' && c !== 'lime')]
+    expect(pickNewAgentColor(all, () => 0)).toBe('cyan')
+    expect(pickNewAgentColor(all, () => 0.999)).toBe('lime')
+    expect(pickNewAgentColor(AGENT_COLORS, () => 0)).toBe(AGENT_COLORS[0])
   })
 })
 

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentAlert, AgentDataEvent, AgentDefaults, AgentInfo, AgentRecord } from '@shared/types'
-import { DEFAULT_AGENT_DEFAULTS, SUMMARY_INSTRUCTION } from '@shared/types'
+import { AGENT_COLORS, DEFAULT_AGENT_DEFAULTS, SUMMARY_INSTRUCTION } from '@shared/types'
 import type { PtyExitEvent, PtyProcess, PtySpawnOptions } from '../pty/ptyFactory'
-import { AgentManager, buildPtyEnv } from './agentManager'
+import { AgentManager, buildPtyEnv, pickAgentColor } from './agentManager'
 import type { AgentHookEvent, AgentLaunchPlan, AgentManagerDeps } from './agentManager'
 import type { ProcessTreeOps } from './processTree'
 
@@ -543,24 +543,30 @@ describe('AgentManager: hooks, status line y tokens (Fase 2)', () => {
 describe('colores', () => {
   const uuid = (i: number) => `${String(i).padStart(8, '0')}-2222-4333-8444-555555555555`
 
-  it('elige el primer color libre del proyecto; si están todos, el menos usado', () => {
+  it('pickAgentColor: aleatorio entre los libres; con todos usados, entre los menos usados', () => {
+    expect(pickAgentColor([], () => 0)).toBe(AGENT_COLORS[0])
+    expect(pickAgentColor(['violet', undefined], () => 0)).toBe('teal')
+    const free = AGENT_COLORS.filter((c) => c !== 'violet' && c !== 'teal')
+    for (let i = 0; i < 12; i++) expect(free).toContain(pickAgentColor(['violet', 'teal'], () => i / 12))
+    const all = [...AGENT_COLORS, ...AGENT_COLORS.filter((c) => c !== 'cyan' && c !== 'lime')]
+    expect(pickAgentColor(all, () => 0)).toBe('cyan')
+    expect(pickAgentColor(all, () => 0.999)).toBe('lime')
+  })
+
+  it('sin color pedido no repite color con agentes vivos del proyecto; el pedido manda', () => {
     let n = 0
     const { manager, ptys } = setup({ newId: () => uuid(n++) })
-    const a = manager.launch(PLAN)
-    const b = manager.launch(PLAN)
-    expect([a.record.color, b.record.color]).toEqual(['violet', 'teal'])
-    // Otro proyecto no cuenta.
-    expect(manager.launch({ ...PLAN, projectPath: 'C:\\dev\\b' }).record.color).toBe('violet')
-    // El pedido manda.
-    expect(manager.launch({ ...PLAN, color: 'coral' }).record.color).toBe('coral')
+    const first = Array.from({ length: 8 }, () => manager.launch(PLAN).record.color)
+    expect(new Set(first).size).toBe(8)
+    // Otro proyecto no cuenta: siempre hay libres.
+    expect(AGENT_COLORS).toContain(manager.launch({ ...PLAN, projectPath: 'C:\\dev\\b' }).record.color)
     // Un agente cerrado deja libre su color.
+    const freed = first[0]
     ;(ptys[0] as FakePty).exit(0)
-    expect(manager.launch(PLAN).record.color).toBe('violet')
-    // Con todos en uso, el menos usado (empate: el primero de la lista).
-    for (let i = 0; i < 5; i++) manager.launch(PLAN)
     const used = manager.liveAgents((r) => r.projectPath === PLAN.projectPath).map((r) => r.color)
-    expect(new Set(used).size).toBe(8)
-    expect(manager.launch(PLAN).record.color).toBe('violet')
+    expect(used).not.toContain(freed)
+    // El color pedido manda, aunque esté en uso.
+    expect(manager.launch({ ...PLAN, color: first[1] }).record.color).toBe(first[1])
   })
 
   it('setColor lo cambia, lo persiste y emite agentUpdate', () => {
