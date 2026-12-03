@@ -1,4 +1,5 @@
 import { AGENT_COLORS, type AgentColor, type AgentRecord } from '@shared/types'
+import type { ResolvedTheme } from './theme'
 
 /**
  * Tono de cada color propio de agente. Van en barras y bordes (nunca en un punto redondo) y se alejan
@@ -13,6 +14,33 @@ export const AGENT_COLOR_HEX: Record<AgentColor, string> = {
   lime: '#c6f432',
   coral: '#ff5a36',
   indigo: '#5b4bf0'
+}
+
+/** Los mismos colores, más oscuros, para que se lean sobre el fondo del tema claro. */
+export const AGENT_COLOR_HEX_LIGHT: Record<AgentColor, string> = {
+  violet: '#9333ea',
+  teal: '#0d8f66',
+  pink: '#d0349e',
+  yellow: '#b38f00',
+  cyan: '#0780b5',
+  lime: '#5f9900',
+  coral: '#e0401c',
+  indigo: '#4338ca'
+}
+
+export function agentPalette(theme: ResolvedTheme): Record<AgentColor, string> {
+  return theme === 'light' ? AGENT_COLOR_HEX_LIGHT : AGENT_COLOR_HEX
+}
+
+/** Color del agente según el tema activo (variable CSS que fija `connectTheme`). */
+export function agentColorVar(color: AgentColor): string {
+  return `var(--agent-${color}, ${AGENT_COLOR_HEX[color]})`
+}
+
+/** El color del agente con opacidad, para fondos y bordes suaves (sigue al tema). */
+export function agentColorMix(color: AgentColor, alpha: number): string {
+  const pct = Math.round(Math.max(0, Math.min(1, alpha)) * 100)
+  return `color-mix(in srgb, ${agentColorVar(color)} ${pct}%, transparent)`
 }
 
 export const AGENT_COLOR_LABEL: Record<AgentColor, string> = {

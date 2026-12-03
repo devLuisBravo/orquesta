@@ -149,3 +149,12 @@ export function DotsIcon({ className }: IconProps): React.JSX.Element {
     </svg>
   )
 }
+
+/** Luna: agente dormido (se puede reanudar). */
+export function MoonIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M13 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6.5 6.5z" />
+    </svg>
+  )
+}

@@ -3,6 +3,7 @@ import {
   DEFAULT_APP_SETTINGS,
   type AgentColor,
   type AgentInfo,
+  type AgentRecord,
   type AppInfo,
   type AppSettings,
   type ClaudeAuthStatus,
@@ -27,7 +28,21 @@ import { getLastTerminalSize } from '@renderer/lib/terminalBus'
 import * as panes from '@renderer/lib/panes'
 import { agentDefaults, renamedTitle } from '@renderer/lib/newAgent'
 import { useSettingsStore } from './settingsStore'
-import { EMPTY_LAYOUT, focusedPane, type Pane, type PaneLayout } from '@renderer/lib/panes'
+import { EMPTY_LAYOUT, focusedPane, samePane, type Pane, type PaneLayout } from '@renderer/lib/panes'
+import {
+  mergeMemory,
+  parseSavedUi,
+  restorePosition,
+  toSavedLayout,
+  UI_STORAGE_KEY,
+  visibleLayout,
+  type RightTab,
+  type SavedLayout,
+  type SavedUi
+} from '@renderer/lib/uiMemory'
+import { dormantIds } from '@renderer/lib/history'
+import type { ShortcutAction } from '@renderer/lib/shortcuts'
+import type { ResolvedTheme } from '@renderer/lib/theme'
 
 export interface ConfirmOptions {
   title: string
@@ -81,6 +96,25 @@ interface OrquestaState {
   lastAgentByProject: Record<string, string>
   /** Paneles del centro de cada proyecto (clave: `normalizePath` de la ruta). */
   paneLayouts: Record<string, PaneLayout>
+  /**
+   * Orden completo de los paneles de cada proyecto: los visibles y los reservados (agentes dormidos que
+   * tenían panel). Un agente que se reanuda vuelve a su sitio. Lo mantiene `syncPanes`.
+   */
+  paneMemory: Record<string, Pane[]>
+  /** Sube al reiniciar un agente: su terminal se vuelve a montar (salida nueva). */
+  terminalEpoch: Record<string, number>
+  /** Pestaña del panel derecho. */
+  rightTab: RightTab
+  /** Registros guardados que no están en esta sesión: dormidos y archivados. */
+  history: AgentRecord[]
+  /** Se cerró el aviso de «agentes de la última vez». */
+  lastSessionDismissed: boolean
+  /** Agentes que se están reanudando (evita el doble clic). */
+  resuming: string[]
+  /** Agente con worktree cuyo archivado se está confirmando (diálogo). */
+  archiveFor: string | null
+  /** Tema aplicado (con `system` ya resuelto). */
+  resolvedTheme: ResolvedTheme
   /** Si no es null, el centro muestra esta terminal (tarea de bienvenida) encima de la rejilla. */
   centerProc: CenterProc | null
 
@@ -158,6 +192,29 @@ interface OrquestaState {
 
   openNewAgent(projectPath: string): void
   closeNewAgent(): void
+  setRightTab(tab: RightTab): void
+
+  loadHistory(): Promise<void>
+  /** `claude --resume` y lo abre en su sitio de antes (o al lado). Los errores van a `notice`. */
+  resumeAgent(agentId: string): Promise<void>
+  /** Los reanuda uno a uno. */
+  resumeAgents(agentIds: string[]): Promise<void>
+  /** Con worktree abre el diálogo; sin él, archiva directamente. */
+  requestArchive(agentId: string): void
+  closeArchive(): void
+  /** Archiva (si está en la sesión y cerrado, antes lo quita de ella). Devuelve si se pudo. */
+  archiveAgent(agentId: string): Promise<boolean>
+  /** Borra el worktree del agente (la rama se conserva). Los errores van a `notice`. */
+  removeWorktree(agentId: string, force: boolean): Promise<void>
+  restoreAgent(agentId: string): Promise<void>
+  /** Con confirmación. */
+  forgetAgent(agentId: string): Promise<void>
+  /** Cierra y reanuda cada agente (conserva la conversación). */
+  restartAgents(agentIds: string[]): Promise<void>
+  dismissLastSession(): void
+  /** Paneles recuperados de la última vez (una vez, al arrancar). */
+  applyRestoredPanes(paneLayouts: Record<string, PaneLayout>, paneMemory: Record<string, Pane[]>): void
+  runShortcut(action: ShortcutAction): void
   askConfirm(options: ConfirmOptions): Promise<boolean>
   resolveConfirm(ok: boolean): void
 }
@@ -254,6 +311,21 @@ function syncPanes(state: OrquestaState): Patch {
   }
   if (layouts !== state.paneLayouts) patch.paneLayouts = layouts
 
+  // Paneles reservados: agentes dormidos que no están en la sesión. El resto se olvida.
+  const dormant = dormantIds(state.history)
+  const reservable = (pane: Pane): boolean => pane.kind === 'agent' && !agentIds.has(pane.id) && dormant.has(pane.id)
+  let memory = state.paneMemory
+  for (const key of new Set([...Object.keys(layouts), ...Object.keys(memory)])) {
+    const visible = layouts[key]?.panes ?? []
+    const prev = memory[key] ?? []
+    const merged = mergeMemory(visible, prev, reservable)
+    if (merged === prev) continue
+    memory = { ...memory }
+    if (merged.length === 0) delete memory[key]
+    else memory[key] = merged
+  }
+  if (memory !== state.paneMemory) patch.paneMemory = memory
+
   const focused = focusedPane(layout)
   const active = focused?.kind === 'agent' ? focused.id : null
   if (active !== state.activeAgentId) patch.activeAgentId = active
@@ -271,6 +343,31 @@ function closeSettingsOf(projectPath: string): void {
   const settings = useSettingsStore.getState()
   if (settings.openFor !== null && samePath(settings.openFor, projectPath, useStore.getState().isWindows())) settings.close()
 }
+
+/** Registro de un agente, en la sesión o en el historial. */
+function findRecord(state: Pick<OrquestaState, 'agents' | 'history'>, agentId: string): AgentRecord | null {
+  return (
+    state.agents.find((a) => a.record.id === agentId)?.record ?? state.history.find((r) => r.id === agentId) ?? null
+  )
+}
+
+/** Agente de la tarjeta (o panel) que tiene el foco del teclado (`data-agent-id`), si lo hay. */
+function keyboardFocusedAgentId(): string | null {
+  if (typeof document === 'undefined') return null
+  const el = document.activeElement?.closest<HTMLElement>('[data-agent-id]')
+  return el?.dataset.agentId ?? null
+}
+
+/** Interfaz guardada de la última vez; null si no hay o no es válida. */
+function readSavedUi(): SavedUi | null {
+  try {
+    return parseSavedUi(globalThis.localStorage?.getItem(UI_STORAGE_KEY) ?? null)
+  } catch {
+    return null
+  }
+}
+
+const savedUi = readSavedUi()
 
 export const useStore = create<OrquestaState>()((rawSet, get) => {
   /** `set` con los paneles sincronizados (ver `syncPanes`). */
@@ -313,6 +410,54 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     })
   }
 
+  /**
+   * Quita de la sesión un agente cerrado y recarga el historial en el mismo cambio: pasa a dormido y su
+   * panel queda reservado.
+   */
+  const dismissFromSession = async (agentId: string): Promise<void> => {
+    const api = getApi()
+    await api.agents.dismiss(agentId)
+    const history = await api.agents.history().catch(() => null)
+    set((state) => ({
+      ...(history ? { history } : {}),
+      agents: state.agents.filter((a) => a.record.id !== agentId),
+      lastAgentByProject: Object.fromEntries(
+        Object.entries(state.lastAgentByProject).filter(([, id]) => id !== agentId)
+      )
+    }))
+  }
+
+  /**
+   * Un agente reanudado entra en la sesión y vuelve a su sitio de antes en los paneles de su proyecto
+   * (o al lado). Todo en un mismo cambio: si no, `syncPanes` olvidaría su sitio reservado.
+   */
+  const placeResumed = (info: AgentInfo): void => {
+    const { projectPath } = info.record
+    closeSettingsOf(projectPath)
+    set((state) => {
+      const key = layoutKey(state, projectPath)
+      const windows = detectWindows(state.appInfo?.platform)
+      const selectedProjectPath =
+        state.selectedProjectPath && samePath(state.selectedProjectPath, projectPath, windows)
+          ? state.selectedProjectPath
+          : projectPath
+      const item: Pane = { kind: 'agent', id: info.record.id }
+      return {
+        history: state.history.filter((r) => r.id !== info.record.id),
+        agents: [...state.agents.filter((a) => a.record.id !== info.record.id), info],
+        selectedProjectPath,
+        centerProc: null,
+        paneLayouts: {
+          ...state.paneLayouts,
+          [key]: restorePosition(layoutOf(state, projectPath), state.paneMemory[key] ?? [], item)
+        }
+      }
+    })
+    const state = get()
+    const space = containerOf(state.spaces, projectPath, state.isWindows())
+    if (space && space.id !== state.activeSpaceId) void state.setActiveSpace(space.id)
+  }
+
   /** Monta la terminal del servidor (sigue montada aunque se cierre su panel, para no perder salida). */
   const markServerOpened = (serverId: string): void => {
     set((state) =>
@@ -336,6 +481,14 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     activeAgentId: null,
     lastAgentByProject: {},
     paneLayouts: {},
+    paneMemory: {},
+    terminalEpoch: {},
+    rightTab: savedUi?.rightTab ?? 'agents',
+    history: [],
+    lastSessionDismissed: false,
+    resuming: [],
+    archiveFor: null,
+    resolvedTheme: 'dark',
     centerProc: null,
     servers: [],
     openedServerIds: [],
@@ -366,15 +519,21 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
           appInfo,
           ...applySpaces(spaces),
           agents: merged,
-          selectedProjectPath: get().selectedProjectPath ?? candidate?.record.projectPath ?? null,
+          selectedProjectPath:
+            get().selectedProjectPath ?? savedUi?.selectedProjectPath ?? candidate?.record.projectPath ?? null,
           initialized: true
         })
         await get().loadProjects()
       } catch (err) {
         set({ notice: errorMessage(err), initialized: true })
       }
-      // Aparte: un fallo aquí no impide abrir los agentes.
-      await Promise.all([loadPreferences(), loadServers(), get().refreshAuth()])
+      // Aparte: un fallo aquí no impide abrir los agentes. Los paneles guardados se recuperan cuando ya
+      // se conocen los agentes, los servidores y los dormidos.
+      await Promise.all([
+        loadPreferences(),
+        Promise.all([loadServers(), get().loadHistory()]).then(restoreUi),
+        get().refreshAuth()
+      ])
     },
 
     isWindows() {
@@ -629,14 +788,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       }
 
       try {
-        await api.agents.dismiss(agentId)
-        // Sus paneles desaparecen con él (`syncPanes`).
-        set((state) => ({
-          agents: state.agents.filter((a) => a.record.id !== agentId),
-          lastAgentByProject: Object.fromEntries(
-            Object.entries(state.lastAgentByProject).filter(([, id]) => id !== agentId)
-          )
-        }))
+        await dismissFromSession(agentId)
       } catch (err) {
         set({ notice: errorMessage(err) })
       }
@@ -758,6 +910,152 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
 
     closeNewAgent() {
       set({ newAgentFor: null })
+    },
+
+    setRightTab(tab) {
+      set({ rightTab: tab })
+    },
+
+    async loadHistory() {
+      try {
+        set({ history: await getApi().agents.history() })
+      } catch (err) {
+        set({ notice: `No se pudo cargar el historial de agentes: ${errorMessage(err)}` })
+      }
+    },
+
+    async resumeAgent(agentId) {
+      if (get().resuming.includes(agentId)) return
+      set((state) => ({ resuming: [...state.resuming, agentId] }))
+      try {
+        const { cols, rows } = procSize()
+        const info = await getApi().agents.resume(agentId, cols, rows)
+        placeResumed(info)
+        await get().loadHistory()
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      } finally {
+        set((state) => ({ resuming: state.resuming.filter((id) => id !== agentId) }))
+      }
+    },
+
+    async resumeAgents(agentIds) {
+      for (const id of agentIds) await get().resumeAgent(id)
+    },
+
+    requestArchive(agentId) {
+      const record = findRecord(get(), agentId)
+      if (!record) return
+      if (record.worktree) set({ archiveFor: agentId })
+      else void get().archiveAgent(agentId)
+    },
+
+    closeArchive() {
+      set({ archiveFor: null })
+    },
+
+    async archiveAgent(agentId) {
+      const api = getApi()
+      try {
+        const inSession = get().agents.find((a) => a.record.id === agentId)
+        if (inSession) {
+          if (isAlive(inSession.runtime.status)) return false
+          await dismissFromSession(agentId)
+        }
+        set({ history: await api.agents.archive(agentId) })
+        return true
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+        return false
+      }
+    },
+
+    async removeWorktree(agentId, force) {
+      try {
+        await getApi().agents.removeWorktree(agentId, force)
+      } catch (err) {
+        set({ notice: `El agente se archivó, pero no se pudo borrar su worktree: ${errorMessage(err)}` })
+      }
+    },
+
+    async restoreAgent(agentId) {
+      try {
+        set({ history: await getApi().agents.restore(agentId) })
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      }
+    },
+
+    async forgetAgent(agentId) {
+      const record = findRecord(get(), agentId)
+      if (!record) return
+      const ok = await get().askConfirm({
+        title: 'Quitar del historial',
+        message: `"${record.title}" se quita de Orquesta; la conversación y el worktree no se tocan.`,
+        confirmLabel: 'Quitar',
+        danger: true
+      })
+      if (!ok) return
+      try {
+        set({ history: await getApi().agents.forget(agentId) })
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      }
+    },
+
+    async restartAgents(agentIds) {
+      const api = getApi()
+      for (const id of agentIds) {
+        try {
+          const { cols, rows } = procSize()
+          const info = await api.agents.restart(id, cols, rows)
+          // Terminal nueva para la salida nueva (la anterior pudo quedar congelada al cerrarse).
+          set((state) => ({ terminalEpoch: { ...state.terminalEpoch, [id]: (state.terminalEpoch[id] ?? 0) + 1 } }))
+          get().upsertAgent(info)
+        } catch (err) {
+          set({ notice: errorMessage(err) })
+        }
+      }
+    },
+
+    dismissLastSession() {
+      set({ lastSessionDismissed: true })
+    },
+
+    applyRestoredPanes(paneLayouts, paneMemory) {
+      set({ paneLayouts, paneMemory })
+    },
+
+    runShortcut(action) {
+      const state = get()
+      const project = state.selectedProjectPath
+      switch (action.type) {
+        case 'new-agent':
+          if (project) void state.quickLaunchAgent(project)
+          return
+        case 'agent-n': {
+          if (!project) return
+          const live = agentsOfProject(state.agents, project, state.isWindows()).filter((a) =>
+            isAlive(a.runtime.status)
+          )
+          const agent = live[action.index]
+          if (agent) state.showInFocused({ kind: 'agent', id: agent.record.id })
+          return
+        }
+        case 'project-settings':
+          if (project) useSettingsStore.getState().open(project)
+          return
+        case 'close-agent':
+          if (state.activeAgentId) void state.closeOrDismissAgent(state.activeAgentId)
+          return
+        case 'open-beside': {
+          const id = keyboardFocusedAgentId() ?? state.activeAgentId
+          if (!id) return
+          const shown = selectedLayout(state).panes.some((p) => samePane(p, { kind: 'agent', id }))
+          if (!shown) state.openBeside({ kind: 'agent', id })
+          return
+        }
+      }
     },
 
     askConfirm(options) {
@@ -884,4 +1182,79 @@ export function connectBadge(): () => void {
   }
   update(useStore.getState())
   return useStore.subscribe(update)
+}
+
+/** Hasta recuperar los paneles guardados no se guarda nada (se perderían los de la última vez). */
+let uiRestored = false
+
+/**
+ * Recupera los paneles guardados: se pintan los que existen y el resto queda reservado (los agentes
+ * dormidos que vuelvan irán a su sitio; lo que ya no existe lo olvida `syncPanes`).
+ */
+function restoreUi(): void {
+  if (uiRestored) return
+  uiRestored = true
+  const saved = savedUi?.layouts ?? {}
+  const state = useStore.getState()
+  const agentIds = new Set(state.agents.map((a) => a.record.id))
+  const serverIds = new Set(state.servers.map((s) => s.config.id))
+  const exists = (pane: Pane): boolean => (pane.kind === 'agent' ? agentIds : serverIds).has(pane.id)
+  const paneLayouts = { ...state.paneLayouts }
+  const paneMemory = { ...state.paneMemory }
+  for (const [key, layout] of Object.entries(saved)) {
+    const visible = visibleLayout(layout, exists)
+    const current = paneLayouts[key]
+    // Lo guardado manda sobre el panel que se abrió solo al arrancar.
+    if (visible.panes.length > 0 && (!current || current.panes.length <= 1)) paneLayouts[key] = visible
+    paneMemory[key] = mergeMemory(paneLayouts[key]?.panes ?? [], layout.panes, () => true)
+  }
+  state.applyRestoredPanes(paneLayouts, paneMemory)
+}
+
+function savedLayouts(state: OrquestaState): Record<string, SavedLayout> {
+  const layouts: Record<string, SavedLayout> = {}
+  for (const key of new Set([...Object.keys(state.paneLayouts), ...Object.keys(state.paneMemory)])) {
+    const saved = toSavedLayout(state.paneLayouts[key] ?? EMPTY_LAYOUT, state.paneMemory[key] ?? [])
+    if (saved) layouts[key] = saved
+  }
+  return layouts
+}
+
+/** Guarda en `localStorage` el proyecto, la pestaña y los paneles (con un pequeño retardo). */
+export function connectUiMemory(): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const save = (): void => {
+    timer = null
+    const state = useStore.getState()
+    const ui: SavedUi = {
+      selectedProjectPath: state.selectedProjectPath,
+      rightTab: state.rightTab,
+      layouts: savedLayouts(state)
+    }
+    try {
+      localStorage.setItem(UI_STORAGE_KEY, JSON.stringify(ui))
+    } catch {
+      // Sin espacio o sin acceso: no es grave, solo no se recordará.
+    }
+  }
+  const unsubscribe = useStore.subscribe((state, prev) => {
+    if (!uiRestored) return
+    if (
+      state.selectedProjectPath === prev.selectedProjectPath &&
+      state.rightTab === prev.rightTab &&
+      state.paneLayouts === prev.paneLayouts &&
+      state.paneMemory === prev.paneMemory
+    ) {
+      return
+    }
+    if (timer !== null) clearTimeout(timer)
+    timer = setTimeout(save, 400)
+  })
+  return () => {
+    unsubscribe()
+    if (timer !== null) {
+      clearTimeout(timer)
+      save()
+    }
+  }
 }

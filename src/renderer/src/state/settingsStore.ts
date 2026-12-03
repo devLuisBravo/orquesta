@@ -50,6 +50,13 @@ export interface SettingsState {
   retryPreview(): Promise<void>
   confirmSave(): Promise<void>
   finishSave(outcome: SaveOutcome): void
+
+  /**
+   * Proyecto cuyo último guardado tenía avisos (p. ej. «se aplica al reiniciar»): se ofrece reiniciar
+   * sus agentes vivos. null = nada que ofrecer.
+   */
+  restartOfferFor: string | null
+  closeRestartOffer(): void
 }
 
 export const useSettingsStore = create<SettingsState>((set, get) => {
@@ -115,7 +122,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
       try {
         const overview = await getApi().config.apply(req.projectPath, req.edit, req.preview.baseHashes)
         if (get().overviewFor === req.projectPath) set({ overview, overviewError: null })
-        set({ save: null })
+        set({ save: null, restartOfferFor: req.preview.warnings.length > 0 ? req.projectPath : null })
         req.resolve('applied')
       } catch (err) {
         if (get().save?.edit !== req.edit) return
@@ -127,6 +134,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
       if (!req || req.phase === 'applying') return
       set({ save: null })
       req.resolve(outcome)
-    }
+    },
+
+    restartOfferFor: null,
+    closeRestartOffer: () => set({ restartOfferFor: null })
   }
 })

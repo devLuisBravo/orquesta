@@ -27,6 +27,39 @@
   --color-status-error: #f7768e;
 }
 
+/* Tema claro: los mismos tokens, redefinidos. Texto y estados con contraste suficiente sobre blanco. */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --color-bg: #fbfbfc;
+  --color-panel: #f2f3f6;
+  --color-raised: #e7e9ef;
+  --color-hover: #dfe2e9;
+  --color-line: #d3d7e0;
+  --color-fg: #1f2430;
+  --color-muted: #4b5465;
+  --color-dim: #6b7385;
+  --color-accent: #2f63d8;
+  --color-danger: #c8243f;
+  --color-warn: #9a5b00;
+
+  --color-status-idle: #6b7385;
+  --color-status-working: #2f63d8;
+  --color-status-needs-input: #d35a00;
+  --color-status-done: #2f7d18;
+  --color-status-closing: #8a92a3;
+  --color-status-closed: #b9bfcc;
+  --color-status-error: #c8243f;
+
+  --scrollbar: #c3c8d3;
+  --selection: #c9d6f5;
+}
+
+:root {
+  color-scheme: dark;
+  --scrollbar: #2a3040;
+  --selection: #2e3a55;
+}
+
 html,
 body,
 #root {
@@ -51,16 +84,16 @@ textarea {
 }
 
 ::selection {
-  background: #2e3a55;
+  background: var(--selection);
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #2a3040 transparent;
+  scrollbar-color: var(--scrollbar) transparent;
 }
 
 .xterm .xterm-viewport {
-  scrollbar-color: #2a3040 transparent;
+  scrollbar-color: var(--scrollbar) transparent;
 }
 
 .section-label {

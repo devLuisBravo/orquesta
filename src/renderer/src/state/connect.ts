@@ -1,0 +1,55 @@
+// Conexiones de la interfaz con el navegador: tema y atajos de teclado.
+import { setTerminalTheme } from '@renderer/components/terminal/terminalController'
+import { resolveTheme } from '@renderer/lib/theme'
+import { agentPalette } from '@renderer/lib/agentColors'
+import { isMacPlatform, matchShortcut } from '@renderer/lib/shortcuts'
+import { useStore } from './store'
+
+/**
+ * Aplica el tema de los ajustes: `data-theme` en `<html>` (tokens de `styles.css`) y el de las terminales.
+ * Con `system`, sigue a `prefers-color-scheme` y a sus cambios.
+ */
+export function connectTheme(): () => void {
+  const media = window.matchMedia('(prefers-color-scheme: dark)')
+  const apply = (): void => {
+    const resolved = resolveTheme(useStore.getState().settings.theme, media.matches)
+    const root = document.documentElement
+    root.dataset.theme = resolved
+    for (const [color, hex] of Object.entries(agentPalette(resolved))) root.style.setProperty(`--agent-${color}`, hex)
+    setTerminalTheme(resolved)
+    if (useStore.getState().resolvedTheme !== resolved) useStore.setState({ resolvedTheme: resolved })
+  }
+  apply()
+  media.addEventListener('change', apply)
+  const unsubscribe = useStore.subscribe((state, prev) => {
+    if (state.settings.theme !== prev.settings.theme) apply()
+  })
+  return () => {
+    media.removeEventListener('change', apply)
+    unsubscribe()
+  }
+}
+
+/** Hay un diálogo modal abierto: los atajos no actúan por debajo. */
+function modalOpen(): boolean {
+  return document.querySelector('[aria-modal="true"]') !== null
+}
+
+/**
+ * Atajos de la app. En fase de captura sobre `window`: llegan antes que la terminal (xterm) y no siguen.
+ * Ver `lib/shortcuts`.
+ */
+export function connectShortcuts(): () => void {
+  const onKeyDown = (event: KeyboardEvent): void => {
+    const platform = useStore.getState().appInfo?.platform
+    const mac = platform ? platform === 'darwin' : isMacPlatform()
+    const action = matchShortcut(event, mac)
+    if (!action) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.repeat || modalOpen()) return
+    useStore.getState().runShortcut(action)
+  }
+  window.addEventListener('keydown', onKeyDown, true)
+  return () => window.removeEventListener('keydown', onKeyDown, true)
+}

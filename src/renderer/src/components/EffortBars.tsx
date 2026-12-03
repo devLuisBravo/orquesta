@@ -1,5 +1,7 @@
 import type { EffortLevel } from '@shared/types'
-import { EFFORT_RAINBOW, effortBars, effortGlow, effortLabelColor, effortTooltip } from '@renderer/lib/effort'
+import { effortBars, effortGlow, effortLabelColor, effortRainbow, effortTooltip } from '@renderer/lib/effort'
+import type { ResolvedTheme } from '@renderer/lib/theme'
+import { useStore } from '@renderer/state/store'
 
 interface EffortBarsProps {
   level: EffortLevel | null
@@ -15,11 +17,13 @@ const HEIGHTS: Record<'sm' | 'md', number[]> = {
 const WIDTH = { sm: 2.5, md: 3 }
 const GAP = { sm: 1, md: 1.5 }
 
-const RAINBOW_TEXT: React.CSSProperties = {
-  backgroundImage: `linear-gradient(90deg, ${EFFORT_RAINBOW.join(', ')})`,
-  backgroundClip: 'text',
-  WebkitBackgroundClip: 'text',
-  color: 'transparent'
+function rainbowText(theme: ResolvedTheme): React.CSSProperties {
+  return {
+    backgroundImage: `linear-gradient(90deg, ${effortRainbow(theme).join(', ')})`,
+    backgroundClip: 'text',
+    WebkitBackgroundClip: 'text',
+    color: 'transparent'
+  }
 }
 
 /**
@@ -27,9 +31,10 @@ const RAINBOW_TEXT: React.CSSProperties = {
  * (low 1 … max 5). Solo spans: puede ir dentro de un botón.
  */
 export function EffortBars({ level, size = 'md', showLabel = false }: EffortBarsProps): React.JSX.Element {
+  const theme = useStore((s) => s.resolvedTheme)
   const tooltip = effortTooltip(level)
-  const glow = effortGlow(level)
-  const labelColor = level ? effortLabelColor(level) : null
+  const glow = effortGlow(level, theme)
+  const labelColor = level ? effortLabelColor(level, theme) : null
   return (
     <span className="inline-flex shrink-0 items-center gap-1" title={tooltip} aria-label={tooltip} role="img">
       <span
@@ -37,7 +42,7 @@ export function EffortBars({ level, size = 'md', showLabel = false }: EffortBars
         style={{ gap: GAP[size], height: HEIGHTS[size][4], filter: glow ?? undefined }}
         aria-hidden
       >
-        {effortBars(level).map((bar, i) => (
+        {effortBars(level, theme).map((bar, i) => (
           <span
             key={i}
             className={`block rounded-[1px] ${bar.filled ? '' : 'bg-dim/35'}`}
@@ -52,7 +57,7 @@ export function EffortBars({ level, size = 'md', showLabel = false }: EffortBars
       {showLabel && level && (
         <span
           className="text-[10px] leading-none"
-          style={labelColor ? { color: labelColor } : RAINBOW_TEXT}
+          style={labelColor ? { color: labelColor } : rainbowText(theme)}
           aria-hidden
         >
           {level}

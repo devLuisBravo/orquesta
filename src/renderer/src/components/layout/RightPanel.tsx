@@ -1,16 +1,16 @@
-import { useState } from 'react'
 import { agentsOfProject, selectedLayout, useStore } from '@renderer/state/store'
 import { baseName } from '@renderer/lib/format'
 import { useNow } from '@renderer/lib/clock'
+import { conversationGone } from '@renderer/lib/history'
+import type { RightTab } from '@renderer/lib/uiMemory'
 import { GearIcon, RobotIcon, ServerIcon } from '../icons'
 import { NewAgentButton } from '../NewAgentButton'
 import { AgentCard } from '../AgentCard'
+import { ProjectHistory } from '../ProjectHistory'
 import { ServerPanel } from '../ServerPanel'
 import { SettingsSectionList } from '../settings/SettingsSectionList'
 
-type PanelTab = 'agents' | 'server' | 'settings'
-
-const TABS: { id: PanelTab; label: string; Icon: typeof GearIcon }[] = [
+const TABS: { id: RightTab; label: string; Icon: typeof GearIcon }[] = [
   { id: 'agents', label: 'Agentes', Icon: RobotIcon },
   { id: 'server', label: 'Servidor', Icon: ServerIcon },
   { id: 'settings', label: 'Ajustes', Icon: GearIcon }
@@ -21,7 +21,8 @@ function PickProject(): React.JSX.Element {
 }
 
 export function RightPanel(): React.JSX.Element {
-  const [tab, setTab] = useState<PanelTab>('agents')
+  const tab = useStore((s) => s.rightTab)
+  const setTab = useStore((s) => s.setRightTab)
   const selectedProjectPath = useStore((s) => s.selectedProjectPath)
   const projects = useStore((s) => s.projects)
   const allAgents = useStore((s) => s.agents)
@@ -31,6 +32,7 @@ export function RightPanel(): React.JSX.Element {
   const openBeside = useStore((s) => s.openBeside)
   const setAgentColor = useStore((s) => s.setAgentColor)
   const renameAgent = useStore((s) => s.renameAgent)
+  const requestArchive = useStore((s) => s.requestArchive)
   const windows = useStore((s) => s.isWindows())
   const now = useNow()
 
@@ -88,25 +90,31 @@ export function RightPanel(): React.JSX.Element {
         {tab === 'agents' &&
           (!selectedProjectPath ? (
             <PickProject />
-          ) : agents.length === 0 ? (
-            <p className="p-3 text-dim">Este proyecto no tiene agentes abiertos.</p>
           ) : (
-            <ul className="flex flex-col gap-1.5 p-2">
-              {agents.map((agent) => (
-                <li key={agent.record.id}>
-                  <AgentCard
-                    agent={agent}
-                    active={agent.record.id === activeAgentId}
-                    shown={layout.panes.some((p) => p.kind === 'agent' && p.id === agent.record.id)}
-                    now={now}
-                    onActivate={() => showInFocused({ kind: 'agent', id: agent.record.id })}
-                    onOpenBeside={() => openBeside({ kind: 'agent', id: agent.record.id })}
-                    onColorChange={(color) => void setAgentColor(agent.record.id, color)}
-                    onRename={(title) => void renameAgent(agent.record.id, title)}
-                  />
-                </li>
-              ))}
-            </ul>
+            <>
+              {agents.length === 0 ? (
+                <p className="p-3 text-dim">Este proyecto no tiene agentes abiertos.</p>
+              ) : (
+                <ul className="flex flex-col gap-1.5 p-2">
+                  {agents.map((agent) => (
+                    <li key={agent.record.id} data-agent-id={agent.record.id}>
+                      <AgentCard
+                        agent={agent}
+                        active={agent.record.id === activeAgentId}
+                        shown={layout.panes.some((p) => p.kind === 'agent' && p.id === agent.record.id)}
+                        now={now}
+                        onActivate={() => showInFocused({ kind: 'agent', id: agent.record.id })}
+                        onOpenBeside={() => openBeside({ kind: 'agent', id: agent.record.id })}
+                        onColorChange={(color) => void setAgentColor(agent.record.id, color)}
+                        onRename={(title) => void renameAgent(agent.record.id, title)}
+                        onArchive={conversationGone(agent) ? () => requestArchive(agent.record.id) : undefined}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <ProjectHistory projectPath={selectedProjectPath} />
+            </>
           ))}
       </div>
 

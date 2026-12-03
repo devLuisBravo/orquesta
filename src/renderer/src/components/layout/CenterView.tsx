@@ -8,7 +8,7 @@ import { SERVER_STYLE, isServerActive } from '@renderer/lib/servers'
 import { useNow } from '@renderer/lib/clock'
 import { SETUP_TASK_LABEL, setupStatusText } from '@renderer/lib/setup'
 import { clampPercent, CONTEXT_TOOLTIP } from '@renderer/lib/metrics'
-import { AGENT_COLOR_HEX, agentColor, withAlpha } from '@renderer/lib/agentColors'
+import { agentColor, agentColorMix } from '@renderer/lib/agentColors'
 import { paneIndex, paneRects, type CellRect, type Pane } from '@renderer/lib/panes'
 import { BranchIcon, CloseIcon, MaximizeIcon, PowerIcon, RestoreIcon } from '../icons'
 import { StatusDot } from '../StatusDot'
@@ -137,7 +137,6 @@ function AgentPaneHeader({
   const label = stateLabel(state, runtime, now)
   const alive = isAlive(runtime.status)
   const color = agentColor(record)
-  const hex = AGENT_COLOR_HEX[color]
   const closeTitle = runtime.status === 'closing' ? 'Cerrando…' : alive ? 'Cerrar agente' : 'Quitar agente'
 
   return (
@@ -146,8 +145,8 @@ function AgentPaneHeader({
       className="@container flex shrink-0 items-center gap-2 border-b border-line pr-1 pl-1.5"
       style={{
         height: HEADER_HEIGHT,
-        backgroundColor: withAlpha(hex, focused ? 0.16 : 0.06),
-        boxShadow: `inset 3px 0 0 ${withAlpha(hex, focused ? 1 : 0.55)}`
+        backgroundColor: agentColorMix(color, focused ? 0.16 : 0.06),
+        boxShadow: `inset 3px 0 0 ${agentColorMix(color, focused ? 1 : 0.55)}`
       }}
     >
       <AgentColorPicker
@@ -357,9 +356,9 @@ function PaneFrame({
   const focusPane = useStore((s) => s.focusPane)
   const title = resolved.kind === 'agent' ? resolved.agent.record.title : `Servidor ${resolved.server.config.name}`
   const controls: PaneControlsProps = { index, maximized, closable, title }
-  const hex = resolved.kind === 'agent' ? AGENT_COLOR_HEX[agentColor(resolved.agent.record)] : null
-  const borderColor = hex
-    ? withAlpha(hex, focused ? 0.85 : 0.3)
+  const color = resolved.kind === 'agent' ? agentColor(resolved.agent.record) : null
+  const borderColor = color
+    ? agentColorMix(color, focused ? 0.85 : 0.3)
     : focused
       ? 'var(--color-accent)'
       : 'var(--color-line)'
@@ -402,6 +401,7 @@ export function CenterView(): React.JSX.Element {
   const selectedProjectPath = useStore((s) => s.selectedProjectPath)
   const layout = useStore(selectedLayout)
   const focusPane = useStore((s) => s.focusPane)
+  const terminalEpoch = useStore((s) => s.terminalEpoch)
   const settingsFor = useSettingsStore((s) => s.openFor)
 
   const setupList = Object.values(setupTasks).filter((t): t is SetupTaskInfo => t !== undefined)
@@ -453,7 +453,7 @@ export function CenterView(): React.JSX.Element {
           const place = placement({ kind: 'agent', id: agent.record.id })
           return (
             <TerminalView
-              key={`agent:${agent.record.id}`}
+              key={`agent:${agent.record.id}:${terminalEpoch[agent.record.id] ?? 0}`}
               kind="agent"
               id={agent.record.id}
               visible={place !== null}
