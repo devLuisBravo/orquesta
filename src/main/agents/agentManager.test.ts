@@ -121,6 +121,7 @@ describe('AgentManager', () => {
       errorMessage: null,
       activity: 'idle',
       activitySince: '2026-12-03T10:00:00.000Z',
+      waiting: null,
       sessionId: IDS[0],
       model: null,
       contextPercent: null,
@@ -449,6 +450,64 @@ describe('AgentManager: hooks, status line y tokens (Fase 2)', () => {
       { agentId: id, kind: 'done' }
     ])
     expect(updates.map((u) => u.runtime.activity)).toEqual(['idle', 'working', 'needs-input', 'working', 'done'])
+  })
+
+  it('Stop con tareas en segundo plano → waiting sin aviso; runtime.waiting se rellena, se actualiza y se vacía', () => {
+    const { manager, updates, alerts } = setup()
+    manager.launch(PLAN)
+    const id = IDS[0] as string
+    manager.applyHook(id, hook('UserPromptSubmit'))
+    const sub = { type: 'subagent', description: 'Revisar tests' }
+    const shell = { type: 'shell', description: 'npm run dev' }
+    manager.applyHook(id, hook('Stop', { backgroundTasks: [sub, shell], sessionCrons: 1 }))
+    expect(manager.get(id).runtime).toMatchObject({ activity: 'waiting', waiting: { tasks: [sub, shell], crons: 1, goal: false } })
+    expect(alerts).toEqual([])
+    // Otro Stop en waiting: cambia lo que espera y se emite aunque la actividad no cambie.
+    const count = updates.length
+    manager.applyHook(id, hook('Stop', { backgroundTasks: [shell], sessionCrons: 1 }))
+    expect(updates.length).toBe(count + 1)
+    expect(updates.at(-1)?.runtime.waiting).toEqual({ tasks: [shell], crons: 1, goal: false })
+    // Mismo Stop otra vez: nada que emitir.
+    manager.applyHook(id, hook('Stop', { backgroundTasks: [shell], sessionCrons: 1 }))
+    expect(updates.length).toBe(count + 1)
+    // Un subagente no lo saca de waiting; el principal sí.
+    manager.applyHook(id, hook('PreToolUse', { agentId: 'sub-1', toolName: 'Read', agentType: 'Explore' }))
+    expect(manager.get(id).runtime.activity).toBe('waiting')
+    manager.applyHook(id, hook('UserPromptSubmit'))
+    expect(manager.get(id).runtime).toMatchObject({ activity: 'working', waiting: null })
+    manager.applyHook(id, hook('Stop', { backgroundTasks: [], sessionCrons: 0 }))
+    expect(manager.get(id).runtime).toMatchObject({ activity: 'done', waiting: null })
+    expect(alerts).toEqual([{ agentId: id, kind: 'done' }])
+  })
+
+  it('Stop sin background_tasks (Claude Code antiguo): los subagentes en marcha del tracker → waiting', () => {
+    const { manager, alerts } = setup()
+    manager.launch(PLAN)
+    const id = IDS[0] as string
+    manager.applyHook(id, hook('UserPromptSubmit'))
+    manager.applyHook(id, hook('SubagentStart', { agentId: 'sub-1', agentType: 'Explore' }))
+    manager.applyHook(id, hook('Stop'))
+    expect(manager.get(id).runtime).toMatchObject({ activity: 'waiting', waiting: { tasks: [{ type: 'subagent' }], crons: 0, goal: false } })
+    expect(alerts).toEqual([])
+    manager.applyHook(id, hook('SubagentStop', { agentId: 'sub-1', agentType: 'Explore' }))
+    expect(manager.get(id).runtime.activity).toBe('waiting')
+    // El resultado del subagente vuelve como un turno nuevo.
+    manager.applyHook(id, hook('UserPromptSubmit'))
+    manager.applyHook(id, hook('Stop'))
+    expect(manager.get(id).runtime).toMatchObject({ activity: 'done', waiting: null })
+    expect(alerts).toEqual([{ agentId: id, kind: 'done' }])
+  })
+
+  it('/goal: Stop sin tareas → waiting con goal; idle_prompt → done con aviso', () => {
+    const { manager, alerts } = setup()
+    manager.launch(PLAN)
+    const id = IDS[0] as string
+    manager.applyHook(id, hook('UserPromptSubmit', { prompt: '/goal los tests pasan' }))
+    manager.applyHook(id, hook('Stop', { backgroundTasks: [], sessionCrons: 0 }))
+    expect(manager.get(id).runtime).toMatchObject({ activity: 'waiting', waiting: { tasks: [], crons: 0, goal: true } })
+    manager.applyHook(id, hook('Notification', { notificationType: 'idle_prompt' }))
+    expect(manager.get(id).runtime).toMatchObject({ activity: 'done', waiting: null })
+    expect(alerts).toEqual([{ agentId: id, kind: 'done' }])
   })
 
   it('Stop del principal: último mensaje y resumen; UserPromptSubmit los borra; los de subagentes no cuentan', () => {

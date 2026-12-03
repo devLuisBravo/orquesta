@@ -4,15 +4,19 @@ import { isAlive } from './format'
 import { containerOf } from './paths'
 import { mostUrgentState, visibleState, type VisibleState } from './agentState'
 
-/** Orden de la bandeja: te necesita, error, terminado, trabajando, en espera (y cerrándose al final). */
+/**
+ * Orden de la bandeja: te necesita, error, terminado, trabajando, esperando, en espera (y cerrándose al
+ * final).
+ */
 const TRAY_ORDER: Record<VisibleState, number> = {
   'needs-input': 0,
   failed: 1,
   done: 2,
   working: 3,
-  idle: 4,
-  closing: 5,
-  closed: 6
+  waiting: 4,
+  idle: 5,
+  closing: 6,
+  closed: 7
 }
 
 /** Agentes vivos ordenados por urgencia; dentro de cada estado, el que lleva más tiempo en él primero. */

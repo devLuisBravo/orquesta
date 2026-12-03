@@ -58,7 +58,10 @@ export function createHookRouter(deps: HookRouterDeps): HookServerHandlers {
         toolUseId: payload.toolUseId,
         toolSummary: payload.toolSummary,
         agentToolInput: payload.agentToolInput,
-        agentToolResponseId: payload.agentToolResponseId
+        agentToolResponseId: payload.agentToolResponseId,
+        prompt: payload.prompt,
+        backgroundTasks: payload.backgroundTasks,
+        sessionCrons: payload.sessionCrons
       })
       if (payload.transcriptPath) deps.usage.track(id, payload.transcriptPath)
       if (USAGE_EVENTS.has(event)) deps.usage.refresh(id)

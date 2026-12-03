@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentActivity, AgentStatus } from '@shared/types'
-import { formatElapsed, mostUrgentState, needsInputCount, stateLabel, visibleState } from './agentState'
+import {
+  formatElapsed,
+  mostUrgentState,
+  needsInputCount,
+  stateLabel,
+  visibleState,
+  waitingDetail
+} from './agentState'
 import { accountLabel, errorBanner, formatTokens, installCommand, visibleTokens } from './format'
 
 const rt = (status: AgentStatus, activity: AgentActivity = 'idle') => ({ status, activity })
@@ -13,7 +20,7 @@ describe('visibleState', () => {
   })
 
   it('vivo: se pinta la actividad', () => {
-    for (const a of ['idle', 'working', 'needs-input', 'done', 'failed'] as const) {
+    for (const a of ['idle', 'working', 'waiting', 'needs-input', 'done', 'failed'] as const) {
       expect(visibleState(rt('running', a))).toBe(a)
     }
   })
@@ -25,6 +32,12 @@ describe('mostUrgentState', () => {
     expect(mostUrgentState(['done', 'working', 'failed'])).toBe('failed')
     expect(mostUrgentState(['done', 'idle', 'working'])).toBe('working')
     expect(mostUrgentState(['idle', 'done'])).toBe('done')
+  })
+
+  it('esperando (azul hueco) va entre trabajando y terminado', () => {
+    expect(mostUrgentState(['waiting', 'working'])).toBe('working')
+    expect(mostUrgentState(['done', 'waiting', 'idle'])).toBe('waiting')
+    expect(mostUrgentState(['waiting', 'failed'])).toBe('failed')
   })
 
   it('null si no hay ninguno encendido', () => {
@@ -54,6 +67,43 @@ describe('formatElapsed / stateLabel', () => {
     const since = { activitySince: '2026-12-03T10:00:00.000Z' }
     expect(stateLabel('working', since, t0 + 4 * 60_000)).toBe('trabajando · 4m')
     expect(stateLabel('needs-input', since, t0 + 4 * 60_000)).toBe('te necesita')
+  })
+
+  it('"esperando" lleva lo que espera, si se sabe', () => {
+    const since = { activitySince: '2026-12-03T10:00:00.000Z' }
+    const waiting = { tasks: [{ type: 'subagent', description: null }, { type: 'subagent', description: 'x' }], crons: 0, goal: false }
+    expect(stateLabel('waiting', { ...since, waiting }, t0)).toBe('esperando · 2 subagentes')
+    expect(stateLabel('waiting', { ...since, waiting: null }, t0)).toBe('esperando')
+    expect(stateLabel('waiting', since, t0)).toBe('esperando')
+  })
+})
+
+describe('waitingDetail', () => {
+  const task = (type: string) => ({ type, description: null })
+  it('un solo tipo: cantidad y nombre con plural', () => {
+    expect(waitingDetail({ tasks: [task('subagent')], crons: 0, goal: false })).toBe('1 subagente')
+    expect(waitingDetail({ tasks: [task('shell')], crons: 0, goal: false })).toBe('1 comando')
+    expect(waitingDetail({ tasks: [task('shell'), task('shell')], crons: 0, goal: false })).toBe('2 comandos')
+    expect(waitingDetail({ tasks: [task('monitor'), task('monitor')], crons: 0, goal: false })).toBe('2 monitores')
+  })
+
+  it('tipos mezclados o desconocidos: tareas', () => {
+    expect(waitingDetail({ tasks: [task('subagent'), task('shell'), task('monitor')], crons: 0, goal: false })).toBe(
+      '3 tareas'
+    )
+    expect(waitingDetail({ tasks: [task('raro')], crons: 0, goal: false })).toBe('1 tarea')
+  })
+
+  it('programado y objetivo, solos o juntos', () => {
+    expect(waitingDetail({ tasks: [], crons: 2, goal: false })).toBe('programado')
+    expect(waitingDetail({ tasks: [], crons: 0, goal: true })).toBe('objetivo')
+    expect(waitingDetail({ tasks: [task('subagent')], crons: 1, goal: true })).toBe('1 subagente, programado, objetivo')
+  })
+
+  it('null sin nada que contar', () => {
+    expect(waitingDetail(null)).toBeNull()
+    expect(waitingDetail(undefined)).toBeNull()
+    expect(waitingDetail({ tasks: [], crons: 0, goal: false })).toBeNull()
   })
 })
 

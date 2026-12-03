@@ -28,11 +28,29 @@ export type AgentStatus = (typeof AGENT_STATUSES)[number]
 
 /**
  * Qué está haciendo el agente según los hooks (Fase 2). Independiente del estado del proceso:
- * idle = gris (nuevo o tras /clear), working = azul, needs-input = naranja, done = verde, failed = rojo.
- * Un proceso `closed`/`error` manda sobre la actividad al pintar.
+ * idle = gris (nuevo o tras /clear), working = azul, needs-input = naranja, done = verde, failed = rojo,
+ * waiting = azul hueco (terminó su turno pero espera trabajo en segundo plano, tareas programadas o un
+ * `/goal`: volverá a trabajar solo). Un proceso `closed`/`error` manda sobre la actividad al pintar.
  */
-export const AGENT_ACTIVITIES = ['idle', 'working', 'needs-input', 'done', 'failed'] as const
+export const AGENT_ACTIVITIES = ['idle', 'working', 'needs-input', 'done', 'failed', 'waiting'] as const
 export type AgentActivity = (typeof AGENT_ACTIVITIES)[number]
+
+/** Tarea en segundo plano sin terminar (`background_tasks` del hook `Stop`). */
+export interface AgentBackgroundTask {
+  /** `subagent`, `shell`, `monitor`, `workflow`, `teammate`… (tal cual llega). */
+  type: string
+  /** `description` (o `name`/`command` si no hay), recortada; null si no trae nada. */
+  description: string | null
+}
+
+/** Por qué un agente está en `waiting`. Solo con esa actividad; si no, null. */
+export interface AgentWaiting {
+  tasks: AgentBackgroundTask[]
+  /** Tareas programadas de la sesión (`session_crons`: `/loop`, `ScheduleWakeup`, CronCreate). */
+  crons: number
+  /** Hay un `/goal` activo. */
+  goal: boolean
+}
 
 /** Tokens acumulados del agente (sesión principal + subagentes), deduplicados por `message.id`. */
 export interface TokenUsage {
@@ -424,6 +442,8 @@ export interface AgentRuntimeState {
   activity: AgentActivity
   /** ISO del último cambio de actividad ("trabajando · 4m"). */
   activitySince: string
+  /** Qué espera (solo con `activity === 'waiting'`); null en otro caso. */
+  waiting: AgentWaiting | null
   /** `session_id` actual (= `record.id` hasta el primer `/clear`). */
   sessionId: string
   /** `model.display_name` de la status line. */

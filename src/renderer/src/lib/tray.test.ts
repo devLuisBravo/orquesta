@@ -17,9 +17,18 @@ describe('trayAgents', () => {
       agent('need-new', 'needs-input', '2026-01-01T10:00:00Z'),
       agent('done', 'done', '2026-01-01T09:00:00Z'),
       agent('need-old', 'needs-input', '2026-01-01T08:00:00Z'),
-      agent('fail', 'failed', '2026-01-01T11:00:00Z')
+      agent('fail', 'failed', '2026-01-01T11:00:00Z'),
+      agent('wait', 'waiting', '2026-01-01T08:00:00Z')
     ]
-    expect(trayAgents(list).map((a) => a.record.id)).toEqual(['need-old', 'need-new', 'fail', 'done', 'work', 'idle'])
+    expect(trayAgents(list).map((a) => a.record.id)).toEqual([
+      'need-old',
+      'need-new',
+      'fail',
+      'done',
+      'work',
+      'wait',
+      'idle'
+    ])
   })
 
   it('solo los vivos', () => {

@@ -14,6 +14,7 @@ describe('startedNewTurn', () => {
     expect(startedNewTurn('done', 'working')).toBe(true)
     expect(startedNewTurn('idle', 'working')).toBe(true)
     expect(startedNewTurn('failed', 'working')).toBe(true)
+    expect(startedNewTurn('waiting', 'working')).toBe(true)
   })
 
   it('dentro del mismo turno o sin cambio, no', () => {
