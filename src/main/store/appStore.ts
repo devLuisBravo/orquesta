@@ -3,7 +3,17 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { AgentRecordSchema, AppSettingsSchema, DevServerConfigSchema, SpaceSchema } from '@shared/schemas'
+import { SETTINGS_SCOPES } from '@shared/config'
+import type { DisabledHook } from '@shared/config'
+import {
+  AgentRecordSchema,
+  AppSettingsSchema,
+  DevServerConfigSchema,
+  IdSchema,
+  JsonValueSchema,
+  PathSchema,
+  SpaceSchema
+} from '@shared/schemas'
 import type { AgentRecord, AppSettings, DevServerConfig, Space, SpacesState } from '@shared/types'
 import { DEFAULT_APP_SETTINGS } from '@shared/types'
 
@@ -21,16 +31,55 @@ const StoreFileSchema = z.object({
   // no deben hacer que se aparte todo el archivo como corrupto; se normalizan al cargar.
   settings: z.unknown().optional(),
   // Fase 3. Opcional; cada servidor se valida por separado y los que no valgan se descartan.
-  servers: z.array(z.unknown()).optional()
+  servers: z.array(z.unknown()).optional(),
+  // Fase 4. Hooks desactivados desde la app (su copia); igual que los servidores, uno a uno.
+  disabledHooks: z.array(z.unknown()).optional()
 })
 
-export type StoreData = Omit<z.infer<typeof StoreFileSchema>, 'settings' | 'servers'> & {
+export type StoreData = Omit<z.infer<typeof StoreFileSchema>, 'settings' | 'servers' | 'disabledHooks'> & {
   settings: AppSettings
   servers: DevServerConfig[]
+  disabledHooks: DisabledHook[]
 }
 
 export function emptyStoreData(): StoreData {
-  return { version: 1, spaces: [], activeSpaceId: null, agents: [], settings: { ...DEFAULT_APP_SETTINGS }, servers: [] }
+  return {
+    version: 1,
+    spaces: [],
+    activeSpaceId: null,
+    agents: [],
+    settings: { ...DEFAULT_APP_SETTINGS },
+    servers: [],
+    disabledHooks: []
+  }
+}
+
+export const DisabledHookSchema: z.ZodType<DisabledHook> = z.object({
+  id: IdSchema,
+  projectPath: PathSchema,
+  scope: z.enum(SETTINGS_SCOPES),
+  // Puede ser un evento más nuevo que la lista documentada.
+  event: z.string().regex(/^[A-Za-z]{1,64}$/),
+  matcher: z.string(),
+  hook: z.record(z.string(), JsonValueSchema),
+  disabledAt: z.string()
+})
+
+/** Hooks desactivados que validan; el resto se descarta uno a uno. */
+export function normalizeDisabledHooks(raw: unknown[] | undefined): { hooks: DisabledHook[]; dropped: number } {
+  const hooks: DisabledHook[] = []
+  let dropped = 0
+  const seen = new Set<string>()
+  for (const item of raw ?? []) {
+    const parsed = DisabledHookSchema.safeParse(item)
+    if (parsed.success && !seen.has(parsed.data.id)) {
+      seen.add(parsed.data.id)
+      hooks.push(parsed.data)
+    } else {
+      dropped++
+    }
+  }
+  return { hooks, dropped }
 }
 
 /** Servidores guardados que validan; el resto se descarta uno a uno (sin apartar el archivo). */
@@ -120,7 +169,11 @@ export class AppStore {
       const parsed = StoreFileSchema.parse(JSON.parse(raw.replace(/^\uFEFF/, '')))
       const { servers, dropped } = normalizeServers(parsed.servers)
       if (dropped > 0) console.warn(`[appStore] Se descartan ${dropped} servidores no válidos de ${STORE_FILE}.`)
-      this.data = { ...parsed, settings: normalizeSettings(parsed.settings), servers }
+      const disabled = normalizeDisabledHooks(parsed.disabledHooks)
+      if (disabled.dropped > 0) {
+        console.warn(`[appStore] Se descartan ${disabled.dropped} hooks desactivados no válidos de ${STORE_FILE}.`)
+      }
+      this.data = { ...parsed, settings: normalizeSettings(parsed.settings), servers, disabledHooks: disabled.hooks }
     } catch (error) {
       const backup = `${this.file}.corrupt-${timestampForFile(new Date())}`
       console.warn(`[appStore] ${STORE_FILE} no es válido; se copia a ${backup} y se empieza vacío.`, error)
@@ -190,6 +243,15 @@ export class AppStore {
 
   setServers(servers: DevServerConfig[]): void {
     this.data.servers = servers.map((s) => structuredClone(s))
+    this.scheduleSave()
+  }
+
+  getDisabledHooks(): DisabledHook[] {
+    return this.data.disabledHooks.map((h) => structuredClone(h))
+  }
+
+  setDisabledHooks(hooks: DisabledHook[]): void {
+    this.data.disabledHooks = hooks.map((h) => structuredClone(h))
     this.scheduleSave()
   }
 

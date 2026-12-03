@@ -1,9 +1,11 @@
 // Agentes vivos de esta ejecución: PTYs, lotes de salida, buffer de repetición, salida limpia y kill.
 
 import { randomUUID } from 'node:crypto'
+import { AGENT_COLORS } from '@shared/types'
 import type {
   AgentAlert,
   AgentBufferSnapshot,
+  AgentColor,
   AgentDataEvent,
   AgentInfo,
   AgentKind,
@@ -18,6 +20,7 @@ import type {
 import { worktreeBranch } from '@shared/slug'
 import type { Env } from '../env/shellEnv'
 import type { PtyFactory, PtyProcess } from '../pty/ptyFactory'
+import { samePath } from '../spaces/scanRepos'
 import { INITIAL_ACTIVITY, nextActivity } from './activity'
 import type { ActivityState, HookEventName } from './activity'
 import { buildClaudeArgs, buildSpawnCommand } from './buildArgs'
@@ -86,6 +89,8 @@ export interface AgentLaunchPlan {
   model?: string | null
   effort?: EffortLevel | null
   permissionMode?: PermissionMode | null
+  /** Omitido: el primero de `AGENT_COLORS` que no usa ningún agente vivo del proyecto. */
+  color?: AgentColor | null
   cols?: number
   rows?: number
   /** Hooks y status line de Orquesta. null si el servidor de hooks no arrancó. */
@@ -168,6 +173,18 @@ export function buildPtyEnv(base: Env): Env {
   return env
 }
 
+/**
+ * Color de un agente nuevo: el primero de `AGENT_COLORS` que no usa ningún agente vivo del mismo
+ * proyecto; si están todos en uso, el menos usado (el primero de la lista en caso de empate).
+ */
+export function pickAgentColor(used: readonly (AgentColor | undefined)[]): AgentColor {
+  const counts = new Map<AgentColor, number>(AGENT_COLORS.map((c) => [c, 0]))
+  for (const c of used) if (c !== undefined && counts.has(c)) counts.set(c, (counts.get(c) as number) + 1)
+  let best: AgentColor = AGENT_COLORS[0]
+  for (const c of AGENT_COLORS) if ((counts.get(c) as number) < (counts.get(best) as number)) best = c
+  return best
+}
+
 export class AgentManager {
   private readonly agents = new Map<string, AgentEntry>()
   private readonly opts: AgentManagerOptions
@@ -201,6 +218,9 @@ export class AgentManager {
 
   launch(plan: AgentLaunchPlan): AgentInfo {
     const id = this.newId()
+    const color =
+      plan.color ??
+      pickAgentColor(this.liveAgents((r) => samePath(r.projectPath, plan.projectPath)).map((r) => r.color))
     const record: AgentRecord = {
       id,
       title: plan.title,
@@ -213,7 +233,8 @@ export class AgentManager {
       effort: plan.effort ?? null,
       permissionMode: plan.permissionMode ?? null,
       createdAt: this.now().toISOString(),
-      lastStatus: 'running'
+      lastStatus: 'running',
+      color
     }
     let resolveExited: () => void = () => undefined
     const exited = new Promise<void>((r) => (resolveExited = r))
@@ -297,6 +318,18 @@ export class AgentManager {
     this.deps.persist(record)
     if (entry.runtime.status === 'running' && plan.worktree) this.watchWorktree(entry, plan.worktree)
     const info = this.info(entry)
+    this.deps.emitUpdate(info)
+    return info
+  }
+
+  /** Cambia el color del agente (vivo o cerrado de esta sesión), lo persiste y avisa. */
+  setColor(id: string, color: AgentColor): AgentInfo {
+    const e = this.require(id)
+    if (e.record.color !== color) {
+      e.record.color = color
+      this.deps.persist(e.record)
+    }
+    const info = this.info(e)
     this.deps.emitUpdate(info)
     return info
   }

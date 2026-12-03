@@ -511,3 +511,37 @@ describe('AgentManager: hooks, status line y tokens (Fase 2)', () => {
     expect(removed).toEqual([id])
   })
 })
+
+describe('colores', () => {
+  const uuid = (i: number) => `${String(i).padStart(8, '0')}-2222-4333-8444-555555555555`
+
+  it('elige el primer color libre del proyecto; si están todos, el menos usado', () => {
+    let n = 0
+    const { manager, ptys } = setup({ newId: () => uuid(n++) })
+    const a = manager.launch(PLAN)
+    const b = manager.launch(PLAN)
+    expect([a.record.color, b.record.color]).toEqual(['violet', 'teal'])
+    // Otro proyecto no cuenta.
+    expect(manager.launch({ ...PLAN, projectPath: 'C:\\dev\\b' }).record.color).toBe('violet')
+    // El pedido manda.
+    expect(manager.launch({ ...PLAN, color: 'coral' }).record.color).toBe('coral')
+    // Un agente cerrado deja libre su color.
+    ;(ptys[0] as FakePty).exit(0)
+    expect(manager.launch(PLAN).record.color).toBe('violet')
+    // Con todos en uso, el menos usado (empate: el primero de la lista).
+    for (let i = 0; i < 5; i++) manager.launch(PLAN)
+    const used = manager.liveAgents((r) => r.projectPath === PLAN.projectPath).map((r) => r.color)
+    expect(new Set(used).size).toBe(8)
+    expect(manager.launch(PLAN).record.color).toBe('violet')
+  })
+
+  it('setColor lo cambia, lo persiste y emite agentUpdate', () => {
+    const { manager, updates, persisted } = setup()
+    const info = manager.launch(PLAN)
+    const result = manager.setColor(info.record.id, 'lime')
+    expect(result.record.color).toBe('lime')
+    expect(persisted.at(-1)?.color).toBe('lime')
+    expect(updates.at(-1)?.record.color).toBe('lime')
+    expect(() => manager.setColor('cccccccc-2222-4333-8444-555555555555', 'lime')).toThrow()
+  })
+})

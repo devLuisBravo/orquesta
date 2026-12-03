@@ -13,6 +13,8 @@ import type { AppInfo, ClaudeAuthStatus, RateLimits, Space } from '@shared/types
 import { WORKTREE_NO_COMMITS_MESSAGE } from '@shared/types'
 import type { AgentManager, AgentSessionHooks } from './agents/agentManager'
 import { inspectProject, worktreePath } from './agents/worktree'
+import type { ConfigService } from './config/configService'
+import type { ConfigWatcher } from './config/configWatcher'
 import type { Env } from './env/shellEnv'
 import type { ProcRunner } from './procs/procRunner'
 import type { SetupManager } from './procs/setupTasks'
@@ -38,6 +40,9 @@ export interface IpcDeps {
   servers: ServerManager
   /** Terminales de los procesos auxiliares (servidores y tareas de la bienvenida). */
   procs: ProcRunner
+  /** Fase 4: archivos de configuración de Claude Code de los repos. */
+  config: ConfigService
+  configWatcher: ConfigWatcher
 }
 
 type InvokeHandler<C extends keyof InvokeContract> = (
@@ -196,6 +201,7 @@ export function registerIpc(deps: IpcDeps): void {
       model: request.model ?? null,
       effort: request.effort ?? null,
       permissionMode: request.permissionMode ?? null,
+      color: request.color ?? null,
       cols: request.cols,
       rows: request.rows,
       session: await deps.getSessionHooks()
@@ -224,6 +230,20 @@ export function registerIpc(deps: IpcDeps): void {
   handle(INVOKE.claudeAuthStatus, getWindow, () => deps.claudeAuthStatus())
   handle(INVOKE.setupRun, getWindow, (task, cols, rows) => deps.setup.run(task, cols, rows))
   handle(INVOKE.agentSubagentPeek, getWindow, (agentId, subagentId) => manager.peekSubagent(agentId, subagentId))
+  handle(INVOKE.agentSetColor, getWindow, (agentId, color) => manager.setColor(agentId, color))
+
+  const { config, configWatcher } = deps
+  handle(INVOKE.configOverview, getWindow, async (projectPath) => config.overview(await requireRepo(store, projectPath)))
+  handle(INVOKE.configRead, getWindow, async (projectPath, ref) => config.read(await requireRepo(store, projectPath), ref))
+  handle(INVOKE.configPreview, getWindow, async (projectPath, edit) =>
+    config.preview(await requireRepo(store, projectPath), edit)
+  )
+  handle(INVOKE.configApply, getWindow, async (projectPath, edit, baseHashes) =>
+    config.apply(await requireRepo(store, projectPath), edit, baseHashes)
+  )
+  handle(INVOKE.configWatch, getWindow, async (projectPath) =>
+    configWatcher.watch(projectPath === null ? null : await requireRepo(store, projectPath))
+  )
 
   const { servers, procs } = deps
   handle(INVOKE.serversList, getWindow, () => servers.list())

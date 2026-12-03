@@ -1,0 +1,540 @@
+import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { ConfigEdit, DisabledHook } from '@shared/config'
+import { ConfigService, WARN_ENV, WARN_MCP, WARN_MODEL } from './configService'
+
+let tmp: string
+let repo: string
+let disabled: DisabledHook[]
+let service: ConfigService
+
+const IDS = ['11111111-2222-4333-8444-555555555555', '21111111-2222-4333-8444-555555555555']
+
+const p = (rel: string) => join(repo, ...rel.split('/'))
+const write = async (rel: string, content: string) => {
+  await fs.mkdir(join(p(rel), '..'), { recursive: true })
+  await fs.writeFile(p(rel), content, 'utf8')
+}
+const read = (rel: string) => fs.readFile(p(rel), 'utf8')
+const exists = (rel: string) =>
+  fs.lstat(p(rel)).then(
+    () => true,
+    () => false
+  )
+const json = (v: unknown, eol = '\n') => JSON.stringify(v, null, 2).replace(/\n/g, eol) + eol
+
+/** Vista previa + aplicar con sus huellas (lo que hace el renderer). */
+async function apply(edit: ConfigEdit) {
+  const preview = await service.preview(repo, edit)
+  return service.apply(repo, edit, preview.baseHashes)
+}
+
+beforeEach(async () => {
+  tmp = await fs.mkdtemp(join(tmpdir(), 'orq-config-'))
+  repo = join(tmp, 'repo')
+  await fs.mkdir(repo)
+  disabled = []
+  let n = 0
+  service = new ConfigService({
+    getDisabledHooks: () => disabled.map((h) => structuredClone(h)),
+    setDisabledHooks: (list) => {
+      disabled = list.map((h) => structuredClone(h))
+    },
+    newId: () => IDS[n++] as string,
+    now: () => new Date('2026-12-03T10:00:00.000Z')
+  })
+})
+
+afterEach(async () => {
+  await fs.rm(tmp, { recursive: true, force: true })
+})
+
+describe('settings', () => {
+  const original = {
+    permissions: { allow: ['Bash(npm test)'] },
+    env: { FOO: 'bar', CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '5' },
+    unknownKey: { nested: true },
+    zeta: 1
+  }
+
+  it('cambiar un valor de 5 a 3: una línea quitada, una añadida; conserva CRLF, orden y claves desconocidas', async () => {
+    await write('.claude/settings.json', json(original, '\r\n'))
+    const edit: ConfigEdit = {
+      kind: 'settingsSet',
+      scope: 'shared',
+      changes: [{ path: ['env', 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS'], value: '3' }]
+    }
+    const preview = await service.preview(repo, edit)
+    expect(preview.errors).toEqual([])
+    expect(preview.changes).toHaveLength(1)
+    const diff = preview.changes[0]?.diff ?? []
+    expect(diff.filter((l) => l.type === 'remove').map((l) => 'text' in l && l.text)).toEqual([
+      '    "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "5"'
+    ])
+    expect(diff.filter((l) => l.type === 'add').map((l) => 'text' in l && l.text)).toEqual([
+      '    "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "3"'
+    ])
+    expect(diff[0]).toEqual({ type: 'skip', count: 5 })
+    expect(preview.warnings).toEqual([WARN_ENV])
+    expect(preview.baseHashes['.claude/settings.json']).toMatch(/^[0-9a-f]{64}$/)
+
+    await service.apply(repo, edit, preview.baseHashes)
+    const expected = json(
+      { ...original, env: { FOO: 'bar', CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '3' } },
+      '\r\n'
+    )
+    expect(await read('.claude/settings.json')).toBe(expected)
+  })
+
+  it('null borra la clave y el objeto padre vacío; lo nuevo va al final; model avisa', async () => {
+    await write('.claude/settings.local.json', json({ env: { ONLY: '1' }, a: 1 }))
+    await apply({
+      kind: 'settingsSet',
+      scope: 'local',
+      changes: [
+        { path: ['env', 'ONLY'], value: null },
+        { path: ['model'], value: 'opus' }
+      ]
+    })
+    expect(await read('.claude/settings.local.json')).toBe(json({ a: 1, model: 'opus' }))
+    const preview = await service.preview(repo, {
+      kind: 'settingsSet',
+      scope: 'local',
+      changes: [{ path: ['model'], value: 'sonnet' }]
+    })
+    expect(preview.warnings).toEqual([WARN_MODEL])
+  })
+
+  it('sin cambios reales: changes vacío; quitar algo de un archivo inexistente no lo crea', async () => {
+    await write('.claude/settings.json', json(original))
+    const same = await service.preview(repo, {
+      kind: 'settingsSet',
+      scope: 'shared',
+      changes: [{ path: ['zeta'], value: 1 }]
+    })
+    expect(same.changes).toEqual([])
+    const none = await service.preview(repo, {
+      kind: 'settingsSet',
+      scope: 'local',
+      changes: [{ path: ['env', 'X'], value: null }]
+    })
+    expect(none.changes).toEqual([])
+    expect(none.baseHashes).toEqual({ '.claude/settings.local.json': null })
+  })
+
+  it('conserva el BOM y la falta de salto final', async () => {
+    await write('.claude/settings.json', '\uFEFF' + json({ a: 1 }).trimEnd())
+    await apply({ kind: 'settingsSet', scope: 'shared', changes: [{ path: ['b'], value: 2 }] })
+    expect(await read('.claude/settings.json')).toBe('\uFEFF' + json({ a: 1, b: 2 }).trimEnd())
+  })
+
+  it('crea el archivo y la carpeta si no existen', async () => {
+    await apply({ kind: 'settingsSet', scope: 'shared', changes: [{ path: ['env', 'CLAUDE_CODE_SUBAGENT_EFFORT'], value: 'high' }] })
+    expect(await read('.claude/settings.json')).toBe(json({ env: { CLAUDE_CODE_SUBAGENT_EFFORT: 'high' } }))
+  })
+
+  it('valida los valores conocidos de env', async () => {
+    const preview = await service.preview(repo, {
+      kind: 'settingsSet',
+      scope: 'shared',
+      changes: [
+        { path: ['env', 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS'], value: '0' },
+        { path: ['env', 'CLAUDE_CODE_SUBAGENT_EFFORT'], value: 'turbo' },
+        { path: ['env', 'CLAUDE_CODE_SUBAGENT_MODEL'], value: ' ' },
+        { path: ['env', 'NUM'], value: 3 }
+      ]
+    })
+    expect(preview.errors).toHaveLength(4)
+    expect(preview.errors.join('\n')).toMatch(/CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: debe ser un entero positivo/)
+    expect(preview.errors.join('\n')).toMatch(/env\.NUM: debe ser texto/)
+    await expect(
+      service.apply(repo, { kind: 'settingsSet', scope: 'shared', changes: [{ path: ['env', 'NUM'], value: 3 }] }, preview.baseHashes)
+    ).rejects.toThrow(/debe ser texto/)
+    expect(await exists('.claude/settings.json')).toBe(false)
+  })
+})
+
+describe('nunca se escribe un archivo inválido', () => {
+  it('JSON roto: ni edición estructurada ni texto inválido; texto válido sí', async () => {
+    await write('.claude/settings.json', '{ "env": ')
+    const structured: ConfigEdit = { kind: 'settingsSet', scope: 'shared', changes: [{ path: ['model'], value: 'opus' }] }
+    const preview = await service.preview(repo, structured)
+    expect(preview.errors[0]).toMatch(/vista cruda/)
+    await expect(service.apply(repo, structured, preview.baseHashes)).rejects.toThrow(/vista cruda/)
+
+    const badText: ConfigEdit = { kind: 'text', ref: { kind: 'settings', scope: 'shared' }, content: '{ "env": { "A": 1 } }' }
+    const badPreview = await service.preview(repo, badText)
+    expect(badPreview.errors[0]).toMatch(/env\.A: debe ser texto/)
+    await expect(service.apply(repo, badText, badPreview.baseHashes)).rejects.toThrow()
+    await expect(apply({ kind: 'text', ref: { kind: 'mcp' }, content: '[' })).rejects.toThrow(/JSON no válido/)
+    expect(await read('.claude/settings.json')).toBe('{ "env": ')
+    expect(await exists('.mcp.json')).toBe(false)
+
+    await apply({ kind: 'text', ref: { kind: 'settings', scope: 'shared' }, content: '{"env":{"A":"1"}}' })
+    expect(await read('.claude/settings.json')).toBe('{"env":{"A":"1"}}')
+  })
+
+  it('YAML roto o frontmatter inválido: no se escribe', async () => {
+    const broken = '---\nname: [roto\n---\ncuerpo\n'
+    await write('.claude/agents/a.md', broken)
+    await expect(
+      apply({ kind: 'agentSave', file: 'a', frontmatter: { model: 'opus' }, body: 'cuerpo\n' })
+    ).rejects.toThrow(/YAML/)
+    await expect(
+      apply({ kind: 'text', ref: { kind: 'agent', file: 'a' }, content: '---\nname: x\ndescription: [\n---\n' })
+    ).rejects.toThrow(/YAML/)
+    await expect(
+      apply({ kind: 'text', ref: { kind: 'agent', file: 'a' }, content: '---\nname: "a:b"\ndescription: d\neffort: turbo\n---\n' })
+    ).rejects.toThrow(/name: no puede llevar/)
+    await expect(apply({ kind: 'text', ref: { kind: 'agent', file: 'a' }, content: 'sin frontmatter' })).rejects.toThrow(
+      /Falta el frontmatter/
+    )
+    await expect(
+      apply({ kind: 'skillSave', dir: 's', frontmatter: { name: 3 }, body: 'x' })
+    ).rejects.toThrow(/name: debe ser texto/)
+    expect(await read('.claude/agents/a.md')).toBe(broken)
+    expect(await exists('.claude/skills/s')).toBe(false)
+  })
+})
+
+describe('conflictos', () => {
+  it('si el archivo cambió desde la vista previa, no escribe', async () => {
+    await write('.claude/settings.json', json({ model: 'sonnet' }))
+    const edit: ConfigEdit = { kind: 'settingsSet', scope: 'shared', changes: [{ path: ['model'], value: 'opus' }] }
+    const preview = await service.preview(repo, edit)
+    await write('.claude/settings.json', json({ model: 'haiku' }))
+    await expect(service.apply(repo, edit, preview.baseHashes)).rejects.toThrow(
+      'El archivo .claude/settings.json cambió fuera de la app. Vuelve a cargarlo.'
+    )
+    expect(await read('.claude/settings.json')).toBe(json({ model: 'haiku' }))
+  })
+
+  it('un archivo que no existía y ahora sí también es conflicto', async () => {
+    const edit: ConfigEdit = { kind: 'text', ref: { kind: 'claudeMd', file: 'CLAUDE.md' }, content: '# Nuevo\n' }
+    const preview = await service.preview(repo, edit)
+    expect(preview.baseHashes).toEqual({ 'CLAUDE.md': null })
+    await write('CLAUDE.md', 'de otro\n')
+    await expect(service.apply(repo, edit, preview.baseHashes)).rejects.toThrow(/cambió fuera de la app/)
+    expect(await read('CLAUDE.md')).toBe('de otro\n')
+  })
+})
+
+describe('agentes', () => {
+  const original = [
+    '---',
+    '# comentario arriba',
+    'name: revisor',
+    'description: Revisa código # comentario en línea',
+    'model: sonnet',
+    'custom: keep # desconocida',
+    '---',
+    'Cuerpo',
+    'línea 2',
+    ''
+  ].join('\r\n')
+
+  it('ida y vuelta: conserva comentarios, orden, claves desconocidas, cuerpo y CRLF', async () => {
+    await write('.claude/agents/revisor.md', original)
+    const noop = await service.preview(repo, {
+      kind: 'agentSave',
+      file: 'revisor',
+      frontmatter: { name: 'revisor', model: 'sonnet' },
+      body: 'Cuerpo\nlínea 2\n'
+    })
+    expect(noop.changes).toEqual([])
+
+    await apply({
+      kind: 'agentSave',
+      file: 'revisor',
+      frontmatter: { model: 'opus', effort: 'high', tools: ['Read', 'Grep'] },
+      body: 'Cuerpo\nlínea 2\n'
+    })
+    expect(await read('.claude/agents/revisor.md')).toBe(
+      [
+        '---',
+        '# comentario arriba',
+        'name: revisor',
+        'description: Revisa código # comentario en línea',
+        'model: opus',
+        'custom: keep # desconocida',
+        'effort: high',
+        'tools:',
+        '  - Read',
+        '  - Grep',
+        '---',
+        'Cuerpo',
+        'línea 2',
+        ''
+      ].join('\r\n')
+    )
+    await apply({ kind: 'agentSave', file: 'revisor', frontmatter: { tools: null, effort: null }, body: 'Nuevo cuerpo\n' })
+    const text = await read('.claude/agents/revisor.md')
+    expect(text).toContain('custom: keep # desconocida\r\n---\r\nNuevo cuerpo\r\n')
+    expect(text).not.toContain('tools')
+  })
+
+  it('crea con las claves en el orden recibido', async () => {
+    await apply({
+      kind: 'agentSave',
+      file: 'nuevo',
+      frontmatter: { name: 'nuevo', description: 'Hace cosas: muchas', model: 'inherit' },
+      body: 'Hola\n'
+    })
+    expect(await read('.claude/agents/nuevo.md')).toBe(
+      '---\nname: nuevo\ndescription: "Hace cosas: muchas"\nmodel: inherit\n---\nHola\n'
+    )
+  })
+
+  it('renombrar mueve el archivo, pero nunca encima de otro', async () => {
+    await write('.claude/agents/a.md', '---\nname: a\ndescription: d\n---\nA\n')
+    await write('.claude/agents/c.md', '---\nname: c\ndescription: d\n---\nC\n')
+    await expect(
+      apply({ kind: 'agentSave', file: 'c', previousFile: 'a', frontmatter: {}, body: 'A\n' })
+    ).rejects.toThrow(/Ya existe .claude\/agents\/c.md/)
+    const preview = await service.preview(repo, { kind: 'agentSave', file: 'b', previousFile: 'a', frontmatter: { name: 'b' }, body: 'A\n' })
+    expect(preview.changes.map((c) => [c.relPath, c.action])).toEqual([
+      ['.claude/agents/b.md', 'create'],
+      ['.claude/agents/a.md', 'delete']
+    ])
+    const overview = await service.apply(
+      repo,
+      { kind: 'agentSave', file: 'b', previousFile: 'a', frontmatter: { name: 'b' }, body: 'A\n' },
+      preview.baseHashes
+    )
+    expect(await exists('.claude/agents/a.md')).toBe(false)
+    expect(await read('.claude/agents/b.md')).toBe('---\nname: b\ndescription: d\n---\nA\n')
+    expect(await read('.claude/agents/c.md')).toContain('name: c')
+    expect(overview.agents.map((a) => a.file)).toEqual(['b', 'c'])
+  })
+
+  it('borrar un agente', async () => {
+    await write('.claude/agents/a.md', '---\nname: a\ndescription: d\n---\n')
+    await apply({ kind: 'delete', ref: { kind: 'agent', file: 'a' } })
+    expect(await exists('.claude/agents/a.md')).toBe(false)
+    await expect(apply({ kind: 'delete', ref: { kind: 'agent', file: 'a' } })).rejects.toThrow(/ya no existe/)
+  })
+})
+
+describe('skills', () => {
+  it('crear, renombrar con sus archivos y borrar solo si no tiene más que SKILL.md', async () => {
+    await apply({ kind: 'skillSave', dir: 'deploy', frontmatter: { name: 'deploy', description: 'Despliega' }, body: '# Deploy\n' })
+    expect(await read('.claude/skills/deploy/SKILL.md')).toBe('---\nname: deploy\ndescription: Despliega\n---\n# Deploy\n')
+    await write('.claude/skills/deploy/script.sh', 'echo hola\n')
+
+    let overview = await service.overview(repo)
+    expect(overview.skills).toEqual([
+      expect.objectContaining({ dir: 'deploy', name: 'deploy', description: 'Despliega', onlySkillMd: false, error: null })
+    ])
+    await expect(apply({ kind: 'delete', ref: { kind: 'skill', dir: 'deploy' } })).rejects.toThrow(/más archivos/)
+    expect(await exists('.claude/skills/deploy/SKILL.md')).toBe(true)
+
+    await write('.claude/skills/otra/SKILL.md', 'sin frontmatter\n')
+    await expect(
+      apply({ kind: 'skillSave', dir: 'otra', previousDir: 'deploy', frontmatter: {}, body: '# Deploy\n' })
+    ).rejects.toThrow(/Ya existe la carpeta/)
+
+    overview = await apply({ kind: 'skillSave', dir: 'publicar', previousDir: 'deploy', frontmatter: { name: 'publicar' }, body: '# Publicar\n' })
+    expect(await exists('.claude/skills/deploy')).toBe(false)
+    expect(await read('.claude/skills/publicar/script.sh')).toBe('echo hola\n')
+    expect(await read('.claude/skills/publicar/SKILL.md')).toBe('---\nname: publicar\ndescription: Despliega\n---\n# Publicar\n')
+    expect(overview.skills.map((s) => s.dir)).toEqual(['otra', 'publicar'])
+
+    await apply({ kind: 'delete', ref: { kind: 'skill', dir: 'otra' } })
+    expect(await exists('.claude/skills/otra')).toBe(false)
+  })
+})
+
+describe('hooks', () => {
+  const hook = (command: string) => ({ type: 'command' as const, command })
+
+  it('añadir, editar moviendo de grupo, borrar, desactivar y reactivar', async () => {
+    await write('.claude/settings.json', json({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'a', extra: 1 }] }] } }))
+    await apply({ kind: 'hookAdd', scope: 'shared', event: 'PreToolUse', matcher: 'Bash', hook: hook('b') })
+    let overview = await apply({ kind: 'hookAdd', scope: 'shared', event: 'Stop', matcher: '', hook: { ...hook('c'), timeout: 30 } })
+    expect(JSON.parse(await read('.claude/settings.json'))).toEqual({
+      hooks: {
+        PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'a', extra: 1 }, hook('b')] }],
+        Stop: [{ hooks: [{ type: 'command', command: 'c', timeout: 30 }] }]
+      }
+    })
+    expect(overview.hooks.map((h) => [h.event, h.groupIndex, h.hookIndex, h.matcher, h.hook['command']])).toEqual([
+      ['PreToolUse', 0, 0, 'Bash', 'a'],
+      ['PreToolUse', 0, 1, 'Bash', 'b'],
+      ['Stop', 0, 0, '', 'c']
+    ])
+
+    // Editar: conserva `extra` y, al cambiar el matcher, pasa a otro grupo.
+    await apply({
+      kind: 'hookUpdate',
+      scope: 'shared',
+      event: 'PreToolUse',
+      groupIndex: 0,
+      hookIndex: 0,
+      matcher: 'Edit|Write',
+      hook: { ...hook('a2'), async: true }
+    })
+    expect(JSON.parse(await read('.claude/settings.json')).hooks.PreToolUse).toEqual([
+      { matcher: 'Bash', hooks: [hook('b')] },
+      { matcher: 'Edit|Write', hooks: [{ type: 'command', command: 'a2', extra: 1, async: true }] }
+    ])
+
+    // Índices que ya no existen.
+    await expect(
+      apply({ kind: 'hookDelete', scope: 'shared', event: 'PreToolUse', groupIndex: 5, hookIndex: 0 })
+    ).rejects.toThrow(/ya no está/)
+
+    // Borrar: quita el grupo y el evento vacíos.
+    await apply({ kind: 'hookDelete', scope: 'shared', event: 'Stop', groupIndex: 0, hookIndex: 0 })
+    expect(Object.keys(JSON.parse(await read('.claude/settings.json')).hooks)).toEqual(['PreToolUse'])
+
+    // Desactivar: fuera del archivo, copia en el store.
+    overview = await apply({ kind: 'hookDisable', scope: 'shared', event: 'PreToolUse', groupIndex: 0, hookIndex: 0 })
+    expect(JSON.parse(await read('.claude/settings.json')).hooks.PreToolUse).toEqual([
+      { matcher: 'Edit|Write', hooks: [{ type: 'command', command: 'a2', extra: 1, async: true }] }
+    ])
+    const disabledId = disabled[0]?.id as string
+    expect(disabled).toEqual([
+      {
+        id: disabledId,
+        projectPath: repo,
+        scope: 'shared',
+        event: 'PreToolUse',
+        matcher: 'Bash',
+        hook: hook('b'),
+        disabledAt: '2026-12-03T10:00:00.000Z'
+      }
+    ])
+    expect(overview.disabledHooks).toEqual(disabled)
+
+    // Reactivar con el settings borrado: lo crea.
+    await fs.rm(p('.claude/settings.json'))
+    overview = await apply({ kind: 'hookEnable', disabledId })
+    expect(JSON.parse(await read('.claude/settings.json'))).toEqual({
+      hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [hook('b')] }] }
+    })
+    expect(disabled).toEqual([])
+    expect(overview.disabledHooks).toEqual([])
+    await expect(apply({ kind: 'hookEnable', disabledId })).rejects.toThrow(/ya no existe/)
+  })
+})
+
+describe('mcpSet', () => {
+  const mcp = async () => JSON.parse(await read('.mcp.json'))
+
+  it('alta, edición, cambio de tipo, renombrado y borrado', async () => {
+    const preview = await service.preview(repo, { kind: 'mcpSet', name: 'fs', server: { command: 'npx', args: ['-y', 'fs'] } })
+    expect(preview.warnings).toEqual([WARN_MCP])
+    await service.apply(repo, { kind: 'mcpSet', name: 'fs', server: { command: 'npx', args: ['-y', 'fs'] } }, preview.baseHashes)
+    await write('.mcp.json', json({ mcpServers: { fs: { command: 'npx', args: ['-y', 'fs'], cwd: '.', note: 'mía' }, z: { type: 'sse', url: 'https://z' } } }))
+
+    await apply({ kind: 'mcpSet', name: 'web', server: { type: 'http', url: 'https://example.com/mcp' } })
+    expect(Object.keys((await mcp()).mcpServers)).toEqual(['fs', 'z', 'web'])
+
+    // Edición: conserva claves desconocidas.
+    await apply({ kind: 'mcpSet', name: 'fs', server: { command: 'node', env: { A: '1' } } })
+    expect((await mcp()).mcpServers.fs).toEqual({ command: 'node', cwd: '.', note: 'mía', env: { A: '1' } })
+
+    // Cambio de tipo: fuera las claves de stdio (también cwd), se queda la desconocida.
+    await apply({ kind: 'mcpSet', name: 'fs', server: { type: 'http', url: 'https://fs.local', headers: { H: 'v' } } })
+    expect((await mcp()).mcpServers.fs).toEqual({ note: 'mía', type: 'http', url: 'https://fs.local', headers: { H: 'v' } })
+
+    // Renombrado: conserva la posición; nunca encima de otro.
+    await expect(
+      apply({ kind: 'mcpSet', name: 'z', previousName: 'fs', server: { type: 'http', url: 'https://fs.local' } })
+    ).rejects.toThrow(/Ya hay un servidor/)
+    let overview = await apply({ kind: 'mcpSet', name: 'files', previousName: 'fs', server: { type: 'http', url: 'https://fs.local' } })
+    expect(Object.keys((await mcp()).mcpServers)).toEqual(['files', 'z', 'web'])
+    expect(overview.mcp.servers.map((s) => [s.name, s.kind, s.summary])).toEqual([
+      ['files', 'http', 'https://fs.local'],
+      ['z', 'sse', 'https://z'],
+      ['web', 'http', 'https://example.com/mcp']
+    ])
+
+    // Borrado.
+    overview = await apply({ kind: 'mcpSet', name: 'z', server: null })
+    expect(Object.keys((await mcp()).mcpServers)).toEqual(['files', 'web'])
+    expect(overview.mcp.error).toBeNull()
+  })
+
+  it('una entrada con url pero sin type es un error', async () => {
+    const preview = await service.preview(repo, {
+      kind: 'text',
+      ref: { kind: 'mcp' },
+      content: json({ mcpServers: { a: { url: 'https://a' }, b: { type: 'http' } } })
+    })
+    expect(preview.errors).toEqual([
+      '.mcp.json: mcpServers.a.type: tiene url pero no type: Claude Code lo leería como stdio. Añade "type": "http"',
+      '.mcp.json: mcpServers.b.url: es obligatorio en un servidor http'
+    ])
+  })
+})
+
+describe('overview', () => {
+  it('resume CLAUDE.md, settings, orquestador, agentes, skills, mcp y hooks', async () => {
+    await write('CLAUDE.md', '# Hola\n')
+    await write('.claude/settings.json', json({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'x' }] }] } }))
+    await write('.claude/settings.local.json', '{ roto')
+    await write('.claude/agents/orquestador.md', '---\nname: orquestador\ndescription: Dirige\nmodel: inherit\n---\n')
+    await write('.claude/agents/malo.md', '---\nname: malo\n---\n')
+    await write('.claude/agents/sub/no.md', '---\nname: no\ndescription: d\n---\n')
+    await write('.claude/skills/vacia/README.md', 'sin SKILL.md\n')
+    await write('.mcp.json', json({ mcpServers: { a: { command: 'npx', args: ['x'] } } }))
+    const o = await service.overview(repo)
+    expect(o.projectPath).toBe(repo)
+    expect(o.claudeMd).toEqual([
+      { file: 'CLAUDE.md', exists: true },
+      { file: '.claude/CLAUDE.md', exists: false },
+      { file: 'CLAUDE.local.md', exists: false }
+    ])
+    expect(o.settings[0]).toEqual({ scope: 'shared', exists: true, error: null })
+    expect(o.settings[1]?.error).toMatch(/JSON no válido/)
+    expect(o.orchestrator).toEqual({
+      file: 'orquestador',
+      relPath: '.claude/agents/orquestador.md',
+      name: 'orquestador',
+      description: 'Dirige',
+      model: 'inherit',
+      error: null
+    })
+    expect(o.agents).toEqual([
+      expect.objectContaining({ file: 'malo', name: 'malo', error: 'description: es obligatorio' })
+    ])
+    expect(o.skills).toEqual([])
+    expect(o.mcp).toEqual({
+      exists: true,
+      error: null,
+      servers: [{ name: 'a', kind: 'stdio', summary: 'npx x', config: { command: 'npx', args: ['x'] } }]
+    })
+    expect(o.hooks).toEqual([
+      { scope: 'shared', event: 'Stop', groupIndex: 0, hookIndex: 0, matcher: '', hook: { type: 'command', command: 'x' } }
+    ])
+  })
+
+  it('read devuelve el contenido y su huella', async () => {
+    await write('CLAUDE.local.md', 'local\n')
+    const snap = await service.read(repo, { kind: 'claudeMd', file: 'CLAUDE.local.md' })
+    expect(snap).toMatchObject({ relPath: 'CLAUDE.local.md', exists: true, content: 'local\n' })
+    expect(snap.hash).toMatch(/^[0-9a-f]{64}$/)
+    expect(await service.read(repo, { kind: 'mcp' })).toEqual({ ref: { kind: 'mcp' }, relPath: '.mcp.json', exists: false, content: '', hash: null })
+  })
+})
+
+describe('rutas que escapan', () => {
+  it('no lee ni escribe a través de una junction o enlace', async () => {
+    const outside = join(tmp, 'outside')
+    await fs.mkdir(join(outside, 'agents'), { recursive: true })
+    await fs.writeFile(join(outside, 'settings.json'), '{}')
+    await fs.symlink(outside, p('.claude'), process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(service.read(repo, { kind: 'settings', scope: 'shared' })).rejects.toThrow(/sale del repo/)
+    await expect(apply({ kind: 'agentSave', file: 'x', frontmatter: { name: 'x', description: 'd' }, body: '' })).rejects.toThrow(
+      /sale del repo/
+    )
+    expect(await fs.readdir(join(outside, 'agents'))).toEqual([])
+    expect(await fs.readFile(join(outside, 'settings.json'), 'utf8')).toBe('{}')
+    const o = await service.overview(repo)
+    expect(o.settings[0]?.error).toMatch(/sale del repo/)
+    expect(o.agents).toEqual([])
+  })
+})
