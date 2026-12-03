@@ -25,17 +25,24 @@ describe('parseSavedUi', () => {
         ok: { panes: [a('1'), s('2'), a('1')], focused: 1, maximized: 7 },
         bad: { panes: [{ kind: 'x', id: '1' }] },
         empty: { panes: [] }
-      }
+      },
+      projectUsedAt: { 'c:/repos/a': 1700000000000, 'c:/repos/b': -3, 'c:/repos/c': 'x' }
     })
     expect(parseSavedUi(raw)).toEqual({
       selectedProjectPath: 'C:\\repos\\a',
       rightTab: 'server',
-      layouts: { ok: { panes: [a('1'), s('2')], focused: 1, maximized: null } }
+      layouts: { ok: { panes: [a('1'), s('2')], focused: 1, maximized: null } },
+      projectUsedAt: { 'c:/repos/a': 1700000000000 }
     })
   })
 
   it('pone valores por defecto si faltan', () => {
-    expect(parseSavedUi('{"rightTab":"otra"}')).toEqual({ selectedProjectPath: null, rightTab: 'agents', layouts: {} })
+    expect(parseSavedUi('{"rightTab":"otra"}')).toEqual({
+      selectedProjectPath: null,
+      rightTab: 'agents',
+      layouts: {},
+      projectUsedAt: {}
+    })
   })
 })
 

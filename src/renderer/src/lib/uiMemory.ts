@@ -4,6 +4,7 @@
  * pintan, pero guardan su sitio para cuando el agente se reanude. Funciones puras.
  */
 import { MAX_PANES, openBeside, samePane, showInFocused, type Pane, type PaneLayout } from './panes'
+import { trimUsedAt, type UsedAt } from './recent'
 
 export const UI_STORAGE_KEY = 'orquesta.ui.v1'
 
@@ -22,6 +23,8 @@ export interface SavedUi {
   rightTab: RightTab
   /** Clave: `normalizePath` de la ruta del proyecto. */
   layouts: Record<string, SavedLayout>
+  /** Último uso de cada proyecto (epoch ms). Clave: `normalizePath` de la ruta del proyecto. */
+  projectUsedAt: UsedAt
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -77,7 +80,8 @@ export function parseSavedUi(raw: string | null): SavedUi | null {
   return {
     selectedProjectPath: typeof selected === 'string' && selected !== '' ? selected : null,
     rightTab: RIGHT_TABS.includes(tab as RightTab) ? (tab as RightTab) : 'agents',
-    layouts
+    layouts,
+    projectUsedAt: trimUsedAt(data.projectUsedAt)
   }
 }
 
