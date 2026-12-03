@@ -4,7 +4,7 @@ import type { ElectronApplication, Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { claudeLaunches, close, createEnv, launch, selectProject } from './helpers'
+import { claudeLaunches, cleanupEnvs, close, createEnv, launch, selectProject } from './helpers'
 import type { Env, SeedAgent } from './helpers'
 
 let env: Env
@@ -17,6 +17,7 @@ test.beforeEach(() => {
 test.afterEach(async () => {
   if (app) await close(app)
   app = null
+  cleanupEnvs()
 })
 
 async function start(): Promise<Page> {
