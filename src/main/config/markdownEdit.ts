@@ -5,6 +5,7 @@ import type { ToStringOptions } from 'yaml'
 import type { JsonValue } from '@shared/config'
 import { joinFrontmatter, splitFrontmatter } from '@shared/frontmatter'
 import { assertSafeKey } from './jsonText'
+import { parseFrontmatterData } from './validate'
 import type { ParseResult } from './validate'
 
 // Sin plegar líneas largas: una descripción larga se queda en una línea.
@@ -60,7 +61,10 @@ export function applyFrontmatterEdit(
   if (doc.contents !== null && !isMap(doc.contents)) {
     return { ok: false, error: 'El frontmatter no es una lista de «clave: valor». Arréglalo en la vista cruda.' }
   }
-  const currentData = (doc.toJS() ?? {}) as Record<string, unknown>
+  // Los datos actuales, por `parseFrontmatterData`: traduce y rechaza lo que no es JSON (alias circulares, !!binary…).
+  const parsed = parseFrontmatterData(current)
+  if (!parsed.ok) return { ok: false, error: `${parsed.error} Arréglalo en la vista cruda.` }
+  const currentData = parsed.value.data ?? {}
 
   let changed = false
   for (const [key, value] of Object.entries(frontmatter)) {

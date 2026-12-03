@@ -184,6 +184,23 @@ export function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
+export const YAML_UNREADABLE =
+  'YAML no válido: tiene valores que no son texto, número, sí/no, lista ni mapa (p. ej. !!binary, !!set o un alias circular).'
+
+/** ¿Es un valor JSON (sin Buffer, Map, Set, Date ni referencias circulares)? */
+export function isJsonData(value: unknown, path: Set<unknown> = new Set()): boolean {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true
+  if (typeof value === 'number') return Number.isFinite(value)
+  if (typeof value !== 'object') return false
+  if (path.has(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  if (!Array.isArray(value) && proto !== Object.prototype && proto !== null) return false
+  path.add(value)
+  const ok = Object.values(value).every((v) => isJsonData(v, path))
+  path.delete(value)
+  return ok
+}
+
 export interface ParsedFrontmatter {
   /** null si el archivo no tiene bloque de frontmatter. */
   data: Record<string, unknown> | null
@@ -199,9 +216,10 @@ export function parseFrontmatterData(text: string): ParseResult<ParsedFrontmatte
   let data: unknown
   try {
     data = doc.toJS()
-  } catch (error) {
-    return { ok: false, error: `YAML no válido: ${error instanceof Error ? error.message : String(error)}` }
+  } catch {
+    return { ok: false, error: YAML_UNREADABLE }
   }
+  if (!isJsonData(data)) return { ok: false, error: YAML_UNREADABLE }
   if (data === null || data === undefined) return { ok: true, value: { data: {} } }
   if (!isPlainObject(data)) return { ok: false, error: 'El frontmatter debe ser una lista de «clave: valor».' }
   return { ok: true, value: { data } }

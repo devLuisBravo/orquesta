@@ -1,9 +1,9 @@
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ConfigEdit, DisabledHook } from '@shared/config'
-import { ConfigService, WARN_ENV, WARN_MCP, WARN_MODEL } from './configService'
+import { ConfigService, WARN_ENV, WARN_MCP, WARN_MODEL, writeTarget } from './configService'
 
 let tmp: string
 let repo: string
@@ -536,5 +536,98 @@ describe('rutas que escapan', () => {
     const o = await service.overview(repo)
     expect(o.settings[0]?.error).toMatch(/sale del repo/)
     expect(o.agents).toEqual([])
+  })
+})
+
+describe('enlaces simbólicos de archivo dentro del repo', () => {
+  it('CLAUDE.md -> AGENTS.md: escribe en AGENTS.md y el enlace sigue siendo un enlace', async (ctx) => {
+    await write('AGENTS.md', '# Antes\n')
+    try {
+      await fs.symlink('AGENTS.md', p('CLAUDE.md'), 'file')
+    } catch (error) {
+      // Windows sin modo desarrollador ni administrador no deja crear enlaces de archivo.
+      if ((error as NodeJS.ErrnoException).code === 'EPERM') return ctx.skip()
+      throw error
+    }
+    expect(await writeTarget(p('CLAUDE.md'))).toBe(await fs.realpath(p('AGENTS.md')))
+    await apply({ kind: 'text', ref: { kind: 'claudeMd', file: 'CLAUDE.md' }, content: '# Después\n' })
+    expect((await fs.lstat(p('CLAUDE.md'))).isSymbolicLink()).toBe(true)
+    expect(await read('AGENTS.md')).toBe('# Después\n')
+
+    // Un enlace de archivo que sale del repo se sigue rechazando.
+    await fs.writeFile(join(tmp, 'fuera.md'), 'x')
+    await fs.symlink(join(tmp, 'fuera.md'), p('CLAUDE.local.md'), 'file')
+    await expect(apply({ kind: 'text', ref: { kind: 'claudeMd', file: 'CLAUDE.local.md' }, content: 'y' })).rejects.toThrow(
+      /sale del repo/
+    )
+    expect(await fs.readFile(join(tmp, 'fuera.md'), 'utf8')).toBe('x')
+  })
+
+  it('ruta de código sin permiso para crear enlaces: simula CLAUDE.md -> AGENTS.md', async () => {
+    await write('AGENTS.md', '# Antes\n')
+    await write('CLAUDE.md', '# Antes\n')
+    const link = p('CLAUDE.md')
+    const targetReal = await fs.realpath(p('AGENTS.md'))
+    const realLstat = fs.lstat.bind(fs)
+    const realRealpath = fs.realpath.bind(fs)
+    const lstat = vi.spyOn(fs, 'lstat').mockImplementation((async (path: string) => {
+      const st = await realLstat(path)
+      return path === link ? Object.assign(Object.create(Object.getPrototypeOf(st)), st, { isSymbolicLink: () => true }) : st
+    }) as typeof fs.lstat)
+    const realpath = vi.spyOn(fs, 'realpath').mockImplementation((async (path: string) =>
+      path === link ? targetReal : realRealpath(path)) as typeof fs.realpath)
+    try {
+      await apply({ kind: 'text', ref: { kind: 'claudeMd', file: 'CLAUDE.md' }, content: '# Después\n' })
+    } finally {
+      lstat.mockRestore()
+      realpath.mockRestore()
+    }
+    expect(await read('AGENTS.md')).toBe('# Después\n')
+    expect(await read('CLAUDE.md')).toBe('# Antes\n')
+  })
+
+  it('un archivo normal se escribe en su ruta', async () => {
+    await write('CLAUDE.md', 'x')
+    expect(await writeTarget(p('CLAUDE.md'))).toBe(p('CLAUDE.md'))
+    expect(await writeTarget(p('no-existe.md'))).toBe(p('no-existe.md'))
+  })
+})
+
+describe('renombrar una skill', () => {
+  it('si el renombrado de la carpeta falla, el SKILL.md viejo queda intacto', async () => {
+    const original = '---\nname: deploy\n---\n# Deploy\n'
+    await write('.claude/skills/deploy/SKILL.md', original)
+    const edit: ConfigEdit = { kind: 'skillSave', dir: 'publicar', previousDir: 'deploy', frontmatter: { name: 'publicar' }, body: '# P\n' }
+    const preview = await service.preview(repo, edit)
+    const realRename = fs.rename.bind(fs)
+    const spy = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (String(from).endsWith('deploy')) throw Object.assign(new Error('falla simulada'), { code: 'EXDEV' })
+      return realRename(from, to)
+    })
+    try {
+      await expect(service.apply(repo, edit, preview.baseHashes)).rejects.toThrow('falla simulada')
+    } finally {
+      spy.mockRestore()
+    }
+    expect(await read('.claude/skills/deploy/SKILL.md')).toBe(original)
+    expect(await exists('.claude/skills/publicar')).toBe(false)
+  })
+})
+
+describe('YAML con valores que no son JSON', () => {
+  it('alias circulares, !!binary y !!set: error en español, sin escribir', async () => {
+    const circular = '---\nname: a\ndescription: d\nx: &x [*x]\n---\ncuerpo\n'
+    await write('.claude/agents/a.md', circular)
+    await expect(apply({ kind: 'agentSave', file: 'a', frontmatter: { model: 'opus' }, body: 'cuerpo\n' })).rejects.toThrow(
+      /YAML no válido: tiene valores que no son texto/
+    )
+    for (const extra of ['x: !!binary Zm9v', 'x: !!set {a}']) {
+      await expect(
+        apply({ kind: 'text', ref: { kind: 'agent', file: 'a' }, content: `---\nname: a\ndescription: d\n${extra}\n---\n` })
+      ).rejects.toThrow(/YAML no válido/)
+    }
+    expect(await read('.claude/agents/a.md')).toBe(circular)
+    const o = await service.overview(repo)
+    expect(o.agents[0]?.error).toMatch(/YAML no válido/)
   })
 })

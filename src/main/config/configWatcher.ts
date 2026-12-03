@@ -53,13 +53,26 @@ export class ConfigWatcher {
     return this.readyPromise
   }
 
-  /** Cambia de proyecto (null = ninguno). */
-  async watch(projectPath: string | null): Promise<void> {
-    if (projectPath !== null && projectPath === this.projectPath && this.watcher) return
-    await this.close()
-    if (projectPath === null) return
-    this.projectPath = projectPath
-    this.start(projectPath)
+  /**
+   * Cambia de proyecto (null = ninguno). Las llamadas van en cola: un `watch(B)` que llega mientras
+   * `watch(A)` aún espera a cerrar el anterior no arranca un segundo chokidar huérfano.
+   */
+  watch(projectPath: string | null): Promise<void> {
+    return this.enqueue(async () => {
+      if (projectPath !== null && projectPath === this.projectPath && this.watcher) return
+      await this.closeNow()
+      if (projectPath === null) return
+      this.projectPath = projectPath
+      this.start(projectPath)
+    })
+  }
+
+  private queue: Promise<void> = Promise.resolve()
+
+  private enqueue(fn: () => Promise<void>): Promise<void> {
+    const run = this.queue.then(fn)
+    this.queue = run.catch((error) => console.warn('[config] Error cambiando la vigilancia:', error))
+    return run
   }
 
   private start(root: string): void {
@@ -95,7 +108,12 @@ export class ConfigWatcher {
     }, this.debounceMs)
   }
 
-  async close(): Promise<void> {
+  /** Deja de vigilar (al salir de la app). */
+  close(): Promise<void> {
+    return this.enqueue(() => this.closeNow())
+  }
+
+  private async closeNow(): Promise<void> {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     this.pending.clear()
