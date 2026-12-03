@@ -392,6 +392,7 @@ export const invokeArgSchemas: InvokeArgSchemas = {
   [INVOKE.serverOpen]: z.tuple([IdSchema]),
   [INVOKE.procBuffer]: z.tuple([IdSchema]),
   [INVOKE.agentSetColor]: z.tuple([IdSchema, z.enum(AGENT_COLORS)]),
+  [INVOKE.agentRename]: z.tuple([IdSchema, TitleSchema]),
   [INVOKE.configOverview]: z.tuple([PathSchema]),
   [INVOKE.configRead]: z.tuple([PathSchema, ConfigFileRefSchema]),
   [INVOKE.configPreview]: z.tuple([PathSchema, ConfigEditSchema]),

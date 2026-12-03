@@ -231,6 +231,7 @@ export function registerIpc(deps: IpcDeps): void {
   handle(INVOKE.setupRun, getWindow, (task, cols, rows) => deps.setup.run(task, cols, rows))
   handle(INVOKE.agentSubagentPeek, getWindow, (agentId, subagentId) => manager.peekSubagent(agentId, subagentId))
   handle(INVOKE.agentSetColor, getWindow, (agentId, color) => manager.setColor(agentId, color))
+  handle(INVOKE.agentRename, getWindow, (agentId, title) => manager.rename(agentId, title))
 
   const { config, configWatcher } = deps
   handle(INVOKE.configOverview, getWindow, async (projectPath) => config.overview(await requireRepo(store, projectPath)))

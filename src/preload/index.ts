@@ -73,7 +73,8 @@ const api: OrquestaApi = {
     onAlert: (listener) => subscribe(EVENT.agentAlert, listener),
     onFocusRequest: (listener) => subscribe(EVENT.focusAgent, listener),
     peekSubagent: (agentId, subagentId) => invoke(INVOKE.agentSubagentPeek, agentId, subagentId),
-    setColor: (agentId, color) => invoke(INVOKE.agentSetColor, agentId, color)
+    setColor: (agentId, color) => invoke(INVOKE.agentSetColor, agentId, color),
+    rename: (agentId, title) => invoke(INVOKE.agentRename, agentId, title)
   },
   config: {
     overview: (projectPath) => invoke(INVOKE.configOverview, projectPath),
