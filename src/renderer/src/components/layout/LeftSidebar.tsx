@@ -8,6 +8,7 @@ import { CloseIcon, FolderIcon, PlusIcon } from '../icons'
 import { Popover } from '../Popover'
 import { NewProjectDialog } from '../dialogs/NewProjectDialog'
 import { StatusDot } from '../StatusDot'
+import { AccountFooter } from '../AccountFooter'
 
 /** Estado más urgente de un grupo de agentes: naranja > rojo > azul > verde > gris. */
 function groupState(agents: AgentInfo[]): VisibleState | null {
@@ -245,6 +246,7 @@ export function LeftSidebar(): React.JSX.Element {
           </ul>
         )}
       </div>
+      <AccountFooter />
     </aside>
   )
 }

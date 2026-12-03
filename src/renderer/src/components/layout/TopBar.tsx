@@ -3,7 +3,7 @@ import { useStore } from '@renderer/state/store'
 import { useUpdateStore } from '@renderer/state/updateStore'
 import { useNow } from '@renderer/lib/clock'
 import { playSound } from '@renderer/lib/sounds'
-import { accountLabel, baseName } from '@renderer/lib/format'
+import { baseName } from '@renderer/lib/format'
 import { limitView } from '@renderer/lib/limits'
 import { trayAgents } from '@renderer/lib/tray'
 import { doneSummary } from '@renderer/lib/summary'
@@ -20,8 +20,13 @@ import { inputClass } from '../settings/ui'
 import { UpdateActions } from '../UpdateBanner'
 import logoUrl from '@renderer/assets/logo.png'
 
-const NO_LIMITS_TOOLTIP =
-  'Tu plan no informa de los límites (solo Pro, Max y Ultra) o aún no ha llegado la primera respuesta'
+/** Por qué no hay límites: sin `claude`, sin sesión o un plan que no los tiene (API key, Team/Enterprise…). */
+function noLimitsTooltip(claudeFound: boolean | null, loggedIn: boolean | null | undefined): string {
+  if (claudeFound === false) return 'No se encontró Claude Code: sin él no se pueden consultar los límites'
+  if (loggedIn === false) return 'Sin sesión en Claude Code: inicia sesión (abajo a la izquierda) para ver los límites'
+  if (claudeFound === null || loggedIn === undefined) return 'Consultando los límites…'
+  return 'Tu cuenta no informa de límites de 5 h y 7 d (solo las suscripciones Pro, Max y Ultra los tienen) o aún no se han podido consultar'
+}
 
 function resetText(resetsAt: number, now: number): string {
   const date = new Date(resetsAt * 1000)
@@ -45,15 +50,19 @@ function LimitMeter({
   updatedAt: string | null
   now: number
 }): React.JSX.Element {
+  const claudeFound = useStore((s) => (s.appInfo ? s.appInfo.claudePath !== null : null))
+  const loggedIn = useStore((s) => (s.authStatus === null ? undefined : s.authStatus.loggedIn))
   const view = limitView(limit, updatedAt, now)
   const percent = view.percent ?? 0
   const barColor = percent >= 90 ? 'bg-danger' : percent >= 75 ? 'bg-warn' : 'bg-accent'
   const staleNote =
-    view.stale && view.updatedAgo ? `\nActualizado ${view.updatedAgo}, cuando un agente responda se refresca.` : ''
+    view.stale && view.updatedAgo
+      ? `\nActualizado ${view.updatedAgo}; se refresca cada 5 min o cuando responda un agente.`
+      : ''
   const title =
     view.percent !== null && limit
       ? `${longLabel}: ${view.percent} % usado. Se reinicia ${resetText(limit.resetsAt, now)} (en ${view.countdown ?? ''}).${staleNote}`
-      : NO_LIMITS_TOOLTIP
+      : noLimitsTooltip(claudeFound, loggedIn)
 
   return (
     <div className={`flex items-center gap-2 ${view.stale ? 'opacity-50' : ''}`} title={title}>
@@ -294,48 +303,13 @@ function VoiceLanguagePicker(): React.JSX.Element {
 
 function AppSettingsPanel({ onClose }: { onClose(): void }): React.JSX.Element {
   const appInfo = useStore((s) => s.appInfo)
-  const authStatus = useStore((s) => s.authStatus)
-  const loginTask = useStore((s) => s.setupTasks.login)
-  const runSetup = useStore((s) => s.runSetup)
-  const showProc = useStore((s) => s.showProc)
-  const hasSpaces = useStore((s) => s.spaces.length > 0)
   const setAgentDefaultsOpen = useStore((s) => s.setAgentDefaultsOpen)
-  const loggingIn = loginTask?.status === 'running'
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1 text-[11px] text-dim">
         <span>Orquesta {appInfo?.appVersion ?? ''}</span>
         <span>Claude Code {appInfo?.claudeVersion ?? 'no encontrado'}</span>
-      </div>
-      <div className="flex flex-col gap-1.5 border-t border-line pt-3">
-        <span className="section-label">Cuenta</span>
-        {authStatus?.loggedIn ? (
-          <span className="break-all text-muted select-text">{accountLabel(authStatus)}</span>
-        ) : (
-          <>
-            <span className="text-muted">
-              {authStatus === null
-                ? 'Comprobando…'
-                : authStatus.loggedIn === false
-                  ? 'Sin sesión'
-                  : 'No se pudo comprobar la sesión'}
-            </span>
-            {appInfo?.claudePath && authStatus !== null && (
-              <button
-                type="button"
-                className="rounded border border-line px-3 py-1.5 text-muted hover:bg-hover hover:text-fg"
-                onClick={() =>
-                  loggingIn && loginTask
-                    ? showProc({ kind: 'setup', id: loginTask.id })
-                    : void runSetup('login', hasSpaces)
-                }
-              >
-                {loggingIn ? 'Ver terminal de inicio de sesión' : 'Iniciar sesión'}
-              </button>
-            )}
-          </>
-        )}
       </div>
       <div className="flex flex-col gap-1.5 border-t border-line pt-3">
         <span className="section-label">Agentes nuevos</span>
