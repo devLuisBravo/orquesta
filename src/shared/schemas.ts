@@ -16,6 +16,8 @@ import { INVOKE, SEND, type InvokeContract, type SendContract } from './ipc'
 import {
   AGENT_COLORS,
   APP_THEMES,
+  ISOLATION_MODES,
+  type AgentDefaults,
   AGENT_STATUSES,
   EFFORT_LEVELS,
   PERMISSION_MODES,
@@ -76,6 +78,7 @@ export const LaunchRequestSchema: z.ZodType<LaunchRequest> = z.object({
   effort: EffortSchema.optional(),
   permissionMode: PermissionModeSchema.optional(),
   color: z.enum(AGENT_COLORS).optional(),
+  orchestrate: z.boolean().optional(),
   cols: TermSizeSchema.optional(),
   rows: TermSizeSchema.optional()
 })
@@ -111,23 +114,39 @@ export const AgentRecordSchema: z.ZodType<AgentRecord> = z.object({
   // Opcional: los registros anteriores a los colores no lo tienen.
   color: z.enum(AGENT_COLORS).optional(),
   archivedAt: z.string().optional(),
-  endedWithApp: z.boolean().optional()
+  endedWithApp: z.boolean().optional(),
+  orchestrate: z.boolean().optional()
+})
+
+/** Predeterminados de los agentes nuevos (orquestador global). */
+export const AgentDefaultsSchema: z.ZodType<AgentDefaults> = z.object({
+  model: ModelSchema.nullable(),
+  effort: EffortSchema.nullable(),
+  permissionMode: PermissionModeSchema.nullable(),
+  isolation: z.enum(ISOLATION_MODES),
+  orchestrate: z.boolean(),
+  instructions: z.string().max(20_000),
+  maxConcurrentSubagents: z.int().min(1).max(50).nullable(),
+  maxSpawnDepth: z.int().min(1).max(10).nullable(),
+  subagentModel: ModelSchema.nullable()
 })
 
 export const AppSettingsSchema: z.ZodType<AppSettings> = z.object({
   soundEnabled: z.boolean(),
   volume: z.number().min(0).max(1),
   theme: z.enum(APP_THEMES),
-  checkUpdates: z.boolean()
+  checkUpdates: z.boolean(),
+  agentDefaults: AgentDefaultsSchema
 })
 
-/** Cambio parcial de ajustes: solo claves conocidas. */
+/** Cambio parcial de ajustes: solo claves conocidas. `agentDefaults` va completo. */
 export const AppSettingsPatchSchema: z.ZodType<Partial<AppSettings>> = z
   .object({
     soundEnabled: z.boolean().optional(),
     volume: z.number().min(0).max(1).optional(),
     theme: z.enum(APP_THEMES).optional(),
-    checkUpdates: z.boolean().optional()
+    checkUpdates: z.boolean().optional(),
+    agentDefaults: AgentDefaultsSchema.optional()
   })
   .strict()
 

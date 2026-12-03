@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DisabledHook } from '@shared/config'
 import type { AgentRecord, DevServerConfig, Space } from '@shared/types'
-import { DEFAULT_APP_SETTINGS } from '@shared/types'
+import { DEFAULT_AGENT_DEFAULTS, DEFAULT_APP_SETTINGS } from '@shared/types'
 import { AppStore, normalizeSettings, STORE_FILE, writeFileAtomic } from './appStore'
 
 let dir = ''
@@ -165,7 +165,7 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
   it('settings y currentSessionId: ida y vuelta', async () => {
     const a = new AppStore(dir)
     await a.load()
-    expect(a.setSettings({ volume: 0.2, soundEnabled: false })).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark', checkUpdates: true })
+    expect(a.setSettings({ volume: 0.2, soundEnabled: false })).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark', checkUpdates: true, agentDefaults: DEFAULT_AGENT_DEFAULTS })
     a.upsertAgent({
       ...agent('aaaaaaaa-2222-4333-8444-555555555555', 'closed'),
       currentSessionId: 'bbbbbbbb-2222-4333-8444-555555555555'
@@ -173,7 +173,7 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
     await a.flush()
     const b = new AppStore(dir)
     await b.load()
-    expect(b.getSettings()).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark', checkUpdates: true })
+    expect(b.getSettings()).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark', checkUpdates: true, agentDefaults: DEFAULT_AGENT_DEFAULTS })
     expect(b.getAgents()[0]?.currentSessionId).toBe('bbbbbbbb-2222-4333-8444-555555555555')
   })
 

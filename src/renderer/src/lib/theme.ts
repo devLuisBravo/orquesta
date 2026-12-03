@@ -1,6 +1,7 @@
 import type { AppTheme } from '@shared/types'
 
-export type ResolvedTheme = 'dark' | 'light'
+/** `dim` = intermedio (ni claro ni oscuro). */
+export type ResolvedTheme = 'dark' | 'dim' | 'light'
 
 /** Tema que se aplica: `system` sigue al sistema operativo. */
 export function resolveTheme(theme: AppTheme, systemPrefersDark: boolean): ResolvedTheme {
@@ -10,6 +11,7 @@ export function resolveTheme(theme: AppTheme, systemPrefersDark: boolean): Resol
 
 export const THEME_LABELS: Record<AppTheme, string> = {
   dark: 'Oscuro',
+  dim: 'Intermedio',
   light: 'Claro',
   system: 'Sistema'
 }
