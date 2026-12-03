@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { AgentInfo, DevServerInfo, SetupTaskInfo } from '@shared/types'
 import { selectedLayout, useStore } from '@renderer/state/store'
 import { useSettingsStore } from '@renderer/state/settingsStore'
@@ -9,10 +10,12 @@ import { SETUP_TASK_LABEL, setupStatusText } from '@renderer/lib/setup'
 import { clampPercent, CONTEXT_TOOLTIP } from '@renderer/lib/metrics'
 import { AGENT_COLOR_HEX, agentColor, withAlpha } from '@renderer/lib/agentColors'
 import { paneIndex, paneRects, type CellRect, type Pane } from '@renderer/lib/panes'
-import { BranchIcon, CloseIcon, MaximizeIcon, PlusIcon, PowerIcon, RestoreIcon } from '../icons'
+import { BranchIcon, CloseIcon, MaximizeIcon, PowerIcon, RestoreIcon } from '../icons'
 import { StatusDot } from '../StatusDot'
 import { AgentColorPicker } from '../AgentColorPicker'
 import { EffortBars } from '../EffortBars'
+import { NewAgentButton } from '../NewAgentButton'
+import { TitleEditor } from '../TitleEditor'
 import { TerminalView } from '../terminal/TerminalView'
 import { SettingsView } from '../settings/SettingsView'
 
@@ -126,6 +129,8 @@ function AgentPaneHeader({
 }): React.JSX.Element {
   const closeOrDismissAgent = useStore((s) => s.closeOrDismissAgent)
   const setAgentColor = useStore((s) => s.setAgentColor)
+  const renameAgent = useStore((s) => s.renameAgent)
+  const [editing, setEditing] = useState(false)
   const now = useNow()
   const { record, runtime } = agent
   const state = visibleState(runtime)
@@ -151,9 +156,26 @@ function AgentPaneHeader({
         onChange={(next) => void setAgentColor(record.id, next)}
       />
       <StatusDot state={state} title={label} />
-      <span className={`min-w-12 truncate text-fg ${alive ? '' : 'opacity-70'}`} title={record.title}>
-        {record.title}
-      </span>
+      {editing ? (
+        <TitleEditor
+          initial={record.title}
+          className="w-40 py-0.5"
+          onCommit={(title) => {
+            setEditing(false)
+            void renameAgent(record.id, title)
+          }}
+          onCancel={() => setEditing(false)}
+        />
+      ) : (
+        <span
+          className={`min-w-12 truncate text-fg ${alive ? '' : 'opacity-70'}`}
+          title={`${record.title}
+Doble clic para renombrar`}
+          onDoubleClick={() => setEditing(true)}
+        >
+          {record.title}
+        </span>
+      )}
       <EffortBars level={runtime.effort ?? record.effort ?? null} size="sm" />
       <span className={`hidden shrink-0 text-[11px] @2xs:inline ${STATE_STYLE[state].text}`}>{label}</span>
       {record.branch && (
@@ -379,7 +401,6 @@ export function CenterView(): React.JSX.Element {
   const setupTasks = useStore((s) => s.setupTasks)
   const selectedProjectPath = useStore((s) => s.selectedProjectPath)
   const layout = useStore(selectedLayout)
-  const openNewAgent = useStore((s) => s.openNewAgent)
   const focusPane = useStore((s) => s.focusPane)
   const settingsFor = useSettingsStore((s) => s.openFor)
 
@@ -484,14 +505,7 @@ export function CenterView(): React.JSX.Element {
             {selectedProjectPath ? (
               <>
                 <span className="text-muted">Este proyecto no tiene agentes abiertos</span>
-                <button
-                  type="button"
-                  onClick={() => openNewAgent(selectedProjectPath)}
-                  className="flex items-center gap-2 rounded border border-accent/40 bg-accent/10 px-4 py-2 text-accent hover:bg-accent/20"
-                >
-                  <PlusIcon />
-                  Nuevo agente
-                </button>
+                <NewAgentButton projectPath={selectedProjectPath} />
               </>
             ) : (
               <span>Elige un proyecto en la columna izquierda.</span>

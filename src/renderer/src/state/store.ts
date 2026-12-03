@@ -25,6 +25,7 @@ import { containerOf, detectWindows, isPathInside, normalizePath, samePath } fro
 import { isServerActive } from '@renderer/lib/servers'
 import { getLastTerminalSize } from '@renderer/lib/terminalBus'
 import * as panes from '@renderer/lib/panes'
+import { agentDefaults, renamedTitle } from '@renderer/lib/newAgent'
 import { useSettingsStore } from './settingsStore'
 import { EMPTY_LAYOUT, focusedPane, type Pane, type PaneLayout } from '@renderer/lib/panes'
 
@@ -90,6 +91,8 @@ interface OrquestaState {
 
   /** Ruta del proyecto para el que está abierto el diálogo de nuevo agente. */
   newAgentFor: string | null
+  /** Proyecto en el que se está lanzando un agente con un clic (evita lanzar dos con un doble clic). */
+  quickLaunchingFor: string | null
   confirm: ConfirmRequest | null
 
   /** Ajustes de la app (sonido y volumen). Hasta cargarlos, los valores por defecto. */
@@ -129,6 +132,10 @@ interface OrquestaState {
   focusPane(index: number): void
   toggleMaximize(index: number): void
   launchAgent(request: LaunchRequest): Promise<AgentInfo>
+  /** Lanza al momento un agente con los valores por defecto («Agente N»). Los errores van a `notice`. */
+  quickLaunchAgent(projectPath: string): Promise<void>
+  /** Cambia el título en Orquesta. Vacío o igual: no hace nada. Los errores van a `notice`. */
+  renameAgent(agentId: string, title: string): Promise<void>
   /** Confirma y cierra si está vivo; si ya está cerrado, lo descarta. */
   closeOrDismissAgent(agentId: string): Promise<void>
   /** Cambia el color propio del agente (lo guarda main). */
@@ -333,6 +340,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     servers: [],
     openedServerIds: [],
     newAgentFor: null,
+    quickLaunchingFor: null,
     confirm: null,
     settings: DEFAULT_APP_SETTINGS,
     limits: null,
@@ -557,6 +565,36 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       closeSettingsOf(info.record.projectPath)
       updateItemLayout({ kind: 'agent', id: info.record.id }, panes.openBeside)
       return info
+    },
+
+    async quickLaunchAgent(projectPath) {
+      if (get().quickLaunchingFor !== null) return
+      set({ quickLaunchingFor: projectPath })
+      if (projectPath !== get().selectedProjectPath) get().selectProject(projectPath)
+      try {
+        const inspection = await getApi().projects.inspect(projectPath)
+        const state = get()
+        const records = agentsOfProject(state.agents, projectPath, state.isWindows()).map((a) => a.record)
+        const defaults = agentDefaults(inspection, records)
+        const size = getLastTerminalSize()
+        await get().launchAgent({ projectPath, ...defaults, ...(size ? { cols: size.cols, rows: size.rows } : {}) })
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      } finally {
+        set({ quickLaunchingFor: null })
+      }
+    },
+
+    async renameAgent(agentId, title) {
+      const agent = get().agents.find((a) => a.record.id === agentId)
+      if (!agent) return
+      const next = renamedTitle(title, agent.record.title)
+      if (next === null) return
+      try {
+        get().upsertAgent(await getApi().agents.rename(agentId, next))
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+      }
     },
 
     async setAgentColor(agentId, color) {

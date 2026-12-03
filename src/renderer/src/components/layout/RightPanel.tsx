@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { agentsOfProject, selectedLayout, useStore } from '@renderer/state/store'
 import { baseName } from '@renderer/lib/format'
 import { useNow } from '@renderer/lib/clock'
-import { GearIcon, PlusIcon, RobotIcon, ServerIcon } from '../icons'
+import { GearIcon, RobotIcon, ServerIcon } from '../icons'
+import { NewAgentButton } from '../NewAgentButton'
 import { AgentCard } from '../AgentCard'
 import { ServerPanel } from '../ServerPanel'
 import { SettingsSectionList } from '../settings/SettingsSectionList'
@@ -29,7 +30,7 @@ export function RightPanel(): React.JSX.Element {
   const showInFocused = useStore((s) => s.showInFocused)
   const openBeside = useStore((s) => s.openBeside)
   const setAgentColor = useStore((s) => s.setAgentColor)
-  const openNewAgent = useStore((s) => s.openNewAgent)
+  const renameAgent = useStore((s) => s.renameAgent)
   const windows = useStore((s) => s.isWindows())
   const now = useNow()
 
@@ -101,6 +102,7 @@ export function RightPanel(): React.JSX.Element {
                     onActivate={() => showInFocused({ kind: 'agent', id: agent.record.id })}
                     onOpenBeside={() => openBeside({ kind: 'agent', id: agent.record.id })}
                     onColorChange={(color) => void setAgentColor(agent.record.id, color)}
+                    onRename={(title) => void renameAgent(agent.record.id, title)}
                   />
                 </li>
               ))}
@@ -109,15 +111,7 @@ export function RightPanel(): React.JSX.Element {
       </div>
 
       <div className="shrink-0 border-t border-line p-3">
-        <button
-          type="button"
-          disabled={!selectedProjectPath}
-          onClick={() => selectedProjectPath && openNewAgent(selectedProjectPath)}
-          className="flex w-full items-center justify-center gap-2 rounded border border-accent/40 bg-accent/10 py-2 text-accent hover:bg-accent/20 disabled:cursor-not-allowed disabled:border-line disabled:bg-transparent disabled:text-dim"
-        >
-          <PlusIcon />
-          Nuevo agente
-        </button>
+        <NewAgentButton projectPath={selectedProjectPath} wide />
       </div>
     </aside>
   )
