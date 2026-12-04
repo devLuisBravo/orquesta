@@ -1,15 +1,16 @@
-import { memo, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import type { AgentColor } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { useNow } from '@renderer/lib/clock'
-import { agentPlace, agentPlaceShort, trayAgents } from '@renderer/lib/tray'
-import { doneSummary } from '@renderer/lib/summary'
-import { displayState, needsInputCount, stateElapsed, stateLabel, STATE_STYLE } from '@renderer/lib/agentState'
+import { agentPlaceShort, trayAgents } from '@renderer/lib/tray'
+import { useHoverPeek } from '@renderer/lib/useHoverPeek'
+import { displayState, needsInputCount, stateElapsed, STATE_STYLE } from '@renderer/lib/agentState'
 import type { VisibleState } from '@renderer/lib/agentState'
 import { isMacPlatform, nextPendingKeys } from '@renderer/lib/shortcuts'
 import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { ChevronIcon, RobotSmallIcon } from './icons'
 import { AgentStateIcon } from './AgentStateIcon'
+import { AgentPeekPanel } from './AgentPeekPanel'
 
 const COLLAPSED_KEY = 'orquesta.agentsList.collapsed'
 
@@ -31,7 +32,8 @@ function saveCollapsed(collapsed: boolean): void {
 
 /**
  * Una línea de la lista, con un tinte suave del color propio del agente (más intenso al pasar el ratón y
- * en la activa). Memo: con props iguales (el agente no cambió), no se repinta.
+ * en la activa). Memo: con props iguales (el agente no cambió), no se repinta. El vistazo al pasar el
+ * ratón lo lleva la lista (`data-agent-id`), no la fila.
  */
 const MiniRow = memo(function MiniRow({
   id,
@@ -40,7 +42,6 @@ const MiniRow = memo(function MiniRow({
   color,
   state,
   elapsed,
-  title,
   active
 }: {
   id: string
@@ -49,7 +50,6 @@ const MiniRow = memo(function MiniRow({
   color: AgentColor
   state: VisibleState
   elapsed: string | null
-  title: string
   active: boolean
 }): React.JSX.Element {
   const activateAgent = useStore((s) => s.activateAgent)
@@ -64,7 +64,8 @@ const MiniRow = memo(function MiniRow({
             : 'bg-[color-mix(in_srgb,var(--row-tint)_7%,transparent)] text-muted hover:bg-[color-mix(in_srgb,var(--row-tint)_13%,transparent)] hover:text-fg'
         }`}
         style={{ '--row-tint': agentColorVar(color) } as React.CSSProperties}
-        title={title}
+        data-agent-id={id}
+        aria-haspopup="dialog"
         aria-current={active ? 'true' : undefined}
       >
         <AgentStateIcon state={state} title="" />
@@ -75,6 +76,10 @@ const MiniRow = memo(function MiniRow({
     </li>
   )
 })
+
+function rowOf(target: EventTarget): HTMLElement | null {
+  return target instanceof Element ? target.closest<HTMLElement>('[data-agent-id]') : null
+}
 
 /**
  * Todos los agentes vivos de todos los spaces y proyectos, una línea cada uno y del más urgente al
@@ -89,9 +94,18 @@ export function AgentsMiniList(): React.JSX.Element {
   const mac = useStore((s) => (s.appInfo ? s.appInfo.platform === 'darwin' : isMacPlatform()))
   const now = useNow()
   const [collapsed, setCollapsed] = useState(readCollapsed)
+  const activateAgent = useStore((s) => s.activateAgent)
+  // Mientras graba voz para ese agente, el vistazo no se cierra al sacar el ratón.
+  const peek = useHoverPeek<string>({ keepOpen: (id) => useStore.getState().recordingAgentId === id })
 
   const list = useMemo(() => trayAgents(agents, seenDone), [agents, seenDone])
   const needYou = needsInputCount(list.map((a) => a.runtime))
+  const peekId = peek.open?.key ?? null
+  const peekGone = peekId !== null && (collapsed || !list.some((a) => a.record.id === peekId))
+  const { hide: hidePeek } = peek
+  useEffect(() => {
+    if (peekGone) hidePeek()
+  }, [peekGone, hidePeek])
 
   const toggle = (): void => {
     setCollapsed((prev) => {
@@ -127,21 +141,27 @@ export function AgentsMiniList(): React.JSX.Element {
         (list.length === 0 ? (
           <p className="px-3 text-dim">Sin agentes abiertos.</p>
         ) : (
-          <ul className="flex min-h-0 flex-col gap-px overflow-y-auto px-1.5">
+          <ul
+            className="flex min-h-0 flex-col gap-px overflow-y-auto px-1.5"
+            onPointerOver={(e) => {
+              const row = rowOf(e.target)
+              if (row) peek.hoverIn(row.dataset.agentId ?? '', row)
+              else peek.hoverOut()
+            }}
+            onPointerLeave={peek.hoverOut}
+            onFocus={(e) => {
+              // Con teclado (Tab): el foco en la fila abre el vistazo; Enter o Espacio siguen saltando.
+              const row = rowOf(e.target)
+              if (row?.matches(':focus-visible')) peek.focusIn(row.dataset.agentId ?? '', row)
+            }}
+            onBlur={(e) => {
+              if (!(e.relatedTarget instanceof Node && peek.panelRef.current?.contains(e.relatedTarget))) peek.hoverOut()
+            }}
+          >
             {list.map((agent) => {
               const { record, runtime } = agent
               const state = displayState(agent, seenDone)
               const elapsed = stateElapsed(state, runtime, now)
-              const summary = doneSummary(runtime)
-              const place = agentPlace(record.projectPath, spaces, windows)
-              const title = [
-                record.title,
-                place,
-                stateLabel(state, runtime, now),
-                summary ? `Resumen: ${summary}` : null
-              ]
-                .filter(Boolean)
-                .join('\n')
               return (
                 <MiniRow
                   key={record.id}
@@ -151,13 +171,29 @@ export function AgentsMiniList(): React.JSX.Element {
                   color={agentColor(record)}
                   state={state}
                   elapsed={elapsed}
-                  title={title}
                   active={record.id === activeAgentId}
                 />
               )
             })}
           </ul>
         ))}
+
+      {peek.open && !peekGone && (
+        <AgentPeekPanel
+          agentId={peek.open.key}
+          anchor={peek.open.trigger}
+          side="right"
+          panelRef={peek.panelRef}
+          onPointerEnter={peek.cancelClose}
+          onPointerLeave={peek.hoverOut}
+          variant="full"
+          onOpen={() => {
+            const id = peek.open?.key
+            peek.hide()
+            if (id) activateAgent(id)
+          }}
+        />
+      )}
     </section>
   )
 }
