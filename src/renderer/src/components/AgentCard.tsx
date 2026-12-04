@@ -213,12 +213,7 @@ ${LIMIT_SHARE_EMPTY_TOOLTIP}`}
 
         {summary && (
           <div className="flex items-center pr-2.5 pb-2 pl-6 text-[11px]">
-            <SummaryPopover
-              agentId={record.id}
-              agentTitle={record.title}
-              summary={summary}
-              lastMessage={runtime.lastMessage}
-            />
+            <SummaryPopover agentId={record.id} summary={summary} />
           </div>
         )}
 
