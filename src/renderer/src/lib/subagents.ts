@@ -1,24 +1,11 @@
 import type { SubagentStatus, SubagentSummary } from '@shared/types'
 
-/** Terminados que se ven sin desplegar "ver N más". */
-export const VISIBLE_FINISHED = 5
-
-export interface VisibleSubagents {
-  rows: SubagentSummary[]
-  /** Terminados ocultos (para "ver N más"). */
-  hiddenCount: number
-}
-
 /**
- * Filas que se ven: los que están en marcha (del más antiguo al más reciente) y después los terminados,
- * del más reciente al más antiguo; de estos, solo los 5 últimos salvo que se pidan todos.
- * La lista de main viene del más antiguo al más reciente.
+ * Subagentes que se enseñan: solo los que están en marcha, del más antiguo al más reciente (como llegan
+ * de main). Los terminados o interrumpidos no aportan y Claude Code tampoco los muestra en su chat.
  */
-export function visibleSubagents(list: readonly SubagentSummary[], showAll: boolean): VisibleSubagents {
-  const running = list.filter((s) => s.status === 'running')
-  const finished = list.filter((s) => s.status !== 'running').reverse()
-  const shown = showAll ? finished : finished.slice(0, VISIBLE_FINISHED)
-  return { rows: [...running, ...shown], hiddenCount: finished.length - shown.length }
+export function activeSubagents(list: readonly SubagentSummary[]): SubagentSummary[] {
+  return list.filter((s) => s.status === 'running')
 }
 
 /** "8s", "4m 05s", "1h 05m". */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SubagentStatus, SubagentSummary } from '@shared/types'
-import { formatDuration, longestRunningTime, subagentTime, visibleSubagents } from './subagents'
+import { activeSubagents, formatDuration, longestRunningTime, subagentTime } from './subagents'
 
 const sub = (id: string, status: SubagentStatus): SubagentSummary => ({
   id,
@@ -14,28 +14,15 @@ const sub = (id: string, status: SubagentStatus): SubagentSummary => ({
   actionCount: 0
 })
 
-describe('visibleSubagents', () => {
-  it('en marcha primero y los 5 últimos terminados, del más reciente al más antiguo', () => {
-    const list = [
-      sub('d1', 'done'),
-      sub('d2', 'interrupted'),
-      sub('r1', 'running'),
-      sub('d3', 'done'),
-      sub('d4', 'done'),
-      sub('d5', 'done'),
-      sub('d6', 'done'),
-      sub('r2', 'running')
-    ]
-    const { rows, hiddenCount } = visibleSubagents(list, false)
-    expect(rows.map((s) => s.id)).toEqual(['r1', 'r2', 'd6', 'd5', 'd4', 'd3', 'd2'])
-    expect(hiddenCount).toBe(1)
-    const all = visibleSubagents(list, true)
-    expect(all.rows).toHaveLength(8)
-    expect(all.hiddenCount).toBe(0)
+describe('activeSubagents', () => {
+  it('solo los que están en marcha, en el orden en que llegan', () => {
+    const list = [sub('d1', 'done'), sub('d2', 'interrupted'), sub('r1', 'running'), sub('d3', 'done'), sub('r2', 'running')]
+    expect(activeSubagents(list).map((s) => s.id)).toEqual(['r1', 'r2'])
   })
 
-  it('lista vacía', () => {
-    expect(visibleSubagents([], false)).toEqual({ rows: [], hiddenCount: 0 })
+  it('sin ninguno en marcha, vacía', () => {
+    expect(activeSubagents([sub('d1', 'done'), sub('d2', 'interrupted')])).toEqual([])
+    expect(activeSubagents([])).toEqual([])
   })
 })
 

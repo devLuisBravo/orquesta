@@ -1,14 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { SubagentPeek, SubagentSummary } from '@shared/types'
 import { errorMessage, getApi } from '@renderer/lib/api'
-import {
-  formatClock,
-  longestRunningTime,
-  SUBAGENT_STYLE,
-  subagentTime,
-  VISIBLE_FINISHED,
-  visibleSubagents
-} from '@renderer/lib/subagents'
+import { activeSubagents, formatClock, longestRunningTime, SUBAGENT_STYLE, subagentTime } from '@renderer/lib/subagents'
 import { ChevronIcon } from './icons'
 import { SubagentStateIcon } from './AgentStateIcon'
 import { Popover } from './Popover'
@@ -160,7 +153,7 @@ function useTick(enabled: boolean, fallback: number): number {
   return Math.max(tick, fallback)
 }
 
-/** Subagentes bajo la tarjeta de un agente. Desplegada por defecto si alguno está en marcha. */
+/** Subagentes en marcha bajo la tarjeta de un agente (desplegada por defecto). Sin ninguno, no se pinta. */
 export function SubagentList({
   agentId,
   subagents,
@@ -169,14 +162,16 @@ export function SubagentList({
   agentId: string
   subagents: SubagentSummary[]
   now: number
-}): React.JSX.Element {
+}): React.JSX.Element | null {
   const [expandedChoice, setExpandedChoice] = useState<boolean | null>(null)
-  const [showAll, setShowAll] = useState(false)
-  const runningCount = subagents.filter((s) => s.status === 'running').length
-  const expanded = expandedChoice ?? runningCount > 0
+  // Solo los que están en marcha: los terminados o interrumpidos no se enseñan (Claude Code tampoco).
+  const rows = activeSubagents(subagents)
+  const runningCount = rows.length
+  const expanded = expandedChoice ?? true
   const tickNow = useTick(expanded && runningCount > 0, now)
-  const { rows, hiddenCount } = visibleSubagents(subagents, showAll)
-  const longest = longestRunningTime(subagents, tickNow)
+  const longest = longestRunningTime(rows, tickNow)
+
+  if (runningCount === 0) return null
 
   return (
     <div className="border-t border-line px-1 pt-0.5 pb-1">
@@ -188,8 +183,7 @@ export function SubagentList({
       >
         <ChevronIcon className={`size-3 shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`} />
         <span>Subagentes</span>
-        <span className="text-dim">· {subagents.length}</span>
-        {runningCount > 0 && <span className="text-status-working">· {runningCount} en marcha</span>}
+        <span className="text-status-working">· {runningCount} en marcha</span>
         {longest && (
           <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums" title="El que más lleva en marcha">
             {longest}
@@ -203,28 +197,6 @@ export function SubagentList({
               <SubagentRow agentId={agentId} subagent={subagent} now={tickNow} />
             </li>
           ))}
-          {hiddenCount > 0 && (
-            <li>
-              <button
-                type="button"
-                onClick={() => setShowAll(true)}
-                className="w-full rounded px-1.5 py-0.5 text-left text-[11px] text-accent hover:bg-hover"
-              >
-                ver {hiddenCount} más
-              </button>
-            </li>
-          )}
-          {showAll && subagents.length - runningCount > VISIBLE_FINISHED && (
-            <li>
-              <button
-                type="button"
-                onClick={() => setShowAll(false)}
-                className="w-full rounded px-1.5 py-0.5 text-left text-[11px] text-dim hover:bg-hover hover:text-fg"
-              >
-                ver menos
-              </button>
-            </li>
-          )}
         </ul>
       )}
     </div>
