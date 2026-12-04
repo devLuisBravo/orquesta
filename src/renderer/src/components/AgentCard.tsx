@@ -15,7 +15,7 @@ import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { doneSummary } from '@renderer/lib/summary'
 import { useStore } from '@renderer/state/store'
 import { BranchIcon, SplitIcon, TrashIcon } from './icons'
-import { StatusDot } from './StatusDot'
+import { AgentStateIcon } from './AgentStateIcon'
 import { SubagentList } from './SubagentList'
 import { AgentColorPicker } from './AgentColorPicker'
 import { EffortBars } from './EffortBars'
@@ -106,7 +106,7 @@ export function AgentCard({
 
   const statusAndTitle = (
     <>
-      <StatusDot state={state} title={label} />
+      <AgentStateIcon state={state} title={label} />
       {editing ? (
         <TitleEditor
           initial={record.title}

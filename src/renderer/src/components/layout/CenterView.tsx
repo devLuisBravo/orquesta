@@ -12,7 +12,7 @@ import { clampPercent, CONTEXT_TOOLTIP } from '@renderer/lib/metrics'
 import { agentColor, agentColorMix } from '@renderer/lib/agentColors'
 import { paneIndex, paneRects, type CellRect, type Pane } from '@renderer/lib/panes'
 import { BranchIcon, CloseIcon, MaximizeIcon, PowerIcon, RestoreIcon } from '../icons'
-import { StatusDot } from '../StatusDot'
+import { AgentStateIcon } from '../AgentStateIcon'
 import { AgentColorPicker } from '../AgentColorPicker'
 import { EffortBars } from '../EffortBars'
 import { NewAgentButton } from '../NewAgentButton'
@@ -158,7 +158,7 @@ function AgentPaneHeader({
         agentTitle={record.title}
         onChange={(next) => void setAgentColor(record.id, next)}
       />
-      <StatusDot state={state} title={label} />
+      <AgentStateIcon state={state} title={label} />
       {editing ? (
         <TitleEditor
           initial={record.title}
@@ -182,7 +182,7 @@ Clic para renombrar`}
         </span>
       )}
       <EffortBars level={runtime.effort ?? record.effort ?? null} size="sm" />
-      <span className={`hidden shrink-0 text-[11px] @2xs:inline ${STATE_STYLE[state].text}`}>{label}</span>
+      <span className={`hidden min-w-0 truncate text-[11px] @2xs:block ${STATE_STYLE[state].text}`}>{label}</span>
       {recording && <span className="hidden shrink-0 text-[11px] text-danger @2xs:inline">🎙 grabando…</span>}
       {record.branch && (
         <span className="hidden min-w-0 items-center gap-1 text-[11px] text-dim @md:flex" title={record.branch}>

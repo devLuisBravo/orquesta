@@ -1,16 +1,15 @@
 import { memo, useMemo, useState } from 'react'
-import type { AgentInfo } from '@shared/types'
+import type { AgentColor } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { useNow } from '@renderer/lib/clock'
-import { baseName } from '@renderer/lib/format'
-import { agentPlace, trayAgents } from '@renderer/lib/tray'
+import { agentPlace, agentPlaceShort, trayAgents } from '@renderer/lib/tray'
 import { doneSummary } from '@renderer/lib/summary'
 import { displayState, needsInputCount, stateElapsed, stateLabel, STATE_STYLE } from '@renderer/lib/agentState'
 import type { VisibleState } from '@renderer/lib/agentState'
 import { isMacPlatform, nextPendingKeys } from '@renderer/lib/shortcuts'
 import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
-import { ChevronIcon } from './icons'
-import { StatusDot } from './StatusDot'
+import { ChevronIcon, RobotSmallIcon } from './icons'
+import { AgentStateIcon } from './AgentStateIcon'
 
 const COLLAPSED_KEY = 'orquesta.agentsList.collapsed'
 
@@ -30,41 +29,47 @@ function saveCollapsed(collapsed: boolean): void {
   }
 }
 
-/** Una línea de la lista. Memo: con props iguales (el agente no cambió), no se repinta. */
+/**
+ * Una línea de la lista, con un tinte suave del color propio del agente (más intenso al pasar el ratón y
+ * en la activa). Memo: con props iguales (el agente no cambió), no se repinta.
+ */
 const MiniRow = memo(function MiniRow({
-  agent,
+  id,
+  name,
+  place,
+  color,
   state,
   elapsed,
   title,
   active
 }: {
-  agent: AgentInfo
+  id: string
+  name: string
+  place: string
+  color: AgentColor
   state: VisibleState
   elapsed: string | null
   title: string
   active: boolean
 }): React.JSX.Element {
   const activateAgent = useStore((s) => s.activateAgent)
-  const { record } = agent
   return (
     <li>
       <button
         type="button"
-        onClick={() => activateAgent(record.id)}
-        className={`flex h-6 w-full items-center gap-2 pr-3 pl-2 text-left ${
-          active ? 'bg-raised text-fg' : 'text-muted hover:bg-hover hover:text-fg'
+        onClick={() => activateAgent(id)}
+        className={`flex h-6 w-full items-center gap-1.5 rounded pr-2 pl-1.5 text-left ${
+          active
+            ? 'bg-[color-mix(in_srgb,var(--row-tint)_18%,transparent)] text-fg shadow-[inset_2px_0_0_var(--row-tint)]'
+            : 'bg-[color-mix(in_srgb,var(--row-tint)_7%,transparent)] text-muted hover:bg-[color-mix(in_srgb,var(--row-tint)_13%,transparent)] hover:text-fg'
         }`}
+        style={{ '--row-tint': agentColorVar(color) } as React.CSSProperties}
         title={title}
         aria-current={active ? 'true' : undefined}
       >
-        <span
-          className="h-3.5 w-0.5 shrink-0 rounded-full"
-          style={{ backgroundColor: agentColorVar(agentColor(record)) }}
-          aria-hidden
-        />
-        <StatusDot state={state} />
-        <span className="min-w-0 truncate">{record.title}</span>
-        <span className="min-w-0 flex-1 truncate text-[11px] text-dim">{baseName(record.projectPath)}</span>
+        <AgentStateIcon state={state} title="" />
+        <span className="max-w-[60%] min-w-0 shrink-0 truncate">{name}</span>
+        <span className="min-w-0 flex-1 truncate text-[11px] text-dim">{place}</span>
         {elapsed && <span className={`shrink-0 text-[10px] tabular-nums ${STATE_STYLE[state].text}`}>{elapsed}</span>}
       </button>
     </li>
@@ -105,6 +110,7 @@ export function AgentsMiniList(): React.JSX.Element {
         title={collapsed ? 'Mostrar agentes' : 'Ocultar agentes'}
       >
         <ChevronIcon className={`size-2.5 shrink-0 text-dim transition-transform ${collapsed ? '' : 'rotate-90'}`} />
+        <RobotSmallIcon className="size-3 shrink-0 text-dim" />
         <span className="section-label">Agentes</span>
         {list.length > 0 && <span className="text-[10px] text-dim tabular-nums">{list.length}</span>}
         {needYou > 0 && (
@@ -121,15 +127,16 @@ export function AgentsMiniList(): React.JSX.Element {
         (list.length === 0 ? (
           <p className="px-3 text-dim">Sin agentes abiertos.</p>
         ) : (
-          <ul className="min-h-0 overflow-y-auto">
+          <ul className="flex min-h-0 flex-col gap-px overflow-y-auto px-1.5">
             {list.map((agent) => {
               const { record, runtime } = agent
               const state = displayState(agent, seenDone)
               const elapsed = stateElapsed(state, runtime, now)
               const summary = doneSummary(runtime)
+              const place = agentPlace(record.projectPath, spaces, windows)
               const title = [
                 record.title,
-                agentPlace(record.projectPath, spaces, windows),
+                place,
                 stateLabel(state, runtime, now),
                 summary ? `Resumen: ${summary}` : null
               ]
@@ -138,7 +145,10 @@ export function AgentsMiniList(): React.JSX.Element {
               return (
                 <MiniRow
                   key={record.id}
-                  agent={agent}
+                  id={record.id}
+                  name={record.title}
+                  place={agentPlaceShort(record.projectPath, spaces, windows)}
+                  color={agentColor(record)}
                   state={state}
                   elapsed={elapsed}
                   title={title}

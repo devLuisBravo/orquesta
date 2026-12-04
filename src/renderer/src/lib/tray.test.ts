@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentActivity, AgentInfo, AgentStatus, Space } from '@shared/types'
-import { agentPlace, nextPendingAgent, pendingQueue, trayAgents } from './tray'
+import { agentPlace, agentPlaceShort, nextPendingAgent, pendingQueue, trayAgents } from './tray'
 
 function agent(id: string, activity: AgentActivity, since: string, status: AgentStatus = 'running'): AgentInfo {
   return {
@@ -111,5 +111,14 @@ describe('agentPlace', () => {
 
   it('en Windows compara rutas sin mayúsculas ni tipo de barra', () => {
     expect(agentPlace('c:/work/repo', [space('w', 'C:\\Work', 'Work')], true)).toBe('Work · repo')
+  })
+})
+
+describe('agentPlaceShort', () => {
+  const spaces = [space('w', '/work', 'work')]
+
+  it('«space/proyecto», o solo el proyecto fuera de cualquier space', () => {
+    expect(agentPlaceShort('/work/a', spaces, false)).toBe('work/a')
+    expect(agentPlaceShort('/tmp/e', spaces, false)).toBe('e')
   })
 })

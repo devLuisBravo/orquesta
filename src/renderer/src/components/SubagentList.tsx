@@ -10,20 +10,11 @@ import {
   visibleSubagents
 } from '@renderer/lib/subagents'
 import { ChevronIcon } from './icons'
+import { SubagentStateIcon } from './AgentStateIcon'
 import { Popover } from './Popover'
 
 const PEEK_REFRESH_MS = 2000
 const RUNNING_TICK_MS = 1000
-
-function SubagentDot({ subagent }: { subagent: SubagentSummary }): React.JSX.Element {
-  const style = SUBAGENT_STYLE[subagent.status]
-  return (
-    <span
-      className={`inline-block size-1.5 shrink-0 rounded-full ${style.dot}`}
-      title={style.label}
-    />
-  )
-}
 
 /** Vistazo a un subagente: acciones con su hora y último mensaje. Se refresca cada 2 s si sigue en marcha. */
 function SubagentPeekPanel({
@@ -68,7 +59,7 @@ function SubagentPeekPanel({
     <>
       <div className="shrink-0 border-b border-line px-3 py-2">
         <div className="flex items-center gap-2">
-          <SubagentDot subagent={subagent} />
+          <SubagentStateIcon status={subagent.status} />
           <span className="rounded bg-hover px-1 text-[10px] text-muted">{summary.type}</span>
           <span className="text-[11px] text-dim">
             {SUBAGENT_STYLE[subagent.status].label}
@@ -136,7 +127,7 @@ function SubagentRow({
       trigger={
         <>
           <span className="flex items-center gap-1.5">
-            <SubagentDot subagent={subagent} />
+            <SubagentStateIcon status={subagent.status} />
             <span className="max-w-[40%] shrink-0 truncate rounded bg-hover px-1 text-[10px] text-muted">
               {subagent.type}
             </span>

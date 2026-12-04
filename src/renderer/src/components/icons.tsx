@@ -169,3 +169,35 @@ export function MicIcon({ className }: IconProps): React.JSX.Element {
     </svg>
   )
 }
+
+/**
+ * Robot simplificado para tamaños pequeños (12-14 px): cabeza, antena y dos ojos, sin orejas. Hueco:
+ * contorno con los ojos rellenos.
+ */
+export function RobotSmallIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <rect x="2.75" y="6.25" width="10.5" height="7" rx="2.25" />
+      <path d="M8 3.25v3" />
+      <circle cx="8" cy="2.4" r="1" fill="currentColor" stroke="none" />
+      <circle cx="5.75" cy="9.75" r="1.05" fill="currentColor" stroke="none" />
+      <circle cx="10.25" cy="9.75" r="1.05" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
+/** El mismo robot macizo: cabeza rellena con los ojos calados. */
+export function RobotSolidIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path
+        d="M4.5 5.5h7A2.5 2.5 0 0 1 14 8v3.5a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 2 11.5V8a2.5 2.5 0 0 1 2.5-2.5zM4.6 9.75a1.15 1.15 0 1 0 2.3 0a1.15 1.15 0 1 0-2.3 0zM9.1 9.75a1.15 1.15 0 1 0 2.3 0a1.15 1.15 0 1 0-2.3 0z"
+        fill="currentColor"
+        fillRule="evenodd"
+        stroke="none"
+      />
+      <path d="M8 3.25v2.5" />
+      <circle cx="8" cy="2.4" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}

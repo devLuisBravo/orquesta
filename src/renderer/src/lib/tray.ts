@@ -36,6 +36,13 @@ export function agentPlace(projectPath: string, spaces: readonly Space[], window
   return space ? `${space.name} · ${project}` : project
 }
 
+/** Lo mismo, corto para una línea: «space/proyecto», o solo el proyecto. */
+export function agentPlaceShort(projectPath: string, spaces: readonly Space[], windows: boolean): string {
+  const space = spaceOfProject(spaces, projectPath, windows)
+  const project = baseName(projectPath)
+  return space ? `${space.name}/${project}` : project
+}
+
 /** Estados que piden atención, por orden: el atajo «siguiente que me necesita» los recorre. */
 const PENDING_ORDER: Partial<Record<VisibleState, number>> = { 'needs-input': 0, failed: 1, done: 2 }
 
