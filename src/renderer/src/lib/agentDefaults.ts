@@ -1,4 +1,4 @@
-// Predeterminados de los agentes nuevos (⚙ app → Agentes nuevos): formulario ↔ `AgentDefaults`.
+// Predeterminados de los agentes nuevos (Ajustes de la app → Nuevos agentes): formulario ↔ `AgentDefaults`.
 import {
   DEFAULT_ORCHESTRATOR_INSTRUCTIONS,
   EFFORT_LEVELS,
@@ -44,6 +44,11 @@ export function formFromDefaults(d: AgentDefaults): AgentDefaultsForm {
     subagentModel: d.subagentModel ?? '',
     summary: d.summary
   }
+}
+
+/** Mismos valores en todos los campos (para saber si hay cambios sin guardar). */
+export function sameDefaultsForm(a: AgentDefaultsForm, b: AgentDefaultsForm): boolean {
+  return (Object.keys(a) as (keyof AgentDefaultsForm)[]).every((key) => a[key] === b[key])
 }
 
 function intInRange(value: string, range: { min: number; max: number }): number | null {

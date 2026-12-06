@@ -15,6 +15,8 @@
   --color-accent: #7aa2f7;
   --color-danger: #f7768e;
   --color-warn: #e0af68;
+  /* Marca de Claude (✻) en el bloque de cuentas: arena. */
+  --color-claude: #d9b48f;
 
   /* Estados de agente: en espera (gris), trabajando (azul), te necesita (naranja),
      terminado (verde), error (rojo), cerrando y cerrado (apagado). */
@@ -41,6 +43,7 @@
   --color-accent: #2f63d8;
   --color-danger: #c8243f;
   --color-warn: #9a5b00;
+  --color-claude: #a86f32;
 
   --color-status-idle: #6b7385;
   --color-status-working: #2f63d8;
@@ -72,6 +75,7 @@
   --color-accent: #6cb6ff;
   --color-danger: #f47067;
   --color-warn: #daaa3f;
+  --color-claude: #d9b48f;
 
   --color-status-idle: #8b949e;
   --color-status-working: #6cb6ff;

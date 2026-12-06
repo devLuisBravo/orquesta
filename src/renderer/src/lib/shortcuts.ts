@@ -80,7 +80,7 @@ export interface ShortcutHelp {
   label: string
 }
 
-/** Lista para mostrar en ⚙ app. */
+/** Lista para mostrar en Ajustes de la app → Atajos. */
 export function shortcutList(mac: boolean): ShortcutHelp[] {
   const mod = mac ? '⌘' : 'Ctrl+Mayús+'
   const plain = mac ? '⌘' : 'Ctrl+'

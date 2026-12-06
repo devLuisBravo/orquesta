@@ -59,6 +59,15 @@ export function canInstallUpdate(result: UpdateCheckResult | null): boolean {
   return Boolean(result?.update && result.canInstall)
 }
 
+/** Resultado de la última comprobación en una línea; null si aún no se ha comprobado. */
+export function updateStatusText(result: UpdateCheckResult | null): string | null {
+  if (!result) return null
+  if (!result.source) return 'Esta copia no tiene configurado de dónde descargar versiones.'
+  if (result.error) return result.error
+  if (result.update) return `Hay una nueva: ${result.update.version}`
+  return 'Tienes la última versión'
+}
+
 export function installConfirmMessage(version: string): string {
   return `Orquesta se cerrará, se actualizará a la ${version} y se volverá a abrir. Tus agentes quedarán para «Reanudar todos».`
 }

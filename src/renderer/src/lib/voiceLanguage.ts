@@ -1,4 +1,4 @@
-// ⚙ app → Idioma del dictado (ajuste `language` de Claude Code para los agentes de Orquesta).
+// Ajustes de la app → General → Idioma del dictado (ajuste `language` de Claude Code para los agentes de Orquesta).
 
 /** Valor del `<select>`: '' = «El de Claude Code» (null). */
 export const VOICE_LANGUAGE_OPTIONS: { value: string; label: string }[] = [

@@ -25,7 +25,7 @@ import { WelcomeScreen } from '@renderer/components/WelcomeScreen'
 import { LastSessionBanner } from '@renderer/components/LastSessionBanner'
 import { UpdateBanner } from '@renderer/components/UpdateBanner'
 import { DeleteAgentDialog } from '@renderer/components/dialogs/DeleteAgentDialog'
-import { AgentDefaultsDialog } from '@renderer/components/dialogs/AgentDefaultsDialog'
+import { AppSettingsModal } from '@renderer/components/appSettings/AppSettingsModal'
 import { RestartAgentsDialog } from '@renderer/components/settings/RestartAgentsDialog'
 
 export default function App(): React.JSX.Element {
@@ -75,7 +75,7 @@ export default function App(): React.JSX.Element {
       </div>
       {newAgentFor && <NewAgentDialog key={newAgentFor} projectPath={newAgentFor} />}
       <DeleteAgentDialog />
-      <AgentDefaultsDialog />
+      <AppSettingsModal />
       <RestartAgentsDialog />
       <ConfirmDialog />
     </div>

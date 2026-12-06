@@ -28,6 +28,7 @@ import { belongsToSpace, detectWindows, normalizePath, samePath, spaceOfProject 
 import { isServerActive } from '@renderer/lib/servers'
 import { getLastTerminalSize } from '@renderer/lib/terminalBus'
 import * as panes from '@renderer/lib/panes'
+import type { AppSettingsSection } from '@renderer/lib/appSettings'
 import { agentDefaults, launchRequest, renamedTitle } from '@renderer/lib/newAgent'
 import { agentColor } from '@renderer/lib/agentColors'
 import { useSettingsStore } from './settingsStore'
@@ -139,8 +140,10 @@ interface OrquestaState {
   resuming: string[]
   /** Agente cuya eliminación de Orquesta se está confirmando (diálogo). */
   deleteFor: string | null
-  /** Diálogo «Agentes nuevos» (⚙ app) abierto. */
-  agentDefaultsOpen: boolean
+  /** Modal «Ajustes de la app» (engranaje de la cabecera) abierto. */
+  appSettingsOpen: boolean
+  /** Sección del modal de ajustes de la app (se recuerda al cerrarlo). */
+  appSettingsSection: AppSettingsSection
   /** Tema aplicado (con `system` ya resuelto). */
   resolvedTheme: ResolvedTheme
   /** Si no es null, el centro muestra esta terminal (tarea de bienvenida) encima de la rejilla. */
@@ -250,7 +253,9 @@ interface OrquestaState {
    * Claude Code. Los errores van a `notice`.
    */
   deleteAgent(agentId: string, worktree: { remove: boolean; force: boolean }): Promise<void>
-  setAgentDefaultsOpen(open: boolean): void
+  /** Abre los ajustes de la app en `section` (sin ella, en la última que se vio). */
+  openAppSettings(section?: AppSettingsSection): void
+  closeAppSettings(): void
   /** Cierra y reanuda cada agente (conserva la conversación). */
   restartAgents(agentIds: string[]): Promise<void>
   dismissLastSession(): void
@@ -555,7 +560,8 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     lastSessionDismissed: false,
     resuming: [],
     deleteFor: null,
-    agentDefaultsOpen: false,
+    appSettingsOpen: false,
+    appSettingsSection: 'general',
     resolvedTheme: 'dark',
     centerProc: null,
     servers: [],
@@ -1159,8 +1165,12 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       }
     },
 
-    setAgentDefaultsOpen(open) {
-      set({ agentDefaultsOpen: open })
+    openAppSettings(section) {
+      set((state) => ({ appSettingsOpen: true, appSettingsSection: section ?? state.appSettingsSection }))
+    },
+
+    closeAppSettings() {
+      set({ appSettingsOpen: false })
     },
 
     async restartAgents(agentIds) {

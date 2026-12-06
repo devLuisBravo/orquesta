@@ -6,6 +6,7 @@ import {
   installLabel,
   installReducer,
   isInstalling,
+  updateStatusText,
   type InstallState
 } from './updateInstall'
 
@@ -54,5 +55,25 @@ describe('canInstallUpdate', () => {
     expect(canInstallUpdate({ ...base, update, canInstall: true })).toBe(true)
     expect(canInstallUpdate({ ...base, update, canInstall: false })).toBe(false)
     expect(canInstallUpdate({ ...base, update: null, canInstall: true })).toBe(false)
+  })
+})
+
+describe('updateStatusText', () => {
+  const base: UpdateCheckResult = {
+    current: '1.0.7',
+    source: 'owner/repo',
+    update: null,
+    error: null,
+    checkedAt: '2026-12-06T10:00:00Z',
+    canInstall: false
+  }
+
+  it('sin comprobar, sin origen, error, nueva o la última', () => {
+    expect(updateStatusText(null)).toBeNull()
+    expect(updateStatusText({ ...base, source: null })).toMatch(/no tiene configurado/)
+    expect(updateStatusText({ ...base, error: 'Sin conexión' })).toBe('Sin conexión')
+    const update = { version: '1.0.8', pageUrl: 'https://x', downloadUrl: null, notes: '', publishedAt: null }
+    expect(updateStatusText({ ...base, update })).toBe('Hay una nueva: 1.0.8')
+    expect(updateStatusText(base)).toBe('Tienes la última versión')
   })
 })

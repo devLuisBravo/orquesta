@@ -106,7 +106,7 @@ export const DEFAULT_ORCHESTRATOR_INSTRUCTIONS = `Trabajas como orquestador. El 
 - Al terminar, vuelve al usuario con un resumen corto: qué se hizo, qué se comprobó y qué queda pendiente.`
 
 /**
- * Cómo nacen los agentes que se lanzan desde Orquesta (⚙ app → Agentes nuevos). Vale para cualquier
+ * Cómo nacen los agentes que se lanzan desde Orquesta (Ajustes de la app → Nuevos agentes). Vale para cualquier
  * proyecto y space. Nunca se escribe en los repos ni en `~/.claude`: se pasa al lanzar.
  */
 export interface AgentDefaults {

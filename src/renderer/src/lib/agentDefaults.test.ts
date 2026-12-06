@@ -6,6 +6,7 @@ import {
   formFromDefaults,
   isolationToSave,
   personalOrchestratorTemplate,
+  sameDefaultsForm,
   validateDefaultsForm
 } from './agentDefaults'
 
@@ -69,6 +70,16 @@ describe('formulario de agentes nuevos', () => {
   it('instrucciones vacías sin modo orquestador: las de serie', () => {
     const form = { ...formFromDefaults(DEFAULT_AGENT_DEFAULTS), orchestrate: false, instructions: '' }
     expect(defaultsFromForm(form).instructions).toBe(DEFAULT_ORCHESTRATOR_INSTRUCTIONS)
+  })
+})
+
+describe('sameDefaultsForm', () => {
+  it('igual si coinciden todos los campos', () => {
+    const form = formFromDefaults(DEFAULT_AGENT_DEFAULTS)
+    expect(sameDefaultsForm(form, { ...form })).toBe(true)
+    expect(sameDefaultsForm(form, { ...form, summary: !form.summary })).toBe(false)
+    expect(sameDefaultsForm(form, { ...form, instructions: `${form.instructions} ` })).toBe(false)
+    expect(sameDefaultsForm(form, { ...form, maxSpawnDepth: '2' })).toBe(false)
   })
 })
 

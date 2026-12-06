@@ -98,7 +98,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
     const state = useStore.getState()
     return agentsOfProject(state.agents, projectPath, state.isWindows()).map((a) => a.record)
   })
-  // Predeterminados de la app al abrir (⚙ app → Agentes nuevos).
+  // Predeterminados de la app al abrir (Ajustes de la app → Nuevos agentes).
   const [prefs] = useState(() => useStore.getState().settings.agentDefaults)
   // Colores de los agentes vivos de los demás proyectos, fijados al abrir para que el color aleatorio no cambie.
   const [usedElsewhere] = useState(() => {
@@ -272,7 +272,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
                   <span className="text-[11px] text-dim">
                     {kind === 'orchestrator'
                       ? 'Con el orquestador del repo mandan sus instrucciones; se aplican tus límites de subagentes.'
-                      : 'Reparte el trabajo en subagentes con tus instrucciones (⚙ app → Agentes nuevos).'}
+                      : 'Reparte el trabajo en subagentes con tus instrucciones (⚙ Ajustes de la app → Nuevos agentes).'}
                   </span>
                 </span>
               </label>

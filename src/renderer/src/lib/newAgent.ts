@@ -54,7 +54,7 @@ export function defaultWorktree(inspection: ProjectInspection | null, isolation:
 
 /**
  * Valores por defecto para un agente nuevo del proyecto. `agents` son los del proyecto en el store
- * (vivos y cerrados); `prefs`, los predeterminados de la app (⚙ app → Agentes nuevos).
+ * (vivos y cerrados); `prefs`, los predeterminados de la app (Ajustes de la app → Nuevos agentes).
  * `usedElsewhere` son los colores de los agentes vivos de otros proyectos: el color nuevo es aleatorio
  * entre los que no usa ninguno. Sin inspección todavía: Claude normal y sin worktree.
  */

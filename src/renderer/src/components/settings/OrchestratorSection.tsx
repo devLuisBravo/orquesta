@@ -7,7 +7,7 @@ import { AgentEditor, type AgentTemplate } from './AgentEditor'
 import { buttonClass, Card, SectionHeader, smallButton } from './ui'
 
 const MINE_HELP =
-  'Rellena nombre, descripción, modelo e instrucciones con tu orquestador global (⚙ app → Agentes nuevos). Verás el diff antes de guardar.'
+  'Rellena nombre, descripción, modelo e instrucciones con tu orquestador global (⚙ Ajustes de la app → Nuevos agentes). Verás el diff antes de guardar.'
 
 export function OrchestratorSection({
   projectPath,

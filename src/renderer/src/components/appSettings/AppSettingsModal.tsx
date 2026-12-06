@@ -1,0 +1,151 @@
+import { useId, useRef } from 'react'
+import { useStore } from '@renderer/state/store'
+import {
+  APP_SETTINGS_LABELS,
+  APP_SETTINGS_SECTIONS,
+  appSettingsSubtitle,
+  type AppSettingsSection
+} from '@renderer/lib/appSettings'
+import { CloseIcon } from '../icons'
+import { useDialogFocus } from '../dialogs/useDialogFocus'
+import { iconButton, navItemClass } from '../settings/ui'
+import { AgentDefaultsSection } from './AgentDefaultsSection'
+import { GeneralSection } from './GeneralSection'
+import { ShortcutsSection } from './ShortcutsSection'
+import { SoundThemeSection } from './SoundThemeSection'
+import { useAgentDefaultsDraft, type AgentDefaultsDraft } from './useAgentDefaultsDraft'
+
+/** Ajustes de la app (engranaje de la cabecera): modal grande con el menú de secciones a la izquierda. */
+export function AppSettingsModal(): React.JSX.Element | null {
+  const open = useStore((s) => s.appSettingsOpen)
+  if (!open) return null
+  return <AppSettingsModalContent />
+}
+
+function AppSettingsModalContent(): React.JSX.Element {
+  const section = useStore((s) => s.appSettingsSection)
+  const openAppSettings = useStore((s) => s.openAppSettings)
+  const closeAppSettings = useStore((s) => s.closeAppSettings)
+  const askConfirm = useStore((s) => s.askConfirm)
+  const draft = useAgentDefaultsDraft()
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const onKeyDown = useDialogFocus(dialogRef, () => void requestClose())
+  const titleId = useId()
+
+  /** Con cambios sin guardar en «Nuevos agentes», pregunta antes de cerrar. */
+  async function requestClose(): Promise<void> {
+    if (draft.dirty) {
+      const discard = await askConfirm({
+        title: 'Cambios sin guardar',
+        message: 'Los cambios de «Nuevos agentes» no se han guardado. ¿Descartarlos y cerrar los ajustes?',
+        confirmLabel: 'Descartar y cerrar',
+        danger: true
+      })
+      if (!discard) {
+        dialogRef.current?.focus({ preventScroll: true })
+        return
+      }
+    }
+    closeAppSettings()
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-6 backdrop-blur-[2px]"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) void requestClose()
+      }}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+        className="floating flex h-full max-h-[640px] w-full max-w-[960px] flex-col overflow-hidden rounded-lg border border-line bg-panel outline-none"
+      >
+        <div className="accent-hairline flex h-11 shrink-0 items-center gap-3 border-b border-line pr-2.5 pl-4">
+          <h1 id={titleId} className="text-[13px] font-medium tracking-wide whitespace-nowrap text-fg">
+            Ajustes de la app
+          </h1>
+          <span className="min-w-0 truncate text-[11px] text-dim">Se guardan en este equipo</span>
+          <button
+            type="button"
+            className={`ml-auto ${iconButton}`}
+            aria-label="Cerrar ajustes"
+            title="Cerrar (Esc)"
+            onClick={() => void requestClose()}
+          >
+            <CloseIcon />
+          </button>
+        </div>
+
+        <div className="flex min-h-0 flex-1">
+          <SectionNav section={section} draft={draft} onSelect={(id) => openAppSettings(id)} />
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
+            <SectionBody section={section} draft={draft} />
+          </main>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SectionNav({
+  section,
+  draft,
+  onSelect
+}: {
+  section: AppSettingsSection
+  draft: AgentDefaultsDraft
+  onSelect(section: AppSettingsSection): void
+}): React.JSX.Element {
+  const appVersion = useStore((s) => s.appInfo?.appVersion ?? null)
+  const orchestrate = useStore((s) => s.settings.agentDefaults.orchestrate)
+  const soundEnabled = useStore((s) => s.settings.soundEnabled)
+  const theme = useStore((s) => s.settings.theme)
+  const summary = { appVersion, orchestrate, agentsDirty: draft.dirty, soundEnabled, theme }
+
+  return (
+    <nav
+      aria-label="Secciones de los ajustes de la app"
+      className="w-52 shrink-0 overflow-y-auto border-r border-line bg-panel/40 px-2 py-3"
+    >
+      <ul className="flex flex-col gap-1">
+        {APP_SETTINGS_SECTIONS.map((id) => {
+          const active = id === section
+          const sub = appSettingsSubtitle(id, summary)
+          return (
+            <li key={id}>
+              <button
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => onSelect(id)}
+                className={`${navItemClass(active)} flex-col items-start gap-0.5`}
+              >
+                <span>{APP_SETTINGS_LABELS[id]}</span>
+                <span className={`w-full truncate text-[11px] ${sub.tone === 'warn' ? 'text-warn' : 'text-dim'}`}>
+                  {sub.text}
+                </span>
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </nav>
+  )
+}
+
+function SectionBody({ section, draft }: { section: AppSettingsSection; draft: AgentDefaultsDraft }): React.JSX.Element {
+  switch (section) {
+    case 'general':
+      return <GeneralSection />
+    case 'agents':
+      return <AgentDefaultsSection draft={draft} />
+    case 'sound':
+      return <SoundThemeSection />
+    case 'shortcuts':
+      return <ShortcutsSection />
+  }
+}

@@ -193,6 +193,55 @@ test('9. micrófono: clic graba y Esc en la terminal lo devuelve a reposo', asyn
   await expect(page.getByRole('button', { name: /^Dictar: Agente 1/ }).first()).toBeVisible()
 })
 
+test('10. ajustes de la app: el engranaje abre el modal y los límites van abajo a la izquierda', async () => {
+  const page = await start()
+  const header = page.getByRole('banner')
+  await expect(header.getByText('Orquesta', { exact: true })).toBeVisible()
+  // La cabecera ya no tiene los medidores de 5 h y 7 d: están en el bloque «Cuentas».
+  await expect(header.getByText(/^(5|7) ?[hd]$/)).toHaveCount(0)
+  await expect(header.getByRole('img', { name: /Límite de|límites/ })).toHaveCount(0)
+  const accounts = page.getByRole('region', { name: 'Cuentas' })
+  await expect(accounts.getByText('5 h', { exact: true })).toBeVisible()
+  await expect(accounts.getByText('7 d', { exact: true })).toBeVisible()
+  await expect(accounts.getByText('Claude Pro', { exact: true })).toBeVisible()
+  await expect(accounts.getByRole('img')).toHaveCount(2)
+
+  const gear = header.getByRole('button', { name: 'Ajustes de la app' })
+  await gear.click()
+  const dialog = page.getByRole('dialog', { name: 'Ajustes de la app' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
+  await expect(dialog.getByRole('combobox', { name: 'Idioma del dictado' })).toBeVisible()
+
+  await dialog.getByRole('button', { name: /^Nuevos agentes/ }).click()
+  await expect(dialog.getByRole('heading', { name: 'Nuevos agentes', exact: true })).toBeVisible()
+  await expect(dialog.getByRole('combobox', { name: 'Modelo', exact: true })).toBeVisible()
+
+  // Guardar sigue funcionando dentro de la sección.
+  const summary = dialog.getByRole('switch', { name: /Resumen al terminar/ })
+  const before = await summary.isChecked()
+  await summary.click()
+  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click()
+  await expect(dialog.getByText('Guardado', { exact: true })).toBeVisible()
+  await expect.poll(() => savedAgentDefaults(env)?.summary, { timeout: 10_000 }).toBe(!before)
+
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(gear).toBeFocused()
+})
+
+/** `settings.agentDefaults` de `orquesta.json` (se guarda con un pequeño retardo). */
+function savedAgentDefaults(e: Env): { summary?: boolean } | null {
+  try {
+    const data = JSON.parse(readFileSync(join(e.userData, 'orquesta.json'), 'utf8')) as {
+      settings?: { agentDefaults?: { summary?: boolean } }
+    }
+    return data.settings?.agentDefaults ?? null
+  } catch {
+    return null
+  }
+}
+
 function readPid(dir: string): number | null {
   try {
     return Number(readFileSync(join(dir, 'server.pid'), 'utf8')) || null
