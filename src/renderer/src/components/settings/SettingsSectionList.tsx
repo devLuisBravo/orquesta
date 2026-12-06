@@ -49,7 +49,7 @@ export function SettingsSectionList({ projectPath }: SettingsSectionListProps): 
                     {status ? status.text : '…'}
                   </span>
                 </span>
-                <ChevronIcon className="h-3 w-3 shrink-0 text-dim transition-transform group-hover:translate-x-0.5 group-hover:text-muted" />
+                <ChevronIcon className="h-3 w-3 shrink-0 text-dim group-hover:translate-x-0.5 group-hover:text-muted" />
               </button>
             </li>
           )

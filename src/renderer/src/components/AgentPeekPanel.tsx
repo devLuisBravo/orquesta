@@ -77,7 +77,7 @@ export function AgentPeekPanel({
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
       className={`floating fixed z-40 flex flex-col gap-2 overflow-hidden rounded-md border border-line bg-panel p-3 text-fg ${
-        position ? 'fade-in' : 'invisible'
+        position ? '' : 'invisible'
       }`}
       style={{ top: position?.top ?? 0, left: position?.left ?? 0, width, maxHeight }}
     >

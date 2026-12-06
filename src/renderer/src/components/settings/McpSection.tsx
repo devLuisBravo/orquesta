@@ -83,7 +83,7 @@ export function McpSection({
                 return (
                   <li
                     key={server.name}
-                    className="flex items-center gap-3 border-b border-line/70 px-4 py-2 transition-colors last:border-b-0 hover:bg-hover/50"
+                    className="flex items-center gap-3 border-b border-line/70 px-4 py-2 last:border-b-0 hover:bg-hover/50"
                   >
                     <span className="w-40 shrink-0 truncate text-fg">{server.name}</span>
                     <span className="w-24 shrink-0 text-[11px] text-dim">{KIND_LABEL[server.kind]}</span>

@@ -219,17 +219,9 @@ input[type='range'].volume {
   accent-color: var(--color-accent);
 }
 
-/* Entrada de un panel flotante: una vez, corta y solo opacidad. */
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
+/* Orquesta es ligera: estados estáticos, sin animaciones ni transiciones.
+   xterm trae un fundido de 800 ms en su barra de desplazamiento; se quita. */
+.xterm .xterm-scrollable-element > .invisible.fade {
+  transition: none;
 }
-.fade-in {
-  animation: fade-in 120ms ease-out;
-}
-@media (prefers-reduced-motion: reduce) {
-  .fade-in {
-    animation: none;
-  }
-}
+

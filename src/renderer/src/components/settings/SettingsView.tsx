@@ -60,7 +60,7 @@ export function SettingsView({ projectPath, onClose }: SettingsViewProps): React
         <button
           type="button"
           onClick={onClose}
-          className="flex items-center gap-1.5 rounded-md border border-transparent px-2.5 py-1 text-muted transition-colors hover:border-line hover:bg-hover hover:text-fg"
+          className="flex items-center gap-1.5 rounded-md border border-transparent px-2.5 py-1 text-muted hover:border-line hover:bg-hover hover:text-fg"
         >
           <ArrowLeftIcon />
           Volver a las terminales

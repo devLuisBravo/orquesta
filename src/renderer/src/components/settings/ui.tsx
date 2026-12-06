@@ -9,15 +9,15 @@ const INNER_GLOW = 'shadow-[inset_0_1px_0_0_rgb(255_255_255/0.04)]'
 
 /** Campo sin anchura: para combinar con un `w-*` propio. */
 export const inputBase =
-  'rounded-md border border-line bg-bg px-2.5 py-1.5 text-fg placeholder:text-dim transition-[border-color,box-shadow] duration-150 hover:border-[color-mix(in_srgb,var(--color-accent)_25%,var(--color-line))] focus:border-accent/70 focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_18%,transparent)] focus:outline-none disabled:opacity-60'
+  'rounded-md border border-line bg-bg px-2.5 py-1.5 text-fg placeholder:text-dim hover:border-[color-mix(in_srgb,var(--color-accent)_25%,var(--color-line))] focus:border-accent/70 focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_18%,transparent)] focus:outline-none disabled:opacity-60'
 
 export const inputClass = `w-full ${inputBase}`
 
 export const smallButton =
-  'rounded-md border border-line bg-panel px-2.5 py-1 text-[11px] text-muted shadow-[inset_0_1px_0_0_rgb(255_255_255/0.04)] transition-colors hover:border-[color-mix(in_srgb,var(--color-accent)_35%,var(--color-line))] hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-50'
+  'rounded-md border border-line bg-panel px-2.5 py-1 text-[11px] text-muted shadow-[inset_0_1px_0_0_rgb(255_255_255/0.04)] hover:border-[color-mix(in_srgb,var(--color-accent)_35%,var(--color-line))] hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-50'
 
 export const iconButton =
-  'flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-dim transition-colors hover:bg-hover hover:text-fg disabled:opacity-40'
+  'flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-dim hover:bg-hover hover:text-fg disabled:opacity-40'
 
 /** Tarjeta de un bloque de ajustes: borde de 1 px con brillo interior. */
 export const cardClass = 'rounded-lg border border-line bg-panel shadow-[inset_0_1px_0_0_rgb(255_255_255/0.04)]'
@@ -28,7 +28,7 @@ export const headerGradient =
 
 /** Ítem de una lista lateral: barra de acento a la izquierda y fondo sutil si está activo. */
 export function navItemClass(active: boolean): string {
-  return `relative flex w-full rounded-md px-3 py-2 text-left transition-colors before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full ${
+  return `relative flex w-full rounded-md px-3 py-2 text-left before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full ${
     active
       ? 'bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)] text-fg before:bg-accent before:shadow-[0_0_6px_color-mix(in_srgb,var(--color-accent)_60%,transparent)]'
       : 'text-muted before:bg-transparent hover:bg-hover hover:text-fg'
@@ -176,7 +176,7 @@ export function Segmented<T extends string>({
           type="button"
           aria-pressed={o.value === value}
           onClick={() => onChange(o.value)}
-          className={`rounded px-2.5 py-1 text-[11px] transition-colors ${
+          className={`rounded px-2.5 py-1 text-[11px] ${
             o.value === value
               ? 'bg-accent/15 text-accent shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-accent)_35%,transparent),0_0_10px_-3px_color-mix(in_srgb,var(--color-accent)_50%,transparent)]'
               : 'text-muted hover:bg-hover hover:text-fg'

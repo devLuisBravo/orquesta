@@ -123,7 +123,7 @@ export function AgentsMiniList(): React.JSX.Element {
         aria-expanded={!collapsed}
         title={collapsed ? 'Mostrar agentes' : 'Ocultar agentes'}
       >
-        <ChevronIcon className={`size-2.5 shrink-0 text-dim transition-transform ${collapsed ? '' : 'rotate-90'}`} />
+        <ChevronIcon className={`size-2.5 shrink-0 text-dim ${collapsed ? '' : 'rotate-90'}`} />
         <RobotSmallIcon className="size-3 shrink-0 text-dim" />
         <span className="section-label">Agentes</span>
         {list.length > 0 && <span className="text-[10px] text-dim tabular-nums">{list.length}</span>}

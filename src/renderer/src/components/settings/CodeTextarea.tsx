@@ -42,7 +42,7 @@ export function CodeTextarea({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={onKeyDown}
-      className={`w-full resize-none rounded-md border border-line bg-bg px-3.5 py-2.5 font-mono text-[12px] leading-relaxed text-fg placeholder:text-dim transition-[border-color,box-shadow] duration-150 focus:border-accent/70 focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_18%,transparent)] focus:outline-none ${className}`}
+      className={`w-full resize-none rounded-md border border-line bg-bg px-3.5 py-2.5 font-mono text-[12px] leading-relaxed text-fg placeholder:text-dim focus:border-accent/70 focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_18%,transparent)] focus:outline-none ${className}`}
     />
   )
 }

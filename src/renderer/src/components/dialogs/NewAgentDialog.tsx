@@ -59,7 +59,7 @@ function KindOption({
 }): React.JSX.Element {
   return (
     <label
-      className={`flex flex-1 cursor-pointer items-start gap-2 rounded-md border px-3 py-2.5 transition-colors ${
+      className={`flex flex-1 cursor-pointer items-start gap-2 rounded-md border px-3 py-2.5 ${
         checked
           ? 'border-accent/50 bg-accent/10 shadow-[0_0_12px_-4px_color-mix(in_srgb,var(--color-accent)_50%,transparent)]'
           : 'border-line hover:bg-hover'
@@ -336,7 +336,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
                   className="flex items-center gap-1.5 self-start text-muted hover:text-fg"
                   aria-expanded={showAdvanced}
                 >
-                  <ChevronIcon className={`size-3 transition-transform ${showAdvanced ? 'rotate-90' : ''}`} />
+                  <ChevronIcon className={`size-3 ${showAdvanced ? 'rotate-90' : ''}`} />
                   Opciones
                   {!showAdvanced && advancedSummary && (
                     <span className="text-[11px] text-dim">· {advancedSummary}</span>

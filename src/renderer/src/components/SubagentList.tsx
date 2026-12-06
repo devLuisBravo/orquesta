@@ -181,7 +181,7 @@ export function SubagentList({
         onClick={() => setExpandedChoice(!expanded)}
         className="flex w-full items-center gap-1 rounded px-1.5 py-0.5 text-left text-[11px] text-dim hover:bg-hover hover:text-fg"
       >
-        <ChevronIcon className={`size-3 shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`} />
+        <ChevronIcon className={`size-3 shrink-0 ${expanded ? 'rotate-90' : ''}`} />
         <span>Subagentes</span>
         <span className="text-status-working">· {runningCount} en marcha</span>
         {longest && (

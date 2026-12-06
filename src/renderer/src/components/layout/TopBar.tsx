@@ -279,7 +279,7 @@ function ShortcutHelp(): React.JSX.Element {
   return (
     <details className="group">
       <summary className="section-label flex cursor-pointer list-none items-center gap-1 hover:text-muted [&::-webkit-details-marker]:hidden">
-        <ChevronIcon className="size-2.5 transition-transform group-open:rotate-90" />
+        <ChevronIcon className="size-2.5 group-open:rotate-90" />
         Atajos
       </summary>
       <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">

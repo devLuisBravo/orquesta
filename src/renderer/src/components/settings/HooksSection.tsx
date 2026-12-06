@@ -95,7 +95,7 @@ export function HooksSection({
                   return (
                     <li
                       key={`${entry.groupIndex}-${entry.hookIndex}`}
-                      className="flex items-center gap-3 border-b border-line/70 px-4 py-2 transition-colors last:border-b-0 hover:bg-hover/50"
+                      className="flex items-center gap-3 border-b border-line/70 px-4 py-2 last:border-b-0 hover:bg-hover/50"
                     >
                       <span className="w-28 shrink-0 truncate text-[11px] text-dim" title={entry.matcher}>
                         {entry.matcher || 'todos'}
@@ -162,7 +162,7 @@ export function HooksSection({
           ) : (
             <ul className={`overflow-hidden ${cardClass}`}>
               {disabled.map((d) => (
-                <li key={d.id} className="flex items-center gap-3 border-b border-line/70 px-4 py-2 transition-colors last:border-b-0 hover:bg-hover/50">
+                <li key={d.id} className="flex items-center gap-3 border-b border-line/70 px-4 py-2 last:border-b-0 hover:bg-hover/50">
                   <span className="w-36 shrink-0 truncate text-[11px] text-dim">
                     {d.event} · {d.scope === 'shared' ? 'compartido' : 'solo yo'}
                   </span>
