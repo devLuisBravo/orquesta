@@ -1,0 +1,465 @@
+// Cuentas de Claude: cada una es una carpeta de configuración de Claude Code (`CLAUDE_CONFIG_DIR`).
+// La cuenta 1 es el entorno heredado (nunca se mueve ni se borra); las nuevas viven en
+// `<userData>/accounts/<id>/`. Orquesta nunca lee ni guarda credenciales: el inicio y el cierre de sesión
+// los hace `claude` (en una terminal visible o con `claude auth logout`), y la sesión se consulta con
+// `claude auth status` (solo datos de cuenta).
+
+import { randomUUID } from 'node:crypto'
+import { promises as fs } from 'node:fs'
+import { join } from 'node:path'
+import { NO_ACCOUNT_WITH_SESSION_MESSAGE, resolveAccount } from '@shared/accounts'
+import type {
+  AccountChoice,
+  AccountCreateResult,
+  AccountInfo,
+  AccountRecord,
+  AccountsState,
+  AgentRecord,
+  AuthOverrideVar,
+  ClaudeAuthStatus,
+  RateLimits,
+  SetupTaskInfo
+} from '@shared/types'
+import { UNKNOWN_AUTH } from '../env/claudeAuth'
+import type { Env } from '../env/shellEnv'
+import type { SetupManager } from '../procs/setupTasks'
+import { isInside } from '../stats/transcriptUsage'
+import type { AppStore } from '../store/appStore'
+import { accountEnv, authOverrides, multiAccountVersionWarning } from './accountEnv'
+
+/** Comprobación periódica (prudente) de la sesión de cada cuenta. */
+export const AUTH_REFRESH_MS = 15 * 60_000
+
+export const PRIMARY_NOT_REMOVABLE_MESSAGE = 'La cuenta principal no se puede quitar.'
+export const ACCOUNT_NOT_FOUND_MESSAGE = 'Esa cuenta no existe.'
+export const AGENT_ACCOUNT_MISSING_MESSAGE = 'La cuenta de este agente ya no existe. Archívalo.'
+export const NO_CLAUDE_MESSAGE = 'No se encontró el ejecutable de claude. Instala Claude Code y reinicia Orquesta.'
+
+export interface AccountServiceDeps {
+  store: Pick<
+    AppStore,
+    | 'getAccounts'
+    | 'getAccount'
+    | 'getPrimaryAccount'
+    | 'addAccount'
+    | 'renameAccount'
+    | 'removeAccount'
+    | 'getDefaultAccountId'
+    | 'setDefaultAccountId'
+    | 'getSpaceAccounts'
+    | 'setSpaceAccount'
+    | 'getRepoAccounts'
+    | 'getRepoAccount'
+    | 'setRepoAccount'
+    | 'getAgents'
+  >
+  /** Carpeta de datos de la app: las cuentas nuevas van en `<userData>/accounts/<id>`. */
+  userDataDir: string
+  /** Carpeta de configuración de la cuenta 1 (`CLAUDE_CONFIG_DIR` heredado o `~/.claude`). */
+  inheritedConfigDir: string
+  platform: NodeJS.Platform
+  /** Entorno heredado (PATH resuelto). */
+  getEnv(): Promise<Env>
+  getClaudePath(): Promise<string | null>
+  /** Salida de `claude --version`, o null. */
+  getClaudeVersion(): Promise<string | null>
+  /** `claude auth status` con ese entorno (solo datos de cuenta). */
+  authStatus(claudePath: string, env: Env): Promise<ClaudeAuthStatus>
+  /** `claude auth logout` con ese entorno. Lanza si falla. */
+  logout(claudePath: string, env: Env): Promise<void>
+  /** Tareas de inicio de sesión (terminal visible), una por cuenta. */
+  setup: Pick<SetupManager, 'run' | 'get' | 'stop'>
+  /** Cuentas de los agentes vivos de la sesión (null = registro sin cuenta: la 1). */
+  liveAgentAccounts(): (string | null)[]
+  /** Últimos límites de una cuenta (sin ventanas vencidas); null si nunca llegaron. */
+  limits(accountId: string): RateLimits | null
+  emitChanged(state: AccountsState): void
+  /** Se vio por primera vez con sesión (al arrancar o tras iniciarla): p. ej. para consultar ya sus límites. */
+  onLoggedIn?(accountId: string): void
+  /** Se cerró su sesión desde Orquesta. */
+  onLoggedOut?(accountId: string): void
+  /** Se quitó la cuenta (soltar sus límites, su sondeo…). */
+  onRemoved?(accountId: string): void
+  newId?: () => string
+  now?: () => Date
+  authRefreshMs?: number
+}
+
+export class AccountService {
+  private readonly auth = new Map<string, ClaudeAuthStatus>()
+  private readonly checking = new Map<string, Promise<ClaudeAuthStatus>>()
+  private readonly removing = new Set<string>()
+  private overrides: AuthOverrideVar[] = []
+  private versionWarning: string | null = null
+  /** Última comprobación del entorno y de la versión (crear o iniciar sesión la esperan). */
+  private environment: Promise<void> | null = null
+  private timer: ReturnType<typeof setInterval> | null = null
+  private readonly newId: () => string
+  private readonly now: () => Date
+
+  constructor(private readonly deps: AccountServiceDeps) {
+    this.newId = deps.newId ?? randomUUID
+    this.now = deps.now ?? (() => new Date())
+  }
+
+  /** Comprueba el entorno y la sesión de todas las cuentas, y luego cada `AUTH_REFRESH_MS`. */
+  start(): void {
+    if (this.timer) return
+    void this.refreshEnvironment()
+    void this.refreshAll()
+    this.timer = setInterval(() => void this.refreshAll(), this.deps.authRefreshMs ?? AUTH_REFRESH_MS)
+    this.timer.unref?.()
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer)
+    this.timer = null
+  }
+
+  /** Variables de la shell que mandan sobre la sesión y aviso de versión (al arrancar y al volver a buscar `claude`). */
+  refreshEnvironment(): Promise<void> {
+    this.environment = this.checkEnvironment().catch((error) => {
+      console.warn('[accounts] No se pudo comprobar el entorno:', error)
+    })
+    return this.environment
+  }
+
+  private async checkEnvironment(): Promise<void> {
+    const [env, version] = await Promise.all([this.deps.getEnv(), this.deps.getClaudeVersion().catch(() => null)])
+    const overrides = authOverrides(env, this.deps.platform)
+    const warning = multiAccountVersionWarning(this.deps.platform, version)
+    if (overrides.join() === this.overrides.join() && warning === this.versionWarning) return
+    this.overrides = overrides
+    this.versionWarning = warning
+    this.emit()
+  }
+
+  // ── Consultas ──
+
+  primaryId(): string {
+    return this.deps.store.getPrimaryAccount().id
+  }
+
+  /** La cuenta global (la última de la cascada). */
+  globalId(): string {
+    return this.deps.store.getDefaultAccountId()
+  }
+
+  /** Cuenta de un agente: la de su registro o, si es anterior a las cuentas, la 1. */
+  accountIdOf(record: Pick<AgentRecord, 'accountId'>): string {
+    return record.accountId ?? this.primaryId()
+  }
+
+  /**
+   * Carpeta de configuración de una cuenta (null/omitida = la 1). null si la cuenta no existe: quien lee
+   * archivos con ella no debe leer nada.
+   */
+  configDirOf(accountId: string | null | undefined): string | null {
+    const account = accountId ? this.deps.store.getAccount(accountId) : this.deps.store.getPrimaryAccount()
+    if (!account) return null
+    return account.configDir ?? this.deps.inheritedConfigDir
+  }
+
+  /** `<carpeta de la cuenta>/projects` (transcripts); null si la cuenta no existe. */
+  projectsDirOf(accountId: string | null | undefined): string | null {
+    const dir = this.configDirOf(accountId)
+    return dir === null ? null : join(dir, 'projects')
+  }
+
+  /** Carpeta raíz de las cuentas de Orquesta. */
+  accountsRoot(): string {
+    return join(this.deps.userDataDir, 'accounts')
+  }
+
+  /** Carpetas de configuración de todas las cuentas (la heredada incluida) y la raíz de las cuentas. */
+  configDirs(): string[] {
+    const dirs = this.deps.store.getAccounts().map((a) => a.configDir ?? this.deps.inheritedConfigDir)
+    return [...new Set([...dirs, this.accountsRoot()])]
+  }
+
+  /** Entorno de una cuenta: la 1, el heredado tal cual; las demás, con su `CLAUDE_CONFIG_DIR`. */
+  async envFor(accountId: string): Promise<Env> {
+    const account = this.require(accountId)
+    return accountEnv(await this.deps.getEnv(), account.configDir, this.deps.platform)
+  }
+
+  /** Cuenta y entorno de un agente guardado, para reanudarlo con la misma carpeta. */
+  async agentAccount(record: Pick<AgentRecord, 'accountId'>): Promise<{ accountId: string; env: Env }> {
+    const accountId = this.accountIdOf(record)
+    if (!this.deps.store.getAccount(accountId)) throw new Error(AGENT_ACCOUNT_MISSING_MESSAGE)
+    return { accountId, env: await this.envFor(accountId) }
+  }
+
+  /** Sesión conocida de una cuenta (null = aún no comprobada). */
+  authOf(accountId: string): ClaudeAuthStatus | null {
+    const status = this.auth.get(accountId)
+    return status ? { ...status } : null
+  }
+
+  /** Cuentas con sesión iniciada confirmada, en el orden de la lista. */
+  loggedInIds(): string[] {
+    return this.deps.store
+      .getAccounts()
+      .filter((a) => this.auth.get(a.id)?.loggedIn === true)
+      .map((a) => a.id)
+  }
+
+  /** Cuentas, global, fijadas por space y repo, y avisos. Sin rutas. */
+  state(): AccountsState {
+    const records = this.deps.store.getAccounts()
+    const primaryId = this.primaryId()
+    const counts = new Map<string, number>()
+    for (const agent of this.deps.store.getAgents()) {
+      const id = agent.accountId ?? primaryId
+      counts.set(id, (counts.get(id) ?? 0) + 1)
+    }
+    return {
+      accounts: records.map((a) => this.info(a, counts.get(a.id) ?? 0)),
+      defaultAccountId: this.globalId(),
+      spaceAccounts: this.deps.store.getSpaceAccounts(),
+      repoAccounts: this.deps.store.getRepoAccounts(),
+      authOverrides: [...this.overrides],
+      versionWarning: this.versionWarning
+    }
+  }
+
+  private info(account: AccountRecord, agents: number): AccountInfo {
+    return {
+      id: account.id,
+      name: account.name,
+      provider: account.provider,
+      primary: account.configDir === null,
+      auth: this.authOf(account.id),
+      limits: this.deps.limits(account.id),
+      agents,
+      login: this.deps.setup.get('login', account.id)
+    }
+  }
+
+  /** Avisa al renderer (tras un cambio que no pasa por aquí: límites, agentes nuevos u olvidados…). */
+  emit(): void {
+    try {
+      this.deps.emitChanged(this.state())
+    } catch (error) {
+      console.error('[accounts] No se pudo avisar del cambio:', error)
+    }
+  }
+
+  // ── Sesión ──
+
+  /** `claude auth status` con la carpeta de la cuenta. Dos llamadas a la vez comparten la consulta. */
+  refreshAuth(accountId: string): Promise<ClaudeAuthStatus> {
+    const pending = this.checking.get(accountId)
+    if (pending) return pending
+    const run = (async (): Promise<ClaudeAuthStatus> => {
+      let status: ClaudeAuthStatus
+      try {
+        const claudePath = await this.deps.getClaudePath()
+        status = claudePath ? await this.deps.authStatus(claudePath, await this.envFor(accountId)) : { ...UNKNOWN_AUTH }
+      } catch {
+        status = { ...UNKNOWN_AUTH }
+      }
+      // Se quitó mientras tanto: no se guarda nada.
+      if (!this.deps.store.getAccount(accountId)) return status
+      const before = this.auth.get(accountId)
+      this.auth.set(accountId, status)
+      if (!before || !sameAuth(before, status)) this.emit()
+      if (status.loggedIn === true && before?.loggedIn !== true) this.deps.onLoggedIn?.(accountId)
+      return { ...status }
+    })().finally(() => this.checking.delete(accountId))
+    this.checking.set(accountId, run)
+    return run
+  }
+
+  async refreshAll(): Promise<void> {
+    await Promise.all(this.deps.store.getAccounts().map((a) => this.refreshAuth(a.id)))
+  }
+
+  /** Para la cascada: las cuentas nunca comprobadas (o comprobándose) se esperan. */
+  private async ensureChecked(): Promise<void> {
+    const pending = this.deps.store
+      .getAccounts()
+      .filter((a) => !this.auth.has(a.id) || this.checking.has(a.id))
+      .map((a) => this.refreshAuth(a.id))
+    await Promise.all(pending)
+  }
+
+  /**
+   * Cuenta de un agente nuevo: elegida > la del repo > la del space > la global, solo entre cuentas con
+   * sesión (ver `resolveAccount`). Lanza con un mensaje claro si no hay ninguna.
+   */
+  async resolveForLaunch(input: { chosen?: string | null; repo: string; spaceId: string | null }): Promise<AccountChoice> {
+    if (input.chosen && !this.deps.store.getAccount(input.chosen)) throw new Error(ACCOUNT_NOT_FOUND_MESSAGE)
+    await this.ensureChecked()
+    const choice = this.cascade(input.chosen ?? null, input.repo, input.spaceId)
+    if (!choice) throw new Error(NO_ACCOUNT_WITH_SESSION_MESSAGE)
+    return choice
+  }
+
+  /** La cuenta que tocaría ahora en ese repo, sin esperar a comprobar sesiones (para mostrar, no para lanzar). */
+  peekForRepo(repo: string, spaceId: string | null): string {
+    return this.cascade(null, repo, spaceId)?.accountId ?? this.globalId()
+  }
+
+  private cascade(chosen: string | null, repo: string, spaceId: string | null): AccountChoice | null {
+    return resolveAccount({
+      accounts: this.deps.store.getAccounts().map((a) => ({ id: a.id, loggedIn: this.auth.get(a.id)?.loggedIn ?? null })),
+      chosen,
+      repo: this.deps.store.getRepoAccount(repo),
+      space: spaceId ? (this.deps.store.getSpaceAccounts()[spaceId] ?? null) : null,
+      global: this.globalId()
+    })
+  }
+
+  // ── Cambios ──
+
+  /** Crea la cuenta (carpeta propia) y lanza su inicio de sesión en una terminal visible. */
+  async create(name: string, cols: number, rows: number): Promise<AccountCreateResult> {
+    await this.assertMultiAccountAllowed()
+    if (!(await this.deps.getClaudePath())) throw new Error(NO_CLAUDE_MESSAGE)
+    const id = this.newId()
+    const configDir = join(this.accountsRoot(), id)
+    await fs.mkdir(configDir, { recursive: true, mode: 0o700 })
+    this.deps.store.addAccount({ id, name, provider: 'claude', configDir, createdAt: this.now().toISOString() })
+    this.emit()
+    const login = await this.login(id, cols, rows)
+    return { account: this.info(this.require(id), 0), login }
+  }
+
+  rename(accountId: string, name: string): AccountsState {
+    if (!this.deps.store.renameAccount(accountId, name)) throw new Error(ACCOUNT_NOT_FOUND_MESSAGE)
+    this.emit()
+    return this.state()
+  }
+
+  /**
+   * Quita la cuenta: nunca la 1 ni una que use algún agente (vivo o guardado, también archivado). Cierra su
+   * sesión con `claude auth logout` (si falla, sigue: su carpeta se borra igual) y borra su carpeta, solo si
+   * su ruta real está dentro de `<userData>/accounts/`.
+   */
+  async remove(accountId: string): Promise<AccountsState> {
+    const account = this.require(accountId)
+    if (account.configDir === null) throw new Error(PRIMARY_NOT_REMOVABLE_MESSAGE)
+    if (this.removing.has(accountId)) throw new Error('Ya se está quitando esa cuenta.')
+    const primaryId = this.primaryId()
+    const live = this.deps.liveAgentAccounts().filter((id) => (id ?? primaryId) === accountId).length
+    if (live > 0) throw new Error('Hay agentes en marcha con esta cuenta. Ciérralos antes de quitarla.')
+    const saved = this.deps.store.getAgents().filter((r) => (r.accountId ?? primaryId) === accountId).length
+    if (saved > 0) {
+      const what = saved === 1 ? 'Hay 1 agente guardado' : `Hay ${saved} agentes guardados`
+      throw new Error(`${what} (dormidos o archivados) con esta cuenta. Elimínalos antes de quitarla.`)
+    }
+    this.removing.add(accountId)
+    try {
+      await this.deps.setup.stop('login', accountId)
+      await this.logoutQuietly(accountId)
+      await this.removeFolder(account.configDir)
+      this.deps.store.removeAccount(accountId)
+      this.auth.delete(accountId)
+      this.deps.onRemoved?.(accountId)
+    } finally {
+      this.removing.delete(accountId)
+    }
+    this.emit()
+    return this.state()
+  }
+
+  /** `claude auth login` de la cuenta en una terminal visible; al terminar se vuelve a comprobar su sesión. */
+  async login(accountId: string, cols: number, rows: number): Promise<SetupTaskInfo> {
+    const account = this.require(accountId)
+    if (account.configDir !== null) {
+      await this.assertMultiAccountAllowed()
+      // Por si se borró a mano: claude la necesita para guardar su sesión.
+      await fs.mkdir(account.configDir, { recursive: true, mode: 0o700 })
+    }
+    const env = await this.envFor(accountId)
+    const info = await this.deps.setup.run('login', cols, rows, {
+      accountId,
+      env,
+      // Al terminar se vuelve a comprobar la sesión (y se avisa: la tarea terminó aunque la sesión no cambie).
+      onExit: () => void this.refreshAuth(accountId).then(() => this.emit())
+    })
+    this.emit()
+    return info
+  }
+
+  /** `claude auth logout` de la cuenta y nueva comprobación de su sesión. */
+  async logout(accountId: string): Promise<AccountsState> {
+    this.require(accountId)
+    const claudePath = await this.deps.getClaudePath()
+    if (!claudePath) throw new Error(NO_CLAUDE_MESSAGE)
+    await this.deps.logout(claudePath, await this.envFor(accountId))
+    await this.refreshAuth(accountId)
+    this.deps.onLoggedOut?.(accountId)
+    this.emit()
+    return this.state()
+  }
+
+  setDefault(accountId: string): AccountsState {
+    this.require(accountId)
+    this.deps.store.setDefaultAccountId(accountId)
+    this.emit()
+    return this.state()
+  }
+
+  /** Cuenta de un space (null la quita). Solo afecta a los agentes nuevos. */
+  setSpace(spaceId: string, accountId: string | null): AccountsState {
+    if (accountId !== null) this.require(accountId)
+    this.deps.store.setSpaceAccount(spaceId, accountId)
+    this.emit()
+    return this.state()
+  }
+
+  /** Cuenta de un repo ya comprobado por quien llama (null la quita). Solo afecta a los agentes nuevos. */
+  setRepo(repo: string, accountId: string | null): AccountsState {
+    if (accountId !== null) this.require(accountId)
+    this.deps.store.setRepoAccount(repo, accountId)
+    this.emit()
+    return this.state()
+  }
+
+  // ── Interno ──
+
+  private require(accountId: string): AccountRecord {
+    const account = this.deps.store.getAccount(accountId)
+    if (!account) throw new Error(ACCOUNT_NOT_FOUND_MESSAGE)
+    return account
+  }
+
+  /** En macOS con un Claude Code antiguo, otra cuenta pisaría la sesión de la 1 en el Llavero: no se deja. */
+  private async assertMultiAccountAllowed(): Promise<void> {
+    await (this.environment ?? this.refreshEnvironment())
+    if (this.versionWarning) throw new Error(this.versionWarning)
+  }
+
+  private async logoutQuietly(accountId: string): Promise<void> {
+    if (this.auth.get(accountId)?.loggedIn === false) return
+    try {
+      const claudePath = await this.deps.getClaudePath()
+      if (claudePath) await this.deps.logout(claudePath, await this.envFor(accountId))
+    } catch (error) {
+      console.warn('[accounts] No se pudo cerrar la sesión de la cuenta antes de quitarla:', error)
+    }
+  }
+
+  /** Borra la carpeta de la cuenta, solo si su ruta real está dentro de `<userData>/accounts/`. */
+  private async removeFolder(configDir: string): Promise<void> {
+    let realRoot: string
+    let realDir: string
+    try {
+      realRoot = await fs.realpath(this.accountsRoot())
+      realDir = await fs.realpath(configDir)
+    } catch {
+      return // no existe (o no existe la raíz): nada que borrar
+    }
+    if (!isInside(realRoot, realDir, this.deps.platform)) {
+      console.warn('[accounts] La carpeta de la cuenta no está dentro de las cuentas de Orquesta: no se borra.')
+      return
+    }
+    await fs.rm(realDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 })
+  }
+}
+
+function sameAuth(a: ClaudeAuthStatus, b: ClaudeAuthStatus): boolean {
+  return a.loggedIn === b.loggedIn && a.method === b.method && a.email === b.email && a.plan === b.plan && a.orgName === b.orgName
+}

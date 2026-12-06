@@ -38,6 +38,19 @@ const api: OrquestaApi = {
     recheck: () => invoke(INVOKE.claudeRecheck),
     authStatus: () => invoke(INVOKE.claudeAuthStatus)
   },
+  accounts: {
+    list: () => invoke(INVOKE.accountsList),
+    refresh: () => invoke(INVOKE.accountsRefresh),
+    create: (name, cols, rows) => invoke(INVOKE.accountCreate, name, cols, rows),
+    rename: (accountId, name) => invoke(INVOKE.accountRename, accountId, name),
+    remove: (accountId) => invoke(INVOKE.accountRemove, accountId),
+    login: (accountId, cols, rows) => invoke(INVOKE.accountLogin, accountId, cols, rows),
+    logout: (accountId) => invoke(INVOKE.accountLogout, accountId),
+    setDefault: (accountId) => invoke(INVOKE.accountSetDefault, accountId),
+    setSpace: (spaceId, accountId) => invoke(INVOKE.accountSetSpace, spaceId, accountId),
+    setRepo: (projectPath, accountId) => invoke(INVOKE.accountSetRepo, projectPath, accountId),
+    onChanged: (listener) => subscribe(EVENT.accountsChanged, listener)
+  },
   setup: {
     run: (task, cols, rows) => invoke(INVOKE.setupRun, task, cols, rows),
     onUpdate: (listener) => subscribe(EVENT.setupUpdate, listener)

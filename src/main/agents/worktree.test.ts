@@ -103,8 +103,8 @@ describe('git en repos temporales', () => {
 describe('worktree.baseRef', () => {
   it('precedencia local > proyecto > usuario y JSON inválido se salta', async () => {
     const repo = join(root, 'settings-repo')
-    const userHome = join(root, 'settings-home')
-    await write(join(userHome, '.claude', 'settings.json'), JSON.stringify({ worktree: { baseRef: 'head' } }))
+    const userHome = join(root, 'settings-home', '.claude')
+    await write(join(userHome, 'settings.json'), JSON.stringify({ worktree: { baseRef: 'head' } }))
     expect(await readWorktreeBaseMode(repo, userHome)).toEqual({ mode: 'head', source: 'user' })
 
     await write(join(repo, '.claude', 'settings.json'), JSON.stringify({ worktree: { baseRef: 'fresh' } }))
@@ -115,6 +115,16 @@ describe('worktree.baseRef', () => {
 
     await write(join(repo, '.claude', 'settings.local.json'), JSON.stringify({ worktree: { baseRef: 'head' } }))
     expect(await readWorktreeBaseMode(repo, userHome)).toEqual({ mode: 'head', source: 'settings.local' })
+  })
+
+  it('cuentas: se lee el settings.json de la carpeta de la cuenta, no el de otra', async () => {
+    const repo = join(root, 'account-repo')
+    const accountA = join(root, 'userdata', 'accounts', 'a')
+    const accountB = join(root, 'userdata', 'accounts', 'b')
+    await write(join(accountA, 'settings.json'), JSON.stringify({ worktree: { baseRef: 'head' } }))
+    await fs.mkdir(accountB, { recursive: true })
+    expect(await readWorktreeBaseMode(repo, accountA)).toEqual({ mode: 'head', source: 'user' })
+    expect(await readWorktreeBaseMode(repo, accountB)).toEqual({ mode: 'fresh', source: 'default' })
   })
 
   it('sin settings: fresh por defecto', async () => {
@@ -144,7 +154,7 @@ describe('inspectProject', () => {
   it('reúne slugs ocupados de carpetas y agentes vivos', async () => {
     await fs.mkdir(join(local, '.claude', 'worktrees', 'uno'), { recursive: true })
     const info = await inspectProject(local, {
-      homeDir: home,
+      userConfigDir: join(home, '.claude'),
       liveAgents: [{ worktreeSlug: 'dos' }, { worktreeSlug: null }]
     })
     expect(info.hasCommits).toBe(true)

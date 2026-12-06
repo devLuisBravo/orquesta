@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DisabledHook } from '@shared/config'
-import type { AgentRecord, DevServerConfig, RateLimits, Space } from '@shared/types'
+import type { AccountRecord, AgentRecord, DevServerConfig, RateLimits, Space } from '@shared/types'
 import { DEFAULT_AGENT_DEFAULTS, DEFAULT_APP_SETTINGS } from '@shared/types'
-import { AppStore, normalizeSettings, STORE_FILE, writeFileAtomic } from './appStore'
+import { AppStore, normalizeAccounts, normalizeSettings, STORE_FILE, writeFileAtomic } from './appStore'
 
 let dir = ''
 
@@ -308,7 +308,7 @@ describe('AppStore: predeterminados de agentes (1.0.3)', () => {
     const s = new AppStore(dir)
     await s.load()
     expect(s.getSettings()).toEqual({ soundEnabled: false, volume: 0.3, theme: 'light', checkUpdates: true, agentDefaults: DEFAULT_AGENT_DEFAULTS, voiceLanguage: 'spanish' })
-    expect(s.getRateLimits()).toBeNull()
+    expect(s.getAllRateLimits()).toEqual({})
   })
 
   it('campo a campo: lo válido se conserva y lo inválido vuelve al defecto', () => {
@@ -327,21 +327,34 @@ describe('AppStore: predeterminados de agentes (1.0.3)', () => {
   })
 })
 
-describe('AppStore: límites de 5 h y 7 d (1.0.3)', () => {
+describe('AppStore: límites de 5 h y 7 d (1.0.3, por cuenta)', () => {
   const LIMITS: RateLimits = {
     fiveHour: { usedPercentage: 42, resetsAt: 1_800_000_000 },
     sevenDay: null,
     updatedAt: '2026-12-03T10:00:00.000Z'
   }
 
-  it('ida y vuelta', async () => {
+  it('ida y vuelta por cuenta', async () => {
     const a = new AppStore(dir)
     await a.load()
-    a.setRateLimits(LIMITS)
+    const primary = a.getPrimaryAccount().id
+    a.setRateLimits(primary, LIMITS)
+    a.setRateLimits('ffffffff-2222-4333-8444-555555555555', LIMITS) // cuenta que no existe: se ignora
     await a.flush()
     const b = new AppStore(dir)
     await b.load()
-    expect(b.getRateLimits()).toEqual(LIMITS)
+    expect(b.getPrimaryAccount().id).toBe(primary)
+    expect(b.getRateLimits(primary)).toEqual(LIMITS)
+    expect(b.getAllRateLimits()).toEqual({ [primary]: LIMITS })
+  })
+
+  it('migración: el objeto antiguo (un solo límite) pasa a la cuenta 1', async () => {
+    const data = { version: 1, spaces: [], activeSpaceId: null, agents: [], rateLimits: LIMITS }
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(data), 'utf8')
+    const s = new AppStore(dir)
+    await s.load()
+    const primary = s.getPrimaryAccount().id
+    expect(s.getAllRateLimits()).toEqual({ [primary]: LIMITS })
   })
 
   it('unos límites que no valen se descartan sin apartar el archivo', async () => {
@@ -349,7 +362,132 @@ describe('AppStore: límites de 5 h y 7 d (1.0.3)', () => {
     await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(data), 'utf8')
     const s = new AppStore(dir)
     await s.load()
-    expect(s.getRateLimits()).toBeNull()
+    expect(s.getAllRateLimits()).toEqual({})
     expect((await fs.readdir(dir)).some((f) => f.includes('.corrupt-'))).toBe(false)
+  })
+})
+
+describe('AppStore: cuentas', () => {
+  const OTHER = '99999999-2222-4333-8444-555555555555'
+  const other = (dirPath: string): AccountRecord => ({
+    id: OTHER,
+    name: 'Trabajo',
+    provider: 'claude',
+    configDir: dirPath,
+    createdAt: '2026-12-04T10:00:00.000Z'
+  })
+
+  it('sin archivo o sin cuentas (migración): se crea la cuenta 1, «Principal», con el entorno heredado, y es la global', async () => {
+    const fresh = new AppStore(dir)
+    await fresh.load()
+    expect(fresh.getAccounts()).toEqual([
+      { id: expect.any(String), name: 'Principal', provider: 'claude', configDir: null, createdAt: expect.any(String) }
+    ])
+    expect(fresh.getDefaultAccountId()).toBe(fresh.getPrimaryAccount().id)
+
+    const old = { version: 1, spaces: [space], activeSpaceId: space.id, agents: [agent('aaaaaaaa-2222-4333-8444-555555555555', 'closed')] }
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(old), 'utf8')
+    const s = new AppStore(dir)
+    await s.load()
+    const primary = s.getPrimaryAccount()
+    expect(primary).toMatchObject({ name: 'Principal', configDir: null })
+    expect(s.getDefaultAccountId()).toBe(primary.id)
+    // Los registros antiguos no se tocan (sin accountId = cuenta 1).
+    expect(s.getAgents()[0]?.accountId).toBeUndefined()
+    expect(s.getSpaceAccounts()).toEqual({})
+    expect(s.getRepoAccounts()).toEqual({})
+  })
+
+  it('ida y vuelta: cuentas, global, por space y por repo; renombrar', async () => {
+    const a = new AppStore(dir)
+    await a.load()
+    a.addSpace(space)
+    const primary = a.getPrimaryAccount().id
+    a.addAccount(other(join(dir, 'accounts', OTHER)))
+    expect(a.renameAccount(OTHER, 'Cliente')).toBe(true)
+    expect(a.renameAccount('ffffffff-2222-4333-8444-555555555555', 'x')).toBe(false)
+    a.setDefaultAccountId(OTHER)
+    a.setSpaceAccount(space.id, primary)
+    a.setRepoAccount('C:\\dev\\a', OTHER)
+    await a.flush()
+    const b = new AppStore(dir)
+    await b.load()
+    expect(b.getAccounts().map((x) => [x.id, x.name])).toEqual([
+      [primary, 'Principal'],
+      [OTHER, 'Cliente']
+    ])
+    expect(b.getDefaultAccountId()).toBe(OTHER)
+    expect(b.getSpaceAccounts()).toEqual({ [space.id]: primary })
+    expect(b.getRepoAccount('C:\\dev\\a')).toBe(OTHER)
+    b.setRepoAccount('C:\\dev\\a', null)
+    b.setSpaceAccount(space.id, null)
+    expect(b.getRepoAccounts()).toEqual({})
+    expect(b.getSpaceAccounts()).toEqual({})
+  })
+
+  it('validación: no hay dos cuentas heredadas; la 1 no se quita; cuentas o spaces que no existen fallan', async () => {
+    const s = new AppStore(dir)
+    await s.load()
+    const primary = s.getPrimaryAccount()
+    expect(() => s.addAccount({ ...other('x'), configDir: null })).toThrow()
+    expect(() => s.removeAccount(primary.id)).toThrow('La cuenta principal no se puede quitar.')
+    expect(() => s.setDefaultAccountId(OTHER)).toThrow('Esa cuenta no existe.')
+    expect(() => s.setSpaceAccount(space.id, primary.id)).toThrow('Ese space no existe.')
+    expect(() => s.setRepoAccount('C:\\dev\\a', OTHER)).toThrow('Esa cuenta no existe.')
+  })
+
+  it('quitar una cuenta suelta todo lo que apunta a ella; la global vuelve a la 1', async () => {
+    const s = new AppStore(dir)
+    await s.load()
+    s.addSpace(space)
+    const primary = s.getPrimaryAccount().id
+    s.addAccount(other(join(dir, 'accounts', OTHER)))
+    s.setDefaultAccountId(OTHER)
+    s.setSpaceAccount(space.id, OTHER)
+    s.setRepoAccount('C:\\dev\\a', OTHER)
+    s.setRateLimits(OTHER, { fiveHour: null, sevenDay: null, updatedAt: '2026-12-03T10:00:00.000Z' })
+    expect(s.removeAccount(OTHER)).toBe(true)
+    expect(s.getAccounts().map((x) => x.id)).toEqual([primary])
+    expect(s.getDefaultAccountId()).toBe(primary)
+    expect(s.getSpaceAccounts()).toEqual({})
+    expect(s.getRepoAccounts()).toEqual({})
+    expect(s.getAllRateLimits()).toEqual({})
+    expect(s.removeAccount(OTHER)).toBe(false)
+  })
+
+  it('quitar un space quita su cuenta fijada', async () => {
+    const s = new AppStore(dir)
+    await s.load()
+    s.addSpace(space)
+    s.setSpaceAccount(space.id, s.getPrimaryAccount().id)
+    s.removeSpace(space.id)
+    expect(s.getSpaceAccounts()).toEqual({})
+  })
+
+  it('normalización: cuentas no válidas o repetidas, otra heredada, y referencias a cuentas o spaces que no existen se descartan', () => {
+    const primary = { id: '11111111-aaaa-4333-8444-555555555555', name: 'Mía', provider: 'claude', configDir: null, createdAt: 'x' }
+    const n = normalizeAccounts(
+      {
+        accounts: [
+          { ...other('/ud/accounts/9'), name: '' }, // nombre vacío: no vale
+          other('/ud/accounts/9'),
+          other('/ud/accounts/9'), // repetida
+          primary,
+          { ...primary, id: '22222222-aaaa-4333-8444-555555555555' }, // otra heredada: duplicado de la 1
+          { id: 'no-uuid', name: 'x', provider: 'claude', configDir: '/x', createdAt: 'x' }
+        ],
+        defaultAccountId: 'ffffffff-2222-4333-8444-555555555555',
+        spaceAccounts: { [space.id]: OTHER, '33333333-aaaa-4333-8444-555555555555': OTHER, [space.id + 'x']: 42 },
+        repoAccounts: { 'C:\\dev\\a': primary.id, 'C:\\dev\\b': 'ffffffff-2222-4333-8444-555555555555' },
+        rateLimits: { [OTHER]: { fiveHour: null, sevenDay: null, updatedAt: null }, nadie: { fiveHour: null, sevenDay: null, updatedAt: null } }
+      },
+      new Set([space.id])
+    )
+    expect(n.accounts.map((a) => a.id)).toEqual([primary.id, OTHER]) // la 1 primero
+    expect(n.defaultAccountId).toBe(primary.id)
+    expect(n.spaceAccounts).toEqual({ [space.id]: OTHER })
+    expect(n.repoAccounts).toEqual({ 'C:\\dev\\a': primary.id })
+    expect(Object.keys(n.rateLimits)).toEqual([OTHER])
+    expect(n.changed).toBe(true)
   })
 })

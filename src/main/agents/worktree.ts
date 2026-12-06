@@ -1,5 +1,6 @@
 // Datos de un repo para el diálogo de nuevo agente: commits, rama, rama base del worktree, orquestador y slugs.
-// Todo en solo lectura. De `~/.claude` solo se lee `settings.json` (nunca credenciales ni `~/.claude.json`).
+// Todo en solo lectura. De la carpeta de configuración de la cuenta (`~/.claude`, `CLAUDE_CONFIG_DIR` o la de
+// una cuenta de Orquesta) solo se lee `settings.json` (nunca credenciales ni `.claude.json`).
 
 import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
@@ -64,15 +65,19 @@ function baseRefOf(settings: unknown): WorktreeBaseMode | null {
   return value === 'fresh' || value === 'head' ? value : null
 }
 
-/** `worktree.baseRef`: `.claude/settings.local.json` → `.claude/settings.json` → `~/.claude/settings.json`. */
+/**
+ * `worktree.baseRef`: `.claude/settings.local.json` → `.claude/settings.json` → `<carpeta de usuario>/settings.json`.
+ * `userConfigDir` es la carpeta de configuración de Claude Code de la cuenta del agente (`~/.claude`,
+ * `CLAUDE_CONFIG_DIR` o `<userData>/accounts/<id>`).
+ */
 export async function readWorktreeBaseMode(
   repo: string,
-  homeDir: string
+  userConfigDir: string
 ): Promise<{ mode: WorktreeBaseMode; source: WorktreeBaseModeSource }> {
   const candidates: [string, WorktreeBaseModeSource][] = [
     [join(repo, '.claude', 'settings.local.json'), 'settings.local'],
     [join(repo, '.claude', 'settings.json'), 'settings'],
-    [join(homeDir, '.claude', 'settings.json'), 'user']
+    [join(userConfigDir, 'settings.json'), 'user']
   ]
   for (const [file, source] of candidates) {
     const mode = baseRefOf(await readJson(file))
@@ -81,8 +86,8 @@ export async function readWorktreeBaseMode(
   return { mode: 'fresh', source: 'default' }
 }
 
-export async function resolveWorktreeBase(repo: string, homeDir: string, env?: Env): Promise<WorktreeBaseInfo> {
-  const { mode, source } = await readWorktreeBaseMode(repo, homeDir)
+export async function resolveWorktreeBase(repo: string, userConfigDir: string, env?: Env): Promise<WorktreeBaseInfo> {
+  const { mode, source } = await readWorktreeBaseMode(repo, userConfigDir)
   if (!(await hasCommits(repo, env))) {
     return { mode, modeSource: source, ref: null, fellBackToLocal: false }
   }
@@ -135,7 +140,8 @@ export async function findOrchestrator(repo: string): Promise<OrchestratorInfo |
 }
 
 export interface InspectDeps {
-  homeDir: string
+  /** Carpeta de configuración de Claude Code de la cuenta (para `worktree.baseRef` del usuario). */
+  userConfigDir: string
   env?: Env
   /** Agentes vivos del repo (running/closing) y sus slugs de worktree. */
   liveAgents: { worktreeSlug: string | null }[]
@@ -145,7 +151,7 @@ export async function inspectProject(repo: string, deps: InspectDeps): Promise<P
   const [orchestrator, commits, worktreeBase, dirs] = await Promise.all([
     findOrchestrator(repo),
     hasCommits(repo, deps.env),
-    resolveWorktreeBase(repo, deps.homeDir, deps.env),
+    resolveWorktreeBase(repo, deps.userConfigDir, deps.env),
     listWorktreeSlugs(repo)
   ])
   const branch = commits ? await currentBranch(repo, deps.env) : null

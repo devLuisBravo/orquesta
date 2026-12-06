@@ -6,7 +6,9 @@ import { app, BrowserWindow, dialog, nativeTheme, session, shell } from 'electro
 import treeKill from 'tree-kill'
 import { EVENT } from '@shared/ipc'
 import type { EventContract } from '@shared/ipc'
-import type { AppInfo, ClaudeAuthStatus } from '@shared/types'
+import type { AccountsState, AppInfo, ClaudeAuthStatus } from '@shared/types'
+import { inheritedConfigDir } from './accounts/accountEnv'
+import { AccountService } from './accounts/accountService'
 import { AgentHistory } from './agents/agentHistory'
 import { AgentManager, buildPtyEnv } from './agents/agentManager'
 import { InstructionsFile } from './agents/orchestrator'
@@ -16,7 +18,7 @@ import { createSubagentFiles } from './agents/subagents'
 import { currentBranch } from './agents/worktree'
 import { ConfigService } from './config/configService'
 import { ConfigWatcher } from './config/configWatcher'
-import { claudeAuthStatus, UNKNOWN_AUTH } from './env/claudeAuth'
+import { claudeAuthLogout, claudeAuthStatus } from './env/claudeAuth'
 import { claudeVersion, findClaude } from './env/claudeBin'
 import { cleanEnv, resolveShellEnv } from './env/shellEnv'
 import type { Env } from './env/shellEnv'
@@ -32,9 +34,8 @@ import { SetupManager } from './procs/setupTasks'
 import { nodePtyFactory } from './pty/ptyFactory'
 import { ServerManager, STOP_ALL_TIMEOUT_MS } from './servers/serverManager'
 import { findRegisteredRepo } from './spaces/scanRepos'
-import { LimitShare } from './stats/limitShare'
-import { RateLimitsState } from './stats/rateLimits'
-import { claudeProjectsDir, UsageTracker } from './stats/transcriptUsage'
+import { AccountLimits } from './stats/accountLimits'
+import { UsageTracker } from './stats/transcriptUsage'
 import { probeUsage, UsagePoller } from './stats/usageProbe'
 import { AppStore, nativeThemeSource } from './store/appStore'
 import { parseReleasesRepo, UpdateChecker } from './updates/updateChecker'
@@ -75,15 +76,18 @@ function getAppInfo(): Promise<AppInfo> {
 }
 
 /** Vacía la caché y vuelve a buscar `claude` (también en `~/.local/bin`), p. ej. tras instalarlo. */
-function recheckClaude(): Promise<AppInfo> {
+async function recheckClaude(): Promise<AppInfo> {
   appInfoPromise = null
-  return getAppInfo()
+  const info = await getAppInfo()
+  // Con otro `claude` (o recién instalado), la versión y las sesiones pueden ser otras.
+  void accounts.refreshEnvironment()
+  void accounts.refreshAll()
+  return info
 }
 
-async function getClaudeAuthStatus(): Promise<ClaudeAuthStatus> {
-  const { claudePath } = await getAppInfo()
-  if (!claudePath) return { ...UNKNOWN_AUTH }
-  return claudeAuthStatus(claudePath, buildPtyEnv(await envPromise))
+/** Compatibilidad (interfaz de una sola cuenta): la sesión de la cuenta global, comprobada ahora. */
+function getClaudeAuthStatus(): Promise<ClaudeAuthStatus> {
+  return accounts.refreshAuth(accounts.globalId())
 }
 
 function send<C extends keyof EventContract>(channel: C, payload: EventContract[C]): void {
@@ -95,35 +99,37 @@ const notifier = new Notifier({
   focusAgent: (agentId) => send(EVENT.focusAgent, agentId)
 })
 
-// Transcripts: solo dentro de `<CLAUDE_CONFIG_DIR o ~/.claude>/projects` (con el entorno resuelto en cuanto llegue).
-let projectsDir = claudeProjectsDir(cleanEnv(process.env))
+// Transcripts: solo dentro de `<carpeta de la cuenta del agente>/projects` (la 1: `CLAUDE_CONFIG_DIR` o `~/.claude`).
 const usage = new UsageTracker({
-  projectsDir: () => projectsDir,
+  projectsDir: (agentId) => accounts.projectsDirOf(manager.accountIdOf(agentId)),
   onUpdate: (agentId, tokens) => manager.setTokens(agentId, tokens)
 })
-// Se guardan en `orquesta.json` para verlos al arrancar, antes de que responda ningún agente.
-const rateLimits = new RateLimitsState(Date.now, { onPersist: (limits) => store.setRateLimits(limits) })
-const limitShare = new LimitShare()
-let lastStatusLineLimitsMs: number | null = null
+// Límites de 5 h y 7 d por cuenta. Se guardan en `orquesta.json` para verlos al arrancar, antes de que responda
+// ningún agente.
+const limits = new AccountLimits({ onPersist: (accountId, value) => store.setRateLimits(accountId, value) })
 
-// Sin agentes, los límites salen de `claude -p /usage` (local, sin modelo), en una carpeta vacía de la app.
+/** Cambiaron los límites visibles de una cuenta: lista de cuentas y, si es la global, el canal antiguo. */
+function onLimitsChanged(accountId: string): void {
+  accounts.emit()
+  if (accountId === accounts.globalId()) send(EVENT.rateLimits, limits.get(accountId))
+}
+
+// Sin status line, los límites salen de `claude -p /usage` (local, sin modelo) con la carpeta de cada cuenta con
+// sesión, de una en una, en una carpeta vacía de la app.
 const usagePoller = new UsagePoller({
-  probe: async () => {
+  accounts: () => accounts.loggedInIds(),
+  probe: async (accountId) => {
     const { claudePath } = await getAppInfo()
     if (!claudePath) return null
     const cwd = join(app.getPath('userData'), 'usage-probe')
     await fs.mkdir(cwd, { recursive: true })
-    return probeUsage(claudePath, buildPtyEnv(await envPromise), cwd)
+    return probeUsage(claudePath, buildPtyEnv(await accounts.envFor(accountId)), cwd)
   },
-  apply: (windows) => {
-    if (rateLimits.update(windows)) send(EVENT.rateLimits, rateLimits.get())
+  apply: (accountId, windows) => {
+    if (limits.update(accountId, windows)) onLimitsChanged(accountId)
   },
-  lastStatusLineMs: () => lastStatusLineLimitsMs,
-  // `raw()`: también las ventanas recién vencidas, para consultar justo después del reset.
-  knownResets: () => {
-    const { fiveHour, sevenDay } = rateLimits.raw()
-    return [fiveHour?.resetsAt, sevenDay?.resetsAt].filter((r): r is number => typeof r === 'number')
-  }
+  lastStatusLineMs: (accountId) => limits.lastStatusLineMs(accountId),
+  knownResets: (accountId) => limits.knownResets(accountId)
 })
 
 async function pathExists(path: string): Promise<boolean> {
@@ -151,12 +157,16 @@ const manager: AgentManager = new AgentManager({
   },
   onRemoved: (id) => {
     usage.forget(id)
-    limitShare.forget(id)
+    limits.forgetAgent(id)
   },
   pathExists,
   currentBranch: async (dir) => currentBranch(dir, await envPromise),
   processOps: process.platform === 'win32' ? windowsProcessOps : null,
-  subagentFiles: createSubagentFiles(() => projectsDir),
+  // Subagentes: solo archivos dentro de los `projects` de la cuenta del agente.
+  subagentFilesFor: (record) => {
+    const dir = accounts.projectsDirOf(record.accountId)
+    return dir === null ? null : createSubagentFiles(() => dir)
+  },
   agentDefaults: () => store.getSettings().agentDefaults,
   instructionsFile: new InstructionsFile(app.getPath('userData'))
 })
@@ -165,6 +175,7 @@ const history = new AgentHistory({
   manager,
   store,
   getEnv: () => envPromise,
+  getAgentAccount: (record) => accounts.agentAccount(record),
   getClaudePath: async () => (await getAppInfo()).claudePath,
   getSessionHooks: () => getSessionHooks(),
   pathExists
@@ -184,6 +195,38 @@ const setup = new SetupManager({
   emitUpdate: (info) => send(EVENT.setupUpdate, info)
 })
 
+let lastGlobalAccountId: string | null = null
+
+// Cuentas de Claude: cada una es una carpeta de configuración (`CLAUDE_CONFIG_DIR`); la 1 es el entorno heredado.
+const accounts: AccountService = new AccountService({
+  store,
+  userDataDir: app.getPath('userData'),
+  inheritedConfigDir: inheritedConfigDir(cleanEnv(process.env)),
+  platform: process.platform,
+  getEnv: () => envPromise,
+  getClaudePath: async () => (await getAppInfo()).claudePath,
+  getClaudeVersion: async () => (await getAppInfo()).claudeVersion,
+  authStatus: (claudePath, env) => claudeAuthStatus(claudePath, buildPtyEnv(env)),
+  logout: (claudePath, env) => claudeAuthLogout(claudePath, buildPtyEnv(env)),
+  setup,
+  liveAgentAccounts: () => manager.liveAgents().map((r) => r.accountId ?? null),
+  limits: (accountId) => limits.find(accountId),
+  emitChanged: (state: AccountsState) => {
+    send(EVENT.accountsChanged, state)
+    // Canal antiguo (una sola cuenta): si cambia la global, sus límites son otros.
+    if (lastGlobalAccountId !== null && lastGlobalAccountId !== state.defaultAccountId) {
+      send(EVENT.rateLimits, limits.get(state.defaultAccountId))
+    }
+    lastGlobalAccountId = state.defaultAccountId
+  },
+  onLoggedIn: () => usagePoller.kick(),
+  onLoggedOut: (accountId) => usagePoller.forget(accountId),
+  onRemoved: (accountId) => {
+    limits.forgetAccount(accountId)
+    usagePoller.forget(accountId)
+  }
+})
+
 const servers = new ServerManager({
   procs,
   platform: process.platform,
@@ -199,12 +242,17 @@ const servers = new ServerManager({
     new Promise<void>((resolve, reject) => treeKill(pid, (error) => (error ? reject(error) : resolve())))
 })
 
-// Fase 4: archivos de configuración de Claude Code de los repos. Nunca `~/.claude` ni `CLAUDE_CONFIG_DIR`.
+// Fase 4: archivos de configuración de Claude Code de los repos. Nunca `~/.claude`, `CLAUDE_CONFIG_DIR` ni la
+// carpeta de ninguna cuenta (la lista se consulta en cada operación: las cuentas cambian con la app abierta).
 const configWatcher = new ConfigWatcher({ emit: (event) => send(EVENT.configChanged, event) })
 const config = new ConfigService({
   getDisabledHooks: () => store.getDisabledHooks(),
   setDisabledHooks: (list) => store.setDisabledHooks(list),
-  forbiddenDirs: [join(homedir(), '.claude'), ...(process.env['CLAUDE_CONFIG_DIR'] ? [process.env['CLAUDE_CONFIG_DIR']] : [])]
+  forbiddenDirs: () => [
+    join(homedir(), '.claude'),
+    ...(process.env['CLAUDE_CONFIG_DIR'] ? [process.env['CLAUDE_CONFIG_DIR']] : []),
+    ...accounts.configDirs()
+  ]
 })
 
 /** `orquesta.releasesRepo` del package.json de la app (va en el asar). null = sin aviso de versiones. */
@@ -275,14 +323,16 @@ function liveWorkMessage(agents: number, serverCount: number): string {
 
 const hookServer = new HookServer(
   createHookRouter({
-    agents: manager,
+    agents: {
+      resolveAgentId: (header, sessionId) => manager.resolveAgentId(header, sessionId),
+      applyHook: (id, hook) => manager.applyHook(id, hook),
+      applyStatus: (id, status) => manager.applyStatus(id, status),
+      setLimitShare: (id, percent) => manager.setLimitShare(id, percent),
+      accountOf: (id) => manager.accountIdOf(id) ?? accounts.primaryId()
+    },
     usage,
-    rateLimits,
-    limitShare,
-    emitRateLimits: (limits) => send(EVENT.rateLimits, limits),
-    onStatusRateLimits: () => {
-      lastStatusLineLimitsMs = Date.now()
-    }
+    limits,
+    emitRateLimits: (accountId) => onLimitsChanged(accountId)
   })
 )
 let sessionHooksPromise: Promise<AgentSessionHooks | null> | null = null
@@ -297,7 +347,6 @@ function getSessionHooks(): Promise<AgentSessionHooks | null> {
       try {
         const port = await hookServer.start()
         const env = await envPromise
-        projectsDir = claudeProjectsDir(env)
         const files = await writeSessionFiles({
           userDataDir: app.getPath('userData'),
           port,
@@ -466,7 +515,7 @@ if (!app.requestSingleInstanceLock()) {
     } catch (error) {
       console.error('[app] No se pudo cargar orquesta.json:', error)
     }
-    rateLimits.restore(store.getRateLimits())
+    limits.restore(store.getAllRateLimits())
     nativeTheme.themeSource = nativeThemeSource(store.getSettings().theme)
     registerIpc({
       getWindow: () => mainWindow,
@@ -475,9 +524,9 @@ if (!app.requestSingleInstanceLock()) {
       history,
       getEnv: () => envPromise,
       getAppInfo,
-      homeDir: homedir(),
+      accounts,
       getSessionHooks,
-      getRateLimits: () => rateLimits.get(),
+      getRateLimits: () => limits.get(accounts.globalId()),
       setBadge: (count, pngDataUrl) => notifier.setBadge(count, pngDataUrl),
       recheckClaude,
       claudeAuthStatus: getClaudeAuthStatus,
@@ -496,7 +545,9 @@ if (!app.requestSingleInstanceLock()) {
     void getSessionHooks()
     createWindow()
     updates.start()
+    // Primero el sondeo y luego las cuentas: cada cuenta que se vea con sesión se consulta enseguida (`kick`).
     usagePoller.start()
+    accounts.start()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })
@@ -512,6 +563,7 @@ if (!app.requestSingleInstanceLock()) {
     usage.dispose()
     updates.stop()
     usagePoller.stop()
+    accounts.stop()
     void hookServer.stop()
     void configWatcher.close()
     // Si se sale sin pasar por la confirmación de la ventana, no pueden quedar agentes ni servidores vivos.

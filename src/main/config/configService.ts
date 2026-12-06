@@ -48,8 +48,11 @@ export const WARN_CLAUDE_MD = 'Los cambios en CLAUDE.md pueden necesitar una ses
 export interface ConfigServiceDeps {
   getDisabledHooks(): DisabledHook[]
   setDisabledHooks(list: DisabledHook[]): void
-  /** Carpetas que nunca se tocan aunque estén dentro de un repo (`~/.claude`, `CLAUDE_CONFIG_DIR`). */
-  forbiddenDirs?: string[]
+  /**
+   * Carpetas que nunca se tocan aunque estén dentro de un repo (`~/.claude`, `CLAUDE_CONFIG_DIR` y la carpeta
+   * de cada cuenta). Una función se consulta en cada operación (las cuentas cambian mientras la app está abierta).
+   */
+  forbiddenDirs?: readonly string[] | (() => readonly string[])
   newId?: () => string
   now?: () => Date
 }
@@ -213,14 +216,17 @@ export async function readConfigFile(repo: string, ref: ConfigFileRef, forbidden
 export class ConfigService {
   private readonly newId: () => string
   private readonly now: () => Date
-  private readonly forbidden: readonly string[]
   /** Las escrituras van de una en una. */
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly deps: ConfigServiceDeps) {
     this.newId = deps.newId ?? randomUUID
     this.now = deps.now ?? (() => new Date())
-    this.forbidden = deps.forbiddenDirs ?? []
+  }
+
+  private get forbidden(): readonly string[] {
+    const dirs = this.deps.forbiddenDirs
+    return typeof dirs === 'function' ? dirs() : (dirs ?? [])
   }
 
   async read(repo: string, ref: ConfigFileRef): Promise<ConfigFileSnapshot> {

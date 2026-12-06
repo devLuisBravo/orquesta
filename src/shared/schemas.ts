@@ -14,6 +14,8 @@ import {
 } from './config'
 import { INVOKE, SEND, type InvokeContract, type SendContract } from './ipc'
 import {
+  ACCOUNT_NAME_MAX,
+  ACCOUNT_PROVIDERS,
   AGENT_COLORS,
   APP_THEMES,
   ISOLATION_MODES,
@@ -22,6 +24,7 @@ import {
   EFFORT_LEVELS,
   PERMISSION_MODES,
   PROJECT_NAME_MAX,
+  type AccountRecord,
   type AgentRecord,
   type AgentWorktree,
   type AppSettings,
@@ -80,6 +83,7 @@ export const LaunchRequestSchema: z.ZodType<LaunchRequest> = z.object({
   permissionMode: PermissionModeSchema.optional(),
   color: z.enum(AGENT_COLORS).optional(),
   orchestrate: z.boolean().optional(),
+  accountId: IdSchema.optional(),
   cols: TermSizeSchema.optional(),
   rows: TermSizeSchema.optional()
 })
@@ -143,7 +147,26 @@ export const AgentRecordSchema: z.ZodType<AgentRecord> = z.object({
   color: z.enum(AGENT_COLORS).optional(),
   archivedAt: z.string().optional(),
   endedWithApp: z.boolean().optional(),
-  orchestrate: z.boolean().optional()
+  orchestrate: z.boolean().optional(),
+  // Opcional: los registros anteriores a las cuentas no lo tienen (son de la cuenta 1).
+  accountId: IdSchema.optional()
+})
+
+/** Nombre de una cuenta (lo pone el usuario). */
+export const AccountNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Escribe un nombre para la cuenta.')
+  .max(ACCOUNT_NAME_MAX, `El nombre es demasiado largo (máx. ${ACCOUNT_NAME_MAX} caracteres).`)
+  .refine((s) => !CONTROL_CHARS.test(s), 'El nombre no puede tener saltos de línea ni caracteres de control.')
+
+/** Cuenta guardada en `orquesta.json` (solo main). */
+export const AccountRecordSchema: z.ZodType<AccountRecord> = z.object({
+  id: IdSchema,
+  name: AccountNameSchema,
+  provider: z.enum(ACCOUNT_PROVIDERS),
+  configDir: PathSchema.nullable(),
+  createdAt: z.string()
 })
 
 /** Predeterminados de los agentes nuevos (orquestador global). */
@@ -472,7 +495,18 @@ export const invokeArgSchemas: InvokeArgSchemas = {
   [INVOKE.configWatch]: z.tuple([PathSchema.nullable()]),
   [INVOKE.updatesCheck]: z.tuple([]),
   [INVOKE.updatesOpen]: z.tuple([z.enum(UPDATE_OPEN_KINDS)]),
-  [INVOKE.updatesInstall]: z.tuple([])
+  [INVOKE.updatesInstall]: z.tuple([]),
+  [INVOKE.accountsList]: z.tuple([]),
+  [INVOKE.accountsRefresh]: z.tuple([]),
+  [INVOKE.accountCreate]: z.tuple([AccountNameSchema, TermSizeSchema, TermSizeSchema]),
+  [INVOKE.accountRename]: z.tuple([IdSchema, AccountNameSchema]),
+  [INVOKE.accountRemove]: z.tuple([IdSchema]),
+  [INVOKE.accountLogin]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
+  [INVOKE.accountLogout]: z.tuple([IdSchema]),
+  [INVOKE.accountSetDefault]: z.tuple([IdSchema]),
+  [INVOKE.accountSetSpace]: z.tuple([IdSchema, IdSchema.nullable()]),
+  // La ruta se comprueba en main contra los repos de los spaces (`findRegisteredRepo`), como en el resto.
+  [INVOKE.accountSetRepo]: z.tuple([PathSchema, IdSchema.nullable()])
 }
 
 type SendArgSchemas = {

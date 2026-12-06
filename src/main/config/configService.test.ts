@@ -631,3 +631,21 @@ describe('YAML con valores que no son JSON', () => {
     expect(o.agents[0]?.error).toMatch(/YAML no válido/)
   })
 })
+
+describe('carpetas prohibidas dinámicas (cuentas)', () => {
+  it('una cuenta añadida después de crear el servicio también queda prohibida', async () => {
+    const forbidden: string[] = []
+    const svc = new ConfigService({
+      getDisabledHooks: () => [],
+      setDisabledHooks: () => undefined,
+      forbiddenDirs: () => forbidden
+    })
+    await write('.claude/settings.json', '{}\n')
+    await expect(svc.read(repo, { kind: 'settings', scope: 'shared' })).resolves.toMatchObject({ exists: true })
+    // La carpeta de una cuenta nueva coincide con el `.claude` del repo (p. ej. un enlace): ya no se toca.
+    forbidden.push(join(repo, '.claude'))
+    await expect(svc.read(repo, { kind: 'settings', scope: 'shared' })).rejects.toThrow(
+      'Orquesta no toca la configuración de usuario de Claude Code.'
+    )
+  })
+})

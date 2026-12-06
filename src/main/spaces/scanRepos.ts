@@ -96,25 +96,33 @@ export function samePath(a: string, b: string, platform: NodeJS.Platform = proce
 
 /**
  * Si `projectPath` es un repo de alguno de los spaces (la raíz, una subcarpeta de primer nivel
- * no ignorada o uno de sus `extraProjects`), devuelve la ruta canónica (como la da `scanRepos`). Si no, null.
- * Es la única puerta por la que una ruta del renderer llega a usarse en main.
+ * no ignorada o uno de sus `extraProjects`), devuelve la ruta canónica (como la da `scanRepos`) y el primer
+ * space que lo contiene. Si no, null. Es la única puerta por la que una ruta del renderer llega a usarse en main.
  */
-export async function findRegisteredRepo(projectPath: string, spaces: Space[]): Promise<string | null> {
+export async function findRegisteredRepoSpace(
+  projectPath: string,
+  spaces: Space[]
+): Promise<{ repo: string; spaceId: string } | null> {
   const target = resolve(projectPath)
   for (const space of spaces) {
     const root = resolve(space.path)
     if (samePath(target, root)) {
-      if (await isGitRepo(root)) return root
+      if (await isGitRepo(root)) return { repo: root, spaceId: space.id }
     } else if (samePath(dirname(target), root) && !isIgnoredName(basename(target))) {
       const canonical = join(root, basename(target))
-      if (await isGitRepo(canonical)) return canonical
+      if (await isGitRepo(canonical)) return { repo: canonical, spaceId: space.id }
     }
     // Solo coincidencia exacta con una ruta guardada (elegida en el diálogo de main): nada de subcarpetas.
     for (const extra of space.extraProjects ?? []) {
       if (!samePath(target, extra)) continue
       const canonical = resolve(extra)
-      if (await isGitRepo(canonical)) return canonical
+      if (await isGitRepo(canonical)) return { repo: canonical, spaceId: space.id }
     }
   }
   return null
+}
+
+/** Como `findRegisteredRepoSpace`, solo la ruta canónica. */
+export async function findRegisteredRepo(projectPath: string, spaces: Space[]): Promise<string | null> {
+  return (await findRegisteredRepoSpace(projectPath, spaces))?.repo ?? null
 }

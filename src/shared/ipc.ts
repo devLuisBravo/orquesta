@@ -10,6 +10,8 @@ import type {
   ProjectConfigOverview
 } from './config'
 import type {
+  AccountCreateResult,
+  AccountsState,
   AgentAlert,
   AgentBufferSnapshot,
   AgentDataEvent,
@@ -139,7 +141,26 @@ export const INVOKE = {
   /** Abre la descarga o la página de la última comprobación; la URL la pone main. */
   updatesOpen: 'updates:open',
   /** Descarga la versión nueva, cierra la app, la descomprime encima y la vuelve a abrir. Solo si `canInstall`. */
-  updatesInstall: 'updates:install'
+  updatesInstall: 'updates:install',
+  /** Cuentas de Claude (sin rutas), la global, las fijadas por space y repo, y avisos. */
+  accountsList: 'accounts:list',
+  /** Vuelve a comprobar la sesión de todas las cuentas (`claude auth status` con la carpeta de cada una). */
+  accountsRefresh: 'accounts:refresh',
+  /** Crea una cuenta (carpeta propia en userData) y lanza su inicio de sesión en una terminal visible. */
+  accountCreate: 'account:create',
+  accountRename: 'account:rename',
+  /** Cierra su sesión y borra su carpeta. Nunca la cuenta 1, ni una que use algún agente guardado. */
+  accountRemove: 'account:remove',
+  /** `claude auth login` de esa cuenta en una terminal visible (si ya hay uno en marcha, devuelve ese). */
+  accountLogin: 'account:login',
+  /** `claude auth logout` de esa cuenta. */
+  accountLogout: 'account:logout',
+  /** Fija la cuenta global (la última de la cascada). */
+  accountSetDefault: 'account:set-default',
+  /** Fija (o quita, con null) la cuenta de un space. Solo afecta a los agentes nuevos. */
+  accountSetSpace: 'account:set-space',
+  /** Fija (o quita, con null) la cuenta de un repo. Solo afecta a los agentes nuevos. */
+  accountSetRepo: 'account:set-repo'
 } as const
 
 /** Canales renderer → main sin respuesta (`ipcRenderer.send` / `ipcMain.on`). */
@@ -169,7 +190,9 @@ export const EVENT = {
   configChanged: 'config:changed',
   /** Hay una versión nueva (como mucho una vez por versión y por arranque). */
   updateAvailable: 'update:available',
-  updateProgress: 'update:progress'
+  updateProgress: 'update:progress',
+  /** Cambió algo de las cuentas: alta, baja, nombre, sesión, límites, global o fijadas. */
+  accountsChanged: 'accounts:changed'
 } as const
 
 type Values<T> = T[keyof T]
@@ -239,6 +262,16 @@ export interface InvokeContract {
   [INVOKE.updatesCheck]: { args: []; result: UpdateCheckResult }
   [INVOKE.updatesOpen]: { args: [kind: UpdateOpenKind]; result: void }
   [INVOKE.updatesInstall]: { args: []; result: void }
+  [INVOKE.accountsList]: { args: []; result: AccountsState }
+  [INVOKE.accountsRefresh]: { args: []; result: AccountsState }
+  [INVOKE.accountCreate]: { args: [name: string, cols: number, rows: number]; result: AccountCreateResult }
+  [INVOKE.accountRename]: { args: [accountId: string, name: string]; result: AccountsState }
+  [INVOKE.accountRemove]: { args: [accountId: string]; result: AccountsState }
+  [INVOKE.accountLogin]: { args: [accountId: string, cols: number, rows: number]; result: SetupTaskInfo }
+  [INVOKE.accountLogout]: { args: [accountId: string]; result: AccountsState }
+  [INVOKE.accountSetDefault]: { args: [accountId: string]; result: AccountsState }
+  [INVOKE.accountSetSpace]: { args: [spaceId: string, accountId: string | null]; result: AccountsState }
+  [INVOKE.accountSetRepo]: { args: [projectPath: string, accountId: string | null]; result: AccountsState }
 }
 
 export interface SendContract {
@@ -261,6 +294,7 @@ export interface EventContract {
   [EVENT.configChanged]: ConfigChangedEvent
   [EVENT.updateAvailable]: UpdateCheckResult
   [EVENT.updateProgress]: UpdateProgress
+  [EVENT.accountsChanged]: AccountsState
 }
 
 /**
@@ -277,7 +311,22 @@ export interface OrquestaApi {
   }
   claude: {
     recheck(): Promise<AppInfo>
+    /** Sesión de la cuenta global (compatibilidad: la interfaz de una sola cuenta). */
     authStatus(): Promise<ClaudeAuthStatus>
+  }
+  /** Cuentas de Claude. Cada una es una carpeta de configuración; las rutas nunca llegan aquí. */
+  accounts: {
+    list(): Promise<AccountsState>
+    refresh(): Promise<AccountsState>
+    create(name: string, cols: number, rows: number): Promise<AccountCreateResult>
+    rename(accountId: string, name: string): Promise<AccountsState>
+    remove(accountId: string): Promise<AccountsState>
+    login(accountId: string, cols: number, rows: number): Promise<SetupTaskInfo>
+    logout(accountId: string): Promise<AccountsState>
+    setDefault(accountId: string): Promise<AccountsState>
+    setSpace(spaceId: string, accountId: string | null): Promise<AccountsState>
+    setRepo(projectPath: string, accountId: string | null): Promise<AccountsState>
+    onChanged(listener: (state: AccountsState) => void): () => void
   }
   setup: {
     run(task: SetupTask, cols: number, rows: number): Promise<SetupTaskInfo>
@@ -287,6 +336,7 @@ export interface OrquestaApi {
     get(): Promise<AppSettings>
     set(patch: Partial<AppSettings>): Promise<AppSettings>
   }
+  /** Límites de la cuenta global (compatibilidad); los de cada cuenta van en `accounts`. */
   limits: {
     get(): Promise<RateLimits>
     onUpdate(listener: (limits: RateLimits) => void): () => void

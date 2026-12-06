@@ -12,6 +12,7 @@ import { invokeArgSchemas, sendArgSchemas } from '@shared/schemas'
 import { slugify, uniqueSlug } from '@shared/slug'
 import type { AppInfo, AppSettings, ClaudeAuthStatus, Project, RateLimits, Space } from '@shared/types'
 import { WORKTREE_NO_COMMITS_MESSAGE } from '@shared/types'
+import type { AccountService } from './accounts/accountService'
 import type { AgentHistory } from './agents/agentHistory'
 import type { AgentManager, AgentSessionHooks } from './agents/agentManager'
 import { inspectProject, worktreePath } from './agents/worktree'
@@ -22,7 +23,7 @@ import type { ProcRunner } from './procs/procRunner'
 import type { SetupManager } from './procs/setupTasks'
 import type { ServerManager } from './servers/serverManager'
 import { createProjectFolder, findParentRepo, gitInit, PendingInitStore } from './spaces/projects'
-import { findRegisteredRepo, isGitRepo, isScanLocation, samePath, scanRepos } from './spaces/scanRepos'
+import { findRegisteredRepo, findRegisteredRepoSpace, isGitRepo, isScanLocation, samePath, scanRepos } from './spaces/scanRepos'
 import type { AppStore } from './store/appStore'
 import { nativeThemeSource } from './store/appStore'
 import type { UpdateChecker } from './updates/updateChecker'
@@ -36,13 +37,16 @@ export interface IpcDeps {
   history: AgentHistory
   getEnv(): Promise<Env>
   getAppInfo(): Promise<AppInfo>
-  homeDir: string
+  /** Cuentas de Claude: entorno por cuenta, cascada, sesión, alta/baja y fijadas por space y repo. */
+  accounts: AccountService
   /** `--settings` y entorno de los hooks; null si el servidor de hooks no está disponible. */
   getSessionHooks(): Promise<AgentSessionHooks | null>
+  /** Límites de la cuenta global (compatibilidad con la interfaz de una sola cuenta). */
   getRateLimits(): RateLimits
   setBadge(count: number, pngDataUrl: string | null): void
   /** Vacía la caché de `getAppInfo()` y vuelve a buscar `claude`. */
   recheckClaude(): Promise<AppInfo>
+  /** Sesión de la cuenta global (compatibilidad). */
   claudeAuthStatus(): Promise<ClaudeAuthStatus>
   setup: SetupManager
   servers: ServerManager
@@ -113,14 +117,23 @@ function on<C extends keyof SendContract>(
   })
 }
 
+const NOT_A_REPO_MESSAGE = 'Esa carpeta no es un repo de ninguno de tus spaces.'
+
 async function requireRepo(store: AppStore, projectPath: string): Promise<string> {
   const repo = await findRegisteredRepo(projectPath, store.getSpaces())
-  if (!repo) throw new Error('Esa carpeta no es un repo de ninguno de tus spaces.')
+  if (!repo) throw new Error(NOT_A_REPO_MESSAGE)
   return repo
 }
 
+/** Repo registrado y el space que lo contiene (para la cuenta del space en la cascada). */
+async function requireRepoSpace(store: AppStore, projectPath: string): Promise<{ repo: string; spaceId: string }> {
+  const found = await findRegisteredRepoSpace(projectPath, store.getSpaces())
+  if (!found) throw new Error(NOT_A_REPO_MESSAGE)
+  return found
+}
+
 export function registerIpc(deps: IpcDeps): void {
-  const { getWindow, store, manager } = deps
+  const { getWindow, store, manager, accounts } = deps
   const liveIn = (repo: string) => manager.liveAgents((r) => samePath(r.projectPath, repo))
 
   handle(INVOKE.appInfo, getWindow, () => deps.getAppInfo())
@@ -167,9 +180,11 @@ export function registerIpc(deps: IpcDeps): void {
   })
 
   handle(INVOKE.projectInspect, getWindow, async (projectPath) => {
-    const repo = await requireRepo(store, projectPath)
+    const { repo, spaceId } = await requireRepoSpace(store, projectPath)
+    // La rama base del usuario se lee de la cuenta que tocaría ahora (sin esperar a comprobar sesiones).
+    const accountId = accounts.peekForRepo(repo, spaceId)
     return inspectProject(repo, {
-      homeDir: deps.homeDir,
+      userConfigDir: accounts.configDirOf(accountId) ?? accounts.configDirOf(null) ?? '',
       env: await deps.getEnv(),
       liveAgents: liveIn(repo).map((r) => ({ worktreeSlug: r.worktree?.slug ?? null }))
     })
@@ -245,14 +260,18 @@ export function registerIpc(deps: IpcDeps): void {
   handle(INVOKE.agentsList, getWindow, () => manager.list())
 
   handle(INVOKE.agentLaunch, getWindow, async (request) => {
-    const repo = await requireRepo(store, request.projectPath)
-    const env = await deps.getEnv()
+    const { repo, spaceId } = await requireRepoSpace(store, request.projectPath)
     const appInfo = await deps.getAppInfo()
     if (!appInfo.claudePath) {
       throw new Error('No se encontró el ejecutable de claude. Instala Claude Code y reinicia Orquesta.')
     }
+    // Cuenta en cascada (elegida > repo > space > global, solo con sesión) y su entorno (`CLAUDE_CONFIG_DIR`).
+    const { accountId } = await accounts.resolveForLaunch({ chosen: request.accountId ?? null, repo, spaceId })
+    const env = await accounts.envFor(accountId)
+    const userConfigDir = accounts.configDirOf(accountId)
+    if (userConfigDir === null) throw new Error('Esa cuenta no existe.')
     const inspection = await inspectProject(repo, {
-      homeDir: deps.homeDir,
+      userConfigDir,
       env,
       liveAgents: liveIn(repo).map((r) => ({ worktreeSlug: r.worktree?.slug ?? null }))
     })
@@ -270,9 +289,10 @@ export function registerIpc(deps: IpcDeps): void {
       worktree = { slug, path: worktreePath(repo, slug), baseRef: inspection.worktreeBase.ref }
     }
 
-    return manager.launch({
+    const info = manager.launch({
       claudePath: appInfo.claudePath,
       env,
+      accountId,
       projectPath: repo,
       title: request.title,
       kind: request.kind,
@@ -288,6 +308,8 @@ export function registerIpc(deps: IpcDeps): void {
       rows: request.rows,
       session: await deps.getSessionHooks()
     })
+    accounts.emit() // un agente más en esa cuenta
+    return info
   })
 
   handle(INVOKE.agentClose, getWindow, (agentId) => manager.close(agentId))
@@ -316,7 +338,29 @@ export function registerIpc(deps: IpcDeps): void {
 
   handle(INVOKE.claudeRecheck, getWindow, () => deps.recheckClaude())
   handle(INVOKE.claudeAuthStatus, getWindow, () => deps.claudeAuthStatus())
-  handle(INVOKE.setupRun, getWindow, (task, cols, rows) => deps.setup.run(task, cols, rows))
+  // Compatibilidad: «Iniciar sesión» de la interfaz de una sola cuenta es el de la cuenta global.
+  handle(INVOKE.setupRun, getWindow, (task, cols, rows) =>
+    task === 'login' ? accounts.login(accounts.globalId(), cols, rows) : deps.setup.run(task, cols, rows)
+  )
+
+  handle(INVOKE.accountsList, getWindow, () => accounts.state())
+  handle(INVOKE.accountsRefresh, getWindow, async () => {
+    await accounts.refreshAll()
+    return accounts.state()
+  })
+  handle(INVOKE.accountCreate, getWindow, (name, cols, rows) => accounts.create(name, cols, rows))
+  handle(INVOKE.accountRename, getWindow, (accountId, name) => accounts.rename(accountId, name))
+  handle(INVOKE.accountRemove, getWindow, (accountId) => accounts.remove(accountId))
+  handle(INVOKE.accountLogin, getWindow, (accountId, cols, rows) => accounts.login(accountId, cols, rows))
+  handle(INVOKE.accountLogout, getWindow, (accountId) => accounts.logout(accountId))
+  handle(INVOKE.accountSetDefault, getWindow, (accountId) => accounts.setDefault(accountId))
+  handle(INVOKE.accountSetSpace, getWindow, (spaceId, accountId) => {
+    requireSpace(spaceId)
+    return accounts.setSpace(spaceId, accountId)
+  })
+  handle(INVOKE.accountSetRepo, getWindow, async (projectPath, accountId) =>
+    accounts.setRepo(await requireRepo(store, projectPath), accountId)
+  )
   handle(INVOKE.agentSubagentPeek, getWindow, (agentId, subagentId) => manager.peekSubagent(agentId, subagentId))
   handle(INVOKE.agentSetColor, getWindow, (agentId, color) => manager.setColor(agentId, color))
   handle(INVOKE.agentRename, getWindow, (agentId, title) => manager.rename(agentId, title))
@@ -327,7 +371,11 @@ export function registerIpc(deps: IpcDeps): void {
   handle(INVOKE.agentRestart, getWindow, (agentId, cols, rows) => history.restart(agentId, cols, rows))
   handle(INVOKE.agentArchive, getWindow, (agentId) => history.archive(agentId))
   handle(INVOKE.agentRestore, getWindow, (agentId) => history.restore(agentId))
-  handle(INVOKE.agentForget, getWindow, (agentId) => history.forget(agentId))
+  handle(INVOKE.agentForget, getWindow, (agentId) => {
+    const list = history.forget(agentId)
+    accounts.emit() // un agente menos en su cuenta
+    return list
+  })
   handle(INVOKE.worktreeStatus, getWindow, (agentId) => history.worktreeStatus(agentId))
   handle(INVOKE.worktreeRemove, getWindow, (agentId, force) => history.removeWorktree(agentId, force))
 

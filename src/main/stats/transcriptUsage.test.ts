@@ -241,4 +241,29 @@ describe('UsageTracker', () => {
     await tracker.refreshNow('a')
     expect(updates.at(-1)).toEqual({ input: 0, output: 1, cacheCreation: 0, cacheRead: 0 })
   })
+
+  it('projectsDir por agente: cada uno solo lee dentro de los `projects` de su cuenta', async () => {
+    const otherProjects = join(dir, 'accounts', 'b', 'projects', 'C--dev-a')
+    await fs.mkdir(otherProjects, { recursive: true })
+    const mine = join(projectDir, `${SESSION}.jsonl`)
+    const theirs = join(otherProjects, `${SESSION}.jsonl`)
+    await fs.writeFile(mine, line('m1', { output_tokens: 1 }))
+    await fs.writeFile(theirs, line('t1', { output_tokens: 7 }))
+    const updates: [string, TokenUsage | null][] = []
+    const roots: Record<string, string> = { a: projects, b: join(dir, 'accounts', 'b', 'projects') }
+    const tracker = new UsageTracker({
+      projectsDir: (agentId) => roots[agentId] as string,
+      onUpdate: (id, t) => updates.push([id, t])
+    })
+    tracker.track('a', mine)
+    tracker.track('b', theirs)
+    // Un transcript de la otra cuenta no se lee aunque llegue por un hook.
+    tracker.track('a', theirs)
+    await tracker.refreshNow('a')
+    await tracker.refreshNow('b')
+    expect(updates).toEqual([
+      ['a', { input: 0, output: 1, cacheCreation: 0, cacheRead: 0 }],
+      ['b', { input: 0, output: 7, cacheCreation: 0, cacheRead: 0 }]
+    ])
+  })
 })

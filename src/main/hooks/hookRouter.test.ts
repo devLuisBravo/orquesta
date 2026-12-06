@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { RateLimits } from '@shared/types'
 import type { AgentHookEvent, AgentStatusUpdate } from '../agents/agentManager'
-import { LimitShare } from '../stats/limitShare'
+import { AccountLimits } from '../stats/accountLimits'
 import { RateLimitsState } from '../stats/rateLimits'
 import { createHookRouter } from './hookRouter'
 import { parseStatusPayload } from './payload'
 
 const AGENT = 'aaaaaaaa-2222-4333-8444-555555555555'
 const SESSION = 'bbbbbbbb-2222-4333-8444-555555555555'
+/** Otro agente, de otra cuenta. */
+const AGENT_2 = 'dddddddd-2222-4333-8444-555555555555'
+const ACCOUNT = 'acc-1'
+const ACCOUNT_2 = 'acc-2'
 const NOW = Date.parse('2026-12-03T10:00:00.000Z')
 
 function setup() {
@@ -16,25 +20,29 @@ function setup() {
   const tracked: [string, string][] = []
   const refreshed: string[] = []
   const emitted: RateLimits[] = []
+  const emittedFor: string[] = []
   const shares: [string, number | null][] = []
-  const rateLimits = new RateLimitsState(() => NOW)
-  const limitShare = new LimitShare()
+  const limits = new AccountLimits({ now: () => NOW })
   const router = createHookRouter({
     agents: {
-      resolveAgentId: (header, sessionId) => (header === AGENT || sessionId === SESSION ? AGENT : null),
+      resolveAgentId: (header, sessionId) =>
+        header === AGENT_2 ? AGENT_2 : header === AGENT || sessionId === SESSION ? AGENT : null,
       applyHook: (id, hook) => hooks.push([id, hook]),
       applyStatus: (id, status) => statuses.push([id, status]),
-      setLimitShare: (id, percent) => shares.push([id, percent])
+      setLimitShare: (id, percent) => shares.push([id, percent]),
+      accountOf: (id) => (id === AGENT_2 ? ACCOUNT_2 : ACCOUNT)
     },
     usage: {
       track: (id, path) => tracked.push([id, path]),
       refresh: (id) => refreshed.push(id)
     },
-    rateLimits,
-    limitShare,
-    emitRateLimits: (l) => emitted.push(l)
+    limits,
+    emitRateLimits: (accountId, l) => {
+      emittedFor.push(accountId)
+      emitted.push(l)
+    }
   })
-  return { router, hooks, statuses, tracked, refreshed, emitted, rateLimits, shares }
+  return { router, hooks, statuses, tracked, refreshed, emitted, emittedFor, limits, shares }
 }
 
 describe('createHookRouter', () => {
@@ -109,7 +117,7 @@ describe('createHookRouter', () => {
     expect(t.hooks[0]?.[1].sessionId).toBeNull()
   })
 
-  it('status: datos por agente, transcript y límites globales emitidos solo si cambian', () => {
+  it('status: datos por agente, transcript y límites de su cuenta emitidos solo si cambian', () => {
     const t = setup()
     const resetsAt = NOW / 1000 + 3600
     const body = {
@@ -132,6 +140,41 @@ describe('createHookRouter', () => {
         sevenDay: { usedPercentage: 41, resetsAt: resetsAt + 86400 },
         updatedAt: new Date(NOW).toISOString()
       }
+    ])
+    expect(t.emittedFor).toEqual([ACCOUNT])
+    expect(t.limits.lastStatusLineMs(ACCOUNT)).toBe(NOW)
+    expect(t.limits.lastStatusLineMs(ACCOUNT_2)).toBeNull()
+  })
+
+  it('status: los límites se atribuyen a la cuenta del agente que los trae; sin agente se ignoran', () => {
+    const t = setup()
+    const resetsAt = NOW / 1000 + 3600
+    const status = (used: number) => ({ rate_limits: { five_hour: { used_percentage: used, resets_at: resetsAt } } })
+    t.router.onStatus({ agentHeader: AGENT, body: status(10) })
+    t.router.onStatus({ agentHeader: AGENT_2, body: status(70) })
+    t.router.onStatus({ agentHeader: null, body: status(99) })
+    expect(t.limits.get(ACCOUNT).fiveHour?.usedPercentage).toBe(10)
+    expect(t.limits.get(ACCOUNT_2).fiveHour?.usedPercentage).toBe(70)
+    expect(t.emittedFor).toEqual([ACCOUNT, ACCOUNT_2])
+  })
+
+  it('status: el reparto de 5 h es por cuenta (la subida de una cuenta no se reparte a agentes de otra)', () => {
+    const t = setup()
+    const resetsAt = NOW / 1000 + 3600
+    const status = (cost: number, used: number) => ({
+      cost: { total_cost_usd: cost },
+      rate_limits: { five_hour: { used_percentage: used, resets_at: resetsAt } }
+    })
+    t.router.onStatus({ agentHeader: AGENT, body: status(0.1, 10) }) // base de la cuenta 1
+    t.router.onStatus({ agentHeader: AGENT_2, body: status(0.1, 50) }) // base de la cuenta 2
+    t.router.onStatus({ agentHeader: AGENT_2, body: { cost: { total_cost_usd: 0.4 } } })
+    t.router.onStatus({ agentHeader: AGENT, body: status(0.3, 12) })
+    // Solo AGENT tenía coste pendiente en su cuenta: se lleva la subida entera de la cuenta 1.
+    expect(t.shares).toEqual([[AGENT, 2]])
+    t.router.onStatus({ agentHeader: AGENT_2, body: status(0.4, 53) })
+    expect(t.shares).toEqual([
+      [AGENT, 2],
+      [AGENT_2, 3]
     ])
   })
 
@@ -176,7 +219,8 @@ describe('createHookRouter', () => {
     const t = setup()
     t.router.onStatus({ agentHeader: AGENT, body: { model: { display_name: 'Haiku' } } })
     expect(t.emitted).toEqual([])
-    expect(t.rateLimits.get().updatedAt).toBeNull()
+    expect(t.limits.get(ACCOUNT).updatedAt).toBeNull()
+    expect(t.limits.find(ACCOUNT)).toBeNull()
   })
 })
 

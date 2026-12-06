@@ -3,8 +3,7 @@
 import type { RateLimits } from '@shared/types'
 import type { HookEventName } from '../agents/activity'
 import type { AgentHookEvent, AgentStatusUpdate } from '../agents/agentManager'
-import type { LimitShare } from '../stats/limitShare'
-import type { RateLimitsState } from '../stats/rateLimits'
+import type { AccountLimits } from '../stats/accountLimits'
 import type { HookRequest, HookServerHandlers } from './hookServer'
 import { parseHookPayload, parseStatusPayload } from './payload'
 
@@ -15,6 +14,8 @@ export interface HookTarget {
   applyStatus(id: string, status: AgentStatusUpdate): void
   /** Parte estimada del límite de 5 h de un agente. */
   setLimitShare(id: string, percent: number | null): void
+  /** Cuenta del agente (la 1 si su registro es anterior a las cuentas). */
+  accountOf(id: string): string
 }
 
 /** Lo que el router necesita del `UsageTracker`. */
@@ -26,12 +27,10 @@ export interface UsageSink {
 export interface HookRouterDeps {
   agents: HookTarget
   usage: UsageSink
-  rateLimits: RateLimitsState
-  /** Reparto del límite de 5 h entre agentes. */
-  limitShare: LimitShare
-  emitRateLimits(limits: RateLimits): void
-  /** Llegaron límites por la status line (aunque no cambien): pausa la consulta periódica de `/usage`. */
-  onStatusRateLimits?(): void
+  /** Límites y reparto de 5 h por cuenta. Llegar por la status line pausa la consulta de `/usage` de esa cuenta. */
+  limits: AccountLimits
+  /** Cambiaron los límites visibles de una cuenta. */
+  emitRateLimits(accountId: string, limits: RateLimits): void
 }
 
 /** Eventos tras los que puede haber tokens nuevos en el transcript. */
@@ -72,16 +71,19 @@ export function createHookRouter(deps: HookRouterDeps): HookServerHandlers {
     onStatus(request) {
       const status = parseStatusPayload(request.body)
       const id = agentFor(request, status.sessionId)
-      // Primero el coste del agente y luego la ventana de 5 h, que reparte la subida entre los costes pendientes.
-      if (id) deps.limitShare.observeCost(id, status.costUsd)
-      if (status.rateLimits) {
-        deps.onStatusRateLimits?.()
-        for (const changed of deps.limitShare.observeFiveHour(status.rateLimits.fiveHour)) {
-          deps.agents.setLimitShare(changed, deps.limitShare.share(changed))
-        }
-        if (deps.rateLimits.update(status.rateLimits)) deps.emitRateLimits(deps.rateLimits.get())
-      }
+      // Sin agente no se sabe de qué cuenta son los límites: se ignoran.
       if (!id) return
+      const accountId = deps.agents.accountOf(id)
+      const share = deps.limits.share(accountId)
+      // Primero el coste del agente y luego la ventana de 5 h, que reparte la subida entre los costes pendientes.
+      share.observeCost(id, status.costUsd)
+      if (status.rateLimits) {
+        deps.limits.markStatusLine(accountId)
+        for (const changed of share.observeFiveHour(status.rateLimits.fiveHour)) {
+          deps.agents.setLimitShare(changed, share.share(changed))
+        }
+        if (deps.limits.update(accountId, status.rateLimits)) deps.emitRateLimits(accountId, deps.limits.get(accountId))
+      }
       deps.agents.applyStatus(id, {
         sessionId: status.sessionId,
         model: status.model,

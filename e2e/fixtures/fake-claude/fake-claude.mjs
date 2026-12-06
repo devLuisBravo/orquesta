@@ -1,5 +1,6 @@
 // `claude` falso para los tests e2e: sin red, sin credenciales.
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, existsSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 const args = process.argv.slice(2)
@@ -14,10 +15,32 @@ if (args.includes('--version')) {
   process.exit(0)
 }
 
+// Cuentas: con `CLAUDE_CONFIG_DIR` (cuentas añadidas en Orquesta) la sesión es un archivo marcador en esa carpeta;
+// sin la variable (la cuenta principal), siempre hay sesión.
+const configDir = process.env.CLAUDE_CONFIG_DIR
+const sessionMarker = configDir ? join(configDir, '.fake-claude-session') : null
+
 if (args[0] === 'auth' && args[1] === 'status') {
+  const loggedIn = sessionMarker === null || existsSync(sessionMarker)
   console.log(
-    JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: 'e2e@example.com', subscriptionType: 'pro' })
+    JSON.stringify(
+      loggedIn
+        ? { loggedIn: true, authMethod: 'claude.ai', email: 'e2e@example.com', subscriptionType: 'pro' }
+        : { loggedIn: false }
+    )
   )
+  process.exit(loggedIn ? 0 : 1)
+}
+
+if (args[0] === 'auth' && args[1] === 'login') {
+  if (sessionMarker) writeFileSync(sessionMarker, 'e2e')
+  console.log('Login successful.')
+  process.exit(0)
+}
+
+if (args[0] === 'auth' && args[1] === 'logout') {
+  if (sessionMarker) rmSync(sessionMarker, { force: true })
+  console.log('Successfully logged out.')
   process.exit(0)
 }
 

@@ -241,6 +241,92 @@ export interface SetupTaskInfo {
   task: SetupTask
   status: 'running' | 'exited'
   exitCode: number | null
+  /** Solo en los inicios de sesión: la cuenta (cada cuenta tiene su propia tarea). */
+  accountId?: string
+}
+
+// ── Cuentas ─────────────────────────────────────────────────────────────────────────────────────
+
+/** Proveedores de cuentas. Solo Claude por ahora; el campo existe para poder añadir otros. */
+export const ACCOUNT_PROVIDERS = ['claude'] as const
+export type AccountProvider = (typeof ACCOUNT_PROVIDERS)[number]
+
+/** Nombre por defecto de la cuenta 1 (la del entorno heredado). Se puede renombrar. */
+export const PRIMARY_ACCOUNT_NAME = 'Principal'
+export const ACCOUNT_NAME_MAX = 40
+
+/**
+ * Cuenta guardada en `orquesta.json`. Cada cuenta es una carpeta de configuración de Claude Code
+ * (`CLAUDE_CONFIG_DIR`). Solo la usa main: `configDir` nunca viaja al renderer (ver `AccountInfo`).
+ */
+export interface AccountRecord {
+  id: string
+  name: string
+  provider: AccountProvider
+  /**
+   * null = la cuenta 1: el entorno heredado tal cual (`CLAUDE_CONFIG_DIR` de la shell o `~/.claude`),
+   * que nunca se mueve ni se borra. Las demás: `<userData>/accounts/<id>`.
+   */
+  configDir: string | null
+  createdAt: string
+}
+
+/** Una cuenta tal como la ve el renderer: sin rutas. */
+export interface AccountInfo {
+  id: string
+  name: string
+  provider: AccountProvider
+  /** La cuenta 1 (entorno heredado): no se puede quitar. */
+  primary: boolean
+  /** Sesión según `claude auth status` con la carpeta de la cuenta; null = aún no se ha comprobado. */
+  auth: ClaudeAuthStatus | null
+  /** Últimos límites de 5 h y 7 d de esta cuenta (sin las ventanas vencidas); null si nunca llegaron. */
+  limits: RateLimits | null
+  /** Agentes guardados (vivos, dormidos o archivados) que usan esta cuenta. */
+  agents: number
+  /** Inicio de sesión de esta cuenta (terminal visible); null si no se ha lanzado en esta ejecución. */
+  login: SetupTaskInfo | null
+}
+
+/** Variables de la shell que ganan a cualquier inicio de sesión (Orquesta no las toca). */
+export const AUTH_OVERRIDE_VARS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'] as const
+export type AuthOverrideVar = (typeof AUTH_OVERRIDE_VARS)[number]
+
+export interface AccountsState {
+  /** La cuenta 1 primero; luego, por fecha de alta. */
+  accounts: AccountInfo[]
+  /** Cuenta global (la última de la cascada). */
+  defaultAccountId: string
+  /** Cuenta fijada para un space: id del space → id de la cuenta. */
+  spaceAccounts: Record<string, string>
+  /** Cuenta fijada para un repo: ruta del repo (la de `Project.path`) → id de la cuenta. */
+  repoAccounts: Record<string, string>
+  /** Variables de la shell exportadas que mandan sobre cualquier sesión (solo los nombres, nunca el valor). */
+  authOverrides: AuthOverrideVar[]
+  /** Aviso en español si esta versión de Claude Code no permite varias cuentas aquí (macOS < 2.1.326). */
+  versionWarning: string | null
+}
+
+/** De dónde sale la cuenta de un agente nuevo (ver `resolveAccount` en `@shared/accounts`). */
+export const ACCOUNT_SOURCES = ['chosen', 'repo', 'space', 'global', 'fallback'] as const
+export type AccountSource = (typeof ACCOUNT_SOURCES)[number]
+
+export interface AccountChoice {
+  accountId: string
+  source: AccountSource
+  /**
+   * La primera de la cascada que se quería pero no tiene sesión (para avisar: «la del repo no tiene
+   * sesión; se usa…»). Ausente si se usó la primera de la cadena.
+   */
+  wanted?: { accountId: string; source: Exclude<AccountSource, 'fallback'> }
+  /** Ninguna cuenta tiene sesión confirmada y se usa una cuya sesión no se pudo comprobar. */
+  unverified?: boolean
+}
+
+export interface AccountCreateResult {
+  account: AccountInfo
+  /** El inicio de sesión que se lanza al crearla (terminal visible). */
+  login: SetupTaskInfo
 }
 
 export const WORKTREE_NO_COMMITS_MESSAGE =
@@ -346,6 +432,8 @@ export interface LaunchRequest {
   color?: AgentColor
   /** Modo orquestador para este agente; omitido = `agentDefaults.orchestrate`. */
   orchestrate?: boolean
+  /** Cuenta elegida al crearlo; omitida = la del repo, la del space o la global (ver `resolveAccount`). */
+  accountId?: string
   /** Tamaño inicial del PTY; main usa 120x32 si se omite. */
   cols?: number
   rows?: number
@@ -386,6 +474,11 @@ export interface AgentRecord {
   endedWithApp?: boolean
   /** Se lanzó en modo orquestador: al reanudar se vuelven a pasar sus instrucciones y límites. */
   orchestrate?: boolean
+  /**
+   * Cuenta con la que se lanzó (fija: al reanudar se usa la misma carpeta). Falta en los registros
+   * anteriores a las cuentas: entonces es la cuenta 1.
+   */
+  accountId?: string
 }
 
 /**

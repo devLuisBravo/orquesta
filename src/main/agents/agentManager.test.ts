@@ -1045,3 +1045,65 @@ describe('AgentManager: prompt de sistema añadido (orquestador y resumen)', () 
     expect(ensured).toEqual([SUMMARY_INSTRUCTION, SUMMARY_INSTRUCTION])
   })
 })
+
+describe('AgentManager: cuentas', () => {
+  const ACCOUNT = '99999999-2222-4333-8444-555555555555'
+  const PRIMARY = '88888888-2222-4333-8444-555555555555'
+  const ACCOUNT_DIR = 'C:\\Users\\u\\AppData\\Roaming\\Orquesta\\accounts\\9999'
+
+  it('lanza con el CLAUDE_CONFIG_DIR de su cuenta y guarda accountId en el registro', () => {
+    const { manager, ptys, persisted } = setup()
+    const info = manager.launch({ ...PLAN, env: { ...PLAN.env, CLAUDE_CONFIG_DIR: ACCOUNT_DIR }, accountId: ACCOUNT })
+    expect((ptys[0] as FakePty).options.env['CLAUDE_CONFIG_DIR']).toBe(ACCOUNT_DIR)
+    expect(info.record.accountId).toBe(ACCOUNT)
+    expect(persisted.at(-1)?.accountId).toBe(ACCOUNT)
+    expect(manager.accountIdOf(IDS[0] as string)).toBe(ACCOUNT)
+    expect(manager.accountIdOf('ffffffff-2222-4333-8444-555555555555')).toBeNull()
+  })
+
+  it('cuenta 1 (entorno heredado): el entorno tal cual, sin CLAUDE_CONFIG_DIR añadido', () => {
+    const { manager, ptys } = setup()
+    manager.launch({ ...PLAN, accountId: PRIMARY })
+    expect((ptys[0] as FakePty).options.env['CLAUDE_CONFIG_DIR']).toBeUndefined()
+  })
+
+  it('subagentes: el lector de archivos es el de la cuenta del agente', () => {
+    const seen: (string | undefined)[] = []
+    const { manager } = setup({
+      subagentFilesFor: (record) => {
+        seen.push(record.accountId)
+        return null
+      }
+    })
+    manager.launch({ ...PLAN, accountId: ACCOUNT })
+    expect(seen).toEqual([ACCOUNT])
+  })
+
+  it('reanudar: la misma cuenta; un registro anterior a las cuentas se anota con la 1', () => {
+    const { manager, ptys } = setup()
+    const old: AgentRecord = {
+      id: 'dddddddd-2222-4333-8444-555555555555',
+      title: 'Viejo',
+      projectPath: 'C:\\dev\\a',
+      kind: 'claude',
+      agentName: null,
+      worktree: null,
+      branch: 'main',
+      model: null,
+      effort: null,
+      permissionMode: null,
+      createdAt: '2026-11-01T10:00:00.000Z',
+      lastStatus: 'closed'
+    }
+    const resumed = manager.resume(old, { claudePath: 'C:\\x\\claude.exe', env: { Path: 'C:\\x' }, worktreeExists: false, accountId: PRIMARY })
+    expect(resumed.record.accountId).toBe(PRIMARY)
+    ;(ptys[0] as FakePty).exit(0)
+    // Con cuenta propia, se conserva aunque el plan traiga otra.
+    const mine = manager.resume(
+      { ...old, id: 'eeeeeeee-2222-4333-8444-555555555555', accountId: ACCOUNT },
+      { claudePath: 'C:\\x\\claude.exe', env: { Path: 'C:\\x', CLAUDE_CONFIG_DIR: ACCOUNT_DIR }, worktreeExists: false, accountId: PRIMARY }
+    )
+    expect(mine.record.accountId).toBe(ACCOUNT)
+    expect((ptys[1] as FakePty).options.env['CLAUDE_CONFIG_DIR']).toBe(ACCOUNT_DIR)
+  })
+})

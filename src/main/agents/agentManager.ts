@@ -82,8 +82,11 @@ export interface AgentManagerDeps {
   currentBranch(dir: string): Promise<string | null>
   /** Solo Windows: foto del árbol de procesos y kill de huérfanos. */
   processOps?: ProcessTreeOps | null
-  /** Lectura de `.meta.json` y `.jsonl` de los subagentes (solo dentro de `projects`). */
-  subagentFiles?: SubagentFiles | null
+  /**
+   * Lectura de `.meta.json` y `.jsonl` de los subagentes de un agente: solo dentro de los `projects` de
+   * la carpeta de su cuenta.
+   */
+  subagentFilesFor?(record: AgentRecord): SubagentFiles | null
   /** Predeterminados de los agentes nuevos (se leen en cada lanzamiento). Omitido = sin modo orquestador. */
   agentDefaults?: () => AgentDefaults
   /** Escribe las instrucciones de orquestador y devuelve su ruta (null si no se pudo). */
@@ -111,6 +114,8 @@ export interface AgentLaunchPlan {
   color?: AgentColor | null
   /** Modo orquestador; omitido = `agentDefaults.orchestrate`. */
   orchestrate?: boolean
+  /** Cuenta ya resuelta (cascada) cuyo `CLAUDE_CONFIG_DIR` va en `env`; se guarda en el registro. */
+  accountId?: string | null
   cols?: number
   rows?: number
   /** Hooks y status line de Orquesta. null si el servidor de hooks no arrancó. */
@@ -123,6 +128,11 @@ export interface AgentResumePlan {
   env: Env
   /** ¿Sigue existiendo la carpeta del worktree del registro? Si no, no se reanuda (iría a la rama de la raíz). */
   worktreeExists: boolean
+  /**
+   * Cuenta del registro (la 1 si el registro es anterior a las cuentas); `env` lleva su carpeta. Se anota
+   * en un registro que no la tenía.
+   */
+  accountId?: string | null
   cols?: number
   rows?: number
   session?: AgentSessionHooks | null
@@ -296,6 +306,7 @@ export class AgentManager {
       lastStatus: 'running',
       color
     }
+    if (plan.accountId) record.accountId = plan.accountId
     const defaults = this.deps.agentDefaults?.() ?? null
     const orchestrate = plan.orchestrate ?? defaults?.orchestrate ?? false
     const orch = this.orchestration(plan.kind, orchestrate, defaults)
@@ -315,6 +326,11 @@ export class AgentManager {
       appendSystemPromptFile: orch.instructionsPath ?? null
     })
     return this.start(entry, { ...plan, args, extraEnv: orch.env }, plan.worktree)
+  }
+
+  /** Cuenta del agente de la sesión; null si no está o si su registro es anterior a las cuentas (la 1). */
+  accountIdOf(id: string): string | null {
+    return this.agents.get(id)?.record.accountId ?? null
   }
 
   /** ¿Está en la sesión (vivo o cerrado)? */
@@ -347,6 +363,7 @@ export class AgentManager {
     delete record.archivedAt
     delete record.endedWithApp
     record.lastStatus = 'running'
+    if (!record.accountId && plan.accountId) record.accountId = plan.accountId
 
     const sessionId = resumeSessionId(record)
     const entry = this.newEntry(record, sessionId)
@@ -436,7 +453,7 @@ export class AgentManager {
       activityState: { ...INITIAL_ACTIVITY },
       subagents: new SubagentTracker({
         agentName: record.agentName,
-        files: this.deps.subagentFiles ?? null,
+        files: this.deps.subagentFilesFor?.(record) ?? null,
         now: this.now,
         onAsyncChange: () => this.scheduleSubagentEmit(entry)
       }),

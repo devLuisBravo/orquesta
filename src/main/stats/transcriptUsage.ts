@@ -160,7 +160,8 @@ export class AgentUsage {
   private readonly readers = new Map<string, TranscriptFileReader>()
 
   constructor(
-    private readonly projectsDir: () => string,
+    /** null = no se puede leer nada (p. ej. la cuenta del agente ya no existe). */
+    private readonly projectsDir: () => string | null,
     private readonly platform: NodeJS.Platform = process.platform
   ) {}
 
@@ -171,6 +172,7 @@ export class AgentUsage {
   /** null si aún no hay nada legible; lanza si algo falla al leer. */
   async read(): Promise<TokenUsage | null> {
     const root = this.projectsDir()
+    if (root === null) return null
     let total: TokenUsage | null = null
     for (const transcript of this.transcripts) {
       const real = await resolveTranscript(transcript, root, this.platform)
@@ -193,7 +195,8 @@ export class AgentUsage {
 }
 
 export interface UsageTrackerOptions {
-  projectsDir: () => string
+  /** `projects` de la cuenta de ese agente (cada cuenta tiene su carpeta; la 1, la heredada); null = nada. */
+  projectsDir: (agentId: string) => string | null
   onUpdate(agentId: string, tokens: TokenUsage | null): void
   /** Como mucho una lectura cada `minIntervalMs` por agente. */
   minIntervalMs?: number
@@ -234,7 +237,7 @@ export class UsageTracker {
     let e = this.agents.get(agentId)
     if (!e) {
       e = {
-        usage: new AgentUsage(this.opts.projectsDir, this.opts.platform),
+        usage: new AgentUsage(() => this.opts.projectsDir(agentId), this.opts.platform),
         lastStart: Number.NEGATIVE_INFINITY,
         timer: null,
         running: null,

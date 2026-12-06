@@ -256,3 +256,41 @@ describe('AgentHistory', () => {
     await expect(history.removeWorktree(NEW_ID, true)).rejects.toThrow('Cierra el agente')
   })
 })
+
+describe('AgentHistory: cuentas', () => {
+  const PRIMARY = '88888888-2222-4333-8444-555555555555'
+  const OTHER = '99999999-2222-4333-8444-555555555555'
+
+  it('reanudar usa la carpeta de la cuenta del agente y anota la 1 en un registro antiguo', async () => {
+    const asked: (string | undefined)[] = []
+    const { history, ptys, records } = setup({
+      getAgentAccount: async (r) => {
+        asked.push(r.accountId)
+        const accountId = r.accountId ?? PRIMARY
+        const env: Record<string, string> = { PATH: '/bin' }
+        if (accountId === OTHER) env['CLAUDE_CONFIG_DIR'] = '/ud/accounts/x'
+        return { accountId, env }
+      }
+    })
+    const old = await history.resume(SLEEPY, 80, 24)
+    expect(old.record.accountId).toBe(PRIMARY)
+    expect(ptys[0]?.options.env['CLAUDE_CONFIG_DIR']).toBeUndefined()
+    expect(records.find((r) => r.id === SLEEPY)?.accountId).toBe(PRIMARY)
+
+    ;(records.find((r) => r.id === ARCHIVED) as AgentRecord).accountId = OTHER
+    const mine = await history.resume(ARCHIVED, 80, 24)
+    expect(mine.record.accountId).toBe(OTHER)
+    expect(ptys[1]?.options.env['CLAUDE_CONFIG_DIR']).toBe('/ud/accounts/x')
+    expect(asked).toEqual([undefined, OTHER])
+  })
+
+  it('reanudar: si la cuenta ya no existe, error y no se lanza nada', async () => {
+    const { history, ptys } = setup({
+      getAgentAccount: async () => {
+        throw new Error('La cuenta de este agente ya no existe.')
+      }
+    })
+    await expect(history.resume(SLEEPY, 80, 24)).rejects.toThrow('La cuenta de este agente ya no existe.')
+    expect(ptys).toHaveLength(0)
+  })
+})

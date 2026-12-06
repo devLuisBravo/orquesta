@@ -132,9 +132,9 @@ describe('tareas de la bienvenida', () => {
     })
     expect(setupCommand('login', 'linux', '/home/l/.local/bin/claude')).toEqual({
       file: '/home/l/.local/bin/claude',
-      args: ['auth', 'login']
+      args: ['auth', 'login', '--claudeai']
     })
-    expect(setupCommand('login', 'win32', 'C:\\x\\claude.exe')).toEqual({ file: 'C:\\x\\claude.exe', args: 'auth login' })
+    expect(setupCommand('login', 'win32', 'C:\\x\\claude.exe')).toEqual({ file: 'C:\\x\\claude.exe', args: 'auth login --claudeai' })
     const cmd = setupCommand('login', 'win32', 'C:\\npm\\claude.cmd', 'C:\\Windows\\cmd.exe')
     expect(cmd.file).toBe('C:\\Windows\\cmd.exe')
     expect(cmd.args).toMatch(/^\/d \/s \/c "/)
@@ -170,5 +170,51 @@ describe('tareas de la bienvenida', () => {
     expect((await setup.run('install-claude', 80, 24)).id).toBe('id-2')
 
     await expect(setup.run('login', 80, 24)).rejects.toThrow(NO_CLAUDE_FOR_LOGIN)
+  })
+
+  it('inicio de sesión por cuenta: una tarea por cuenta, con el entorno de la cuenta, y onExit al terminar', async () => {
+    const { procs, ptys } = runner()
+    const updates: SetupTaskInfo[] = []
+    const exits: [string, number | null][] = []
+    let n = 0
+    const setup = new SetupManager({
+      procs,
+      platform: 'linux',
+      homeDir: '/home/l',
+      getEnv: async () => ({ PATH: '/usr/bin' }),
+      getClaudePath: async () => '/usr/bin/claude',
+      emitUpdate: (i) => updates.push(i),
+      newId: () => `id-${++n}`
+    })
+    const run = (accountId: string, dir: string) =>
+      setup.run('login', 80, 24, {
+        accountId,
+        env: { PATH: '/usr/bin', CLAUDE_CONFIG_DIR: dir },
+        onExit: (code) => exits.push([accountId, code])
+      })
+    const a = await run('acc-a', '/ud/accounts/a')
+    const b = await run('acc-b', '/ud/accounts/b')
+    expect(a).toEqual({ id: 'id-1', task: 'login', status: 'running', exitCode: null, accountId: 'acc-a' })
+    expect(b.accountId).toBe('acc-b')
+    expect(ptys).toHaveLength(2)
+    expect(ptys[0]?.options).toMatchObject({ file: '/usr/bin/claude', args: ['auth', 'login', '--claudeai'] })
+    expect(ptys[0]?.options.env['CLAUDE_CONFIG_DIR']).toBe('/ud/accounts/a')
+    expect(ptys[1]?.options.env['CLAUDE_CONFIG_DIR']).toBe('/ud/accounts/b')
+    // La misma cuenta otra vez: la que ya está en marcha.
+    expect(await run('acc-a', '/ud/accounts/a')).toEqual(a)
+    expect(setup.isRunning('login', 'acc-a')).toBe(true)
+    expect(setup.get('login', 'acc-b')).toEqual(b)
+    expect(setup.get('login')).toBeNull()
+
+    ptys[1]?.exit(0)
+    expect(exits).toEqual([['acc-b', 0]])
+    expect(setup.isRunning('login', 'acc-b')).toBe(false)
+
+    // Quitar la cuenta: se termina su tarea en marcha y se olvida.
+    const stopping = setup.stop('login', 'acc-a', 10)
+    await vi.advanceTimersByTimeAsync(20)
+    await stopping
+    expect((ptys[0] as FakePty).killed).toBe(1)
+    expect(setup.get('login', 'acc-a')).toBeNull()
   })
 })

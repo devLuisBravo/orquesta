@@ -1,11 +1,13 @@
 // Persistencia de la app: `orquesta.json` en userData, validado con zod y con escritura atómica.
 
+import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { SETTINGS_SCOPES } from '@shared/config'
 import type { DisabledHook } from '@shared/config'
 import {
+  AccountRecordSchema,
   AgentDefaultsSchema,
   AgentRecordSchema,
   AppSettingsSchema,
@@ -16,6 +18,7 @@ import {
   SpaceSchema
 } from '@shared/schemas'
 import type {
+  AccountRecord,
   AgentDefaults,
   AgentRecord,
   AppSettings,
@@ -25,7 +28,7 @@ import type {
   Space,
   SpacesState
 } from '@shared/types'
-import { DEFAULT_AGENT_DEFAULTS, DEFAULT_APP_SETTINGS } from '@shared/types'
+import { DEFAULT_AGENT_DEFAULTS, DEFAULT_APP_SETTINGS, PRIMARY_ACCOUNT_NAME } from '@shared/types'
 import { samePath } from '../spaces/scanRepos'
 
 export const STORE_FILE = 'orquesta.json'
@@ -46,17 +49,39 @@ const StoreFileSchema = z.object({
   // Fase 4. Hooks desactivados desde la app (su copia); igual que los servidores, uno a uno.
   disabledHooks: z.array(z.unknown()).optional(),
   // 1.0.3. Últimos límites de 5 h y 7 d; laxo: si no valen, se descartan sin apartar el archivo.
-  rateLimits: z.unknown().optional()
+  // Desde las cuentas, un mapa id de cuenta → límites (el objeto antiguo pasa a la cuenta 1).
+  rateLimits: z.unknown().optional(),
+  // Cuentas. Todo opcional y laxo: lo que no valga se descarta (o se rehace la cuenta 1) sin apartar el archivo.
+  accounts: z.array(z.unknown()).optional(),
+  defaultAccountId: z.unknown().optional(),
+  spaceAccounts: z.unknown().optional(),
+  repoAccounts: z.unknown().optional()
 })
 
-export type StoreData = Omit<z.infer<typeof StoreFileSchema>, 'settings' | 'servers' | 'disabledHooks' | 'rateLimits'> & {
+type NormalizedKeys = 'settings' | 'servers' | 'disabledHooks' | 'rateLimits' | 'accounts' | 'defaultAccountId' | 'spaceAccounts' | 'repoAccounts'
+
+export type StoreData = Omit<z.infer<typeof StoreFileSchema>, NormalizedKeys> & {
   settings: AppSettings
   servers: DevServerConfig[]
   disabledHooks: DisabledHook[]
-  rateLimits: RateLimits | null
+  /** Últimos límites por cuenta (id de cuenta → límites). */
+  rateLimits: Record<string, RateLimits>
+  /** La cuenta 1 (`configDir: null`) siempre existe y va primero. */
+  accounts: AccountRecord[]
+  defaultAccountId: string
+  /** id de space → id de cuenta. */
+  spaceAccounts: Record<string, string>
+  /** Ruta del repo (la canónica de `findRegisteredRepo`) → id de cuenta. */
+  repoAccounts: Record<string, string>
+}
+
+/** La cuenta 1: el entorno heredado (`configDir: null`). */
+export function newPrimaryAccount(now: Date = new Date(), id: string = randomUUID()): AccountRecord {
+  return { id, name: PRIMARY_ACCOUNT_NAME, provider: 'claude', configDir: null, createdAt: now.toISOString() }
 }
 
 export function emptyStoreData(): StoreData {
+  const primary = newPrimaryAccount()
   return {
     version: 1,
     spaces: [],
@@ -65,8 +90,88 @@ export function emptyStoreData(): StoreData {
     settings: { ...DEFAULT_APP_SETTINGS },
     servers: [],
     disabledHooks: [],
-    rateLimits: null
+    rateLimits: {},
+    accounts: [primary],
+    defaultAccountId: primary.id,
+    spaceAccounts: {},
+    repoAccounts: {}
   }
+}
+
+export interface NormalizedAccounts {
+  accounts: AccountRecord[]
+  defaultAccountId: string
+  spaceAccounts: Record<string, string>
+  repoAccounts: Record<string, string>
+  rateLimits: Record<string, RateLimits>
+  /** Se creó la cuenta 1 (archivo anterior a las cuentas) o se corrigió o descartó algo. */
+  changed: boolean
+}
+
+function plainObject(raw: unknown): Record<string, unknown> | null {
+  return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
+}
+
+/**
+ * Cuentas guardadas, una a una. La primera con `configDir: null` es la cuenta 1 (va primero); si no hay,
+ * se crea (migración desde un `orquesta.json` sin cuentas). Otra con `configDir: null` sería un duplicado de
+ * la 1 y se descarta. La global, las fijadas por space/repo y los límites que apunten a cuentas que no
+ * existen se descartan. Los límites antiguos (un solo objeto) pasan a la cuenta 1.
+ */
+export function normalizeAccounts(
+  raw: Pick<z.infer<typeof StoreFileSchema>, 'accounts' | 'defaultAccountId' | 'spaceAccounts' | 'repoAccounts' | 'rateLimits'>,
+  spaceIds: ReadonlySet<string>,
+  now: Date = new Date()
+): NormalizedAccounts {
+  let changed = false
+  let primary: AccountRecord | null = null
+  const others: AccountRecord[] = []
+  const seen = new Set<string>()
+  for (const item of raw.accounts ?? []) {
+    const parsed = AccountRecordSchema.safeParse(item)
+    if (!parsed.success || seen.has(parsed.data.id) || (parsed.data.configDir === null && primary)) {
+      changed = true
+      continue
+    }
+    seen.add(parsed.data.id)
+    if (parsed.data.configDir === null) primary = parsed.data
+    else others.push(parsed.data)
+  }
+  if (!primary) {
+    primary = newPrimaryAccount(now)
+    changed = true
+  }
+  const accounts = [primary, ...others]
+  const ids = new Set(accounts.map((a) => a.id))
+
+  let defaultAccountId = primary.id
+  if (typeof raw.defaultAccountId === 'string' && ids.has(raw.defaultAccountId)) defaultAccountId = raw.defaultAccountId
+  else if (raw.defaultAccountId !== undefined) changed = true
+
+  const spaceAccounts: Record<string, string> = {}
+  for (const [spaceId, accountId] of Object.entries(plainObject(raw.spaceAccounts) ?? {})) {
+    if (spaceIds.has(spaceId) && typeof accountId === 'string' && ids.has(accountId)) spaceAccounts[spaceId] = accountId
+    else changed = true
+  }
+
+  const repoAccounts: Record<string, string> = {}
+  for (const [repo, accountId] of Object.entries(plainObject(raw.repoAccounts) ?? {})) {
+    if (PathSchema.safeParse(repo).success && typeof accountId === 'string' && ids.has(accountId)) repoAccounts[repo] = accountId
+    else changed = true
+  }
+
+  const rateLimits: Record<string, RateLimits> = {}
+  const legacy = normalizeRateLimits(raw.rateLimits)
+  if (legacy) {
+    rateLimits[primary.id] = legacy
+    changed = true
+  } else {
+    for (const [accountId, limits] of Object.entries(plainObject(raw.rateLimits) ?? {})) {
+      const parsed = normalizeRateLimits(limits)
+      if (parsed && ids.has(accountId)) rateLimits[accountId] = parsed
+    }
+  }
+  return { accounts, defaultAccountId, spaceAccounts, repoAccounts, rateLimits, changed }
 }
 
 const RateLimitWindowSchema: z.ZodType<RateLimitWindow> = z.object({
@@ -221,12 +326,18 @@ export class AppStore {
       if (disabled.dropped > 0) {
         console.warn(`[appStore] Se descartan ${disabled.dropped} hooks desactivados no válidos de ${STORE_FILE}.`)
       }
+      // La migración (cuenta 1 nueva, límites antiguos) se guarda con el siguiente cambio, que llega enseguida.
+      const accounts = normalizeAccounts(parsed, new Set(parsed.spaces.map((sp) => sp.id)))
       this.data = {
         ...parsed,
         settings: normalizeSettings(parsed.settings),
         servers,
         disabledHooks: disabled.hooks,
-        rateLimits: normalizeRateLimits(parsed.rateLimits)
+        rateLimits: accounts.rateLimits,
+        accounts: accounts.accounts,
+        defaultAccountId: accounts.defaultAccountId,
+        spaceAccounts: accounts.spaceAccounts,
+        repoAccounts: accounts.repoAccounts
       }
     } catch (error) {
       const backup = `${this.file}.corrupt-${timestampForFile(new Date())}`
@@ -271,6 +382,7 @@ export class AppStore {
   removeSpace(id: string): void {
     this.data.spaces = this.data.spaces.filter((s) => s.id !== id)
     if (this.data.activeSpaceId === id) this.data.activeSpaceId = this.data.spaces[0]?.id ?? null
+    delete this.data.spaceAccounts[id]
     this.scheduleSave()
   }
 
@@ -346,13 +458,118 @@ export class AppStore {
     this.scheduleSave()
   }
 
-  getRateLimits(): RateLimits | null {
-    return this.data.rateLimits ? structuredClone(this.data.rateLimits) : null
+  /** Últimos límites de una cuenta; null si nunca llegaron. */
+  getRateLimits(accountId: string): RateLimits | null {
+    const limits = this.data.rateLimits[accountId]
+    return limits ? structuredClone(limits) : null
   }
 
-  /** Últimos límites de 5 h y 7 d (con escritura agrupada). */
-  setRateLimits(limits: RateLimits): void {
-    this.data.rateLimits = structuredClone(limits)
+  /** Los de todas las cuentas (id de cuenta → límites). */
+  getAllRateLimits(): Record<string, RateLimits> {
+    return structuredClone(this.data.rateLimits)
+  }
+
+  /** Últimos límites de 5 h y 7 d de una cuenta (con escritura agrupada). Se ignora si la cuenta no existe. */
+  setRateLimits(accountId: string, limits: RateLimits): void {
+    if (!this.getAccount(accountId)) return
+    this.data.rateLimits[accountId] = structuredClone(limits)
+    this.scheduleSave()
+  }
+
+  // ── Cuentas ──
+
+  /** Copias; la cuenta 1 primero. */
+  getAccounts(): AccountRecord[] {
+    return this.data.accounts.map((a) => ({ ...a }))
+  }
+
+  getAccount(id: string): AccountRecord | undefined {
+    const account = this.data.accounts.find((a) => a.id === id)
+    return account ? { ...account } : undefined
+  }
+
+  /** La cuenta 1 (entorno heredado). Siempre existe. */
+  getPrimaryAccount(): AccountRecord {
+    return { ...(this.data.accounts.find((a) => a.configDir === null) as AccountRecord) }
+  }
+
+  /** Añade una cuenta nueva (nunca otra con `configDir: null`). */
+  addAccount(account: AccountRecord): void {
+    if (account.configDir === null) throw new Error('Solo puede haber una cuenta con el entorno heredado.')
+    if (this.getAccount(account.id)) throw new Error('Esa cuenta ya existe.')
+    this.data.accounts.push({ ...account })
+    this.scheduleSave()
+  }
+
+  /** Cambia el nombre (ya validado). Devuelve false si la cuenta no existe. */
+  renameAccount(id: string, name: string): boolean {
+    const account = this.data.accounts.find((a) => a.id === id)
+    if (!account) return false
+    if (account.name !== name) {
+      account.name = name
+      this.scheduleSave()
+    }
+    return true
+  }
+
+  /**
+   * Quita la cuenta y todo lo que apunta a ella (global, spaces, repos y límites). Nunca la cuenta 1.
+   * Si era la global, la global pasa a ser la 1. Devuelve si existía.
+   */
+  removeAccount(id: string): boolean {
+    const account = this.data.accounts.find((a) => a.id === id)
+    if (!account) return false
+    if (account.configDir === null) throw new Error('La cuenta principal no se puede quitar.')
+    this.data.accounts = this.data.accounts.filter((a) => a.id !== id)
+    if (this.data.defaultAccountId === id) this.data.defaultAccountId = this.getPrimaryAccount().id
+    for (const [key, value] of Object.entries(this.data.spaceAccounts)) if (value === id) delete this.data.spaceAccounts[key]
+    for (const [key, value] of Object.entries(this.data.repoAccounts)) if (value === id) delete this.data.repoAccounts[key]
+    delete this.data.rateLimits[id]
+    this.scheduleSave()
+    return true
+  }
+
+  getDefaultAccountId(): string {
+    return this.data.defaultAccountId
+  }
+
+  setDefaultAccountId(id: string): void {
+    if (!this.getAccount(id)) throw new Error('Esa cuenta no existe.')
+    if (this.data.defaultAccountId === id) return
+    this.data.defaultAccountId = id
+    this.scheduleSave()
+  }
+
+  getSpaceAccounts(): Record<string, string> {
+    return { ...this.data.spaceAccounts }
+  }
+
+  /** Cuenta fijada para un space; null la quita. */
+  setSpaceAccount(spaceId: string, accountId: string | null): void {
+    if (!this.getSpace(spaceId)) throw new Error('Ese space no existe.')
+    if (accountId === null) delete this.data.spaceAccounts[spaceId]
+    else {
+      if (!this.getAccount(accountId)) throw new Error('Esa cuenta no existe.')
+      this.data.spaceAccounts[spaceId] = accountId
+    }
+    this.scheduleSave()
+  }
+
+  getRepoAccounts(): Record<string, string> {
+    return { ...this.data.repoAccounts }
+  }
+
+  /** Cuenta fijada para un repo (comparando rutas como el resto de la app); null si no hay. */
+  getRepoAccount(repo: string): string | null {
+    for (const [path, accountId] of Object.entries(this.data.repoAccounts)) if (samePath(path, repo)) return accountId
+    return null
+  }
+
+  /** Cuenta fijada para un repo (ruta ya comprobada por quien llama); null la quita. */
+  setRepoAccount(repo: string, accountId: string | null): void {
+    if (accountId !== null && !this.getAccount(accountId)) throw new Error('Esa cuenta no existe.')
+    for (const path of Object.keys(this.data.repoAccounts)) if (samePath(path, repo)) delete this.data.repoAccounts[path]
+    if (accountId !== null) this.data.repoAccounts[repo] = accountId
     this.scheduleSave()
   }
 

@@ -87,3 +87,24 @@ export async function claudeAuthStatus(
     return { ...UNKNOWN_AUTH }
   }
 }
+
+export const LOGOUT_TIMEOUT_MS = 15_000
+
+/**
+ * `claude auth logout` con el entorno de una cuenta (su `CLAUDE_CONFIG_DIR`). Claude borra su propia
+ * sesión; Orquesta no toca credenciales. Lanza (en español) si no se pudo.
+ */
+export async function claudeAuthLogout(
+  claudePath: string | null,
+  env: Env,
+  platform: NodeJS.Platform = process.platform,
+  capture: CaptureFn = execCapture
+): Promise<void> {
+  if (!claudePath) throw new Error('No se encontró el ejecutable de claude.')
+  const cmd = buildExecCommand(claudePath, ['auth', 'logout'], platform, env['ComSpec'] ?? env['COMSPEC'])
+  try {
+    await capture(cmd.file, cmd.args, { env, timeout: LOGOUT_TIMEOUT_MS, verbatim: cmd.verbatim })
+  } catch {
+    throw new Error('No se pudo cerrar la sesión de esa cuenta (claude auth logout falló).')
+  }
+}

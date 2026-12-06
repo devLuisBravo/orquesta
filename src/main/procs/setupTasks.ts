@@ -1,5 +1,6 @@
 // Tareas de la bienvenida (instalar Claude Code, iniciar sesión) en una terminal visible.
-// Los comandos están fijos aquí: del renderer solo llega el nombre de la tarea.
+// Los comandos están fijos aquí: del renderer solo llega el nombre de la tarea (y, al iniciar sesión, la cuenta,
+// cuyo entorno con su `CLAUDE_CONFIG_DIR` lo pone main).
 
 import { randomUUID } from 'node:crypto'
 import type { SetupTask, SetupTaskInfo } from '@shared/types'
@@ -28,7 +29,19 @@ export function setupCommand(
     return { file: '/bin/bash', args: ['-lc', INSTALL_SH] }
   }
   if (!claudePath) throw new Error(NO_CLAUDE_FOR_LOGIN)
-  return buildSpawnCommand(claudePath, ['auth', 'login'], platform, comspec)
+  return buildSpawnCommand(claudePath, LOGIN_ARGS, platform, comspec)
+}
+
+/** Inicio de sesión con la suscripción de Claude (el navegador lo abre `claude`; Orquesta nunca ve credenciales). */
+export const LOGIN_ARGS = ['auth', 'login', '--claudeai']
+
+export interface SetupRunOptions {
+  /** Inicio de sesión de una cuenta: una tarea por cuenta (en paralelo con las de otras cuentas). */
+  accountId?: string
+  /** Entorno de la tarea (el de la cuenta, con su `CLAUDE_CONFIG_DIR`); omitido = `getEnv()`. */
+  env?: Env
+  /** Al terminar (p. ej. para volver a comprobar la sesión de la cuenta). */
+  onExit?(exitCode: number | null): void
 }
 
 export interface SetupManagerDeps {
@@ -42,24 +55,54 @@ export interface SetupManagerDeps {
   newId?: () => string
 }
 
+const taskKey = (task: SetupTask, accountId?: string): string => (accountId ? `${task}:${accountId}` : task)
+
 export class SetupManager {
-  private readonly tasks = new Map<SetupTask, SetupTaskInfo>()
-  private readonly starting = new Map<SetupTask, Promise<SetupTaskInfo>>()
+  /** Por tarea y cuenta (`login:<id>`); `install-claude` va sola. */
+  private readonly tasks = new Map<string, SetupTaskInfo>()
+  private readonly starting = new Map<string, Promise<SetupTaskInfo>>()
   private readonly newId: () => string
 
   constructor(private readonly deps: SetupManagerDeps) {
     this.newId = deps.newId ?? randomUUID
   }
 
-  /** Lanza la tarea; si ya hay una del mismo tipo en marcha, devuelve esa. */
-  run(task: SetupTask, cols: number, rows: number): Promise<SetupTaskInfo> {
-    const current = this.tasks.get(task)
+  /** Lanza la tarea; si ya hay una igual (misma tarea y cuenta) en marcha, devuelve esa. */
+  run(task: SetupTask, cols: number, rows: number, options: SetupRunOptions = {}): Promise<SetupTaskInfo> {
+    const key = taskKey(task, options.accountId)
+    const current = this.tasks.get(key)
     if (current?.status === 'running') return Promise.resolve({ ...current })
-    const pending = this.starting.get(task)
+    const pending = this.starting.get(key)
     if (pending) return pending
-    const promise = this.start(task, cols, rows).finally(() => this.starting.delete(task))
-    this.starting.set(task, promise)
+    const promise = this.start(key, task, cols, rows, options).finally(() => this.starting.delete(key))
+    this.starting.set(key, promise)
     return promise
+  }
+
+  /** La última tarea de ese tipo (y cuenta) de esta ejecución; null si no hubo. */
+  get(task: SetupTask, accountId?: string): SetupTaskInfo | null {
+    const info = this.tasks.get(taskKey(task, accountId))
+    return info ? { ...info } : null
+  }
+
+  /** ¿Hay una tarea en marcha (o arrancando) de ese tipo y cuenta? */
+  isRunning(task: SetupTask, accountId?: string): boolean {
+    const key = taskKey(task, accountId)
+    return this.starting.has(key) || this.tasks.get(key)?.status === 'running'
+  }
+
+  /** Termina la tarea de esa cuenta si sigue en marcha (p. ej. al quitar la cuenta) y la olvida. */
+  async stop(task: SetupTask, accountId?: string, graceMs = 2000): Promise<void> {
+    const key = taskKey(task, accountId)
+    await this.starting.get(key)?.catch(() => undefined)
+    const info = this.tasks.get(key)
+    if (!info) return
+    if (info.status === 'running') {
+      this.deps.procs.kill(info.id)
+      if (!(await this.deps.procs.waitExit(info.id, graceMs))) this.deps.procs.abandon(info.id)
+    }
+    this.deps.procs.forget(info.id)
+    this.tasks.delete(key)
   }
 
   /** Al cerrar la app: termina las tareas que sigan en marcha (instalación o inicio de sesión a medias). */
@@ -73,15 +116,22 @@ export class SetupManager {
     )
   }
 
-  private async start(task: SetupTask, cols: number, rows: number): Promise<SetupTaskInfo> {
-    const env = await this.deps.getEnv()
+  private async start(
+    key: string,
+    task: SetupTask,
+    cols: number,
+    rows: number,
+    options: SetupRunOptions
+  ): Promise<SetupTaskInfo> {
+    const env = options.env ?? (await this.deps.getEnv())
     const claudePath = task === 'login' ? await this.deps.getClaudePath() : null
     const command = setupCommand(task, this.deps.platform, claudePath, env['ComSpec'] ?? env['COMSPEC'])
 
-    const previous = this.tasks.get(task)
+    const previous = this.tasks.get(key)
     if (previous) this.deps.procs.forget(previous.id)
 
     const info: SetupTaskInfo = { id: this.newId(), task, status: 'running', exitCode: null }
+    if (options.accountId) info.accountId = options.accountId
     try {
       this.deps.procs.start(
         info.id,
@@ -91,6 +141,11 @@ export class SetupManager {
             info.status = 'exited'
             info.exitCode = exitCode
             this.deps.emitUpdate({ ...info })
+            try {
+              options.onExit?.(exitCode)
+            } catch (error) {
+              console.error('[setup] Error tras terminar la tarea:', error)
+            }
           }
         }
       )
@@ -99,7 +154,7 @@ export class SetupManager {
         cause: error
       })
     }
-    this.tasks.set(task, info)
+    this.tasks.set(key, info)
     this.deps.emitUpdate({ ...info })
     return { ...info }
   }

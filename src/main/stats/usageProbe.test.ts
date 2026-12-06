@@ -121,6 +121,8 @@ describe('probeUsage', () => {
 
 describe('UsagePoller', () => {
   const windows: UsageWindows = { fiveHour: { usedPercentage: 1, resetsAt: sec(NOW) + 3600 }, sevenDay: null }
+  const ONE = 'one'
+  const TWO = 'two'
 
   beforeEach(() => {
     vi.useFakeTimers()
@@ -128,10 +130,17 @@ describe('UsagePoller', () => {
   })
   afterEach(() => vi.useRealTimers())
 
-  function setup(opts: { lastStatus?: () => number | null; resets?: () => number[] } = {}) {
-    const probe = vi.fn().mockResolvedValue(windows)
+  function setup(
+    opts: {
+      accounts?: () => string[]
+      lastStatus?: (accountId: string) => number | null
+      resets?: (accountId: string) => number[]
+    } = {}
+  ) {
+    const probe = vi.fn(async (_accountId: string) => windows as UsageWindows | null)
     const apply = vi.fn()
     const poller = new UsagePoller({
+      accounts: opts.accounts ?? (() => [ONE]),
       probe,
       apply,
       lastStatusLineMs: opts.lastStatus ?? (() => null),
@@ -145,7 +154,7 @@ describe('UsagePoller', () => {
     poller.start()
     await vi.advanceTimersByTimeAsync(0)
     expect(probe).toHaveBeenCalledTimes(1)
-    expect(apply).toHaveBeenCalledWith(windows)
+    expect(apply).toHaveBeenCalledWith(ONE, windows)
     await vi.advanceTimersByTimeAsync(USAGE_INTERVAL_MS)
     expect(probe).toHaveBeenCalledTimes(2)
     poller.stop()
@@ -178,7 +187,7 @@ describe('UsagePoller', () => {
     let resolve: (v: UsageWindows | null) => void = () => {}
     const probe = vi.fn(() => new Promise<UsageWindows | null>((r) => (resolve = r)))
     const apply = vi.fn()
-    const poller = new UsagePoller({ probe, apply, lastStatusLineMs: () => null, knownResets: () => [] })
+    const poller = new UsagePoller({ accounts: () => [ONE], probe, apply, lastStatusLineMs: () => null, knownResets: () => [] })
     poller.start()
     poller.start()
     await vi.advanceTimersByTimeAsync(USAGE_INTERVAL_MS * 2)
@@ -186,6 +195,72 @@ describe('UsagePoller', () => {
     resolve(null)
     await vi.advanceTimersByTimeAsync(0)
     expect(apply).not.toHaveBeenCalled()
+    poller.stop()
+  })
+
+  it('varias cuentas: de una en una (nunca dos consultas a la vez), cada una con lo suyo', async () => {
+    let active = 0
+    let maxActive = 0
+    const order: string[] = []
+    const probe = vi.fn(async (accountId: string) => {
+      active++
+      maxActive = Math.max(maxActive, active)
+      order.push(accountId)
+      await new Promise((r) => setTimeout(r, 1000))
+      active--
+      return { ...windows, sevenDay: { usedPercentage: accountId === ONE ? 10 : 20, resetsAt: sec(NOW) + 86_400 } }
+    })
+    const apply = vi.fn()
+    const poller = new UsagePoller({ accounts: () => [ONE, TWO], probe, apply, lastStatusLineMs: () => null, knownResets: () => [] })
+    poller.start()
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(order).toEqual([ONE, TWO])
+    expect(maxActive).toBe(1)
+    expect(apply.mock.calls.map(([id, w]) => [id, (w as UsageWindows).sevenDay?.usedPercentage])).toEqual([
+      [ONE, 10],
+      [TWO, 20]
+    ])
+    poller.stop()
+  })
+
+  it('frescura por cuenta: se salta la que tiene status line reciente y consulta la otra', async () => {
+    const { probe, poller } = setup({
+      accounts: () => [ONE, TWO],
+      lastStatus: (accountId) => (accountId === ONE ? Date.now() : null)
+    })
+    poller.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(probe.mock.calls.map(([id]) => id)).toEqual([ONE, TWO]) // al arrancar, todas
+    probe.mockClear()
+    await vi.advanceTimersByTimeAsync(USAGE_INTERVAL_MS)
+    expect(probe.mock.calls.map(([id]) => id)).toEqual([TWO])
+    poller.stop()
+  })
+
+  it('reset por cuenta: tras el reset de una solo se consulta esa', async () => {
+    const resetSec = sec(NOW) + 60
+    const { probe, poller } = setup({
+      accounts: () => [ONE, TWO],
+      resets: (accountId) => (accountId === TWO ? [resetSec] : [])
+    })
+    poller.start()
+    await vi.advanceTimersByTimeAsync(0)
+    probe.mockClear()
+    await vi.advanceTimersByTimeAsync(60_000 + RESET_GRACE_MS)
+    expect(probe.mock.calls.map(([id]) => id)).toEqual([TWO])
+    poller.stop()
+  })
+
+  it('kick: una cuenta nueva (recién iniciada su sesión) se consulta enseguida; las ya consultadas no', async () => {
+    let list = [ONE]
+    const { probe, poller } = setup({ accounts: () => list })
+    poller.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(probe).toHaveBeenCalledTimes(1)
+    list = [ONE, TWO]
+    poller.kick()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(probe.mock.calls.map(([id]) => id)).toEqual([ONE, TWO])
     poller.stop()
   })
 })

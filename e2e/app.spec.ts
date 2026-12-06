@@ -230,6 +230,44 @@ test('10. ajustes de la app: el engranaje abre el modal y los límites van abajo
   await expect(gear).toBeFocused()
 })
 
+test('11. cuentas: el agente nuevo queda en la cuenta principal', async () => {
+  const page = await start()
+  await selectProject(page)
+  await page.getByRole('button', { name: 'Nuevo agente', exact: true }).last().click()
+  await expect(page.getByText('Agente 1', { exact: true }).first()).toBeVisible()
+  await expect.poll(() => claudeLaunches(env).length, { timeout: 30_000 }).toBeGreaterThan(0)
+  // El perfil sembrado no tenía cuentas: la migración crea la principal (sin carpeta propia) y el agente la guarda.
+  await expect
+    .poll(
+      () => {
+        const data = savedAccounts(env)
+        const primary = data?.accounts.find((a) => a.configDir === null)
+        return primary !== undefined && data?.agents.some((a) => a.accountId === primary.id) === true
+      },
+      { timeout: 10_000 }
+    )
+    .toBe(true)
+  const data = savedAccounts(env)!
+  expect(data.accounts).toHaveLength(1)
+  expect(data.accounts[0]).toMatchObject({ name: 'Principal', provider: 'claude', configDir: null })
+})
+
+/** Cuentas y agentes de `orquesta.json` (se guarda con un pequeño retardo). */
+function savedAccounts(e: Env): {
+  accounts: { id: string; name: string; provider: string; configDir: string | null }[]
+  agents: { id: string; accountId?: string }[]
+} | null {
+  try {
+    const data = JSON.parse(readFileSync(join(e.userData, 'orquesta.json'), 'utf8')) as {
+      accounts?: { id: string; name: string; provider: string; configDir: string | null }[]
+      agents?: { id: string; accountId?: string }[]
+    }
+    return { accounts: data.accounts ?? [], agents: data.agents ?? [] }
+  } catch {
+    return null
+  }
+}
+
 /** `settings.agentDefaults` de `orquesta.json` (se guarda con un pequeño retardo). */
 function savedAgentDefaults(e: Env): { summary?: boolean } | null {
   try {

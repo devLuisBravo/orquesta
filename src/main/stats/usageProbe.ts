@@ -242,25 +242,31 @@ export async function probeUsage(
 // Cadencia.
 
 export interface UsagePollerDeps {
-  /** Consulta `/usage`; null si no hay `claude`, falla o no se entiende. */
-  probe(): Promise<UsageWindows | null>
-  apply(windows: UsageWindows): void
-  /** Última vez (ms) que la status line trajo `rate_limits`, o null. */
-  lastStatusLineMs(): number | null
-  /** Los `resetsAt` conocidos (epoch en segundos). */
-  knownResets(): number[]
+  /** Cuentas que se consultan (las que tienen sesión), en orden. */
+  accounts(): string[]
+  /** Consulta `/usage` con el entorno de esa cuenta; null si no hay `claude`, falla o no se entiende. */
+  probe(accountId: string): Promise<UsageWindows | null>
+  apply(accountId: string, windows: UsageWindows): void
+  /** Última vez (ms) que la status line de un agente de esa cuenta trajo `rate_limits`, o null. */
+  lastStatusLineMs(accountId: string): number | null
+  /** Los `resetsAt` conocidos de esa cuenta (epoch en segundos), también los recién vencidos. */
+  knownResets(accountId: string): number[]
   now?: () => number
 }
 
 /**
- * Consulta al arrancar y luego cada 5 min mientras la status line no haya traído límites en los últimos
- * 5 min; además, poco después de cada `resetsAt` conocido. Nunca dos consultas a la vez; los fallos se
- * ignoran (se conserva lo último).
+ * Por cuenta: consulta al arrancar y luego cada 5 min mientras la status line de esa cuenta no haya traído
+ * límites en los últimos 5 min; además, poco después de cada `resetsAt` conocido de la cuenta (aunque su
+ * status line sea reciente). Las cuentas se consultan de una en una, nunca dos consultas a la vez; los
+ * fallos se ignoran (se conserva lo último).
  */
 export class UsagePoller {
   private timer: ReturnType<typeof setTimeout> | null = null
   private running = false
+  private rerun = false
   private stopped = true
+  /** Última consulta (ms) de cada cuenta. */
+  private readonly lastProbe = new Map<string, number>()
   private readonly now: () => number
 
   constructor(private readonly deps: UsagePollerDeps) {
@@ -279,13 +285,32 @@ export class UsagePoller {
     this.timer = null
   }
 
-  /** Delay hasta la próxima comprobación: el intervalo o, si llega antes, un reset conocido (+ margen). */
+  /** Repasa ya las cuentas: las que nunca se han consultado (p. ej. recién iniciada su sesión) se consultan. */
+  kick(): void {
+    if (this.stopped) return
+    if (this.running) {
+      this.rerun = true
+      return
+    }
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+    void this.run(false)
+  }
+
+  /** La cuenta se quitó o cerró sesión: si vuelve, se consulta como nueva. */
+  forget(accountId: string): void {
+    this.lastProbe.delete(accountId)
+  }
+
+  /** Delay hasta la próxima comprobación: el intervalo o, si llega antes, un reset conocido (+ margen) de alguna cuenta. */
   nextDelay(): number {
     const nowMs = this.now()
     let delay = USAGE_INTERVAL_MS
-    for (const resetsAt of this.deps.knownResets()) {
-      const due = resetsAt * 1000 + RESET_GRACE_MS - nowMs
-      if (due > 0 && due < delay) delay = due
+    for (const accountId of this.deps.accounts()) {
+      for (const resetsAt of this.deps.knownResets(accountId)) {
+        const due = resetsAt * 1000 + RESET_GRACE_MS - nowMs
+        if (due > 0 && due < delay) delay = due
+      }
     }
     return Math.max(MIN_DELAY_MS, delay)
   }
@@ -293,34 +318,59 @@ export class UsagePoller {
   private schedule(): void {
     if (this.stopped) return
     if (this.timer) clearTimeout(this.timer)
-    const delay = this.nextDelay()
-    // Si el plazo es un reset (antes del intervalo), se consulta aunque la status line sea reciente.
-    const forced = delay < USAGE_INTERVAL_MS
     this.timer = setTimeout(() => {
       this.timer = null
-      void this.run(forced)
-    }, delay)
+      void this.run(false)
+    }, this.nextDelay())
     this.timer.unref?.()
   }
 
-  private statusLineFresh(): boolean {
-    const last = this.deps.lastStatusLineMs()
+  private statusLineFresh(accountId: string): boolean {
+    const last = this.deps.lastStatusLineMs(accountId)
     return last !== null && this.now() - last < USAGE_INTERVAL_MS
+  }
+
+  /** ¿Toca consultar esta cuenta ahora? */
+  private isDue(accountId: string, force: boolean): boolean {
+    if (force) return true
+    const last = this.lastProbe.get(accountId)
+    if (last === undefined) return true
+    const nowMs = this.now()
+    // Un reset conocido pasó (con margen) desde la última consulta: se consulta aunque la status line sea reciente.
+    for (const resetsAt of this.deps.knownResets(accountId)) {
+      const due = resetsAt * 1000 + RESET_GRACE_MS
+      if (due <= nowMs && due > last) return true
+    }
+    if (this.statusLineFresh(accountId)) return false
+    // Margen: un repaso adelantado (por el reset de otra cuenta) no vuelve a consultar las demás.
+    return nowMs - last >= USAGE_INTERVAL_MS - MIN_DELAY_MS
   }
 
   private async run(force: boolean): Promise<void> {
     if (this.running || this.stopped) return
     this.running = true
     try {
-      if (force || !this.statusLineFresh()) {
-        const windows = await this.deps.probe()
-        if (windows && !this.stopped) this.deps.apply(windows)
+      for (const accountId of this.deps.accounts()) {
+        if (this.stopped) break
+        if (!this.isDue(accountId, force)) continue
+        this.lastProbe.set(accountId, this.now())
+        try {
+          const windows = await this.deps.probe(accountId)
+          if (windows && !this.stopped) this.deps.apply(accountId, windows)
+        } catch {
+          // Silencioso: se conserva lo último.
+        }
       }
     } catch {
-      // Silencioso: se conserva lo último.
+      // `accounts()` falló: se reintenta en el siguiente repaso.
     } finally {
       this.running = false
-      this.schedule()
+      if (this.rerun && !this.stopped) {
+        this.rerun = false
+        void this.run(false)
+      } else {
+        this.schedule()
+      }
     }
   }
 }

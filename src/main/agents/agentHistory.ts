@@ -12,6 +12,11 @@ export interface AgentHistoryDeps {
   manager: Pick<AgentManager, 'has' | 'isLive' | 'get' | 'resume' | 'close' | 'dismiss' | 'liveAgents'>
   store: Pick<AppStore, 'getAgents' | 'getAgent' | 'upsertAgent' | 'removeAgent'>
   getEnv(): Promise<Env>
+  /**
+   * Cuenta del agente (la 1 si el registro es anterior a las cuentas) y su entorno (`CLAUDE_CONFIG_DIR`),
+   * para reanudar con la misma carpeta. Lanza si la cuenta ya no existe. Omitido = `getEnv()` sin cuenta.
+   */
+  getAgentAccount?(record: AgentRecord): Promise<{ accountId: string; env: Env }>
   getClaudePath(): Promise<string | null>
   /** `--settings` y entorno de los hooks; null si el servidor de hooks no está disponible. */
   getSessionHooks(): Promise<AgentSessionHooks | null>
@@ -54,8 +59,8 @@ export class AgentHistory {
       if (!claudePath) throw new Error('No se encontró el ejecutable de claude. Instala Claude Code y reinicia Orquesta.')
       if (!(await this.deps.pathExists(record.projectPath))) throw new Error('La carpeta del proyecto ya no existe.')
       const worktreeExists = record.worktree ? await this.deps.pathExists(record.worktree.path) : false
-      const [env, session] = await Promise.all([this.deps.getEnv(), this.deps.getSessionHooks()])
-      return this.deps.manager.resume(record, { claudePath, env, worktreeExists, cols, rows, session })
+      const [account, session] = await Promise.all([this.agentAccount(record), this.deps.getSessionHooks()])
+      return this.deps.manager.resume(record, { claudePath, ...account, worktreeExists, cols, rows, session })
     } finally {
       this.resuming.delete(id)
     }
@@ -124,6 +129,11 @@ export class AgentHistory {
     } finally {
       this.removing.delete(worktree.path)
     }
+  }
+
+  private async agentAccount(record: AgentRecord): Promise<{ accountId: string | null; env: Env }> {
+    if (this.deps.getAgentAccount) return this.deps.getAgentAccount(record)
+    return { accountId: null, env: await this.deps.getEnv() }
   }
 
   private isBeingRemoved(path: string): boolean {
