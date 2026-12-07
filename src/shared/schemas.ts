@@ -26,6 +26,7 @@ import {
   PROJECT_NAME_MAX,
   type AccountRecord,
   type AgentRecord,
+  type AgentRequestResponse,
   type AgentWorktree,
   type AppSettings,
   type DevServerConfig,
@@ -437,6 +438,26 @@ type InvokeArgSchemas = {
   [C in keyof InvokeContract]: z.ZodType<InvokeContract[C]['args']>
 }
 
+/** Texto para Claude al rechazar un permiso o pedir cambios en un plan. Admite saltos de línea. */
+export const REQUEST_MESSAGE_MAX = 10_000
+
+/** Respuesta a la petición abierta de un agente. Main comprueba además que encaja con lo que se pidió. */
+export const AgentRequestResponseSchema: z.ZodType<AgentRequestResponse> = z.discriminatedUnion('decision', [
+  z.object({ decision: z.literal('allow') }).strict(),
+  z
+    .object({
+      decision: z.literal('deny'),
+      message: z.string().trim().max(REQUEST_MESSAGE_MAX).nullable()
+    })
+    .strict(),
+  z
+    .object({
+      decision: z.literal('answer'),
+      answers: z.array(z.array(z.string().trim().min(1).max(REQUEST_MESSAGE_MAX)).min(1).max(20)).min(1).max(20)
+    })
+    .strict()
+])
+
 /** Validación de los argumentos de cada canal invoke (como tupla). */
 export const invokeArgSchemas: InvokeArgSchemas = {
   [INVOKE.appInfo]: z.tuple([]),
@@ -480,6 +501,7 @@ export const invokeArgSchemas: InvokeArgSchemas = {
   [INVOKE.procBuffer]: z.tuple([IdSchema]),
   [INVOKE.agentSetColor]: z.tuple([IdSchema, z.enum(AGENT_COLORS)]),
   [INVOKE.agentRename]: z.tuple([IdSchema, TitleSchema]),
+  [INVOKE.agentRespondRequest]: z.tuple([IdSchema, IdSchema, AgentRequestResponseSchema]),
   [INVOKE.agentsHistory]: z.tuple([]),
   [INVOKE.agentResume]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
   [INVOKE.agentRestart]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),

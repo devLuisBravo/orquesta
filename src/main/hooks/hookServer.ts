@@ -1,5 +1,9 @@
 // Servidor HTTP local que recibe los hooks y la status line de los agentes.
-// Solo informa: escucha en 127.0.0.1, exige token y responde SIEMPRE 204 vacío. Nunca decide nada.
+// Informa y solo transmite decisiones del usuario: escucha en 127.0.0.1, exige token y responde 204 vacío al
+// momento. La única excepción es `PermissionRequest`: puede quedarse abierto hasta que el usuario responda en la
+// app (permiso, `AskUserQuestion` o `ExitPlanMode`) y entonces devuelve exactamente esa respuesta. Nunca decide
+// por su cuenta: sin ventana, si vence el plazo o si se contesta en la terminal, 204 vacío o se suelta la
+// conexión, y decide el diálogo de Claude Code, que sigue activo en paralelo.
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -19,9 +23,40 @@ export interface HookRequest {
   body: unknown
 }
 
+/** Respuesta de un hook retenido: un objeto JSON (la salida del hook) o null = 204 vacío. */
+export type HeldHookReply = object | null
+
 export interface HookServerHandlers {
   onHook(event: HookEventName, request: HookRequest): void
   onStatus(request: HookRequest): void
+  /**
+   * Solo `PermissionRequest` (sustituye a `onHook` para ese evento). Puede devolver la respuesta más tarde.
+   * `signal` se aborta si Claude cierra la conexión antes de que respondamos (se contestó en la terminal).
+   * Sin este handler, `PermissionRequest` va a `onHook` con 204 inmediato, como los demás.
+   */
+  onHeldHook?(event: HookEventName, request: HookRequest, signal: AbortSignal): Promise<HeldHookReply> | HeldHookReply
+}
+
+/** Eventos que se pueden retener hasta que responda el usuario. */
+export const HELD_EVENTS: ReadonlySet<HookEventName> = new Set<HookEventName>(['PermissionRequest'])
+
+/** Tiempos del servidor (ms). Los de Node solo limitan la recepción de la petición, no una respuesta retenida. */
+export interface HookServerTimeouts {
+  request: number
+  headers: number
+  keepAlive: number
+  /** Cada cuánto mira Node los plazos de `request` y `headers` (`connectionsCheckingInterval`). */
+  checkInterval: number
+  /** Al parar, cuánto se espera a que salgan los 204 de lo retenido antes de cortar las conexiones. */
+  stopGrace: number
+}
+
+export const DEFAULT_HOOK_TIMEOUTS: HookServerTimeouts = {
+  request: 10_000,
+  headers: 5_000,
+  keepAlive: 5_000,
+  checkInterval: 30_000,
+  stopGrace: 1_000
 }
 
 export interface HookServerOptions {
@@ -30,6 +65,14 @@ export interface HookServerOptions {
   /** Token fijo (tests). Por defecto, `randomBytes(32)` en hex. */
   token?: string
   maxBodyBytes?: number
+  /** Tiempos (tests). */
+  timeouts?: Partial<HookServerTimeouts>
+}
+
+/** Una respuesta retenida. */
+interface Held {
+  res: ServerResponse
+  controller: AbortController
 }
 
 const digest = (s: string): Buffer => createHash('sha256').update(s, 'utf8').digest()
@@ -49,6 +92,8 @@ export class HookServer {
   readonly token: string
   private readonly tokenDigest: Buffer
   private readonly maxBody: number
+  private readonly timeouts: HookServerTimeouts
+  private readonly held = new Set<Held>()
   private server: Server | null = null
   private boundPort = 0
 
@@ -59,6 +104,12 @@ export class HookServer {
     this.token = options.token ?? randomBytes(32).toString('hex')
     this.tokenDigest = digest(`Bearer ${this.token}`)
     this.maxBody = options.maxBodyBytes ?? MAX_BODY_BYTES
+    this.timeouts = { ...DEFAULT_HOOK_TIMEOUTS, ...options.timeouts }
+  }
+
+  /** Respuestas retenidas ahora mismo. */
+  get heldCount(): number {
+    return this.held.size
   }
 
   get port(): number {
@@ -67,10 +118,12 @@ export class HookServer {
 
   start(): Promise<number> {
     if (this.server) return Promise.resolve(this.boundPort)
-    const server = createServer((req, res) => this.onRequest(req, res))
-    server.requestTimeout = 10_000
-    server.headersTimeout = 5_000
-    server.keepAliveTimeout = 5_000
+    const t = this.timeouts
+    const server = createServer({ connectionsCheckingInterval: t.checkInterval }, (req, res) => this.onRequest(req, res))
+    // Solo limitan la recepción de la petición (y la espera entre peticiones): una respuesta retenida no caduca.
+    server.requestTimeout = t.request
+    server.headersTimeout = t.headers
+    server.keepAliveTimeout = t.keepAlive
     server.on('clientError', (_err, socket) => socket.destroy())
     this.server = server
     return new Promise((resolve, reject) => {
@@ -84,13 +137,17 @@ export class HookServer {
     })
   }
 
+  /** Responde 204 a todo lo retenido (decide la terminal) y cierra. */
   stop(): Promise<void> {
     const server = this.server
     this.server = null
+    for (const held of [...this.held]) this.finish(held, null, true)
     if (!server) return Promise.resolve()
     return new Promise((resolve) => {
       server.close(() => resolve())
-      server.closeAllConnections()
+      server.closeIdleConnections()
+      // Los 204 de lo retenido llevan `Connection: close`; lo que quede se corta tras un margen.
+      setTimeout(() => server.closeAllConnections(), this.timeouts.stopGrace).unref()
     })
   }
 
@@ -143,7 +200,6 @@ export class HookServer {
     })
     req.on('error', () => reply())
     req.on('end', () => {
-      reply()
       let body: unknown = null
       if (!overflow) {
         try {
@@ -152,8 +208,56 @@ export class HookServer {
           body = null
         }
       }
+      if (route.kind === 'hook' && HELD_EVENTS.has(route.event) && this.handlers.onHeldHook && this.server) {
+        this.hold(route.event, { agentHeader, body }, res)
+        return
+      }
+      reply()
       this.dispatch(route, { agentHeader, body })
     })
+  }
+
+  /** Deja la respuesta abierta hasta que el handler conteste. Si Claude cierra antes, se aborta `signal`. */
+  private hold(event: HookEventName, request: HookRequest, res: ServerResponse): void {
+    const held: Held = { res, controller: new AbortController() }
+    this.held.add(held)
+    res.on('close', () => {
+      const pending = this.held.delete(held)
+      if (pending && !res.writableFinished) held.controller.abort()
+    })
+    const handler = this.handlers.onHeldHook as NonNullable<HookServerHandlers['onHeldHook']>
+    let result: Promise<HeldHookReply> | HeldHookReply
+    try {
+      result = handler(event, request, held.controller.signal)
+    } catch (error) {
+      console.error('[hooks] Error al procesar un evento:', error)
+      result = null
+    }
+    Promise.resolve(result).then(
+      (reply) => this.finish(held, reply),
+      (error: unknown) => {
+        console.error('[hooks] Error al esperar una respuesta:', error)
+        this.finish(held, null)
+      }
+    )
+  }
+
+  /** Responde a una petición retenida: JSON con la decisión o 204 vacío. Nada si Claude ya cerró. */
+  private finish(held: Held, reply: HeldHookReply, closing = false): void {
+    this.held.delete(held)
+    const { res } = held
+    if (res.headersSent || res.writableEnded || res.destroyed) return
+    if (closing) res.setHeader('Connection', 'close')
+    if (reply === null) {
+      res.statusCode = 204
+      res.end()
+      return
+    }
+    const text = JSON.stringify(reply)
+    res.statusCode = 200
+    res.setHeader('Content-Type', 'application/json')
+    res.setHeader('Content-Length', Buffer.byteLength(text))
+    res.end(text)
   }
 
   private dispatch(route: Route, request: HookRequest): void {

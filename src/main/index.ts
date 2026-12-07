@@ -24,8 +24,10 @@ import { cleanEnv, resolveShellEnv } from './env/shellEnv'
 import type { Env } from './env/shellEnv'
 import { createHookRouter } from './hooks/hookRouter'
 import { HookServer } from './hooks/hookServer'
+import type { HookPayload } from './hooks/payload'
 import { findNode, writeSessionFiles, writeSessionSettings } from './hooks/sessionSettings'
 import type { SessionFiles } from './hooks/sessionSettings'
+import { permissionHookFiles, userHasPermissionHooks } from './hooks/userPermissionHooks'
 import { registerIpc } from './ipc'
 import { appUserModelId, Notifier } from './notify'
 import { ensureStartMenuShortcut } from './startMenu'
@@ -332,9 +334,38 @@ const hookServer = new HookServer(
     },
     usage,
     limits,
-    emitRateLimits: (accountId) => onLimitsChanged(accountId)
+    emitRateLimits: (accountId) => onLimitsChanged(accountId),
+    requests: { open: (agentId, payload, signal) => openAgentRequest(agentId, payload, signal) }
   })
 )
+
+/** ¿Se puede retener un `PermissionRequest` hasta que respondas en la app? Hace falta la ventana abierta. */
+function canHoldRequests(): boolean {
+  return !quitting && !!mainWindow && !mainWindow.isDestroyed()
+}
+
+/**
+ * `PermissionRequest` de un agente: se retiene hasta que respondas en la app, salvo sin ventana, con la app
+ * cerrándose, con un agente que no está en marcha o si el usuario tiene hooks `PermissionRequest` propios para
+ * ese agente (Claude Code espera a todos: retener retrasaría los suyos). null = 204 ya y decide la terminal.
+ */
+async function openAgentRequest(agentId: string, payload: HookPayload, signal: AbortSignal): Promise<object | null> {
+  const toolName = payload.toolName
+  if (!toolName || !canHoldRequests() || !manager.isLive(agentId)) return null
+  const { record } = manager.get(agentId)
+  const dirs = [record.worktree?.path ?? '', record.projectPath]
+  if (await userHasPermissionHooks(permissionHookFiles(accounts.configDirOf(record.accountId), dirs), toolName)) return null
+  if (!canHoldRequests()) return null
+  const input = {
+    toolName,
+    toolInput: payload.toolInput,
+    agentId: payload.agentId,
+    permissionSuggestions: payload.permissionSuggestions,
+    cwd: payload.cwd
+  }
+  return (await manager.openRequest(agentId, input, signal)) ?? null
+}
+
 let sessionHooksPromise: Promise<AgentSessionHooks | null> | null = null
 
 /**
@@ -472,6 +503,8 @@ function createWindow(): void {
 
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
+    // Sin ventana nadie puede responder en la app: lo retenido vuelve a la terminal.
+    manager.releaseAllRequests()
   })
 
   if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {

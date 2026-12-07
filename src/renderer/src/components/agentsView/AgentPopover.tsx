@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { AgentInfo } from '@shared/types'
+import type { AgentInfo, AgentRequest } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { useAgentsViewStore } from '@renderer/state/agentsViewStore'
 import { useNow } from '@renderer/lib/clock'
@@ -15,6 +15,7 @@ import { BranchIcon } from '../icons'
 import { AccountChip } from '../accounts/AccountChip'
 import { VoiceButton } from '../VoiceButton'
 import { RequestActions } from './RequestActions'
+import { openAgentTerminal } from './openTerminal'
 import { useAgentAccountChip } from './useAgentAccountChip'
 
 /** Separación entre la tarjeta y el minimodal (y margen con los bordes de la ventana). */
@@ -77,9 +78,12 @@ export function AgentPopover({ agentId }: { agentId: string }): React.JSX.Elemen
     }
   }, [agentId, exists])
 
+  // El foco, una vez colocado: mientras está invisible (sin medir) no se puede enfocar y se quedaría en la
+  // tarjeta, donde Enter lo cerraría y J/K moverían la selección por debajo.
+  const placed = position !== null
   useEffect(() => {
-    panelRef.current?.focus({ preventScroll: true })
-  }, [agentId, exists])
+    if (placed) panelRef.current?.focus({ preventScroll: true })
+  }, [agentId, exists, placed])
 
   // Un clic fuera lo cierra; en su propia tarjeta no (ese clic ya lo cierra o es un doble clic). Esc lo
   // cierra esté donde esté el foco (salvo con un diálogo modal delante) y devuelve el foco a la tarjeta.
@@ -147,26 +151,35 @@ function PopoverContent({ agentId }: { agentId: string }): React.JSX.Element | n
 
   if (!agent || !state) return null
   const alive = agent.runtime.status === 'running'
+  const request = alive ? (agent.runtime.request ?? null) : null
   return (
     <>
-      <PopoverHeader agent={agent} state={state} />
+      <PopoverHeader agent={agent} state={state} request={request} />
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <PopoverSummary agent={agent} state={state} />
-        {/* Hueco para lo que pide (permiso, pregunta o plan) con sus botones: paso de las peticiones. */}
-        <RequestActions agentId={agentId} state={state} />
+        {/* Lo que pide (permiso, pregunta o plan) va primero, con sus botones; el resumen, debajo. */}
+        <RequestActions agentId={agentId} />
+        <PopoverSummary agent={agent} state={state} hasRequest={request !== null} />
       </div>
-      <ReplyBox agentId={agentId} title={agent.record.title} state={state} alive={alive} />
+      <ReplyBox agentId={agentId} title={agent.record.title} state={state} alive={alive} request={request} />
     </>
   )
 }
 
 /** Cabecera inequívoca: título, estado con su tiempo, repo · space (y rama) y cuenta. */
-function PopoverHeader({ agent, state }: { agent: AgentInfo; state: VisibleState }): React.JSX.Element {
+function PopoverHeader({
+  agent,
+  state,
+  request
+}: {
+  agent: AgentInfo
+  state: VisibleState
+  request: AgentRequest | null
+}): React.JSX.Element {
   const space = useStore((s) => spaceOfProject(s.spaces, agent.record.projectPath, detectWindows(s.appInfo?.platform)))
   const account = useAgentAccountChip(agent.record.id)
   const now = useNow()
   const { record, runtime } = agent
-  const status = cardStatus(state)
+  const status = cardStatus(state, request?.kind ?? null)
   const elapsed = stateElapsed(state, runtime, now)
   const detail = state === 'waiting' ? waitingDetail(runtime.waiting) : null
   const repo = baseName(record.projectPath)
@@ -180,10 +193,7 @@ function PopoverHeader({ agent, state }: { agent: AgentInfo; state: VisibleState
         <button
           type="button"
           title="Abrir su terminal (o doble clic en la tarjeta)"
-          onClick={() => {
-            useAgentsViewStore.getState().close()
-            useStore.getState().activateAgent(record.id)
-          }}
+          onClick={() => openAgentTerminal(record.id)}
           className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-hover hover:text-fg"
         >
           Abrir terminal ↗
@@ -223,11 +233,23 @@ function PopoverHeader({ agent, state }: { agent: AgentInfo; state: VisibleState
   )
 }
 
-/** Resumen del hook Stop (o el último mensaje, o una línea según el estado) y «Ver mensaje completo». */
-function PopoverSummary({ agent, state }: { agent: AgentInfo; state: VisibleState }): React.JSX.Element {
+/**
+ * Resumen del hook Stop (o el último mensaje, o una línea según el estado) y «Ver mensaje completo». Con una
+ * petición encima, la línea según el estado («Te necesita: …») sobra y no se pinta.
+ */
+function PopoverSummary({
+  agent,
+  state,
+  hasRequest
+}: {
+  agent: AgentInfo
+  state: VisibleState
+  hasRequest: boolean
+}): React.JSX.Element | null {
   const [expanded, setExpanded] = useState(false)
   const body = peekBody(state, agent.runtime)
   const full = body.kind === 'summary' ? body.fullMessage : body.kind === 'message' && body.long ? body.full : null
+  if (hasRequest && body.kind === 'status') return null
 
   return (
     <div className="shrink-0 px-3 pt-2.5 pb-3">
@@ -259,8 +281,9 @@ function PopoverSummary({ agent, state }: { agent: AgentInfo; state: VisibleStat
 }
 
 /** Aviso sobre cómo le llegará el texto según su estado; null si no hace falta. */
-function replyNote(state: VisibleState, alive: boolean): string | null {
+function replyNote(state: VisibleState, alive: boolean, request: AgentRequest | null): string | null {
   if (!alive) return 'Se está cerrando: ya no se le puede escribir.'
+  if (request?.state === 'pending') return 'Esto se teclea en su terminal: no responde a lo de arriba.'
   if (state === 'working') return 'Está trabajando: Claude Code lo dejará en cola hasta que termine el paso.'
   if (state === 'needs-input') {
     return 'Espera tu respuesta en su terminal: el texto se teclea allí tal cual. Para un permiso o una pregunta, mejor «Abrir terminal».'
@@ -279,12 +302,14 @@ function ReplyBox({
   agentId,
   title,
   state,
-  alive
+  alive,
+  request
 }: {
   agentId: string
   title: string
   state: VisibleState
   alive: boolean
+  request: AgentRequest | null
 }): React.JSX.Element {
   const draft = useAgentsViewStore((s) => s.drafts[agentId] ?? '')
   const setDraft = useAgentsViewStore((s) => s.setDraft)
@@ -302,7 +327,8 @@ function ReplyBox({
   }, [draft])
 
   const canSend = alive && !sending && replyText(draft) !== null
-  const note = replyNote(state, alive)
+  const note = replyNote(state, alive, request)
+  const pending = request?.state === 'pending'
 
   const send = async (): Promise<void> => {
     if (!canSend) return
@@ -328,7 +354,7 @@ function ReplyBox({
         disabled={!alive}
         spellCheck={false}
         aria-label={`Mensaje para ${title}`}
-        placeholder={`Responder a ${title}…`}
+        placeholder={pending ? 'Escribir en su terminal…' : `Responder a ${title}…`}
         onChange={(e) => {
           setSent(false)
           setDraft(agentId, e.target.value)

@@ -4,8 +4,9 @@ import type { RateLimits } from '@shared/types'
 import type { HookEventName } from '../agents/activity'
 import type { AgentHookEvent, AgentStatusUpdate } from '../agents/agentManager'
 import type { AccountLimits } from '../stats/accountLimits'
-import type { HookRequest, HookServerHandlers } from './hookServer'
+import type { HeldHookReply, HookRequest, HookServerHandlers } from './hookServer'
 import { parseHookPayload, parseStatusPayload } from './payload'
+import type { HookPayload } from './payload'
 
 /** Lo que el router necesita del `AgentManager`. */
 export interface HookTarget {
@@ -16,6 +17,14 @@ export interface HookTarget {
   setLimitShare(id: string, percent: number | null): void
   /** Cuenta del agente (la 1 si su registro es anterior a las cuentas). */
   accountOf(id: string): string
+}
+
+/**
+ * Peticiones que se responden desde la app (`PermissionRequest`). `open` decide si se retiene (null = 204 ya) y
+ * devuelve la respuesta del usuario cuando la haya. Nunca decide por su cuenta.
+ */
+export interface RequestSink {
+  open(agentId: string, payload: HookPayload, signal: AbortSignal): Promise<HeldHookReply> | HeldHookReply
 }
 
 /** Lo que el router necesita del `UsageTracker`. */
@@ -31,6 +40,8 @@ export interface HookRouterDeps {
   limits: AccountLimits
   /** Cambiaron los límites visibles de una cuenta. */
   emitRateLimits(accountId: string, limits: RateLimits): void
+  /** Omitido: `PermissionRequest` responde 204 al momento, como los demás. */
+  requests?: RequestSink
 }
 
 /** Eventos tras los que puede haber tokens nuevos en el transcript. */
@@ -40,32 +51,39 @@ export function createHookRouter(deps: HookRouterDeps): HookServerHandlers {
   const agentFor = (request: HookRequest, sessionId: string | null): string | null =>
     deps.agents.resolveAgentId(request.agentHeader?.trim() || null, sessionId)
 
-  return {
+  /** Aplica un hook a su agente (actividad, sesión, subagentes y tokens). null si no es de ningún agente. */
+  const apply = (event: HookEventName, request: HookRequest): { id: string; payload: HookPayload } | null => {
+    const payload = parseHookPayload(request.body)
+    const id = agentFor(request, payload.sessionId)
+    if (!id) return null
+    deps.agents.applyHook(id, {
+      event,
+      sessionId: payload.sessionId,
+      agentId: payload.agentId,
+      notificationType: payload.notificationType,
+      toolName: payload.toolName,
+      reason: payload.reason,
+      agentType: payload.agentType,
+      transcriptPath: payload.transcriptPath,
+      agentTranscriptPath: payload.agentTranscriptPath,
+      lastAssistantMessage: payload.lastAssistantMessage,
+      toolUseId: payload.toolUseId,
+      toolSummary: payload.toolSummary,
+      agentToolInput: payload.agentToolInput,
+      agentToolResponseId: payload.agentToolResponseId,
+      prompt: payload.prompt,
+      backgroundTasks: payload.backgroundTasks,
+      sessionCrons: payload.sessionCrons,
+      toolInput: payload.toolInput
+    })
+    if (payload.transcriptPath) deps.usage.track(id, payload.transcriptPath)
+    if (USAGE_EVENTS.has(event)) deps.usage.refresh(id)
+    return { id, payload }
+  }
+
+  const handlers: HookServerHandlers = {
     onHook(event, request) {
-      const payload = parseHookPayload(request.body)
-      const id = agentFor(request, payload.sessionId)
-      if (!id) return
-      deps.agents.applyHook(id, {
-        event,
-        sessionId: payload.sessionId,
-        agentId: payload.agentId,
-        notificationType: payload.notificationType,
-        toolName: payload.toolName,
-        reason: payload.reason,
-        agentType: payload.agentType,
-        transcriptPath: payload.transcriptPath,
-        agentTranscriptPath: payload.agentTranscriptPath,
-        lastAssistantMessage: payload.lastAssistantMessage,
-        toolUseId: payload.toolUseId,
-        toolSummary: payload.toolSummary,
-        agentToolInput: payload.agentToolInput,
-        agentToolResponseId: payload.agentToolResponseId,
-        prompt: payload.prompt,
-        backgroundTasks: payload.backgroundTasks,
-        sessionCrons: payload.sessionCrons
-      })
-      if (payload.transcriptPath) deps.usage.track(id, payload.transcriptPath)
-      if (USAGE_EVENTS.has(event)) deps.usage.refresh(id)
+      apply(event, request)
     },
 
     onStatus(request) {
@@ -97,4 +115,14 @@ export function createHookRouter(deps: HookRouterDeps): HookServerHandlers {
       }
     }
   }
+
+  const requests = deps.requests
+  if (requests) {
+    handlers.onHeldHook = (event, request, signal) => {
+      const applied = apply(event, request)
+      if (!applied || event !== 'PermissionRequest' || !applied.payload.toolName) return null
+      return requests.open(applied.id, applied.payload, signal)
+    }
+  }
+  return handlers
 }

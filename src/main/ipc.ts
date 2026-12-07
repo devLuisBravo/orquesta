@@ -364,6 +364,9 @@ export function registerIpc(deps: IpcDeps): void {
   handle(INVOKE.agentSubagentPeek, getWindow, (agentId, subagentId) => manager.peekSubagent(agentId, subagentId))
   handle(INVOKE.agentSetColor, getWindow, (agentId, color) => manager.setColor(agentId, color))
   handle(INVOKE.agentRename, getWindow, (agentId, title) => manager.rename(agentId, title))
+  handle(INVOKE.agentRespondRequest, getWindow, (agentId, requestId, response) =>
+    manager.respondRequest(agentId, requestId, response)
+  )
 
   const { history } = deps
   handle(INVOKE.agentsHistory, getWindow, () => history.list())

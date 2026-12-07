@@ -159,9 +159,140 @@ describe('HookServer', () => {
     expect(received).toHaveLength(1)
   })
 
-  it('nunca devuelve JSON ni decisiones: sin Content-Type en la respuesta', async () => {
+  it('sin onHeldHook, PermissionRequest no se retiene ni devuelve JSON: 204 sin Content-Type', async () => {
     const reply = await send({ path: '/hook/PermissionRequest' })
     expect(reply.headers['content-type']).toBeUndefined()
     expect(reply.headers['content-length'] ?? '0').toBe('0')
+  })
+})
+
+describe('HookServer: PermissionRequest retenido', () => {
+  interface HeldCall {
+    event: HookEventName
+    request: HookRequest
+    signal: AbortSignal
+    resolve(reply: object | null): void
+    reject(error: unknown): void
+  }
+  let held: HeldCall[] = []
+  let onHookCalls: HookEventName[] = []
+
+  async function startHolding(timeouts: ConstructorParameters<typeof HookServer>[1] = {}): Promise<void> {
+    await server.stop()
+    held = []
+    onHookCalls = []
+    server = new HookServer(
+      {
+        onHook: (event) => onHookCalls.push(event),
+        onStatus: () => undefined,
+        onHeldHook: (event, request, signal) =>
+          new Promise<object | null>((resolve, reject) => held.push({ event, request, signal, resolve, reject }))
+      },
+      timeouts
+    )
+    port = await server.start()
+  }
+
+  async function waitHeld(n: number): Promise<void> {
+    for (let i = 0; i < 100 && held.length < n; i++) await new Promise((r) => setTimeout(r, 10))
+  }
+
+  const DECISION = { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } }
+
+  it('devuelve la respuesta del usuario como JSON (200) cuando el handler contesta', async () => {
+    await startHolding()
+    const pending = send({ path: '/hook/PermissionRequest', headers: { 'X-Orquesta-Agent': 'a' }, body: '{"tool_name":"Write"}' })
+    await waitHeld(1)
+    expect(held[0]).toMatchObject({ event: 'PermissionRequest', request: { agentHeader: 'a', body: { tool_name: 'Write' } } })
+    expect(server.heldCount).toBe(1)
+    held[0]?.resolve(DECISION)
+    const reply = await pending
+    expect(reply.status).toBe(200)
+    expect(reply.headers['content-type']).toBe('application/json')
+    expect(JSON.parse(reply.body)).toEqual(DECISION)
+    expect(server.heldCount).toBe(0)
+    expect(onHookCalls).toEqual([])
+  })
+
+  it('null o un error del handler: 204 vacío (decide la terminal)', async () => {
+    await startHolding()
+    const a = send({ path: '/hook/PermissionRequest' })
+    const b = send({ path: '/hook/PermissionRequest' })
+    await waitHeld(2)
+    held[0]?.resolve(null)
+    held[1]?.reject(new Error('boom'))
+    for (const reply of await Promise.all([a, b])) {
+      expect(reply.status).toBe(204)
+      expect(reply.body).toBe('')
+    }
+  })
+
+  it('los demás eventos siguen con 204 al momento por onHook', async () => {
+    await startHolding()
+    const reply = await send({ path: '/hook/Notification' })
+    expect(reply.status).toBe(204)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(onHookCalls).toEqual(['Notification'])
+    expect(held).toEqual([])
+  })
+
+  it('si Claude cierra la conexión antes de responder, se aborta la señal', async () => {
+    await startHolding()
+    const req = request({
+      host: '127.0.0.1',
+      port,
+      method: 'POST',
+      path: '/hook/PermissionRequest',
+      headers: { Authorization: `Bearer ${server.token}`, 'Content-Type': 'application/json' }
+    })
+    req.on('error', () => undefined)
+    req.end('{}')
+    await waitHeld(1)
+    const signal = held[0]?.signal as AbortSignal
+    expect(signal.aborted).toBe(false)
+    const aborted = new Promise<void>((r) => signal.addEventListener('abort', () => r()))
+    req.destroy()
+    await aborted
+    expect(signal.aborted).toBe(true)
+    expect(server.heldCount).toBe(0)
+    // Responder después no rompe nada.
+    held[0]?.resolve(DECISION)
+  })
+
+  it('stop(): 204 a todo lo retenido y cierra', async () => {
+    await startHolding()
+    const pending = send({ path: '/hook/PermissionRequest' })
+    await waitHeld(1)
+    await server.stop()
+    const reply = await pending
+    expect(reply.status).toBe(204)
+    expect(held[0]?.signal.aborted).toBe(false)
+  })
+
+  it('los plazos de Node (request, headers, keep-alive) no cortan una respuesta retenida', async () => {
+    await startHolding({ timeouts: { request: 200, headers: 100, keepAlive: 100, checkInterval: 25 } })
+    // Control: con estos plazos, una petición cuyo cuerpo no termina de llegar sí se corta.
+    const slow = request({
+      host: '127.0.0.1',
+      port,
+      method: 'POST',
+      path: '/hook/PermissionRequest',
+      headers: { Authorization: `Bearer ${server.token}`, 'Content-Type': 'application/json', 'Content-Length': '100' }
+    })
+    const cut = new Promise<boolean>((resolve) => {
+      slow.on('error', () => resolve(true))
+      slow.on('response', (res) => resolve(res.statusCode === 408))
+      setTimeout(() => resolve(false), 1500)
+    })
+    slow.write('{')
+    const pending = send({ path: '/hook/PermissionRequest' })
+    await waitHeld(1)
+    expect(await cut).toBe(true)
+    await new Promise((r) => setTimeout(r, 300))
+    expect(held[0]?.signal.aborted).toBe(false)
+    held[0]?.resolve(DECISION)
+    const reply = await pending
+    expect(reply.status).toBe(200)
+    expect(JSON.parse(reply.body)).toEqual(DECISION)
   })
 })

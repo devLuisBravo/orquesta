@@ -18,6 +18,7 @@ import type {
   AgentColor,
   AgentInfo,
   AgentRecord,
+  AgentRequestResponse,
   AppInfo,
   AppSettings,
   ClaudeAuthStatus,
@@ -110,6 +111,11 @@ export const INVOKE = {
   agentSetColor: 'agent:set-color',
   /** Cambia el título en Orquesta (no el `--name` de la sesión de Claude, que se fijó al lanzar). */
   agentRename: 'agent:rename',
+  /**
+   * Responde a la petición abierta de un agente (permiso, pregunta o plan). Devuelve false si ya no se
+   * puede (respondida en la terminal, vencida o de otra petición): el renderer avisa de mirar la terminal.
+   */
+  agentRespondRequest: 'agent:respond-request',
   /**
    * Fase 5. Registros guardados que no están en esta sesión: dormidos (sin `archivedAt`, se pueden
    * reanudar) y archivados. Los de la sesión actual van por `agentsList`.
@@ -243,6 +249,10 @@ export interface InvokeContract {
   [INVOKE.procBuffer]: { args: [procId: string]; result: ProcBufferSnapshot }
   [INVOKE.agentSetColor]: { args: [agentId: string, color: AgentColor]; result: AgentInfo }
   [INVOKE.agentRename]: { args: [agentId: string, title: string]; result: AgentInfo }
+  [INVOKE.agentRespondRequest]: {
+    args: [agentId: string, requestId: string, response: AgentRequestResponse]
+    result: boolean
+  }
   [INVOKE.agentsHistory]: { args: []; result: AgentRecord[] }
   [INVOKE.agentResume]: { args: [agentId: string, cols: number, rows: number]; result: AgentInfo }
   [INVOKE.agentRestart]: { args: [agentId: string, cols: number, rows: number]; result: AgentInfo }
@@ -372,6 +382,8 @@ export interface OrquestaApi {
     peekSubagent(agentId: string, subagentId: string): Promise<SubagentPeek>
     setColor(agentId: string, color: AgentColor): Promise<AgentInfo>
     rename(agentId: string, title: string): Promise<AgentInfo>
+    /** Responde a `runtime.request`. false = ya no se puede desde aquí (queda la terminal). */
+    respondRequest(agentId: string, requestId: string, response: AgentRequestResponse): Promise<boolean>
     /** Fase 5: dormidos y archivados. */
     history(): Promise<AgentRecord[]>
     resume(agentId: string, cols: number, rows: number): Promise<AgentInfo>

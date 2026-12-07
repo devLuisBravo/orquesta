@@ -92,6 +92,7 @@ const api: OrquestaApi = {
     peekSubagent: (agentId, subagentId) => invoke(INVOKE.agentSubagentPeek, agentId, subagentId),
     setColor: (agentId, color) => invoke(INVOKE.agentSetColor, agentId, color),
     rename: (agentId, title) => invoke(INVOKE.agentRename, agentId, title),
+    respondRequest: (agentId, requestId, response) => invoke(INVOKE.agentRespondRequest, agentId, requestId, response),
     history: () => invoke(INVOKE.agentsHistory),
     resume: (agentId, cols, rows) => invoke(INVOKE.agentResume, agentId, cols, rows),
     restart: (agentId, cols, rows) => invoke(INVOKE.agentRestart, agentId, cols, rows),

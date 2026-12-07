@@ -4,7 +4,9 @@ import type { AgentHookEvent, AgentStatusUpdate } from '../agents/agentManager'
 import { AccountLimits } from '../stats/accountLimits'
 import { RateLimitsState } from '../stats/rateLimits'
 import { createHookRouter } from './hookRouter'
+import type { HookRouterDeps } from './hookRouter'
 import { parseStatusPayload } from './payload'
+import type { HookPayload } from './payload'
 
 const AGENT = 'aaaaaaaa-2222-4333-8444-555555555555'
 const SESSION = 'bbbbbbbb-2222-4333-8444-555555555555'
@@ -72,7 +74,8 @@ describe('createHookRouter', () => {
           agentToolResponseId: null,
           prompt: null,
           backgroundTasks: null,
-          sessionCrons: null
+          sessionCrons: null,
+          toolInput: null
         }
       ]
     ])
@@ -221,6 +224,55 @@ describe('createHookRouter', () => {
     expect(t.emitted).toEqual([])
     expect(t.limits.get(ACCOUNT).updatedAt).toBeNull()
     expect(t.limits.find(ACCOUNT)).toBeNull()
+  })
+})
+
+describe('createHookRouter: PermissionRequest retenido', () => {
+  function setupHeld() {
+    const hooks: [string, AgentHookEvent][] = []
+    const opened: [string, HookPayload][] = []
+    const reply = { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } }
+    const deps: HookRouterDeps = {
+      agents: {
+        resolveAgentId: (header) => (header === AGENT ? AGENT : null),
+        applyHook: (id, hook) => hooks.push([id, hook]),
+        applyStatus: () => undefined,
+        setLimitShare: () => undefined,
+        accountOf: () => ACCOUNT
+      },
+      usage: { track: () => undefined, refresh: () => undefined },
+      limits: new AccountLimits({ now: () => NOW }),
+      emitRateLimits: () => undefined,
+      requests: {
+        open: (id, payload) => {
+          opened.push([id, payload])
+          return Promise.resolve(reply)
+        }
+      }
+    }
+    return { router: createHookRouter(deps), hooks, opened, reply }
+  }
+  const signal = new AbortController().signal
+  const body = { session_id: SESSION, tool_name: 'Write', tool_input: { file_path: 'a' }, cwd: '/r' }
+
+  it('aplica el hook (needs-input) y abre la petición con el payload; devuelve su respuesta', async () => {
+    const t = setupHeld()
+    const result = t.router.onHeldHook?.('PermissionRequest', { agentHeader: AGENT, body }, signal)
+    await expect(Promise.resolve(result)).resolves.toEqual(t.reply)
+    expect(t.hooks.map(([id, h]) => [id, h.event, h.toolName, h.toolInput])).toEqual([[AGENT, 'PermissionRequest', 'Write', { file_path: 'a' }]])
+    expect(t.opened).toHaveLength(1)
+    expect(t.opened[0]?.[1]).toMatchObject({ toolName: 'Write', toolInput: { file_path: 'a' }, cwd: '/r' })
+  })
+
+  it('agente desconocido o sin tool_name: null (204) sin abrir nada', () => {
+    const t = setupHeld()
+    expect(t.router.onHeldHook?.('PermissionRequest', { agentHeader: 'otro', body }, signal)).toBeNull()
+    expect(t.router.onHeldHook?.('PermissionRequest', { agentHeader: AGENT, body: { session_id: SESSION } }, signal)).toBeNull()
+    expect(t.opened).toEqual([])
+  })
+
+  it('sin `requests`, no hay onHeldHook: PermissionRequest va por onHook con 204 al momento', () => {
+    expect(setup().router.onHeldHook).toBeUndefined()
   })
 })
 

@@ -114,3 +114,23 @@ describe('parseHookPayload: prompt de UserPromptSubmit', () => {
     expect(parseHookPayload({ prompt: 1 }).prompt).toBeNull()
   })
 })
+
+describe('parseHookPayload: PermissionRequest', () => {
+  it('tool_input (el mismo objeto), permission_suggestions y cwd', () => {
+    const input = { file_path: 'C:\\r\\a.txt', content: 'hola' }
+    const suggestions = [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }]
+    const p = parseHookPayload({ tool_name: 'Write', tool_input: input, permission_suggestions: suggestions, cwd: 'C:\\r' })
+    expect(p.toolInput).toBe(input)
+    expect(p.permissionSuggestions).toEqual(suggestions)
+    expect(p.cwd).toBe('C:\\r')
+  })
+
+  it('sin objeto o sin lista: null', () => {
+    expect(parseHookPayload({ tool_input: 'x', permission_suggestions: {}, cwd: 3 })).toMatchObject({
+      toolInput: null,
+      permissionSuggestions: null,
+      cwd: null
+    })
+    expect(parseHookPayload({ tool_input: [1] }).toolInput).toBeNull()
+  })
+})

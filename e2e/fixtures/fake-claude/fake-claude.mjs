@@ -1,5 +1,6 @@
 // `claude` falso para los tests e2e: sin red, sin credenciales.
 import { appendFileSync, existsSync, rmSync, writeFileSync } from 'node:fs'
+import { request } from 'node:http'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -90,19 +91,143 @@ async function hook(event, body = {}) {
         Authorization: `Bearer ${process.env.ORQUESTA_TOKEN ?? ''}`,
         'X-Orquesta-Agent': process.env.ORQUESTA_AGENT_ID ?? ''
       },
-      body: JSON.stringify({ session_id: sessionId, hook_event_name: event, ...body })
+      body: JSON.stringify({ session_id: sessionId, hook_event_name: event, cwd: process.cwd(), ...body })
     })
   } catch {
     // Sin servidor de hooks: no pasa nada.
   }
 }
 
+const log = (entry) => {
+  if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify(entry)}\n`)
+}
+
+/**
+ * Hook que espera respuesta (`PermissionRequest`), como Claude Code: timeout del cliente de 600 s. Con
+ * `closeAfterMs`, corta la conexión antes (lo que hace Claude Code si rechazas en la terminal). Devuelve
+ * `{ status, body }` o `{ closed: true }`.
+ */
+function heldHook(event, body, { closeAfterMs = null } = {}) {
+  return new Promise((resolve) => {
+    const port = process.env.ORQUESTA_PORT
+    if (!port) return resolve({ status: 0, body: '' })
+    const req = request(
+      {
+        host: '127.0.0.1',
+        port: Number(port),
+        method: 'POST',
+        path: `/hook/${event}`,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${process.env.ORQUESTA_TOKEN ?? ''}`,
+          'X-Orquesta-Agent': process.env.ORQUESTA_AGENT_ID ?? ''
+        },
+        timeout: 600_000
+      },
+      (res) => {
+        let text = ''
+        res.setEncoding('utf8')
+        res.on('data', (c) => (text += c))
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: text }))
+      }
+    )
+    req.on('timeout', () => req.destroy())
+    req.on('error', () => resolve({ closed: true }))
+    req.end(JSON.stringify({ session_id: sessionId, hook_event_name: event, cwd: process.cwd(), ...body }))
+    if (closeAfterMs !== null) setTimeout(() => req.destroy(), closeAfterMs)
+  })
+}
+
+/** `tool_input` de prueba para una herramienta. */
+function toolInputFor(tool, arg) {
+  switch (tool) {
+    case 'Bash':
+    case 'PowerShell':
+      return { command: arg || 'npm test', description: 'Prueba' }
+    case 'Write':
+      return { file_path: join(process.cwd(), arg || 'a.txt'), content: 'hola\n' }
+    case 'Edit':
+      return { file_path: join(process.cwd(), arg || 'a.txt'), old_string: 'hola', new_string: 'adiós' }
+    case 'Read':
+      return { file_path: join(process.cwd(), arg || 'README.md') }
+    default:
+      return { value: arg }
+  }
+}
+
+const QUESTION_INPUT = {
+  questions: [
+    {
+      question: '¿Prefieres A o B?',
+      header: 'Elección',
+      options: [
+        { label: 'A', description: 'Elegir la opción A' },
+        { label: 'B', description: 'Elegir la opción B' }
+      ],
+      multiSelect: false
+    }
+  ]
+}
+
+/** Cuándo «contesta en la terminal» `fake:reject` / `fake:approve`. */
+const TERMINAL_DELAY_MS = 2500
+
+const PLAN_INPUT = { plan: '# Plan: prueba\n\n1. Paso uno\n2. Paso dos\n', planFilePath: join(process.cwd(), 'plan.md') }
+
+/**
+ * Pide permiso como Claude Code: `PreToolUse` y luego `PermissionRequest` retenido. Escribe en la terminal (y en
+ * el registro, `{ decision }`) lo que decide la app; con `allow`, manda `PostToolUse` y `Stop`.
+ * `terminal`: `reject` corta la conexión a los 2,5 s (rechazo en la terminal); `approve` manda `PostToolUse` a
+ * los 2,5 s con la conexión abierta (aprobado en la terminal).
+ */
+async function askPermission(tool, toolInput, terminal = null) {
+  await hook('UserPromptSubmit', { prompt: 'trabajo' })
+  await hook('PreToolUse', { tool_name: tool, tool_input: toolInput, tool_use_id: 'toolu_fake' })
+  if (terminal === 'approve') {
+    const post = () => hook('PostToolUse', { tool_name: tool, tool_input: toolInput, tool_use_id: 'toolu_fake' })
+    setTimeout(() => void post(), TERMINAL_DELAY_MS)
+  }
+  const reply = await heldHook(
+    'PermissionRequest',
+    { tool_name: tool, tool_input: toolInput, permission_suggestions: [] },
+    { closeAfterMs: terminal === 'reject' ? TERMINAL_DELAY_MS : null }
+  )
+  let decision = null
+  if (reply.status === 200) {
+    try {
+      decision = JSON.parse(reply.body)?.hookSpecificOutput?.decision ?? null
+    } catch {
+      decision = null
+    }
+  }
+  log({ decision, status: reply.status ?? null, closed: reply.closed === true })
+  console.log(decision ? `fake: decisión ${JSON.stringify(decision)}` : 'fake: sin decisión')
+  process.stdout.write('> ')
+  if (decision?.behavior === 'allow') {
+    await hook('PostToolUse', { tool_name: tool, tool_input: decision.updatedInput ?? toolInput, tool_use_id: 'toolu_fake' })
+    await hook('Stop', { last_assistant_message: 'Hecho.', background_tasks: [] })
+  }
+}
+
 /**
  * Órdenes para los tests (se escriben como un prompt): `fake:working`, `fake:done <mensaje>`,
- * `fake:needs`, `fake:waiting` y `fake:error`. Mandan los hooks que mandaría Claude Code.
+ * `fake:needs`, `fake:waiting` y `fake:error`. Mandan los hooks que mandaría Claude Code. Peticiones que se
+ * responden desde la app: `fake:permission <herramienta> <arg>`, `fake:question`, `fake:plan`, y
+ * `fake:reject|approve <herramienta> <arg>` (se rechaza o se aprueba en la «terminal»).
  */
 async function fakeCommand(name, rest) {
+  const [tool = 'Bash', ...args] = rest.split(/\s+/).filter(Boolean)
   switch (name) {
+    case 'permission':
+      return askPermission(tool, toolInputFor(tool, args.join(' ')))
+    case 'question':
+      return askPermission('AskUserQuestion', QUESTION_INPUT)
+    case 'plan':
+      return askPermission('ExitPlanMode', PLAN_INPUT)
+    case 'reject':
+      return askPermission(tool, toolInputFor(tool, args.join(' ')), 'reject')
+    case 'approve':
+      return askPermission(tool, toolInputFor(tool, args.join(' ')), 'approve')
     case 'working':
       return hook('UserPromptSubmit', { prompt: rest || 'trabajo' })
     case 'done':

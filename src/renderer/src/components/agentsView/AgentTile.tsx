@@ -5,13 +5,15 @@ import { useNow } from '@renderer/lib/clock'
 import { seenState, stateElapsed, waitingDetail } from '@renderer/lib/agentState'
 import { cardStatus, hasDraft } from '@renderer/lib/agentsView'
 import { accountChipTitle } from '@renderer/lib/account'
+import { requestTileStatus, requestTileTitle } from '@renderer/lib/agentRequest'
 import { baseName } from '@renderer/lib/format'
 import { AccountChip } from '../accounts/AccountChip'
+import { openAgentTerminal } from './openTerminal'
 import { useAgentAccountChip } from './useAgentAccountChip'
 
 /**
  * Tarjeta de un agente en la vista «Agentes»: título (y ✎ si hay borrador), punto y etiqueta del estado con
- * su tiempo, y repo (con el chip de la cuenta si hay más de una). Sin avatar. El estado se ve por el estilo
+ * su tiempo (o, si pide algo, qué pide en breve), y repo (con el chip de la cuenta si hay más de una). Sin avatar. El estado se ve por el estilo
  * (`agent-tile tone-*`), nunca por la posición. Clic: minimodal; doble clic: su terminal.
  * Memo y selectores estrechos: solo se repinta si cambia su agente, lo suyo de la vista o el reloj.
  */
@@ -33,9 +35,12 @@ export const AgentTile = memo(function AgentTile({
 
   const { record, runtime } = agent
   const state = seenState(runtime, seenSince)
-  const status = cardStatus(state)
+  const request = runtime.status === 'running' ? (runtime.request ?? null) : null
+  const status = cardStatus(state, request?.kind ?? null)
   const elapsed = stateElapsed(state, runtime, now)
-  const detail = state === 'waiting' ? waitingDetail(runtime.waiting) : null
+  // Si pide algo, qué pide («Permiso · Ejecutar npm test») en lugar de la etiqueta del estado.
+  const asks = request ? requestTileStatus(request) : null
+  const detail = request ? requestTileTitle(request) : state === 'waiting' ? waitingDetail(runtime.waiting) : null
   const repo = baseName(record.projectPath)
 
   return (
@@ -52,10 +57,7 @@ export const AgentTile = memo(function AgentTile({
         if (e.detail > 1) return
         useAgentsViewStore.getState().toggle(id)
       }}
-      onDoubleClick={() => {
-        useAgentsViewStore.getState().close()
-        useStore.getState().activateAgent(id)
-      }}
+      onDoubleClick={() => openAgentTerminal(id)}
       onFocus={() => useAgentsViewStore.getState().select(id)}
       className={`agent-tile tone-${status.tone}${open ? ' is-open' : ''}`}
     >
@@ -70,7 +72,8 @@ export const AgentTile = memo(function AgentTile({
       <span className="flex min-w-0 items-center gap-2 text-[11.5px]">
         <span aria-hidden className={`agent-tile-dot tone-${status.tone}`} />
         <span className={`agent-tile-verb tone-${status.tone} min-w-0 truncate`} title={detail ?? undefined}>
-          {status.label}
+          {asks ? asks.label : status.label}
+          {asks?.detail && <span className="font-normal text-muted"> · {asks.detail}</span>}
         </span>
         {elapsed && <span className="ml-auto shrink-0 text-[11px] text-dim tabular-nums">{elapsed}</span>}
       </span>

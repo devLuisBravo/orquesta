@@ -5,6 +5,7 @@ import type { PtyExitEvent, PtyProcess, PtySpawnOptions } from '../pty/ptyFactor
 import { AgentManager, buildPtyEnv, pickAgentColor } from './agentManager'
 import type { AgentHookEvent, AgentLaunchPlan, AgentManagerDeps } from './agentManager'
 import type { ProcessTreeOps } from './processTree'
+import type { RequestInput } from './requests'
 
 class FakePty implements PtyProcess {
   readonly pid = 4242
@@ -133,7 +134,8 @@ describe('AgentManager', () => {
       limitSharePercent: null,
       subagents: [],
       lastMessage: null,
-      summary: null
+      summary: null,
+      request: null
     })
     expect(info.record).toMatchObject({ id: IDS[0], branch: 'main', lastStatus: 'running' })
     expect(updates).toHaveLength(1)
@@ -1105,5 +1107,147 @@ describe('AgentManager: cuentas', () => {
     )
     expect(mine.record.accountId).toBe(ACCOUNT)
     expect((ptys[1] as FakePty).options.env['CLAUDE_CONFIG_DIR']).toBe(ACCOUNT_DIR)
+  })
+})
+
+describe('AgentManager: peticiones (permisos, preguntas y planes)', () => {
+  const REQ = ['99999999-0000-4000-8000-000000000001', '99999999-0000-4000-8000-000000000002']
+  const hook = (event: AgentHookEvent['event'], extra: Partial<AgentHookEvent> = {}): AgentHookEvent => ({
+    event,
+    sessionId: null,
+    agentId: null,
+    notificationType: null,
+    toolName: null,
+    reason: null,
+    ...extra
+  })
+  const WRITE = { file_path: 'C:\\dev\\a\\src\\a.ts', content: 'hola' }
+  const writeInput = (extra: Partial<RequestInput> = {}): RequestInput => ({
+    toolName: 'Write',
+    toolInput: WRITE,
+    agentId: null,
+    permissionSuggestions: null,
+    cwd: 'C:\\dev\\a',
+    ...extra
+  })
+  const allow = { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } }
+
+  /** Agente lanzado con un `PermissionRequest` de Write retenido. */
+  function withRequest() {
+    let r = 0
+    const t = setup({ newRequestId: () => REQ[r++] as string })
+    t.manager.launch(PLAN)
+    const id = IDS[0] as string
+    t.manager.applyHook(id, hook('UserPromptSubmit'))
+    t.manager.applyHook(id, hook('PreToolUse', { toolName: 'Write' }))
+    t.manager.applyHook(id, hook('PermissionRequest', { toolName: 'Write', toolInput: WRITE }))
+    const signal = new AbortController()
+    const pending = t.manager.openRequest(id, writeInput(), signal.signal)
+    return { ...t, id, pending, signal }
+  }
+
+  it('se retiene: runtime.request con título legible y un agentUpdate; responder en la app → working', async () => {
+    const { manager, id, pending, updates, alerts } = withRequest()
+    expect(pending).not.toBeNull()
+    const last = updates[updates.length - 1] as AgentInfo
+    expect(last.runtime.activity).toBe('needs-input')
+    expect(last.runtime.request).toMatchObject({ id: REQ[0], kind: 'permission', title: 'Crear src/a.ts', detail: 'hola', state: 'pending' })
+    expect(alerts).toEqual([{ agentId: id, kind: 'attention' }])
+    const count = updates.length
+    expect(manager.respondRequest(id, REQ[0] as string, { decision: 'allow' })).toBe(true)
+    await expect(pending).resolves.toEqual(allow)
+    expect(updates).toHaveLength(count + 1)
+    expect(manager.get(id).runtime).toMatchObject({ activity: 'working', request: null })
+    // Ya respondida: false (queda la terminal).
+    expect(manager.respondRequest(id, REQ[0] as string, { decision: 'allow' })).toBe(false)
+  })
+
+  it('respuesta que no encaja: lanza (el IPC devuelve el error) y sigue pendiente', () => {
+    const { manager, id } = withRequest()
+    expect(() => manager.respondRequest(id, REQ[0] as string, { decision: 'answer', answers: [['x']] })).toThrow(/permiso/)
+    expect(manager.get(id).runtime.request?.state).toBe('pending')
+  })
+
+  it('agente que no existe o que no está en marcha: false / null', () => {
+    const { manager, id, ptys } = withRequest()
+    expect(manager.respondRequest('00000000-0000-4000-8000-000000000000', REQ[0] as string, { decision: 'allow' })).toBe(false)
+    ;(ptys[0] as FakePty).exit(0)
+    expect(manager.get(id).runtime.request).toBeNull()
+    expect(manager.openRequest(id, writeInput(), new AbortController().signal)).toBeNull()
+  })
+
+  it('Claude cierra la conexión (rechazo en la terminal) → sin petición y en reposo, sin aviso', async () => {
+    const { manager, id, pending, signal, alerts } = withRequest()
+    signal.abort()
+    await expect(pending).resolves.toBeNull()
+    expect(manager.get(id).runtime).toMatchObject({ activity: 'idle', request: null })
+    expect(alerts).toHaveLength(1)
+  })
+
+  it('señal ya abortada al abrir: no se retiene y pasa a reposo', () => {
+    const { manager } = setup()
+    manager.launch(PLAN)
+    manager.applyHook(IDS[0] as string, hook('PermissionRequest', { toolName: 'Write' }))
+    const aborted = new AbortController()
+    aborted.abort()
+    expect(manager.openRequest(IDS[0] as string, writeInput(), aborted.signal)).toBeNull()
+    expect(manager.get(IDS[0] as string).runtime.activity).toBe('idle')
+  })
+
+  it('PostToolUse que casa (aprobado en la terminal) → 204 y se quita; el agente sigue trabajando', async () => {
+    const { manager, id, pending } = withRequest()
+    manager.applyHook(id, hook('PostToolUse', { toolName: 'Write', toolInput: { ...WRITE } }))
+    await expect(pending).resolves.toBeNull()
+    expect(manager.get(id).runtime).toMatchObject({ activity: 'working', request: null })
+  })
+
+  it('con una petición abierta, el trabajo en paralelo no la saca de needs-input y permission_prompt no repite el aviso', () => {
+    const { manager, id, alerts } = withRequest()
+    manager.applyHook(id, hook('PostToolUse', { toolName: 'Read', toolInput: { file_path: 'x' } }))
+    manager.applyHook(id, hook('Notification', { notificationType: 'permission_prompt' }))
+    expect(manager.get(id).runtime.activity).toBe('needs-input')
+    expect(alerts).toHaveLength(1)
+  })
+
+  it('dos peticiones: se ve la más antigua; al responderla aparece la otra y sigue en needs-input', () => {
+    const { manager, id } = withRequest()
+    const second = manager.openRequest(id, writeInput({ toolName: 'Bash', toolInput: { command: 'npm test' } }), new AbortController().signal)
+    expect(second).not.toBeNull()
+    expect(manager.get(id).runtime.request?.id).toBe(REQ[0])
+    manager.respondRequest(id, REQ[0] as string, { decision: 'deny', message: null })
+    expect(manager.get(id).runtime).toMatchObject({ activity: 'needs-input', request: { id: REQ[1], title: 'Ejecutar: npm test' } })
+  })
+
+  it.each<AgentHookEvent['event']>(['UserPromptSubmit', 'Stop', 'StopFailure', 'SessionEnd'])(
+    '%s: 204 a todo lo retenido y runtime.request a null',
+    async (event) => {
+      const { manager, id, pending } = withRequest()
+      manager.applyHook(id, hook(event))
+      await expect(pending).resolves.toBeNull()
+      expect(manager.get(id).runtime.request).toBeNull()
+    }
+  )
+
+  it('vence el plazo: 204, «expired» (sigue en needs-input) y se limpia con el siguiente trabajo del mismo origen', async () => {
+    const { manager, id, pending, updates } = withRequest()
+    vi.advanceTimersByTime(590_000)
+    await expect(pending).resolves.toBeNull()
+    expect((updates[updates.length - 1] as AgentInfo).runtime.request?.state).toBe('expired')
+    expect(manager.get(id).runtime.activity).toBe('needs-input')
+    expect(manager.respondRequest(id, REQ[0] as string, { decision: 'allow' })).toBe(false)
+    manager.applyHook(id, hook('PreToolUse', { agentId: 'sub-1', toolName: 'Read' }))
+    expect(manager.get(id).runtime.request?.state).toBe('expired')
+    manager.applyHook(id, hook('PreToolUse', { toolName: 'Read' }))
+    expect(manager.get(id).runtime).toMatchObject({ activity: 'working', request: null })
+  })
+
+  it('cerrar el agente o la ventana: 204 a lo retenido', async () => {
+    const a = withRequest()
+    a.manager.releaseAllRequests()
+    await expect(a.pending).resolves.toBeNull()
+    expect(a.manager.get(a.id).runtime.request).toBeNull()
+    const b = withRequest()
+    ;(b.ptys[0] as FakePty).exit(0)
+    await expect(b.pending).resolves.toBeNull()
   })
 })

@@ -3,9 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { HOOK_EVENTS } from '../agents/activity'
+import { REQUEST_EXPIRE_MS } from '../agents/requests'
 import {
   buildSessionSettings,
   findNode,
+  PERMISSION_HOOK_TIMEOUT_S,
   quoteCommandPath,
   SESSION_SETTINGS_FILE,
   STATUSLINE_FILE,
@@ -52,7 +54,7 @@ describe('buildSessionSettings', () => {
     expect(settings.hooks['SessionStart']).toBeUndefined()
   })
 
-  it('hook http a 127.0.0.1 por evento, timeout 5, cabeceras con $VAR y allowedEnvVars; sin onFailure', () => {
+  it('hook http a 127.0.0.1 por evento, timeout 5 (600 en PermissionRequest), cabeceras con $VAR y allowedEnvVars; sin onFailure', () => {
     for (const event of HOOK_EVENTS) {
       const groups = settings.hooks[event] ?? []
       expect(groups).toHaveLength(1)
@@ -61,12 +63,19 @@ describe('buildSessionSettings', () => {
       expect(h).toEqual({
         type: 'http',
         url: `http://127.0.0.1:43210/hook/${event}`,
-        timeout: 5,
+        timeout: event === 'PermissionRequest' ? 600 : 5,
         headers: { Authorization: 'Bearer $ORQUESTA_TOKEN', 'X-Orquesta-Agent': '$ORQUESTA_AGENT_ID' },
         allowedEnvVars: ['ORQUESTA_TOKEN', 'ORQUESTA_AGENT_ID']
       })
       expect('onFailure' in h).toBe(false)
     }
+  })
+
+  it('PermissionRequest: 600 s (el de Claude Code); la app suelta la petición un poco antes del plazo', () => {
+    expect(PERMISSION_HOOK_TIMEOUT_S).toBe(600)
+    expect(settings.hooks['PermissionRequest']?.[0]?.hooks[0]?.timeout).toBe(600)
+    expect(REQUEST_EXPIRE_MS).toBeLessThan(PERMISSION_HOOK_TIMEOUT_S * 1000)
+    expect(REQUEST_EXPIRE_MS).toBeGreaterThan((PERMISSION_HOOK_TIMEOUT_S - 30) * 1000)
   })
 
   it('statusLine de tipo command', () => {

@@ -56,6 +56,15 @@ export interface HookPayload {
   backgroundTasks: AgentBackgroundTask[] | null
   /** Nº de entradas de `session_crons`; null si el campo no vino. */
   sessionCrons: number | null
+  /**
+   * `tool_input` tal cual (sin copiar) si es un objeto: peticiones de `PermissionRequest` (su respuesta lo
+   * devuelve en `updatedInput`) y casar el `PostToolUse` de una petición aprobada en la terminal.
+   */
+  toolInput: Record<string, unknown> | null
+  /** `permission_suggestions` de `PermissionRequest`, sin interpretar; null si no vino. */
+  permissionSuggestions: unknown[] | null
+  /** `cwd` de la sesión (rutas relativas en los títulos de las peticiones). */
+  cwd: string | null
 }
 
 export const MAX_LAST_MESSAGE = 8000
@@ -241,7 +250,10 @@ export function parseHookPayload(body: unknown): HookPayload {
     agentToolResponseId: isRecord(response) ? clipped(response['agentId'], 200) : null,
     prompt: clipped(o['prompt'], MAX_PROMPT),
     backgroundTasks: parseBackgroundTasks(o['background_tasks']),
-    sessionCrons: countCrons(o['session_crons'])
+    sessionCrons: countCrons(o['session_crons']),
+    toolInput: isRecord(o['tool_input']) ? o['tool_input'] : null,
+    permissionSuggestions: Array.isArray(o['permission_suggestions']) ? (o['permission_suggestions'] as unknown[]) : null,
+    cwd: str(o['cwd'])
   }
 }
 

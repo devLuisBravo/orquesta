@@ -366,3 +366,34 @@ describe('nextWorkSpan', () => {
     expect(nextWorkSpan(OPEN, 'idle', 'T')).toEqual(NONE)
   })
 })
+
+describe('nextActivity: peticiones retenidas (PermissionRequest)', () => {
+  it('interrupted (rechazo o Esc en la terminal): de needs-input o working a idle, sin aviso; conserva el goal', () => {
+    expect(nextActivity(at('needs-input'), { type: 'interrupted' })).toEqual({ state: at('idle'), alert: null })
+    expect(nextActivity(at('working'), { type: 'interrupted' })).toEqual({ state: at('idle'), alert: null })
+    const goal: ActivityState = { ...at('needs-input'), goalActive: true }
+    expect(nextActivity(goal, { type: 'interrupted' }).state).toEqual({ ...at('idle'), goalActive: true })
+  })
+
+  it.each<AgentActivity>(['idle', 'done', 'failed', 'waiting'])('interrupted en %s: sin cambios', (activity) => {
+    const prev = at(activity)
+    expect(nextActivity(prev, { type: 'interrupted' })).toEqual({ state: prev, alert: null })
+  })
+
+  it('answered (respondida en la app): needs-input → working; en otro estado, sin cambios', () => {
+    expect(nextActivity(at('needs-input', 'sub-1'), { type: 'answered' })).toEqual({ state: at('working'), alert: null })
+    for (const activity of ['idle', 'working', 'done', 'waiting'] as const) {
+      expect(nextActivity(at(activity), { type: 'answered' }).state).toEqual(at(activity))
+    }
+  })
+
+  it('PermissionRequest → needs-input con aviso; el permission_prompt de después no repite', () => {
+    const { activities, alerts } = run([
+      hook('UserPromptSubmit'),
+      hook('PermissionRequest'),
+      hook('Notification', { notificationType: 'permission_prompt' })
+    ])
+    expect(activities).toEqual(['working', 'needs-input', 'needs-input'])
+    expect(alerts).toEqual([null, 'attention', null])
+  })
+})

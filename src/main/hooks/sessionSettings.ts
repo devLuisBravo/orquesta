@@ -14,6 +14,11 @@ import { HOOK_HOST } from './hookServer'
 export const SESSION_SETTINGS_FILE = 'claude-session-settings.json'
 export const STATUSLINE_FILE = 'statusline.cjs'
 export const HOOK_TIMEOUT_S = 5
+/**
+ * `timeout` del hook `PermissionRequest` (s): el valor por defecto de Claude Code. Orquesta lo retiene hasta que
+ * respondes en la app; el diálogo de la terminal sigue activo en paralelo, así que un plazo largo no bloquea a nadie.
+ */
+export const PERMISSION_HOOK_TIMEOUT_S = 600
 export const TOKEN_ENV = 'ORQUESTA_TOKEN'
 export const PORT_ENV = 'ORQUESTA_PORT'
 export const AGENT_ENV = 'ORQUESTA_AGENT_ID'
@@ -46,7 +51,7 @@ export function buildSessionSettings(input: SessionSettingsInput): Record<string
           {
             type: 'http',
             url: `http://${HOOK_HOST}:${input.port}/hook/${event}`,
-            timeout: HOOK_TIMEOUT_S,
+            timeout: event === 'PermissionRequest' ? PERMISSION_HOOK_TIMEOUT_S : HOOK_TIMEOUT_S,
             headers: {
               Authorization: `Bearer $${TOKEN_ENV}`,
               'X-Orquesta-Agent': `$${AGENT_ENV}`

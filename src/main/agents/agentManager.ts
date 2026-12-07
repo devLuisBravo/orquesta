@@ -12,6 +12,7 @@ import type {
   AgentInfo,
   AgentKind,
   AgentRecord,
+  AgentRequestResponse,
   AgentRuntimeState,
   AgentWorktree,
   EffortLevel,
@@ -24,12 +25,14 @@ import type { Env } from '../env/shellEnv'
 import { extractSummary, MAX_BACKGROUND_TASKS, MAX_TASK_DESCRIPTION, truncate } from '../hooks/payload'
 import type { PtyFactory, PtyProcess } from '../pty/ptyFactory'
 import { samePath } from '../spaces/scanRepos'
-import { INITIAL_ACTIVITY, nextActivity, nextWorkSpan, sameWaiting } from './activity'
-import type { ActivityState, HookEventName } from './activity'
+import { INITIAL_ACTIVITY, MAIN_ORIGIN, nextActivity, nextWorkSpan, sameWaiting } from './activity'
+import type { ActivityResult, ActivityState, HookEventName } from './activity'
 import { appendedSystemPrompt, mergeEnv, orchestratorEnv } from './orchestrator'
 import { buildClaudeArgs, buildResumeArgs, buildSpawnCommand, isConversationMissing, resumeSessionId } from './buildArgs'
 import type { ProcInfo, ProcessTreeOps } from './processTree'
 import { reapSurvivors, snapshotTree } from './processTree'
+import { RequestQueue, REQUEST_EXPIRE_MS } from './requests'
+import type { PermissionHookOutput, RequestInput } from './requests'
 import { SubagentTracker } from './subagents'
 import type { SubagentFiles, SubagentHookInput } from './subagents'
 
@@ -45,6 +48,8 @@ export interface AgentManagerOptions {
   subagentEmitMs: number
   /** Al reanudar, durante cuánto se busca «No conversation found» en la salida. */
   resumeCheckMs: number
+  /** Cuándo se suelta (204) una petición retenida sin respuesta: un poco antes del `timeout` del hook. */
+  requestExpireMs: number
 }
 
 export const DEFAULT_AGENT_OPTIONS: AgentManagerOptions = {
@@ -55,7 +60,8 @@ export const DEFAULT_AGENT_OPTIONS: AgentManagerOptions = {
   killGraceMs: 2000,
   worktreePollMs: 1000,
   subagentEmitMs: 250,
-  resumeCheckMs: 15000
+  resumeCheckMs: 15000,
+  requestExpireMs: REQUEST_EXPIRE_MS
 }
 
 /** Error de un agente reanudado cuya conversación ya no existe. */
@@ -92,6 +98,8 @@ export interface AgentManagerDeps {
   /** Escribe las instrucciones de orquestador y devuelve su ruta (null si no se pudo). */
   instructionsFile?: { ensure(text: string): string | null } | null
   newId?: () => string
+  /** Ids de las peticiones (permisos, preguntas y planes). */
+  newRequestId?: () => string
   now?: () => Date
   options?: Partial<AgentManagerOptions>
 }
@@ -159,6 +167,8 @@ export interface AgentHookEvent extends Partial<Omit<SubagentHookInput, 'event' 
   backgroundTasks?: AgentBackgroundTask[] | null
   /** Nº de `session_crons` de `Stop`; null/omitido = no vino. */
   sessionCrons?: number | null
+  /** `tool_input` (objeto) para casar un `PostToolUse` con una petición aprobada en la terminal. */
+  toolInput?: Record<string, unknown> | null
 }
 
 /** Datos de la status line. `undefined` = no vino y no se toca. */
@@ -195,7 +205,14 @@ interface AgentEntry {
   conversationMissing: boolean
   /** Solo al reanudar: hasta cuándo (`Date.now()`) una salida cuenta como «la conversación no existe». */
   resumeDeadline: number | null
+  /** Permisos, preguntas y planes retenidos (hook `PermissionRequest`) que se pueden responder desde la app. */
+  requests: RequestQueue
 }
+
+/** Eventos tras los que no queda nada que responder en ese agente: 204 a todo lo retenido. */
+const RELEASE_ALL_EVENTS = new Set<HookEventName>(['UserPromptSubmit', 'Stop', 'StopFailure', 'SessionEnd'])
+/** Trabajo de un origen: sus peticiones vencidas ya se respondieron en la terminal. */
+const DROP_EXPIRED_EVENTS = new Set<HookEventName>(['PreToolUse', 'PostToolUse', 'SubagentStart', 'SubagentStop'])
 
 /** Datos del lanzamiento del PTY (comunes a `launch` y `resume`). */
 interface SpawnSpec {
@@ -259,11 +276,13 @@ export class AgentManager {
   private readonly agents = new Map<string, AgentEntry>()
   private readonly opts: AgentManagerOptions
   private readonly newId: () => string
+  private readonly newRequestId: () => string
   private readonly now: () => Date
 
   constructor(private readonly deps: AgentManagerDeps) {
     this.opts = { ...DEFAULT_AGENT_OPTIONS, ...deps.options }
     this.newId = deps.newId ?? randomUUID
+    this.newRequestId = deps.newRequestId ?? randomUUID
     this.now = deps.now ?? (() => new Date())
   }
 
@@ -373,6 +392,7 @@ export class AgentManager {
       this.stopWorktreeWatch(previous)
       this.stopSubagentEmit(previous)
       this.stopMissingCheck(previous)
+      previous.requests.releaseAll()
       entry.chunks = previous.chunks
       entry.bufferChars = previous.bufferChars
       entry.seq = previous.seq
@@ -437,7 +457,8 @@ export class AgentManager {
         limitSharePercent: null,
         subagents: [],
         lastMessage: null,
-        summary: null
+        summary: null,
+        request: null
       },
       pty: null,
       chunks: [],
@@ -462,7 +483,14 @@ export class AgentManager {
       missingTail: null,
       missingTimer: null,
       conversationMissing: false,
-      resumeDeadline: null
+      resumeDeadline: null,
+      requests: new RequestQueue({
+        expireMs: this.opts.requestExpireMs,
+        newId: this.newRequestId,
+        now: this.now,
+        onExpired: () => this.onRequestExpired(entry),
+        onClosed: () => this.onRequestClosed(entry)
+      })
     }
     return entry
   }
@@ -567,6 +595,7 @@ export class AgentManager {
     this.stopWorktreeWatch(e)
     this.stopSubagentEmit(e)
     this.stopMissingCheck(e)
+    e.requests.releaseAll()
     this.agents.delete(id)
     this.deps.onRemoved?.(id)
   }
@@ -589,7 +618,8 @@ export class AgentManager {
     const e = this.agents.get(id)
     if (!e || !this.acceptsTelemetry(e)) return
     const sessionChanged = this.updateSessionId(e, hook.sessionId)
-    const { state, alert } = nextActivity(e.activityState, {
+    const requestChanged = this.settleRequests(e, hook)
+    const next = nextActivity(e.activityState, {
       type: 'hook',
       event: hook.event,
       agentId: hook.agentId,
@@ -601,6 +631,7 @@ export class AgentManager {
       sessionCrons: hook.sessionCrons ?? null,
       runningSubagents: hook.event === 'Stop' && !hook.backgroundTasks ? this.runningSubagentTasks(e) : []
     })
+    const { state, alert } = this.withOpenRequests(e, hook, next)
     const activityChanged = this.setActivity(e, state)
     const messageChanged = hook.agentId ? false : this.updateLastMessage(e, hook)
     const subagentsChanged = e.subagents.apply({
@@ -616,9 +647,109 @@ export class AgentManager {
       agentToolInput: hook.agentToolInput ?? null,
       agentToolResponseId: hook.agentToolResponseId ?? null
     })
-    if (activityChanged || sessionChanged || messageChanged) this.deps.emitUpdate(this.info(e))
+    if (activityChanged || sessionChanged || messageChanged || requestChanged) this.deps.emitUpdate(this.info(e))
     else if (subagentsChanged) this.scheduleSubagentEmit(e)
     if (alert) this.alert(e, alert)
+  }
+
+  // ── Peticiones (permisos, preguntas y planes) ──
+
+  /**
+   * Retiene un `PermissionRequest` del agente hasta que el usuario responda en la app. Devuelve la salida del
+   * hook cuando la haya (null = 204 vacío: decide la terminal), o null ya si no se retiene (agente que no está
+   * en marcha, o petición que no se puede responder bien desde aquí). Nunca decide por su cuenta.
+   */
+  openRequest(id: string, input: RequestInput, signal: AbortSignal): Promise<PermissionHookOutput | null> | null {
+    const e = this.agents.get(id)
+    if (!e || e.runtime.status !== 'running') return null
+    if (signal.aborted) {
+      // Claude cerró antes de que la abriéramos: rechazo en la terminal.
+      this.onRequestClosed(e)
+      return null
+    }
+    const pending = e.requests.open(input, signal)
+    if (!pending) return null
+    if (this.syncRequest(e)) this.deps.emitUpdate(this.info(e))
+    return pending
+  }
+
+  /**
+   * Respuesta del usuario a `runtime.request`. false si ya no se puede desde la app (respondida en la terminal,
+   * vencida, de otra petición o agente que ya no está). Lanza si la respuesta no encaja con lo pedido.
+   */
+  respondRequest(id: string, requestId: string, response: AgentRequestResponse): boolean {
+    const e = this.agents.get(id)
+    if (!e || !this.acceptsTelemetry(e)) return false
+    if (!e.requests.respond(requestId, response)) return false
+    this.syncRequest(e)
+    if (e.requests.size === 0) this.setActivity(e, nextActivity(e.activityState, { type: 'answered' }).state)
+    this.deps.emitUpdate(this.info(e))
+    return true
+  }
+
+  /** 204 a todo lo retenido de todos los agentes (p. ej. se cerró la ventana): decide la terminal. */
+  releaseAllRequests(): void {
+    for (const e of this.agents.values()) {
+      if (!e.requests.releaseAll()) continue
+      if (this.syncRequest(e)) this.deps.emitUpdate(this.info(e))
+    }
+  }
+
+  /** Lo que un hook resuelve de las peticiones abiertas. true si cambió `runtime.request`. */
+  private settleRequests(e: AgentEntry, hook: AgentHookEvent): boolean {
+    if (e.requests.size === 0) return false
+    const origin = hook.agentId || MAIN_ORIGIN
+    let changed = false
+    if (RELEASE_ALL_EVENTS.has(hook.event)) changed = e.requests.releaseAll()
+    // Un subagente que termina ya no espera nada.
+    if (hook.event === 'SubagentStop' && hook.agentId) changed = e.requests.releaseOrigin(origin) || changed
+    // Su `PostToolUse`: se aprobó en la terminal.
+    if (hook.event === 'PostToolUse') {
+      changed = e.requests.approvedInTerminal(hook.toolName, hook.toolInput ?? null, hook.agentId) || changed
+    }
+    if (DROP_EXPIRED_EVENTS.has(hook.event)) changed = e.requests.dropExpired(origin) || changed
+    return changed && this.syncRequest(e)
+  }
+
+  /**
+   * Con peticiones abiertas el agente sigue en «te necesita» aunque llegue trabajo del mismo origen (p. ej. otra
+   * herramienta que iba en paralelo), y el `permission_prompt` de Claude Code (~6 s después) no repite el aviso.
+   */
+  private withOpenRequests(e: AgentEntry, hook: AgentHookEvent, next: ActivityResult): ActivityResult {
+    if (e.requests.size === 0) return next
+    const prev = e.activityState
+    if (prev.activity === 'needs-input' && next.state.activity === 'working') return { state: prev, alert: null }
+    if (hook.event === 'Notification' && hook.notificationType === 'permission_prompt') return { ...next, alert: null }
+    return next
+  }
+
+  /** Copia la petición visible a `runtime.request`. true si cambió. */
+  private syncRequest(e: AgentEntry): boolean {
+    const next = e.requests.current()
+    const prev = e.runtime.request
+    if (prev === null && next === null) return false
+    if (prev && next && prev.id === next.id && prev.state === next.state) return false
+    e.runtime.request = next
+    return true
+  }
+
+  /** Venció el plazo de una petición: queda «responde en la terminal». */
+  private onRequestExpired(e: AgentEntry): void {
+    if (this.agents.get(e.record.id) !== e) return
+    if (this.syncRequest(e)) this.deps.emitUpdate(this.info(e))
+  }
+
+  /**
+   * Claude cerró una petición retenida antes de responder: se rechazó o se interrumpió en la terminal. Si no
+   * queda ninguna, reposo: no llegará `Stop`.
+   */
+  private onRequestClosed(e: AgentEntry): void {
+    if (this.agents.get(e.record.id) !== e || !this.acceptsTelemetry(e)) return
+    let changed = this.syncRequest(e)
+    if (e.requests.size === 0) {
+      changed = this.setActivity(e, nextActivity(e.activityState, { type: 'interrupted' }).state) || changed
+    }
+    if (changed) this.deps.emitUpdate(this.info(e))
   }
 
   /**
@@ -928,6 +1059,8 @@ export class AgentManager {
     // El estado final (con los subagentes interrumpidos) sale en el agentUpdate de setStatus.
     e.subagents.interruptRunning()
     this.stopSubagentEmit(e)
+    e.requests.releaseAll()
+    this.syncRequest(e)
     e.runtime.exitCode = exitCode
     const { state, alert } = nextActivity(e.activityState, { type: 'exit', exitCode, closedByUs: e.closedByUs })
     this.setActivity(e, state)
@@ -999,6 +1132,7 @@ export class AgentManager {
         ...e.runtime,
         tokens: e.runtime.tokens ? { ...e.runtime.tokens } : null,
         waiting: e.runtime.waiting ? structuredClone(e.runtime.waiting) : null,
+        request: e.runtime.request ? structuredClone(e.runtime.request) : null,
         subagents: e.subagents.list()
       }
     }

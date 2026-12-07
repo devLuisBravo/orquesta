@@ -86,6 +86,13 @@ export type ActivityInput =
       runningSubagents?: AgentBackgroundTask[]
     }
   | { type: 'exit'; exitCode: number | null; closedByUs: boolean }
+  /**
+   * Claude cerró un `PermissionRequest` retenido antes de que respondiéramos y no queda ninguna otra petición:
+   * se rechazó o se interrumpió en la terminal. No llegará `Stop` ni ningún otro hook.
+   */
+  | { type: 'interrupted' }
+  /** El usuario respondió desde la app a la última petición abierta: la herramienta sigue (o Claude replantea). */
+  | { type: 'answered' }
 
 /** Intervalo del encargo en curso o del último (ver `AgentRuntimeState.workStartedAt`). */
 export interface WorkSpan {
@@ -204,7 +211,8 @@ function needsInput(input: Extract<ActivityInput, { type: 'hook' }>): boolean {
  * - Stop → waiting (sin aviso) si quedan tareas en segundo plano, crons o un `/goal`; si no, done (`done`);
  * - en waiting, `idle_prompt` → done (`done`), salvo con crons pendientes (seguro que vuelve);
  * - StopFailure o salida con código ≠ 0 no pedida → failed (`error`);
- * - SessionEnd por `/clear` → idle (y se apaga el goal).
+ * - SessionEnd por `/clear` → idle (y se apaga el goal);
+ * - petición retenida cerrada por Claude (rechazo o Esc en la terminal) → idle; respondida en la app → working.
  * Regla anti-falsos azules: un evento de trabajo de otro origen (p. ej. un subagente en segundo plano)
  * no saca de needs-input ni de los estados de reposo (incluido waiting).
  */
@@ -213,6 +221,11 @@ export function nextActivity(prev: ActivityState, input: ActivityInput): Activit
     if (input.closedByUs || input.exitCode === 0) return unchanged(prev)
     return enter(prev, 'failed')
   }
+  // Rechazo o Esc en la terminal: reposo sin aviso (lo hiciste tú). El goal se conserva.
+  if (input.type === 'interrupted') {
+    return prev.activity === 'needs-input' || prev.activity === 'working' ? enter(prev, 'idle') : unchanged(prev)
+  }
+  if (input.type === 'answered') return prev.activity === 'needs-input' ? enter(prev, 'working') : unchanged(prev)
 
   const origin = input.agentId ? input.agentId : MAIN_ORIGIN
 

@@ -589,7 +589,68 @@ export interface AgentRuntimeState {
   lastMessage: string | null
   /** Su línea «Resumen: …» (sin el prefijo); null si no la puso. */
   summary: string | null
+  /** Lo que pide ahora mismo y se puede responder desde la app (permiso, pregunta o plan); null si nada. */
+  request: AgentRequest | null
 }
+
+// ── Peticiones: permisos, preguntas y planes que se responden desde la app ──────────────────────
+
+/**
+ * Qué pide un agente, según el hook `PermissionRequest` (que main retiene hasta que respondas):
+ * permission = usar una herramienta, question = `AskUserQuestion`, plan = `ExitPlanMode`.
+ */
+export const AGENT_REQUEST_KINDS = ['permission', 'question', 'plan'] as const
+export type AgentRequestKind = (typeof AGENT_REQUEST_KINDS)[number]
+
+export interface AgentRequestOption {
+  label: string
+  description: string | null
+}
+
+/** Una pregunta de `AskUserQuestion`. Se puede contestar con sus opciones o con texto libre. */
+export interface AgentRequestQuestion {
+  question: string
+  /** Etiqueta corta (`header`); null si no trae. */
+  header: string | null
+  options: AgentRequestOption[]
+  multiSelect: boolean
+}
+
+/**
+ * Petición abierta de un agente. `pending` = se puede responder desde la app; `expired` = venció el plazo
+ * del hook o la app ya no puede responder: solo queda la terminal (el diálogo de Claude Code sigue ahí).
+ */
+export interface AgentRequest {
+  /** UUID que pone main; la respuesta lo repite para no contestar a una petición vieja. */
+  id: string
+  kind: AgentRequestKind
+  /** `tool_name` tal cual (`Write`, `Bash`, `AskUserQuestion`, `ExitPlanMode`, `mcp__…`). */
+  toolName: string
+  /** Subagente que lo pide (`agent_id`); null si es el agente principal. */
+  subagentId: string | null
+  /** Una línea legible: «Crear src/a.ts», «Ejecutar: npm test»… */
+  title: string
+  /** Detalle (comando completo, contenido o diff recortado…) para permisos; null si no hay. */
+  detail: string | null
+  /** Solo con `question`; vacío en los demás. */
+  questions: AgentRequestQuestion[]
+  /** Solo con `plan`: el plan en Markdown, recortado. null en los demás. */
+  plan: string | null
+  /** ISO de cuándo llegó. */
+  createdAt: string
+  state: 'pending' | 'expired'
+}
+
+/**
+ * Respuesta del usuario. Main la traduce a la salida del hook:
+ * - allow: permiso → permitir; plan → aprobar (manual, sin cambiar a aceptar ediciones).
+ * - deny: permiso → rechazar (con `message` opcional para Claude); plan → pedir cambios (`message` obligatorio).
+ * - answer: solo preguntas. Un array por pregunta, en el mismo orden, con las etiquetas elegidas y/o un texto libre.
+ */
+export type AgentRequestResponse =
+  | { decision: 'allow' }
+  | { decision: 'deny'; message: string | null }
+  | { decision: 'answer'; answers: string[][] }
 
 export interface AgentInfo {
   record: AgentRecord

@@ -101,8 +101,11 @@ export interface Launched {
   page: Page
 }
 
-/** Lanza Orquesta con el `claude` falso delante en el PATH y sin notificaciones ni diálogos reales. */
-export async function launch(env: Env): Promise<Launched> {
+/**
+ * Lanza Orquesta con el `claude` falso delante en el PATH y sin notificaciones ni diálogos reales. `extraEnv` va
+ * después de quitar las variables `CLAUDE*` (p. ej. un `CLAUDE_CONFIG_DIR` temporal).
+ */
+export async function launch(env: Env, extraEnv: Record<string, string> = {}): Promise<Launched> {
   const clean: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) {
     if (v !== undefined && !k.toUpperCase().startsWith('CLAUDE')) clean[k] = v
@@ -114,6 +117,7 @@ export async function launch(env: Env): Promise<Launched> {
     .filter((dir) => dir && !['claude', 'claude.exe', 'claude.cmd'].some((f) => existsSync(join(dir, f))))
   clean[pathKey] = [FAKE_CLAUDE_DIR, ...others].join(delimiter)
   clean.FAKE_CLAUDE_LOG = env.claudeLog
+  Object.assign(clean, extraEnv)
   delete clean.ELECTRON_RUN_AS_NODE
 
   const app = await electron.launch({
