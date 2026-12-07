@@ -1,0 +1,104 @@
+# CI de Orquesta: comprobaciones (tipos, lint, tests) en los 3 sistemas y e2e en Windows y Linux.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Una sola ejecución por rama o PR: las anteriores se cancelan al llegar un push nuevo.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # package.json exige node >=24 (el de Electron 45).
+  NODE_VERSION: '24'
+
+jobs:
+  checks:
+    name: Checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      # node-pty no trae binarios precompilados en Linux: `npm ci` los compila con node-gyp.
+      - name: Herramientas de compilación (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 git
+
+      - run: npm ci
+
+      - run: npm run typecheck
+
+      - run: npm run lint
+
+      # Reintentos solo en CI: algunos tests dependen del tiempo y de la carga de la máquina
+      # (servidores, procesos, worktrees). Localmente `npm test` no reintenta.
+      - run: npm test -- --retry=2
+
+  e2e:
+    name: E2E (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Dependencias del sistema (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          # build-essential y python3: compilar node-pty. El resto: librerías que Electron carga al arrancar.
+          sudo apt-get install -y build-essential python3 git xvfb \
+            libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libxtst6 libatk-bridge2.0-0 libdrm2 libxkbcommon0
+
+      - run: npm ci
+
+      # Electron necesita el node-pty compilado para su propio ABI (en Windows ya vienen los N-API).
+      - name: Recompilar node-pty para Electron (Linux)
+        if: runner.os == 'Linux'
+        run: npm run rebuild:pty
+
+      - name: E2E (Linux, con pantalla virtual)
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" npm run test:e2e
+        env:
+          # Electron en el runner no tiene chrome-sandbox con setuid.
+          ELECTRON_DISABLE_SANDBOX: '1'
+
+      - name: E2E (Windows)
+        if: runner.os == 'Windows'
+        run: npm run test:e2e
+
+      - name: Subir resultados de Playwright si falla
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-${{ matrix.os }}
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
