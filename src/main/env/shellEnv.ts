@@ -31,6 +31,21 @@ export function pathKey(env: Env): string {
   return Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
 }
 
+/**
+ * Une dos PATH: primero las entradas de `primary` en su orden y, al final, las de `inherited` que no estén ya.
+ * Sin entradas vacías ni repetidas (exactas). `delimiter` es el separador de PATH de la plataforma.
+ */
+export function mergePaths(primary: string, inherited: string | undefined, delimiter: string): string {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const entry of [...primary.split(delimiter), ...(inherited ?? '').split(delimiter)]) {
+    if (entry === '' || seen.has(entry)) continue
+    seen.add(entry)
+    out.push(entry)
+  }
+  return out.join(delimiter)
+}
+
 export type ExecFn = (
   file: string,
   args: string[],
@@ -48,8 +63,9 @@ const defaultExec: ExecFn = (file, args, options) =>
   })
 
 /**
- * Entorno para lanzar `claude` y `git`. En mac/linux sustituye el PATH por el de la shell de login
- * (las apps lanzadas desde el Dock heredan un PATH mínimo). Si falla, se queda con el actual.
+ * Entorno para lanzar `claude` y `git`. En mac/linux pone primero el PATH de la shell de login (las apps
+ * lanzadas desde el Dock heredan un PATH mínimo) y añade al final las entradas del PATH heredado que
+ * falten, para no perder las del proceso que nos lanzó. Si la shell falla, se queda con el actual.
  */
 export async function resolveShellEnv(
   platform: NodeJS.Platform = process.platform,
@@ -64,7 +80,10 @@ export async function resolveShellEnv(
   try {
     const stdout = await exec(shell, ['-ilc', script], { timeout: SHELL_TIMEOUT_MS, env })
     const path = parseShellPathOutput(stdout)
-    if (path) env[pathKey(env)] = path
+    if (path) {
+      const key = pathKey(env)
+      env[key] = mergePaths(path, env[key], ':')
+    }
   } catch (error) {
     console.warn('[shellEnv] No se pudo leer el PATH de la shell de login:', error)
   }

@@ -1,9 +1,11 @@
 // «Actualizar ahora» (solo el ZIP portátil de Windows): descarga el ZIP de la versión nueva de GitHub, deja un
 // script de PowerShell que espera a que Orquesta se cierre, lo descomprime encima de la carpeta de instalación
 // y vuelve a abrir Orquesta con los mismos argumentos. Nunca se ejecuta nada descargado: solo se descomprime.
+// Las rutas de la instalación son de Windows (`path.win32`, sin depender del SO que ejecuta el código);
+// las de la carpeta temporal (`join`) son del sistema de archivos real donde corre la app.
 
 import { promises as nodeFs } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { join, win32 } from 'node:path'
 import type { UpdateCheckResult, UpdateInfo, UpdateProgress } from '@shared/types'
 import { DOWNLOAD_RE } from './updateChecker'
 
@@ -36,10 +38,10 @@ export interface InstallLocation {
  */
 export function installDirFor(loc: InstallLocation): string | null {
   if (!loc.isPackaged || loc.platform !== 'win32') return null
-  if (basename(loc.execPath).toLowerCase() !== EXE_NAME.toLowerCase()) return null
+  if (win32.basename(loc.execPath).toLowerCase() !== EXE_NAME.toLowerCase()) return null
   if (loc.execPath.split(/[\\/]+/).some((part) => part.toLowerCase() === 'node_modules')) return null
-  const dir = dirname(loc.execPath)
-  return loc.exists(join(dir, EXE_NAME)) ? dir : null
+  const dir = win32.dirname(loc.execPath)
+  return loc.exists(win32.join(dir, EXE_NAME)) ? dir : null
 }
 
 /** ¿Se ofrece «Actualizar ahora»? App empaquetada en Windows y versión nueva con ZIP de GitHub Releases. */
@@ -356,13 +358,13 @@ export class UpdateInstaller {
         pid: this.deps.pid,
         zipPath,
         installDir,
-        exePath: join(installDir, EXE_NAME),
+        exePath: win32.join(installDir, EXE_NAME),
         args: this.deps.argv.slice(1),
         workDir
       })
       // Con BOM: sin él, PowerShell 5.1 lee el script en la página de códigos ANSI y rompe las rutas con tildes.
       await fs.writeFile(scriptPath, `\uFEFF${script}`, 'utf8')
-      const powershell = join(this.deps.systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+      const powershell = win32.join(this.deps.systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
       const child = this.deps.spawn(
         powershell,
         ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', launcherCommand(powershell, scriptPath)],

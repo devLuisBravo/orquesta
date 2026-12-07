@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UpdateCheckResult, UpdateInfo, UpdateProgress } from '@shared/types'
 import {
@@ -251,7 +251,7 @@ describe('UpdateInstaller', () => {
     expect(script.startsWith('\uFEFF')).toBe(true)
     expect(script).toContain('$OrquestaPid = 999')
     expect(script).toContain(`$ArgLine = '"--user-data-dir=C:\\Mis datos"'`)
-    const ps = join('C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const ps = win32.join('C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     expect(spawn).toHaveBeenCalledWith(
       ps,
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', launcherCommand(ps, scriptPath)],

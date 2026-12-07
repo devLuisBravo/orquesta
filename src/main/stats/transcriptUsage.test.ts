@@ -130,6 +130,17 @@ describe('ruta dentro de projects', () => {
     expect(isInside('C:\\a\\projects', 'C:\\a\\projects', 'win32')).toBe(false)
     expect(isInside('C:\\a\\projects', 'C:\\a\\projects-x\\s.jsonl', 'win32')).toBe(false)
     expect(isInside('C:\\a\\projects', 'C:\\a\\otra\\s.jsonl', 'win32')).toBe(false)
+    expect(isInside('C:\\a\\projects', 'C:\\a\\projects\\..\\otra\\s.jsonl', 'win32')).toBe(false)
+  })
+
+  it('isInside: en Linux y macOS distingue mayúsculas y usa rutas POSIX', () => {
+    for (const platform of ['linux', 'darwin'] as const) {
+      expect(isInside('/home/l/.claude/projects', '/home/l/.claude/projects/p/s.jsonl', platform)).toBe(true)
+      expect(isInside('/home/l/.claude/projects', '/home/L/.claude/projects/p/s.jsonl', platform)).toBe(false)
+      expect(isInside('/a/projects', '/a/projects', platform)).toBe(false)
+      expect(isInside('/a/projects', '/a/projects-x/s.jsonl', platform)).toBe(false)
+      expect(isInside('/a/projects', '/a/projects/../otra/s.jsonl', platform)).toBe(false)
+    }
   })
 
   it('resolveTranscript: rechaza fuera de projects, con "..", relativa o sin .jsonl', async () => {

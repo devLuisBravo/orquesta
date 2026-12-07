@@ -3,7 +3,7 @@
 
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, posix, win32 } from 'node:path'
 import type { TokenUsage } from '@shared/types'
 import type { Env } from '../env/shellEnv'
 
@@ -21,9 +21,11 @@ export function claudeProjectsDir(env: Env, home: string = homedir()): string {
 
 /** ¿`file` está dentro de `root`? Ambas rutas ya resueltas (realpath). Sin mayúsculas en Windows. */
 export function isInside(root: string, file: string, platform: NodeJS.Platform = process.platform): boolean {
-  const norm = (p: string): string => (platform === 'win32' ? p.toLowerCase() : p)
-  const rel = relative(norm(root), norm(file))
-  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+  // Las rutas se interpretan con las reglas de la plataforma indicada, no con las del SO que ejecuta esto.
+  const p = platform === 'win32' ? win32 : posix
+  const norm = (v: string): string => (platform === 'win32' ? v.toLowerCase() : v)
+  const rel = p.relative(norm(root), norm(file))
+  return rel !== '' && !rel.startsWith('..') && !p.isAbsolute(rel)
 }
 
 /** Ruta real del transcript si es un `.jsonl` dentro de `projects`; si no, null. */

@@ -1,8 +1,9 @@
 // Acceso de Orquesta en el menú Inicio de Windows (versión portátil, sin instalador).
 // Windows solo muestra las notificaciones de una app si hay un acceso en el menú Inicio con su
 // AppUserModelID. El instalador NSIS ya lo crea; la versión en ZIP lo crea aquí al arrancar.
+// Todas las rutas son de Windows: se usa `path.win32` a propósito, sea cual sea el SO que ejecuta el código.
 
-import { join } from 'node:path'
+import { win32 } from 'node:path'
 import type { ShortcutDetails } from 'electron'
 import { samePath } from './spaces/scanRepos'
 
@@ -35,11 +36,11 @@ export type StartMenuResult = 'skipped' | 'present' | 'created' | 'replaced'
  */
 export function ensureStartMenuShortcut(input: StartMenuInput): StartMenuResult {
   if (input.platform !== 'win32' || !input.isPackaged) return 'skipped'
-  const dir = join(input.appDataDir, 'Microsoft', 'Windows', 'Start Menu', 'Programs')
-  const link = join(dir, SHORTCUT_NAME)
+  const dir = win32.join(input.appDataDir, 'Microsoft', 'Windows', 'Start Menu', 'Programs')
+  const link = win32.join(dir, SHORTCUT_NAME)
   const details: ShortcutDetails = {
     target: input.execPath,
-    cwd: join(input.execPath, '..'),
+    cwd: win32.dirname(input.execPath),
     description: 'Orquesta: varios agentes de Claude Code a la vez',
     icon: input.iconPath ?? input.execPath,
     iconIndex: 0,

@@ -3,7 +3,7 @@ import { claudeAuthStatus, execCapture, parseAuthStatus, UNKNOWN_AUTH } from './
 import type { CaptureFn } from './claudeAuth'
 import { claudeVersion, findClaude, nativeInstallPath, pickUnixClaude, pickWindowsClaude } from './claudeBin'
 import type { FindClaudeFallback, RunFn } from './claudeBin'
-import { ENV_MARKER_END, ENV_MARKER_START, parseShellPathOutput, pathKey, resolveShellEnv } from './shellEnv'
+import { ENV_MARKER_END, ENV_MARKER_START, mergePaths, parseShellPathOutput, pathKey, resolveShellEnv } from './shellEnv'
 
 describe('shellEnv', () => {
   it('extrae el PATH entre marcadores e ignora el ruido de los rc', () => {
@@ -25,10 +25,17 @@ describe('shellEnv', () => {
     expect(pathKey(env)).toBe('Path')
   })
 
-  it('mac: $SHELL -ilc con timeout y sustituye PATH', async () => {
+  it('mergePaths: primero el de la shell, luego el heredado sin repetir ni vacíos', () => {
+    expect(mergePaths('/a:/b', '/usr/bin:/b:/c', ':')).toBe('/a:/b:/usr/bin:/c')
+    expect(mergePaths('/a::/a:/b:', ':/b::/d', ':')).toBe('/a:/b:/d')
+    expect(mergePaths('/a', undefined, ':')).toBe('/a')
+    expect(mergePaths('', '/x', ':')).toBe('/x')
+  })
+
+  it('mac: $SHELL -ilc con timeout; PATH de la shell primero y el heredado al final', async () => {
     const exec = vi.fn(async () => `banner${ENV_MARKER_START}/a:/b${ENV_MARKER_END}`)
-    const env = await resolveShellEnv('darwin', { SHELL: '/bin/zsh', PATH: '/usr/bin' }, exec)
-    expect(env['PATH']).toBe('/a:/b')
+    const env = await resolveShellEnv('darwin', { SHELL: '/bin/zsh', PATH: '/usr/bin:/b:/fake' }, exec)
+    expect(env['PATH']).toBe('/a:/b:/usr/bin:/fake')
     expect(exec).toHaveBeenCalledWith('/bin/zsh', ['-ilc', expect.stringContaining('$PATH')], expect.objectContaining({ timeout: 5000 }))
   })
 
