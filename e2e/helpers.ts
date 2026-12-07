@@ -118,7 +118,8 @@ export interface Env {
 
 /** Perfil y repo nuevos: space con `repo-e2e` (git real con un commit). */
 export function createEnv(agents: SeedAgent[] = []): Env {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), 'orquesta-e2e-')))
+  // Nativo: con nombres largos, como las rutas que da la app (en la CI la carpeta temporal llega como `RUNNER~1`).
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'orquesta-e2e-')))
   created.push(base)
   const spaceDir = join(base, 'space-e2e')
   const repoDir = join(spaceDir, 'repo-e2e')
