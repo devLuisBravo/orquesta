@@ -52,7 +52,7 @@ export type ExecFn = (
   options: { timeout: number; env: Env }
 ) => Promise<string>
 
-const defaultExec: ExecFn = (file, args, options) =>
+export const defaultExec: ExecFn = (file, args, options) =>
   new Promise((resolve, reject) => {
     execFile(
       file,
