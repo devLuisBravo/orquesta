@@ -1,9 +1,10 @@
-// Conexiones de la interfaz con el navegador: tema y atajos de teclado.
+// Conexiones de la interfaz con el navegador (tema y atajos de teclado) y entre stores.
 import { setTerminalTheme } from '@renderer/components/terminal/terminalController'
 import { resolveTheme } from '@renderer/lib/theme'
 import { agentPalette } from '@renderer/lib/agentColors'
 import { allowedWhileTyping, isMacPlatform, isTextField, matchShortcut } from '@renderer/lib/shortcuts'
 import { useStore } from './store'
+import { useSettingsStore } from './settingsStore'
 
 /**
  * Aplica el tema de los ajustes: `data-theme` en `<html>` (tokens de `styles.css`) y el de las terminales.
@@ -54,4 +55,12 @@ export function connectShortcuts(): () => void {
   }
   window.addEventListener('keydown', onKeyDown, true)
   return () => window.removeEventListener('keydown', onKeyDown, true)
+}
+
+/** Abrir los ajustes de un proyecto (se ven en el centro, sobre las terminales) vuelve a la vista Terminales. */
+export function connectCenterMode(): () => void {
+  return useSettingsStore.subscribe((state, prev) => {
+    const opened = state.openFor !== null && (state.openFor !== prev.openFor || state.section !== prev.section)
+    if (opened) useStore.getState().setCenterMode('terminals')
+  })
 }

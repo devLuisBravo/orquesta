@@ -218,6 +218,149 @@ textarea {
   }
 }
 
+/* Vista «Agentes»: tarjetas de estado. --s es el color del estado; anillo (borde interior) y tinte de fondo
+   graduados: te necesita y error, marcados; terminado y trabajando, claros; visto y en espera, atenuados.
+   Altura fija (ni el estado ni el borrador la cambian). Estático: sin transiciones ni animaciones. */
+@layer components {
+  .tone-needs {
+    --s: var(--color-status-needs-input);
+  }
+  .tone-error {
+    --s: var(--color-status-error);
+  }
+  .tone-done {
+    --s: var(--color-status-done);
+  }
+  .tone-work,
+  .tone-wait {
+    --s: var(--color-status-working);
+  }
+  .tone-seen {
+    --s: color-mix(in srgb, var(--color-status-done) 45%, var(--color-status-idle));
+  }
+  .tone-idle {
+    --s: var(--color-status-idle);
+  }
+  .tone-closed {
+    --s: var(--color-status-closing);
+  }
+
+  .agent-tile {
+    --ring: 4%;
+    --tint: 0%;
+    --rc: var(--color-fg);
+    position: relative;
+    display: flex;
+    min-width: 0;
+    height: 80px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    border-radius: 8px;
+    padding: 9px 12px;
+    text-align: left;
+    background: color-mix(in srgb, var(--s, transparent) var(--tint), var(--color-panel));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rc) var(--ring), transparent);
+  }
+  .agent-tile:hover {
+    background: color-mix(in srgb, var(--s, transparent) calc(var(--tint) + 4%), var(--color-raised));
+  }
+  .agent-tile.tone-needs,
+  .agent-tile.tone-error {
+    --rc: var(--s);
+    --ring: 62%;
+    --tint: 9%;
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--s) 62%, transparent),
+      0 0 0 3px color-mix(in srgb, var(--s) 9%, transparent);
+  }
+  .agent-tile.tone-done {
+    --rc: var(--s);
+    --ring: 34%;
+    --tint: 5%;
+  }
+  .agent-tile.tone-work,
+  .agent-tile.tone-wait {
+    --rc: var(--s);
+    --ring: 20%;
+    --tint: 3%;
+  }
+  .agent-tile.tone-seen {
+    --rc: var(--s);
+    --ring: 12%;
+  }
+  .agent-tile.tone-idle,
+  .agent-tile.tone-closed {
+    --ring: 3%;
+    background: color-mix(in srgb, var(--color-panel) 70%, var(--color-bg));
+  }
+  .agent-tile.tone-idle:hover,
+  .agent-tile.tone-closed:hover {
+    background: var(--color-raised);
+  }
+  .agent-tile.tone-idle .agent-tile-name,
+  .agent-tile.tone-closed .agent-tile-name {
+    color: color-mix(in srgb, var(--color-fg) 72%, var(--color-bg));
+  }
+  .agent-tile.tone-closed {
+    opacity: 0.6;
+  }
+  /* Abierta en el minimodal: anillo claro (sin cambiar el tamaño). */
+  .agent-tile.is-open {
+    background: var(--color-raised);
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--s, var(--color-fg)) 85%, var(--color-fg)),
+      0 0 0 3px color-mix(in srgb, var(--s, var(--color-fg)) 16%, transparent);
+  }
+  .agent-tile.is-open.tone-idle,
+  .agent-tile.is-open.tone-seen,
+  .agent-tile.is-open.tone-closed {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-fg) 50%, transparent);
+  }
+  .agent-tile-name {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+    color: var(--color-fg);
+  }
+
+  /* Punto de estado de 7 px: relleno; hueco en «esperando» (volverá a trabajar solo) y apagado al cerrar. */
+  .agent-tile-dot {
+    width: 7px;
+    height: 7px;
+    flex-shrink: 0;
+    border-radius: 9999px;
+    background: var(--s);
+  }
+  .agent-tile-dot.tone-seen,
+  .agent-tile-dot.tone-idle {
+    opacity: 0.75;
+  }
+  .agent-tile-dot.tone-wait,
+  .agent-tile-dot.tone-closed {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--s);
+  }
+
+  /* Etiqueta del estado, en su color; atenuada en visto, en espera y cerrado. */
+  .agent-tile-verb {
+    font-weight: 600;
+    color: var(--s, var(--color-muted));
+  }
+  .agent-tile-verb.tone-seen {
+    font-weight: 400;
+  }
+  .agent-tile-verb.tone-idle {
+    color: color-mix(in srgb, var(--color-status-idle) 80%, transparent);
+  }
+  .agent-tile-verb.tone-closed {
+    color: var(--color-dim);
+  }
+}
+
 /* Deslizador de volumen */
 input[type='range'].volume {
   accent-color: var(--color-accent);
@@ -229,3 +372,17 @@ input[type='range'].volume {
   transition: none;
 }
 
+
+/* El minimodal de la vista «Agentes» recibe el foco al abrirse (no el cuadro de texto): es la capa entera,
+   sin anillo de foco; conserva su sombra de capa flotante. El campo vacío, igual. */
+.agent-popover:focus-visible {
+  outline: none;
+  box-shadow:
+    inset 0 1px 0 var(--edge),
+    0 0 0 1px color-mix(in srgb, var(--color-accent) 8%, transparent),
+    0 18px 48px -12px var(--shade);
+}
+.agent-field:focus-visible {
+  outline: none;
+  box-shadow: none;
+}

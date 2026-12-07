@@ -38,7 +38,10 @@ export interface Env {
   userData: string
   /** Carpeta temporal raíz del perfil y los repos. */
   base: string
-  /** El `claude` falso anota aquí los argumentos de cada arranque (una línea JSON). */
+  /**
+   * El `claude` falso anota aquí los argumentos de cada arranque (una línea JSON con el array) y cada línea
+   * que recibe por su entrada (una línea JSON `{ "input": … }`).
+   */
   claudeLog: string
 }
 
@@ -140,14 +143,27 @@ export async function selectProject(page: Page): Promise<void> {
   await page.getByRole('button', { name: /repo-e2e/ }).click()
 }
 
-/** Argumentos de cada arranque del `claude` falso (xterm 6 pinta en canvas: el texto no está en el DOM). */
-export function claudeLaunches(env: Env): string[][] {
+function claudeLog(env: Env): unknown[] {
   try {
     return readFileSync(env.claudeLog, 'utf8')
       .split(/\r?\n/)
       .filter(Boolean)
-      .map((line) => JSON.parse(line) as string[])
+      .map((line) => JSON.parse(line) as unknown)
   } catch {
     return []
   }
+}
+
+/** Argumentos de cada arranque del `claude` falso (xterm 6 pinta en canvas: el texto no está en el DOM). */
+export function claudeLaunches(env: Env): string[][] {
+  return claudeLog(env).filter((entry): entry is string[] => Array.isArray(entry))
+}
+
+/** Líneas que ha recibido el `claude` falso por su entrada (lo que se le teclea y se envía con Enter). */
+export function claudeInputs(env: Env): string[] {
+  return claudeLog(env).flatMap((entry) =>
+    entry !== null && typeof entry === 'object' && 'input' in entry && typeof entry.input === 'string'
+      ? [entry.input]
+      : []
+  )
 }

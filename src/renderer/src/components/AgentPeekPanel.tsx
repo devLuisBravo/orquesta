@@ -1,11 +1,8 @@
 import { useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore } from '@renderer/state/store'
-import { useNow } from '@renderer/lib/clock'
-import { seenState, stateLabel, STATE_STYLE } from '@renderer/lib/agentState'
-import { agentPlace } from '@renderer/lib/tray'
+import { seenState } from '@renderer/lib/agentState'
 import { peekBody, placePeek, type PeekSide } from '@renderer/lib/peek'
-import { AgentStateIcon } from './AgentStateIcon'
 import { VoiceButton } from './VoiceButton'
 
 interface AgentPeekPanelProps {
@@ -17,20 +14,14 @@ interface AgentPeekPanelProps {
   panelRef: React.RefObject<HTMLDivElement | null>
   onPointerEnter: () => void
   onPointerLeave: () => void
-  /**
-   * `full` (lista «Agentes»): cabecera con estado, sitio y tiempo, y «Abrir».
-   * `summary` (chip de la tarjeta): solo el nombre, el resumen y el mensaje completo.
-   */
-  variant: 'full' | 'summary'
-  /** «Abrir»: lo mismo que el clic en la fila. Solo en `full`. */
-  onOpen?: () => void
   width?: number
   maxHeight?: number
 }
 
 /**
- * Vistazo a un agente en un panel flotante: resumen (o último mensaje, o una línea según el estado) y el
- * 🎤 para contestarle sin abrirlo. Montarlo solo mientras está abierto.
+ * Vistazo al resumen de un agente en un panel flotante (chip «Resumen» de su tarjeta): el nombre, el
+ * resumen (o último mensaje, o una línea según el estado), el mensaje completo y el 🎤 para contestarle sin
+ * abrirlo. Montarlo solo mientras está abierto.
  */
 export function AgentPeekPanel({
   agentId,
@@ -39,8 +30,6 @@ export function AgentPeekPanel({
   panelRef,
   onPointerEnter,
   onPointerLeave,
-  variant,
-  onOpen,
   width = 360,
   maxHeight = 440
 }: AgentPeekPanelProps): React.JSX.Element | null {
@@ -73,7 +62,7 @@ export function AgentPeekPanel({
     <div
       ref={panelRef}
       role="dialog"
-      aria-label={variant === 'summary' ? `Resumen: ${agent.record.title}` : agent.record.title}
+      aria-label={`Resumen: ${agent.record.title}`}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
       className={`floating fixed z-40 flex flex-col gap-2 overflow-hidden rounded-md border border-line bg-panel p-3 text-fg ${
@@ -81,26 +70,15 @@ export function AgentPeekPanel({
       }`}
       style={{ top: position?.top ?? 0, left: position?.left ?? 0, width, maxHeight }}
     >
-      <PeekContent key={agentId} agentId={agentId} variant={variant} onOpen={onOpen} />
+      <PeekContent key={agentId} agentId={agentId} />
     </div>,
     document.body
   )
 }
 
-function PeekContent({
-  agentId,
-  variant,
-  onOpen
-}: {
-  agentId: string
-  variant: 'full' | 'summary'
-  onOpen?: () => void
-}): React.JSX.Element | null {
+function PeekContent({ agentId }: { agentId: string }): React.JSX.Element | null {
   const agent = useStore((s) => s.agents.find((a) => a.record.id === agentId))
   const seenSince = useStore((s) => s.seenDone[agentId])
-  const spaces = useStore((s) => s.spaces)
-  const windows = useStore((s) => s.isWindows())
-  const now = useNow()
   const [expanded, setExpanded] = useState(false)
   if (!agent) return null
 
@@ -111,21 +89,7 @@ function PeekContent({
 
   return (
     <>
-      {variant === 'full' ? (
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <AgentStateIcon state={state} className="size-4" />
-            <span className="min-w-0 truncate text-[13px] font-medium text-fg">{record.title}</span>
-          </div>
-          <div className="flex min-w-0 items-center gap-1.5 pl-[22px] text-[11px]">
-            <span className="min-w-0 truncate text-dim">{agentPlace(record.projectPath, spaces, windows)}</span>
-            <span className="text-dim">·</span>
-            <span className={`shrink-0 tabular-nums ${STATE_STYLE[state].text}`}>{stateLabel(state, runtime, now)}</span>
-          </div>
-        </div>
-      ) : (
-        <span className="section-label truncate">{record.title}</span>
-      )}
+      <span className="section-label truncate">{record.title}</span>
 
       {body.kind === 'summary' && <p className="text-sm leading-snug text-fg select-text">{body.text}</p>}
       {body.kind === 'message' && !expanded && (
@@ -154,15 +118,6 @@ function PeekContent({
           </button>
         )}
         <span className="ml-auto flex items-center gap-1">
-          {variant === 'full' && onOpen && (
-            <button
-              type="button"
-              onClick={onOpen}
-              className="rounded px-2 py-1 text-[11px] text-muted hover:bg-hover hover:text-fg"
-            >
-              Abrir
-            </button>
-          )}
           <VoiceButton agentId={agentId} agentTitle={record.title} label="Contestar" />
         </span>
       </div>

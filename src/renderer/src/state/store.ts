@@ -19,13 +19,13 @@ import {
 import { errorMessage, getApi } from '@renderer/lib/api'
 import { baseName, isAlive } from '@renderer/lib/format'
 import { markSeen, needsInputCount, seenAfterChange, type SeenDone } from '@renderer/lib/agentState'
-import { nextPendingAgent } from '@renderer/lib/tray'
+import { nextPendingAgent } from '@renderer/lib/pending'
 import { waitForState } from '@renderer/lib/waitFor'
 import { drawBadge } from '@renderer/lib/badge'
 import { playSound } from '@renderer/lib/sounds'
 import { belongsToSpace, detectWindows, normalizePath, samePath, spaceOfProject } from '@renderer/lib/paths'
 import { isServerActive } from '@renderer/lib/servers'
-import { getLastTerminalSize } from '@renderer/lib/terminalBus'
+import { getLastTerminalSize, terminalSource } from '@renderer/lib/terminalBus'
 import * as panes from '@renderer/lib/panes'
 import type { AppSettingsSection } from '@renderer/lib/appSettings'
 import { agentDefaults, launchRequest, renamedTitle } from '@renderer/lib/newAgent'
@@ -39,6 +39,7 @@ import {
   toSavedLayout,
   UI_STORAGE_KEY,
   visibleLayout,
+  type CenterMode,
   type RightTab,
   type SavedLayout,
   type SavedUi
@@ -58,6 +59,8 @@ import { setAgentInputListener } from '@renderer/lib/terminalBus'
 import { dropOrphanLogins, setupTaskKey, upsertTask } from '@renderer/lib/setup'
 import { globalAccount } from '@renderer/lib/account'
 import type { ShortcutAction } from '@renderer/lib/shortcuts'
+import { REPLY_ENTER_DELAY_MS, REPLY_SUBMIT, replyInput } from '@renderer/lib/reply'
+import { useAgentsViewStore } from './agentsViewStore'
 import type { ResolvedTheme } from '@renderer/lib/theme'
 
 export interface ConfirmOptions {
@@ -134,6 +137,12 @@ interface OrquestaState {
   terminalEpoch: Record<string, number>
   /** Pestaña del panel derecho. */
   rightTab: RightTab
+  /**
+   * Qué se ve en el centro: las terminales (rejilla del proyecto) o la vista «Agentes» (tarjetas de todos
+   * los agentes vivos). Mostrar algo en un panel (un agente, un servidor, una tarea, los ajustes) vuelve a
+   * las terminales.
+   */
+  centerMode: CenterMode
   /** Registros guardados que no están en esta sesión: dormidos (y archivados antiguos, que no se muestran). */
   history: AgentRecord[]
   /**
@@ -259,6 +268,7 @@ interface OrquestaState {
   openNewAgent(projectPath: string): void
   closeNewAgent(): void
   setRightTab(tab: RightTab): void
+  setCenterMode(mode: CenterMode): void
 
   loadHistory(): Promise<void>
   /** `claude --resume` y lo abre en su sitio de antes (o al lado). Los errores van a `notice`. */
@@ -295,10 +305,28 @@ interface OrquestaState {
   settleVoice(): void
   /** Se escribió en la terminal de un agente: si es el que graba y se paró o canceló a mano, a reposo. */
   noteTerminalInput(agentId: string, data: string): void
+  /** Marca como visto el terminado actual del agente (p. ej. al abrir su minimodal). */
+  markAgentSeen(agentId: string): void
+  /**
+   * Responde a un agente sin abrir su terminal: teclea el texto en su PTY y pulsa Enter. false si no se
+   * envió (texto vacío o el agente no está en marcha).
+   */
+  sendText(agentId: string, text: string): Promise<boolean>
 }
 
 function windowHasFocus(): boolean {
   return typeof document !== 'undefined' && document.hasFocus()
+}
+
+/**
+ * Lo que mira `seenAfterChange`: el agente del panel con foco solo cuenta si las terminales están a la vista
+ * (en la vista «Agentes» su terminal está oculta y su terminado sigue sin ver).
+ */
+function visibleFocus(state: Pick<OrquestaState, 'centerMode' | 'activeAgentId' | 'agents'>): {
+  activeAgentId: string | null
+  agents: AgentInfo[]
+} {
+  return { activeAgentId: state.centerMode === 'terminals' ? state.activeAgentId : null, agents: state.agents }
 }
 
 function applySpaces(state: SpacesState): Pick<OrquestaState, 'spaces' | 'activeSpaceId'> {
@@ -466,7 +494,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       const merged = { ...state, ...patch }
       const synced = { ...patch, ...syncPanes(merged) }
       const next = { ...merged, ...synced }
-      const seenDone = seenAfterChange(next.seenDone, state, next, windowHasFocus())
+      const seenDone = seenAfterChange(next.seenDone, visibleFocus(state), visibleFocus(next), windowHasFocus())
       return seenDone === next.seenDone ? synced : { ...synced, seenDone }
     })
   }
@@ -484,6 +512,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       return {
         selectedProjectPath,
         centerProc: null,
+        centerMode: 'terminals',
         paneLayouts: {
           ...state.paneLayouts,
           [layoutKey(state, projectPath)]: op(layoutOf(state, projectPath), item)
@@ -541,6 +570,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         agents: [...state.agents.filter((a) => a.record.id !== info.record.id), info],
         selectedProjectPath,
         centerProc: null,
+        centerMode: 'terminals',
         paneLayouts: {
           ...state.paneLayouts,
           [key]: restorePosition(layoutOf(state, projectPath), state.paneMemory[key] ?? [], item)
@@ -580,6 +610,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     paneMemory: {},
     terminalEpoch: {},
     rightTab: savedUi?.rightTab ?? 'agents',
+    centerMode: savedUi?.centerMode ?? 'terminals',
     history: [],
     historyLoaded: false,
     lastSessionDismissed: false,
@@ -687,7 +718,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         const { cols, rows } = procSize()
         const info = await getApi().setup.run(task, cols, rows)
         get().upsertSetupTask(info)
-        if (showInCenter) set({ centerProc: { kind: 'setup', id: info.id } })
+        if (showInCenter) set({ centerProc: { kind: 'setup', id: info.id }, centerMode: 'terminals' })
       } catch (err) {
         set({ notice: errorMessage(err) })
       }
@@ -698,7 +729,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         const { cols, rows } = procSize()
         const info = await getApi().accounts.login(accountId, cols, rows)
         get().upsertSetupTask(info)
-        if (showInCenter) set({ centerProc: { kind: 'setup', id: info.id } })
+        if (showInCenter) set({ centerProc: { kind: 'setup', id: info.id }, centerMode: 'terminals' })
         return info
       } catch (err) {
         set({ notice: errorMessage(err) })
@@ -1022,7 +1053,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     },
 
     showProc(proc) {
-      set({ centerProc: proc })
+      set({ centerProc: proc, centerMode: 'terminals' })
     },
 
     backToAgent() {
@@ -1141,6 +1172,10 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
 
     setRightTab(tab) {
       set({ rightTab: tab })
+    },
+
+    setCenterMode(mode) {
+      if (get().centerMode !== mode) set({ centerMode: mode })
     },
 
     async loadHistory() {
@@ -1284,9 +1319,12 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         case 'project-settings':
           if (project) useSettingsStore.getState().open(project)
           return
-        case 'close-agent':
-          if (state.activeAgentId) void state.closeOrDismissAgent(state.activeAgentId)
+        case 'close-agent': {
+          // En la vista «Agentes», el de la tarjeta (o el minimodal) con el foco; pide confirmación con su nombre.
+          const id = state.centerMode === 'agents' ? keyboardFocusedAgentId() : state.activeAgentId
+          if (id) void state.closeOrDismissAgent(id)
           return
+        }
         case 'open-beside': {
           const id = keyboardFocusedAgentId() ?? state.activeAgentId
           if (!id) return
@@ -1295,10 +1333,20 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
           return
         }
         case 'next-pending': {
+          if (state.centerMode === 'agents') {
+            // Sin salir de la vista: abre el minimodal del siguiente pendiente (tras el abierto, si lo hay).
+            const view = useAgentsViewStore.getState()
+            const id = nextPendingAgent(state.agents, state.seenDone, view.openId)
+            if (id) view.open(id)
+            return
+          }
           const id = nextPendingAgent(state.agents, state.seenDone, state.activeAgentId)
           if (id) state.activateAgent(id)
           return
         }
+        case 'toggle-center':
+          state.setCenterMode(state.centerMode === 'agents' ? 'terminals' : 'agents')
+          return
       }
     },
 
@@ -1351,6 +1399,26 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       if (state.recordingAgentId !== agentId || !stopsVoice(data)) return
       set(VOICE_IDLE)
       scheduleVoiceReset(VOICE_IDLE)
+    },
+
+    markAgentSeen(agentId) {
+      const state = get()
+      const seenDone = markSeen(state.seenDone, state.agents.find((a) => a.record.id === agentId))
+      if (seenDone !== state.seenDone) set({ seenDone })
+    },
+
+    async sendText(agentId, text) {
+      const running = (): boolean =>
+        get().agents.find((a) => a.record.id === agentId)?.runtime.status === 'running'
+      const input = replyInput(text)
+      if (input === null || !running()) return false
+      // El mismo camino que la terminal: cuenta como escribirle (visto, y para el dictado si graba).
+      const source = terminalSource('agent', agentId)
+      source.write(input)
+      await new Promise((resolve) => setTimeout(resolve, REPLY_ENTER_DELAY_MS))
+      if (!running()) return false
+      source.write(REPLY_SUBMIT)
+      return true
     }
   }
 })
@@ -1559,6 +1627,7 @@ export function connectUiMemory(): () => void {
     const ui: SavedUi = {
       selectedProjectPath: state.selectedProjectPath,
       rightTab: state.rightTab,
+      centerMode: state.centerMode,
       layouts: savedLayouts(state),
       projectUsedAt: trimUsedAt(state.projectUsedAt)
     }
@@ -1573,6 +1642,7 @@ export function connectUiMemory(): () => void {
     if (
       state.selectedProjectPath === prev.selectedProjectPath &&
       state.rightTab === prev.rightTab &&
+      state.centerMode === prev.centerMode &&
       state.paneLayouts === prev.paneLayouts &&
       state.paneMemory === prev.paneMemory &&
       state.projectUsedAt === prev.projectUsedAt

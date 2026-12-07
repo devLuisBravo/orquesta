@@ -11,7 +11,7 @@ import {
   connectVoice,
   useStore
 } from '@renderer/state/store'
-import { connectShortcuts, connectTheme } from '@renderer/state/connect'
+import { connectCenterMode, connectShortcuts, connectTheme } from '@renderer/state/connect'
 import { connectUpdates } from '@renderer/state/updateStore'
 import { errorMessage } from '@renderer/lib/api'
 import { TopBar } from '@renderer/components/layout/TopBar'
@@ -48,6 +48,7 @@ export default function App(): React.JSX.Element {
         connectUiMemory,
         connectTheme,
         connectShortcuts,
+        connectCenterMode,
         connectUpdates,
         connectVoice
       ]) {

@@ -76,10 +76,65 @@ if (resumeAt !== -1 && String(args[resumeAt + 1] ?? '').includes('deadbeef')) {
 console.log(`FAKE-CLAUDE ARGS ${JSON.stringify(args)}`)
 process.stdout.write('> ')
 
+// Hooks como los de Claude Code (al servidor de Orquesta, con su token): para ver estados sin modelo.
+const sessionAt = args.indexOf('--session-id')
+const sessionId = sessionAt === -1 ? undefined : args[sessionAt + 1]
+async function hook(event, body = {}) {
+  const port = process.env.ORQUESTA_PORT
+  if (!port) return
+  try {
+    await fetch(`http://127.0.0.1:${port}/hook/${event}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${process.env.ORQUESTA_TOKEN ?? ''}`,
+        'X-Orquesta-Agent': process.env.ORQUESTA_AGENT_ID ?? ''
+      },
+      body: JSON.stringify({ session_id: sessionId, hook_event_name: event, ...body })
+    })
+  } catch {
+    // Sin servidor de hooks: no pasa nada.
+  }
+}
+
+/**
+ * Órdenes para los tests (se escriben como un prompt): `fake:working`, `fake:done <mensaje>`,
+ * `fake:needs`, `fake:waiting` y `fake:error`. Mandan los hooks que mandaría Claude Code.
+ */
+async function fakeCommand(name, rest) {
+  switch (name) {
+    case 'working':
+      return hook('UserPromptSubmit', { prompt: rest || 'trabajo' })
+    case 'done':
+      await hook('UserPromptSubmit', { prompt: 'trabajo' })
+      return hook('Stop', { last_assistant_message: rest || 'Hecho.', background_tasks: [] })
+    case 'needs':
+      await hook('UserPromptSubmit', { prompt: 'trabajo' })
+      return hook('Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' })
+    case 'waiting':
+      await hook('UserPromptSubmit', { prompt: 'trabajo' })
+      return hook('Stop', {
+        last_assistant_message: rest || 'Sigo en segundo plano.',
+        background_tasks: [{ type: 'subagent', description: 'Revisar los tests' }]
+      })
+    case 'error':
+      await hook('UserPromptSubmit', { prompt: 'trabajo' })
+      return hook('StopFailure', { error: 'rate_limit' })
+  }
+}
+
+// eslint-disable-next-line no-control-regex
+const PASTE_MARKS = /\x1b\[20[01]~/g
+
 const rl = createInterface({ input: process.stdin })
 rl.on('line', (line) => {
-  console.log(`eco: ${line}`)
+  // Lo recibido, sin las marcas de pegado: los tests lo leen del registro (una línea JSON con `input`).
+  const text = line.replace(PASTE_MARKS, '')
+  if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ input: text })}\n`)
+  console.log(`eco: ${text}`)
   process.stdout.write('> ')
+  const command = /^fake:(\w+)\s*(.*)$/.exec(text.trim())
+  if (command) void fakeCommand(command[1], command[2])
 })
 rl.on('close', () => process.exit(0))
 // Mantiene el proceso vivo aunque stdin no emita nada.

@@ -4,7 +4,7 @@ import type { ElectronApplication, Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { claudeLaunches, cleanupEnvs, close, createEnv, launch, selectProject } from './helpers'
+import { claudeInputs, claudeLaunches, cleanupEnvs, close, createEnv, launch, selectProject } from './helpers'
 import type { Env, SeedAgent } from './helpers'
 
 let env: Env
@@ -64,7 +64,7 @@ test('3. renombrar un agente', async () => {
   const page = await start()
   await selectProject(page)
   await page.getByRole('button', { name: 'Nuevo agente', exact: true }).last().click()
-  // El título del panel (clic para renombrar); el de la lista de la izquierda solo salta al agente.
+  // El título del panel del centro (clic para renombrar).
   await page.getByRole('main').getByText('Agente 1', { exact: true }).click()
   const input = page.getByRole('textbox', { name: 'Nuevo título del agente' })
   await input.fill('Revisor')
@@ -332,6 +332,92 @@ test('12. cuentas: añadir «Trabajo» en Ajustes, verla abajo y al crear un age
     .poll(() => savedAccounts(env)?.agents.find((a) => a.accountId)?.accountId, { timeout: 10_000 })
     .toBe(trabajo!.id)
   await expect(page.locator('[data-agent-card]').getByText('Trabajo', { exact: true })).toBeVisible()
+})
+
+test('13. vista Agentes: tarjeta con su estado, minimodal, responder con texto y doble clic a su terminal', async () => {
+  const page = await start()
+  await selectProject(page)
+  await page.getByRole('button', { name: 'Nuevo agente', exact: true }).last().click()
+  await expect.poll(() => claudeLaunches(env).length, { timeout: 30_000 }).toBeGreaterThan(0)
+  // La columna izquierda ya no lista los agentes (la vista Agentes la sustituye): spaces, repos y cuentas.
+  const left = page.locator('aside').first()
+  await expect(left.getByRole('region', { name: 'Cuentas' })).toBeVisible()
+  await expect(left.getByText('Agente 1', { exact: true })).toHaveCount(0)
+
+  // Interruptor de la cabecera: Terminales | Agentes.
+  const header = page.getByRole('banner')
+  const terminals = header.getByRole('radio', { name: /Terminales/ })
+  const agents = header.getByRole('radio', { name: /Agentes/ })
+  await expect(terminals).toHaveAttribute('aria-checked', 'true')
+  await agents.click()
+  await expect(agents).toHaveAttribute('aria-checked', 'true')
+
+  // Una tarjeta por agente vivo, agrupada por space, con su estado y su repo.
+  const field = page.locator('[data-center="agents"]')
+  await expect(field.getByRole('region', { name: 'space-e2e' })).toBeVisible()
+  const card = field.locator('[data-card]').filter({ hasText: 'Agente 1' })
+  await expect(card).toHaveCount(1)
+  await expect(card).toContainText('En espera')
+  await expect(card).toContainText('repo-e2e')
+  const agentId = (await card.getAttribute('data-card'))!
+
+  // Clic: minimodal de ese agente. Borrador: se queda al cerrar (✎ en la tarjeta) y vuelve al abrir.
+  await card.click()
+  const pop = page.getByRole('dialog', { name: 'Agente Agente 1' })
+  await expect(pop).toBeVisible()
+  await expect(pop).toContainText('repo-e2e · space-e2e')
+  const input = pop.getByRole('textbox', { name: 'Mensaje para Agente 1' })
+  await input.fill('hola desde la vista Agentes')
+  await page.keyboard.press('Escape')
+  await expect(pop).toHaveCount(0)
+  await expect(card).toContainText('✎')
+  await card.click()
+  await expect(input).toHaveValue('hola desde la vista Agentes')
+
+  // Enviar: el texto se teclea en su terminal con Enter (el `claude` falso lo recibe como una línea).
+  await pop.getByRole('button', { name: 'Enviar' }).click()
+  await expect.poll(() => claudeInputs(env), { timeout: 15_000 }).toContain('hola desde la vista Agentes')
+  await expect(input).toHaveValue('')
+  await expect(pop.getByText('Enviado ✓')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(card).not.toContainText('✎')
+
+  // Errores: cuentan como «te necesitan» en la cabecera y en el resumen.
+  type Bridge = { orquesta: { agents: { write(id: string, data: string): void } } }
+  const write = (data: string): Promise<void> =>
+    page.evaluate(([id, d]) => (globalThis as unknown as Bridge).orquesta.agents.write(id, d), [agentId, data] as const)
+  await write('fake:error\r')
+  await expect(card).toContainText('Error')
+  await expect(agents).toContainText('1')
+  await expect(field).toContainText('1 te necesita')
+  // Ctrl+Mayús+J («siguiente que te necesita»), sin salir de la vista: abre su minimodal.
+  await page.keyboard.press('Control+Shift+J')
+  await expect(pop).toBeVisible()
+  await expect(agents).toHaveAttribute('aria-checked', 'true')
+  await page.keyboard.press('Escape')
+  await expect(pop).toHaveCount(0)
+
+  // Termina con la vista Agentes delante: sigue «Terminado» (sin ver) aunque sea el agente del panel con foco…
+  await write('fake:done Resumen: tests en verde y PR listo\r')
+  await expect(card).toContainText('Terminado')
+  await expect(field).toContainText('1 listo')
+  // …y abrir su minimodal lo deja «Visto», con el resumen del hook Stop.
+  await card.click()
+  await expect(pop).toContainText('tests en verde y PR listo')
+  await expect(card).toContainText('Visto')
+  await page.keyboard.press('Escape')
+
+  // Doble clic: vuelve a Terminales con ese agente enfocado en su panel.
+  await card.dblclick()
+  await expect(terminals).toHaveAttribute('aria-checked', 'true')
+  await expect(page.locator('[data-card]')).toHaveCount(0)
+  await expect(page.getByRole('main').getByText('Agente 1', { exact: true })).toBeVisible()
+
+  // Atajo para alternar.
+  await page.keyboard.press('Control+Shift+A')
+  await expect(agents).toHaveAttribute('aria-checked', 'true')
+  await page.keyboard.press('Control+Shift+A')
+  await expect(terminals).toHaveAttribute('aria-checked', 'true')
 })
 
 /** `spaceAccounts` de `orquesta.json` (ids de las cuentas). */

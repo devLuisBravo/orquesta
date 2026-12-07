@@ -12,6 +12,8 @@ export type ShortcutAction =
   | { type: 'open-beside' }
   /** Salta al siguiente agente pendiente: te necesita, error, terminado sin ver (y vuelta a empezar). */
   | { type: 'next-pending' }
+  /** Alterna el centro entre las terminales y la vista «Agentes». */
+  | { type: 'toggle-center' }
 
 export interface KeyLike {
   key: string
@@ -48,9 +50,12 @@ export function isTextField(target: TargetLike | null | undefined): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable === true
 }
 
-/** Mientras se escribe en un campo solo vale Ctrl+, (el resto de teclas son del campo). */
+/**
+ * Mientras se escribe en un campo solo valen Ctrl+, y el cambio de vista (Ctrl+Mayús+A no escribe nada);
+ * el resto de teclas son del campo.
+ */
 export function allowedWhileTyping(action: ShortcutAction): boolean {
-  return action.type === 'project-settings'
+  return action.type === 'project-settings' || action.type === 'toggle-center'
 }
 
 /** Acción de un `keydown`; null si no es un atajo de la app. */
@@ -64,6 +69,9 @@ export function matchShortcut(event: KeyLike, mac: boolean): ShortcutAction | nu
     if (n !== null) return { type: 'agent-n', index: n - 1 }
     if (event.key === ',' || event.code === 'Comma') return { type: 'project-settings' }
   }
+
+  // Cambio de vista: Ctrl+Mayús+A, y en macOS Cmd+Mayús+A (Cmd+A es «seleccionar todo»).
+  if (event.shiftKey && letter(event, 'a')) return { type: 'toggle-center' }
 
   // En macOS, Cmd+N/W/D/J (con o sin Mayús); en el resto, siempre con Mayús (Ctrl+J es salto de línea en
   // el prompt de Claude Code).
@@ -90,8 +98,14 @@ export function shortcutList(mac: boolean): ShortcutHelp[] {
     { keys: `${plain},`, label: 'Ajustes del proyecto' },
     { keys: `${mod}W`, label: 'Cerrar el agente del panel con foco' },
     { keys: `${mod}D`, label: 'Abrir al lado el agente con foco' },
-    { keys: nextPendingKeys(mac), label: 'Siguiente agente que te necesita (o terminado sin ver)' }
+    { keys: nextPendingKeys(mac), label: 'Siguiente agente que te necesita (o terminado sin ver)' },
+    { keys: toggleCenterKeys(mac), label: 'Alternar entre Terminales y Agentes' }
   ]
+}
+
+/** Tecla del cambio de vista Terminales | Agentes, para mostrarla en la interfaz. */
+export function toggleCenterKeys(mac: boolean): string {
+  return mac ? '⌘⇧A' : 'Ctrl+Mayús+A'
 }
 
 /** Tecla del atajo «siguiente que me necesita», para mostrarla en la interfaz. */

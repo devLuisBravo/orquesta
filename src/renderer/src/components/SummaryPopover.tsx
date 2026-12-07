@@ -42,7 +42,6 @@ export function SummaryPopover({ agentId, summary }: SummaryPopoverProps): React
           panelRef={peek.panelRef}
           onPointerEnter={peek.cancelClose}
           onPointerLeave={peek.hoverOut}
-          variant="summary"
           width={380}
         />
       )}

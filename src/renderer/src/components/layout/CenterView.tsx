@@ -22,6 +22,7 @@ import { VoiceButton } from '../VoiceButton'
 import { TerminalView } from '../terminal/TerminalView'
 import { NewAgentAccountLine } from '../accounts/NewAgentAccountLine'
 import { SettingsView } from '../settings/SettingsView'
+import { AgentsView } from '../agentsView/AgentsView'
 
 const headerButton = 'rounded px-2 py-0.5 text-muted hover:bg-hover hover:text-fg disabled:opacity-40'
 const iconButton =
@@ -414,7 +415,8 @@ function PaneFrame({
  * Centro: rejilla de hasta seis paneles (agentes o salida de servidores) del proyecto seleccionado.
  * Todas las terminales siguen montadas en un mismo contenedor: las de un panel se colocan en el
  * rectángulo de su celda y las demás quedan ocultas. Encima pueden ir los ajustes del proyecto o la
- * terminal de una tarea de bienvenida.
+ * terminal de una tarea de bienvenida. En la vista «Agentes», las tarjetas lo cubren todo: las terminales
+ * siguen montadas pero ocultas (en pausa) y los ajustes abiertos no pierden nada.
  */
 export function CenterView(): React.JSX.Element {
   // Ids y estado del proceso (alineados por índice): lo único de los agentes que necesita la rejilla.
@@ -429,12 +431,13 @@ export function CenterView(): React.JSX.Element {
   const focusPane = useStore((s) => s.focusPane)
   const terminalEpoch = useStore((s) => s.terminalEpoch)
   const settingsFor = useSettingsStore((s) => s.openFor)
+  const agentsMode = useStore((s) => s.centerMode === 'agents')
 
   const setupList = Object.values(setupTasks)
   const viewedSetup =
     centerProc?.kind === 'setup' ? (setupList.find((t) => t.id === centerProc.id) ?? null) : null
   const showSettings = selectedProjectPath !== null && settingsFor === selectedProjectPath
-  const covered = viewedSetup !== null || showSettings
+  const covered = agentsMode || viewedSetup !== null || showSettings
   const mountedServers = servers.filter((s) => openedServerIds.includes(s.config.id))
 
   const resolved = layout.panes.map((pane) => resolvePane(pane, agentIds, agentStatuses, servers))
@@ -453,7 +456,7 @@ export function CenterView(): React.JSX.Element {
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-bg">
-      {viewedSetup && <SetupHeader info={viewedSetup} />}
+      {viewedSetup && !agentsMode && <SetupHeader info={viewedSetup} />}
 
       <Notice />
 
@@ -512,8 +515,8 @@ export function CenterView(): React.JSX.Element {
             key={`setup:${task.id}`}
             kind="proc"
             id={task.id}
-            visible={task.id === viewedSetup?.id}
-            focused={task.id === viewedSetup?.id}
+            visible={!agentsMode && task.id === viewedSetup?.id}
+            focused={!agentsMode && task.id === viewedSetup?.id}
             alive={task.status === 'running'}
           />
         ))}
@@ -526,6 +529,8 @@ export function CenterView(): React.JSX.Element {
             />
           </div>
         )}
+
+        {agentsMode && <AgentsView />}
 
         {!covered && layout.panes.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-dim">

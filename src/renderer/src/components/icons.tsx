@@ -32,6 +32,28 @@ export function CloseIcon({ className }: IconProps): React.JSX.Element {
   )
 }
 
+/** Terminal (vista «Terminales» del centro). */
+export function TerminalIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <rect x="2" y="3" width="12" height="10" rx="1.5" />
+      <path d="M5 6.5l2 1.5-2 1.5M8.5 10h2.5" />
+    </svg>
+  )
+}
+
+/** Cuatro tarjetas (vista «Agentes» del centro). */
+export function CardsIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <rect x="2" y="2.5" width="5" height="5" rx="1" />
+      <rect x="9" y="2.5" width="5" height="5" rx="1" />
+      <rect x="2" y="8.5" width="5" height="5" rx="1" />
+      <rect x="9" y="8.5" width="5" height="5" rx="1" />
+    </svg>
+  )
+}
+
 export function GearIcon({ className }: IconProps): React.JSX.Element {
   return (
     <svg {...base} className={className}>

@@ -21,6 +21,7 @@ describe('parseSavedUi', () => {
     const raw = JSON.stringify({
       selectedProjectPath: 'C:\\repos\\a',
       rightTab: 'server',
+      centerMode: 'agents',
       layouts: {
         ok: { panes: [a('1'), s('2'), a('1')], focused: 1, maximized: 7 },
         bad: { panes: [{ kind: 'x', id: '1' }] },
@@ -31,15 +32,17 @@ describe('parseSavedUi', () => {
     expect(parseSavedUi(raw)).toEqual({
       selectedProjectPath: 'C:\\repos\\a',
       rightTab: 'server',
+      centerMode: 'agents',
       layouts: { ok: { panes: [a('1'), s('2')], focused: 1, maximized: null } },
       projectUsedAt: { 'c:/repos/a': 1700000000000 }
     })
   })
 
   it('pone valores por defecto si faltan', () => {
-    expect(parseSavedUi('{"rightTab":"otra"}')).toEqual({
+    expect(parseSavedUi('{"rightTab":"otra","centerMode":"kanban"}')).toEqual({
       selectedProjectPath: null,
       rightTab: 'agents',
+      centerMode: 'terminals',
       layouts: {},
       projectUsedAt: {}
     })

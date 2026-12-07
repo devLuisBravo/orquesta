@@ -1,0 +1,365 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import type { AgentInfo } from '@shared/types'
+import { useStore } from '@renderer/state/store'
+import { useAgentsViewStore } from '@renderer/state/agentsViewStore'
+import { useNow } from '@renderer/lib/clock'
+import { seenState, stateElapsed, waitingDetail, type VisibleState } from '@renderer/lib/agentState'
+import { cardStatus } from '@renderer/lib/agentsView'
+import { accountChipTitle } from '@renderer/lib/account'
+import { baseName } from '@renderer/lib/format'
+import { detectWindows, spaceOfProject } from '@renderer/lib/paths'
+import { peekBody, placePeek } from '@renderer/lib/peek'
+import { replyText } from '@renderer/lib/reply'
+import { BranchIcon } from '../icons'
+import { AccountChip } from '../accounts/AccountChip'
+import { VoiceButton } from '../VoiceButton'
+import { RequestActions } from './RequestActions'
+import { useAgentAccountChip } from './useAgentAccountChip'
+
+/** Separación entre la tarjeta y el minimodal (y margen con los bordes de la ventana). */
+const POP_GAP = 10
+const POP_WIDTH = 400
+
+/** La tarjeta de un agente en el campo. */
+export function cardElement(root: ParentNode | null, agentId: string | null): HTMLElement | null {
+  if (!root || agentId === null) return null
+  return root.querySelector<HTMLElement>(`[data-card="${CSS.escape(agentId)}"]`)
+}
+
+function closeAndFocusCard(agentId: string): void {
+  useAgentsViewStore.getState().close()
+  cardElement(document, agentId)?.focus({ preventScroll: true })
+}
+
+/**
+ * Minimodal de un agente, anclado a su tarjeta (a la derecha si cabe; si no, a la izquierda). Va ligado al
+ * id: si la tarjeta cambia de estado sigue siendo el mismo agente, y si el agente deja de estar vivo se
+ * cierra (nunca salta a otro). Al abrirse el foco va al minimodal, no al cuadro de texto. Se cierra con Esc
+ * (el foco vuelve a la tarjeta), con un clic fuera o con otro clic en su tarjeta.
+ */
+export function AgentPopover({ agentId }: { agentId: string }): React.JSX.Element | null {
+  const title = useStore((s) => s.agents.find((a) => a.record.id === agentId)?.record.title)
+  const tone = useStore((s) => {
+    const agent = s.agents.find((a) => a.record.id === agentId)
+    return agent ? cardStatus(seenState(agent.runtime, s.seenDone[agentId])).tone : null
+  })
+  const exists = title !== undefined
+  const panelRef = useRef<HTMLDivElement>(null)
+  const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
+
+  // Se mide ya pintado (invisible) y se coloca junto a la tarjeta; se recoloca al cambiar de alto, con el
+  // scroll del campo y al cambiar el tamaño de la ventana.
+  useLayoutEffect(() => {
+    const panel = panelRef.current
+    if (!panel) return
+    const place = (): void => {
+      const card = cardElement(document, agentId)
+      if (!card) return
+      const next = placePeek(
+        card.getBoundingClientRect(),
+        { width: panel.offsetWidth, height: panel.offsetHeight },
+        { width: window.innerWidth, height: window.innerHeight },
+        'right',
+        POP_GAP
+      )
+      setPosition((prev) => (prev && prev.top === next.top && prev.left === next.left ? prev : next))
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(panel)
+    window.addEventListener('resize', place)
+    document.addEventListener('scroll', place, true)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', place)
+      document.removeEventListener('scroll', place, true)
+    }
+  }, [agentId, exists])
+
+  useEffect(() => {
+    panelRef.current?.focus({ preventScroll: true })
+  }, [agentId, exists])
+
+  // Un clic fuera lo cierra; en su propia tarjeta no (ese clic ya lo cierra o es un doble clic). Esc lo
+  // cierra esté donde esté el foco (salvo con un diálogo modal delante) y devuelve el foco a la tarjeta.
+  useEffect(() => {
+    const onMouseDown = (e: MouseEvent): void => {
+      const target = e.target
+      if (!(target instanceof Element)) return
+      if (panelRef.current?.contains(target)) return
+      if (target.closest(`[data-card="${CSS.escape(agentId)}"]`)) return
+      useAgentsViewStore.getState().close()
+    }
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
+      if (document.querySelector('[aria-modal="true"]')) return
+      e.preventDefault()
+      closeAndFocusCard(agentId)
+    }
+    document.addEventListener('mousedown', onMouseDown, true)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown, true)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [agentId])
+
+  if (!exists) return null
+  const needsYou = tone === 'needs' || tone === 'error'
+
+  return createPortal(
+    <div
+      ref={panelRef}
+      role="dialog"
+      aria-label={`Agente ${title}`}
+      tabIndex={-1}
+      data-agent-id={agentId}
+      data-pop={agentId}
+      className={`agent-popover floating fixed z-40 flex flex-col overflow-hidden rounded-md border bg-panel text-fg ${
+        needsYou ? (tone === 'error' ? 'border-status-error/30' : 'border-status-needs-input/30') : 'border-line'
+      } ${position ? '' : 'invisible'}`}
+      style={{
+        top: position?.top ?? 0,
+        left: position?.left ?? 0,
+        width: POP_WIDTH,
+        maxHeight: `min(70vh, calc(100vh - ${2 * POP_GAP}px))`
+      }}
+    >
+      <PopoverContent agentId={agentId} />
+    </div>,
+    document.body
+  )
+}
+
+function PopoverContent({ agentId }: { agentId: string }): React.JSX.Element | null {
+  const agent = useStore((s) => s.agents.find((a) => a.record.id === agentId))
+  const seenSince = useStore((s) => s.seenDone[agentId])
+  const markAgentSeen = useStore((s) => s.markAgentSeen)
+  const state = agent ? seenState(agent.runtime, seenSince) : null
+  const since = agent?.runtime.activitySince
+
+  // Abrir el minimodal de un terminado sin ver lo deja «visto» (como enfocar su terminal); también si
+  // termina mientras lo miras con la ventana enfocada.
+  useEffect(() => {
+    if (state === 'done' && document.hasFocus()) markAgentSeen(agentId)
+  }, [state, since, agentId, markAgentSeen])
+
+  if (!agent || !state) return null
+  const alive = agent.runtime.status === 'running'
+  return (
+    <>
+      <PopoverHeader agent={agent} state={state} />
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <PopoverSummary agent={agent} state={state} />
+        {/* Hueco para lo que pide (permiso, pregunta o plan) con sus botones: paso de las peticiones. */}
+        <RequestActions agentId={agentId} state={state} />
+      </div>
+      <ReplyBox agentId={agentId} title={agent.record.title} state={state} alive={alive} />
+    </>
+  )
+}
+
+/** Cabecera inequívoca: título, estado con su tiempo, repo · space (y rama) y cuenta. */
+function PopoverHeader({ agent, state }: { agent: AgentInfo; state: VisibleState }): React.JSX.Element {
+  const space = useStore((s) => spaceOfProject(s.spaces, agent.record.projectPath, detectWindows(s.appInfo?.platform)))
+  const account = useAgentAccountChip(agent.record.id)
+  const now = useNow()
+  const { record, runtime } = agent
+  const status = cardStatus(state)
+  const elapsed = stateElapsed(state, runtime, now)
+  const detail = state === 'waiting' ? waitingDetail(runtime.waiting) : null
+  const repo = baseName(record.projectPath)
+
+  return (
+    <div className="shrink-0 border-b border-line pt-2.5 pr-2.5 pb-2 pl-3">
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-fg" title={record.title}>
+          {record.title}
+        </span>
+        <button
+          type="button"
+          title="Abrir su terminal (o doble clic en la tarjeta)"
+          onClick={() => {
+            useAgentsViewStore.getState().close()
+            useStore.getState().activateAgent(record.id)
+          }}
+          className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-hover hover:text-fg"
+        >
+          Abrir terminal ↗
+        </button>
+      </div>
+      <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] whitespace-nowrap">
+        <span aria-hidden className={`agent-tile-dot tone-${status.tone}`} />
+        <span className={`agent-tile-verb tone-${status.tone} shrink-0`}>
+          {state === 'seen' ? 'Terminado · visto' : status.label}
+        </span>
+        {detail && (
+          <>
+            <span className="text-dim">·</span>
+            <span className="min-w-0 truncate text-dim">{detail}</span>
+          </>
+        )}
+        {elapsed && (
+          <>
+            <span className="text-dim">·</span>
+            <span className="shrink-0 text-dim tabular-nums">{elapsed}</span>
+          </>
+        )}
+      </div>
+      <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pl-[13px] text-[11px] text-muted">
+        <span className="min-w-0 truncate" title={record.projectPath}>
+          {space ? `${repo} · ${space.name}` : repo}
+        </span>
+        {record.branch && (
+          <span className="flex min-w-0 items-center gap-1 text-dim" title={record.branch}>
+            <BranchIcon className="size-3 shrink-0" />
+            <span className="max-w-[160px] truncate">{record.branch}</span>
+          </span>
+        )}
+        {account && <AccountChip name={account.name} title={accountChipTitle(account)} />}
+      </div>
+    </div>
+  )
+}
+
+/** Resumen del hook Stop (o el último mensaje, o una línea según el estado) y «Ver mensaje completo». */
+function PopoverSummary({ agent, state }: { agent: AgentInfo; state: VisibleState }): React.JSX.Element {
+  const [expanded, setExpanded] = useState(false)
+  const body = peekBody(state, agent.runtime)
+  const full = body.kind === 'summary' ? body.fullMessage : body.kind === 'message' && body.long ? body.full : null
+
+  return (
+    <div className="shrink-0 px-3 pt-2.5 pb-3">
+      {body.kind !== 'status' && (
+        <div className="section-label mb-1.5">{body.kind === 'summary' ? 'Resumen' : 'Último mensaje'}</div>
+      )}
+      {body.kind === 'summary' && <p className="text-[12.5px] leading-relaxed text-fg select-text">{body.text}</p>}
+      {body.kind === 'message' && !(expanded && full) && (
+        <p className="text-[12px] leading-relaxed text-muted select-text">{body.preview}</p>
+      )}
+      {body.kind === 'status' && <p className="text-dim">{body.text}</p>}
+      {full && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+          className="mt-1 text-[11px] text-muted underline decoration-dotted underline-offset-[3px] hover:text-fg"
+        >
+          {expanded ? 'Ver menos' : 'Ver mensaje completo'}
+        </button>
+      )}
+      {expanded && full && (
+        <div className="mt-1.5 max-h-[40vh] overflow-y-auto rounded border border-line bg-bg p-2 text-[12px] leading-relaxed whitespace-pre-wrap text-muted select-text">
+          {full}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Aviso sobre cómo le llegará el texto según su estado; null si no hace falta. */
+function replyNote(state: VisibleState, alive: boolean): string | null {
+  if (!alive) return 'Se está cerrando: ya no se le puede escribir.'
+  if (state === 'working') return 'Está trabajando: Claude Code lo dejará en cola hasta que termine el paso.'
+  if (state === 'needs-input') {
+    return 'Espera tu respuesta en su terminal: el texto se teclea allí tal cual. Para un permiso o una pregunta, mejor «Abrir terminal».'
+  }
+  return null
+}
+
+const MIN_INPUT_HEIGHT = 38
+const MAX_INPUT_HEIGHT = 120
+
+/**
+ * Responder con texto: lo teclea en el PTY del agente y pulsa Enter (`sendText`). Borrador por agente:
+ * se queda al cerrar el minimodal y la tarjeta muestra ✎. Enter envía; Mayús+Enter, salto de línea.
+ */
+function ReplyBox({
+  agentId,
+  title,
+  state,
+  alive
+}: {
+  agentId: string
+  title: string
+  state: VisibleState
+  alive: boolean
+}): React.JSX.Element {
+  const draft = useAgentsViewStore((s) => s.drafts[agentId] ?? '')
+  const setDraft = useAgentsViewStore((s) => s.setDraft)
+  const sendText = useStore((s) => s.sendText)
+  const [sending, setSending] = useState(false)
+  const [sent, setSent] = useState(false)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+
+  // Alto según el contenido, entre una línea y unas cinco.
+  useLayoutEffect(() => {
+    const input = inputRef.current
+    if (!input) return
+    input.style.height = 'auto'
+    input.style.height = `${Math.min(MAX_INPUT_HEIGHT, Math.max(MIN_INPUT_HEIGHT, input.scrollHeight))}px`
+  }, [draft])
+
+  const canSend = alive && !sending && replyText(draft) !== null
+  const note = replyNote(state, alive)
+
+  const send = async (): Promise<void> => {
+    if (!canSend) return
+    const text = draft
+    setSending(true)
+    setDraft(agentId, '')
+    // El foco sigue en el cuadro (el botón queda desactivado y lo perdería).
+    inputRef.current?.focus()
+    const ok = await sendText(agentId, text)
+    setSending(false)
+    setSent(ok)
+    // Si no se pudo, el texto vuelve al cuadro (salvo que ya hayas escrito otra cosa).
+    if (!ok && !useAgentsViewStore.getState().drafts[agentId]) setDraft(agentId, text)
+  }
+
+  return (
+    <div className="shrink-0 border-t border-line px-2.5 pt-2 pb-2.5">
+      {note && <p className="px-0.5 pb-1.5 text-[11px] leading-snug text-dim">{note}</p>}
+      <textarea
+        ref={inputRef}
+        rows={1}
+        value={draft}
+        disabled={!alive}
+        spellCheck={false}
+        aria-label={`Mensaje para ${title}`}
+        placeholder={`Responder a ${title}…`}
+        onChange={(e) => {
+          setSent(false)
+          setDraft(agentId, e.target.value)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            void send()
+          }
+        }}
+        className="block w-full resize-none rounded-md border border-line bg-bg px-2.5 py-2 leading-normal text-fg placeholder:text-dim disabled:opacity-50"
+        style={{ minHeight: MIN_INPUT_HEIGHT, maxHeight: MAX_INPUT_HEIGHT }}
+      />
+      <div className="mt-1.5 flex items-center gap-1.5">
+        <VoiceButton agentId={agentId} agentTitle={title} sizeClass="size-[26px]" />
+        <span className="min-w-0 flex-1 truncate text-[10px] text-dim">Enter envía · Mayús+Enter, salto de línea</span>
+        {sent && (
+          <span role="status" className="shrink-0 text-[11px] text-status-done">
+            Enviado ✓
+          </span>
+        )}
+        <button
+          type="button"
+          disabled={!canSend}
+          onClick={() => void send()}
+          title="Enviar (Enter)"
+          className="flex h-[26px] shrink-0 items-center rounded px-3 text-accent shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-accent)_45%,transparent)] bg-accent/20 hover:bg-accent/30 disabled:bg-transparent disabled:text-dim disabled:shadow-[inset_0_0_0_1px_var(--color-line)]"
+        >
+          Enviar
+        </button>
+      </div>
+    </div>
+  )
+}

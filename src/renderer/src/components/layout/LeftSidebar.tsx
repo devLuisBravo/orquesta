@@ -10,7 +10,6 @@ import { CloseIcon, FolderIcon, PlusIcon } from '../icons'
 import { Popover } from '../Popover'
 import { NewProjectDialog } from '../dialogs/NewProjectDialog'
 import { StatusDot } from '../StatusDot'
-import { AgentsMiniList } from '../AgentsMiniList'
 import { AccountFooter } from '../AccountFooter'
 import { SpaceMenu } from '../accounts/SpaceMenu'
 
@@ -320,7 +319,6 @@ export function LeftSidebar(): React.JSX.Element {
         )}
       </div>
 
-      <AgentsMiniList />
       <AccountFooter />
     </aside>
   )

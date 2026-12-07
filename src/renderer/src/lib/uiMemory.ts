@@ -1,6 +1,6 @@
 /**
- * Recordar la interfaz entre sesiones (`localStorage`): proyecto seleccionado, pestaña del panel derecho
- * y paneles de cada proyecto, también los de agentes dormidos. Esos paneles quedan «reservados»: no se
+ * Recordar la interfaz entre sesiones (`localStorage`): proyecto seleccionado, pestaña del panel derecho,
+ * vista del centro (terminales o agentes) y paneles de cada proyecto, también los de agentes dormidos. Esos paneles quedan «reservados»: no se
  * pintan, pero guardan su sitio para cuando el agente se reanude. Funciones puras.
  */
 import { MAX_PANES, openBeside, samePane, showInFocused, type Pane, type PaneLayout } from './panes'
@@ -10,6 +10,10 @@ export const UI_STORAGE_KEY = 'orquesta.ui.v1'
 
 export const RIGHT_TABS = ['agents', 'server', 'settings'] as const
 export type RightTab = (typeof RIGHT_TABS)[number]
+
+/** Qué se ve en el centro: la rejilla de terminales del proyecto o la vista «Agentes» (todas las tarjetas). */
+export const CENTER_MODES = ['terminals', 'agents'] as const
+export type CenterMode = (typeof CENTER_MODES)[number]
 
 /** Paneles guardados de un proyecto: todos, también los reservados. Índices sobre `panes`. */
 export interface SavedLayout {
@@ -21,6 +25,7 @@ export interface SavedLayout {
 export interface SavedUi {
   selectedProjectPath: string | null
   rightTab: RightTab
+  centerMode: CenterMode
   /** Clave: `normalizePath` de la ruta del proyecto. */
   layouts: Record<string, SavedLayout>
   /** Último uso de cada proyecto (epoch ms). Clave: `normalizePath` de la ruta del proyecto. */
@@ -70,6 +75,7 @@ export function parseSavedUi(raw: string | null): SavedUi | null {
   if (!isObject(data)) return null
   const selected = data.selectedProjectPath
   const tab = data.rightTab
+  const mode = data.centerMode
   const layouts: Record<string, SavedLayout> = {}
   if (isObject(data.layouts)) {
     for (const [key, value] of Object.entries(data.layouts)) {
@@ -80,6 +86,7 @@ export function parseSavedUi(raw: string | null): SavedUi | null {
   return {
     selectedProjectPath: typeof selected === 'string' && selected !== '' ? selected : null,
     rightTab: RIGHT_TABS.includes(tab as RightTab) ? (tab as RightTab) : 'agents',
+    centerMode: CENTER_MODES.includes(mode as CenterMode) ? (mode as CenterMode) : 'terminals',
     layouts,
     projectUsedAt: trimUsedAt(data.projectUsedAt)
   }

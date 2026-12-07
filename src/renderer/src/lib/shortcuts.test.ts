@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { allowedWhileTyping, isTextField, matchShortcut, shortcutList, type KeyLike } from './shortcuts'
+import { allowedWhileTyping, isTextField, matchShortcut, shortcutList, toggleCenterKeys, type KeyLike } from './shortcuts'
 
 function key(k: string, code: string, mods: Partial<KeyLike> = {}): KeyLike {
   return { key: k, code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, ...mods }
@@ -95,5 +95,28 @@ describe('atajo «siguiente que me necesita»', () => {
   it('sale en la ayuda de atajos', () => {
     expect(shortcutList(false).some((s) => s.keys === 'Ctrl+Mayús+J')).toBe(true)
     expect(shortcutList(true).some((s) => s.keys === '⌘J')).toBe(true)
+  })
+})
+
+describe('atajo «Terminales | Agentes»', () => {
+  it('Ctrl+Mayús+A en Windows y Linux; Ctrl+A sigue siendo de la terminal', () => {
+    expect(matchShortcut(key('A', 'KeyA', { ctrlKey: true, shiftKey: true }), false)).toEqual({ type: 'toggle-center' })
+    expect(matchShortcut(key('a', 'KeyA', { ctrlKey: true }), false)).toBeNull()
+  })
+
+  it('Cmd+Mayús+A en macOS; Cmd+A (seleccionar todo) no', () => {
+    expect(matchShortcut(key('a', 'KeyA', { metaKey: true, shiftKey: true }), true)).toEqual({ type: 'toggle-center' })
+    expect(matchShortcut(key('a', 'KeyA', { metaKey: true }), true)).toBeNull()
+  })
+
+  it('vale también mientras se escribe en un campo', () => {
+    expect(allowedWhileTyping({ type: 'toggle-center' })).toBe(true)
+  })
+
+  it('sale en la ayuda de atajos', () => {
+    expect(toggleCenterKeys(false)).toBe('Ctrl+Mayús+A')
+    expect(toggleCenterKeys(true)).toBe('⌘⇧A')
+    expect(shortcutList(false).some((s) => s.keys === 'Ctrl+Mayús+A')).toBe(true)
+    expect(shortcutList(true).some((s) => s.keys === '⌘⇧A')).toBe(true)
   })
 })

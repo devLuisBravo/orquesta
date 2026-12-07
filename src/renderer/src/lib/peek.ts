@@ -1,5 +1,5 @@
-// Vistazo a un agente en un panel flotante (lista «Agentes» y chip «Resumen» de la tarjeta): dónde se
-// coloca y qué se enseña.
+// Vistazo a un agente en un panel flotante (minimodal de la vista «Agentes» y chip «Resumen» de la tarjeta):
+// dónde se coloca y qué se enseña.
 import type { AgentRuntimeState, AgentWaiting } from '@shared/types'
 import { waitingDetail, type VisibleState } from './agentState'
 import { doneSummary, stripMarkdown, truncateText } from './summary'
