@@ -172,15 +172,20 @@ export const HOST_INVOKE = {
 } as const
 
 /**
- * Canales del anfitrión de ámbito `local`: solo los usa el main del visor de su misma máquina, con una ruta
- * elegida en un diálogo nativo. No están en `INVOKE`: el preload no los expone y el adaptador IPC no los
+ * Canales del anfitrión de ámbito `local`: solo los usa el main del visor de su misma máquina (rutas elegidas en
+ * un diálogo nativo y parar el anfitrión). No están en `INVOKE`: el preload no los expone y el adaptador IPC no los
  * registra, así que el renderer no puede llamarlos.
  */
 export const HOST_LOCAL_INVOKE = {
   /** Añade (o activa, si ya estaba) el space de esa carpeta absoluta. */
   spacesAddPath: 'spaces:add-path',
   /** Añade un repo al space; si no es repo, guarda la ruta y devuelve un token para `projectInitPending`. */
-  projectAddPath: 'project:add-path'
+  projectAddPath: 'project:add-path',
+  /**
+   * «Parar este equipo»: el anfitrión responde y justo después se para ordenadamente (agentes «de la última vez»,
+   * servidores y tareas cerrados, `orquesta.json` guardado, `host.lock` borrado). Solo con el anfitrión aparte.
+   */
+  hostStop: 'host:stop'
 } as const
 
 /** Canales del visor con respuesta: los atiende siempre el main de la ventana. */
@@ -352,6 +357,7 @@ export interface HostInvokeContract {
 export interface HostLocalInvokeContract {
   [HOST_LOCAL_INVOKE.spacesAddPath]: { args: [path: string]; result: Space }
   [HOST_LOCAL_INVOKE.projectAddPath]: { args: [spaceId: string, path: string]; result: ProjectAddResult }
+  [HOST_LOCAL_INVOKE.hostStop]: { args: []; result: void }
 }
 
 /** Argumentos y resultado de todo lo que despacha el anfitrión con respuesta. */

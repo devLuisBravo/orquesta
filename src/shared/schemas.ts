@@ -546,10 +546,11 @@ export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.accountSetRepo]: z.tuple([PathSchema, IdSchema.nullable()])
 }
 
-/** Canales de ámbito `local`: la ruta sale del diálogo nativo del visor de esta máquina (ya absoluta). */
+/** Canales de ámbito `local` (visor de esta máquina): las rutas salen de su diálogo nativo (ya absolutas). */
 export const hostLocalInvokeArgSchemas: DispatchArgSchemas<HostLocalInvokeChannel> = {
   [HOST_LOCAL_INVOKE.spacesAddPath]: z.tuple([PathSchema]),
-  [HOST_LOCAL_INVOKE.projectAddPath]: z.tuple([IdSchema, PathSchema])
+  [HOST_LOCAL_INVOKE.projectAddPath]: z.tuple([IdSchema, PathSchema]),
+  [HOST_LOCAL_INVOKE.hostStop]: z.tuple([])
 }
 
 /** Todo lo que despacha el anfitrión con respuesta (lo del renderer y lo de ámbito `local`). */

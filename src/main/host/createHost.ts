@@ -100,6 +100,11 @@ export interface HostOptions {
    * decide la terminal. Hoy: la ventana está abierta y la app no se está cerrando.
    */
   canHoldRequests(): boolean
+  /**
+   * Pide la parada ordenada del proceso («Parar este equipo», canal `host:stop`). La da el anfitrión aparte
+   * (`host/main.ts`); sin ella, `host:stop` responde con error.
+   */
+  requestStop?: () => void
   /** Solo tests: sustituye partes del sistema. */
   system?: Partial<HostSystem>
 }
@@ -502,7 +507,8 @@ export function createHost(options: HostOptions): Host {
       configWatcher,
       onHostSettingsChanged: (patch) => {
         if (patch.voiceLanguage !== undefined) refreshSessionSettings()
-      }
+      },
+      requestStop: options.requestStop
     })
   )
 

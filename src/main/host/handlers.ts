@@ -49,7 +49,14 @@ export interface HostHandlerDeps {
   configWatcher: ConfigWatcher
   /** Tras guardar ajustes (p. ej. para regenerar el settings de sesión si cambia el idioma del dictado). */
   onHostSettingsChanged?(patch: Partial<HostSettings>, settings: HostSettings): void
+  /**
+   * Pide la parada ordenada del proceso del anfitrión («Parar este equipo»). Solo la da el anfitrión aparte
+   * (`host/main.ts`); sin ella, `host:stop` falla (la ventana con el anfitrión dentro se cierra a su manera).
+   */
+  requestStop?(): void
 }
+
+export const HOST_STOP_UNAVAILABLE_MESSAGE = 'Este equipo no se puede parar desde aquí.'
 
 const NOT_A_REPO_MESSAGE = 'Esa carpeta no es un repo de ninguno de tus spaces.'
 
@@ -305,9 +312,15 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     [HOST_INVOKE.serverOpen]: (serverId) => servers.openTarget(serverId),
     [HOST_INVOKE.procBuffer]: (procId) => procs.getBuffer(procId),
 
-    // Ámbito `local`: solo el visor de esta máquina, con la carpeta de su diálogo nativo.
+    // Ámbito `local`: solo el visor de esta máquina (la carpeta de su diálogo nativo y «Parar este equipo»).
     [HOST_LOCAL_INVOKE.spacesAddPath]: (path) => addSpacePath(requireAbsolute(path)),
-    [HOST_LOCAL_INVOKE.projectAddPath]: (spaceId, path) => addProjectPath(spaceId, requireAbsolute(path))
+    [HOST_LOCAL_INVOKE.projectAddPath]: (spaceId, path) => addProjectPath(spaceId, requireAbsolute(path)),
+    [HOST_LOCAL_INVOKE.hostStop]: () => {
+      const requestStop = deps.requestStop
+      if (!requestStop) throw new Error(HOST_STOP_UNAVAILABLE_MESSAGE)
+      // La respuesta sale antes: `dispatch` y el servidor la escriben en microtareas, que van antes que `setImmediate`.
+      setImmediate(requestStop)
+    }
   }
 
   const send: HostSendHandlers = {

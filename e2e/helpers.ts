@@ -9,7 +9,8 @@ import { delimiter, join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 
 const require = createRequire(__filename)
-const electronPath: string = require('electron')
+/** Electron de `node_modules` (el mismo que lanza la app en los e2e y, con `ELECTRON_RUN_AS_NODE`, el anfitrión). */
+export const electronPath: string = require('electron')
 export const ROOT = resolve(__dirname, '..')
 const FAKE_CLAUDE_DIR = join(__dirname, 'fixtures', 'fake-claude')
 
@@ -102,10 +103,11 @@ export interface Launched {
 }
 
 /**
- * Lanza Orquesta con el `claude` falso delante en el PATH y sin notificaciones ni diálogos reales. `extraEnv` va
- * después de quitar las variables `CLAUDE*` (p. ej. un `CLAUDE_CONFIG_DIR` temporal).
+ * Entorno de la app (y del anfitrión) en los e2e: sin variables `CLAUDE*` ni `ELECTRON_RUN_AS_NODE`, con el `claude`
+ * falso delante en el PATH y su registro. `extraEnv` va después de quitar las `CLAUDE*` (p. ej. un
+ * `CLAUDE_CONFIG_DIR` temporal).
  */
-export async function launch(env: Env, extraEnv: Record<string, string> = {}): Promise<Launched> {
+export function appEnv(env: Env, extraEnv: Record<string, string> = {}): Record<string, string> {
   const clean: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) {
     if (v !== undefined && !k.toUpperCase().startsWith('CLAUDE')) clean[k] = v
@@ -119,12 +121,16 @@ export async function launch(env: Env, extraEnv: Record<string, string> = {}): P
   clean.FAKE_CLAUDE_LOG = env.claudeLog
   Object.assign(clean, extraEnv)
   delete clean.ELECTRON_RUN_AS_NODE
+  return clean
+}
 
+/** Lanza Orquesta con `appEnv` y sin notificaciones ni diálogos reales. */
+export async function launch(env: Env, extraEnv: Record<string, string> = {}): Promise<Launched> {
   const app = await electron.launch({
     executablePath: electronPath,
     args: ['.', `--user-data-dir=${env.userData}`],
     cwd: ROOT,
-    env: clean
+    env: appEnv(env, extraEnv)
   })
   await app.evaluate(({ Notification, shell, dialog }) => {
     Notification.prototype.show = () => {}

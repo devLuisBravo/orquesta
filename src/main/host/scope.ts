@@ -2,7 +2,7 @@
 //
 // De más a menos permisos (cada uno incluye a los siguientes):
 // - `local`: el visor de esta misma máquina. Todo lo de `full` y lo que solo tiene sentido en local: rutas
-//   elegidas en un diálogo nativo (más adelante, emparejar, escuchar y apagar).
+//   elegidas en un diálogo nativo y parar el anfitrión (más adelante, emparejar y escuchar).
 // - `full`: un visor de escritorio. Todo lo de la interfaz.
 // - `respond` y `view`: reservados para la web móvil (responder y mirar). Hoy ningún canal baja a ellos; al
 //   añadirla se reparten aquí, canal a canal.

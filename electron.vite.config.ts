@@ -7,7 +7,18 @@ const shared = resolve(__dirname, 'src/shared')
 
 export default defineConfig({
   main: {
-    resolve: { alias: { '@shared': shared } }
+    resolve: { alias: { '@shared': shared } },
+    build: {
+      rolldownOptions: {
+        // Dos entradas: la ventana (`out/main/index.js`, el `main` de package.json) y el anfitrión sin ventana
+        // (`out/main/host.js`, con `ELECTRON_RUN_AS_NODE=1`). Lo común va a `out/main/chunks/`; `__dirname` solo se
+        // usa en las entradas, que se quedan en `out/main`.
+        input: {
+          index: resolve(__dirname, 'src/main/index.ts'),
+          host: resolve(__dirname, 'src/main/host/main.ts')
+        }
+      }
+    }
   },
   preload: {
     resolve: { alias: { '@shared': shared } },

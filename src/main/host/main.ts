@@ -1,0 +1,89 @@
+// Entrada del anfitrión sin ventana (`out/main/host.js`):
+//
+//   ELECTRON_RUN_AS_NODE=1 <Orquesta.exe | electron> out/main/host.js run --user-data-dir <carpeta absoluta>
+//
+// Lo lanza el visor (`client/hostLauncher.ts`) desacoplado y sin consola; también se puede arrancar a mano. Nada
+// de este grafo puede importar `electron` (con `ELECTRON_RUN_AS_NODE`, `require('electron')` da una ruta).
+//
+// - El orden de arranque y la parada están en `hostProcess.ts`; aquí solo se conecta con `process`.
+// - Log en `<userData>/logs/host.log` (`hostLog.ts`): toda la consola va ahí.
+// - Parada ordenada con `SIGINT`, `SIGTERM`, `SIGBREAK` y `SIGHUP`, con el canal `host:stop` («Parar este equipo»)
+//   y, con código 1, ante un error no capturado. En Windows, `process.kill(pid)` es `TerminateProcess`: mata sin
+//   dejar cerrar (los agentes no quedan «de la última vez» y `host.lock` se queda viejo). Por eso la parada buena
+//   desde otro proceso es `host:stop`.
+
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { createHost } from './createHost'
+import { HostLog } from './hostLog'
+import { createHostProcess, HOST_USAGE, parseHostArgs } from './hostProcess'
+import { startLocalHostServer } from './hostServer'
+
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'] as const
+
+/** Versión de `package.json`: junto a `out/` en desarrollo y dentro de `app.asar` empaquetado. */
+function readAppVersion(): string {
+  try {
+    const pkg = JSON.parse(readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf8')) as { version?: unknown }
+    if (typeof pkg.version === 'string' && pkg.version) return pkg.version
+  } catch (error) {
+    console.error('[host] No se pudo leer package.json:', error)
+  }
+  return '0.0.0'
+}
+
+async function main(): Promise<void> {
+  const args = parseHostArgs(process.argv.slice(2))
+  if (!args.ok) {
+    process.stderr.write(`${args.error}\n${HOST_USAGE}\n`)
+    process.exit(2)
+  }
+  // Ya hizo su efecto al arrancar: que no lo hereden `git`, `claude` ni los servidores de desarrollo.
+  delete process.env['ELECTRON_RUN_AS_NODE']
+
+  let log: HostLog | null = null
+  try {
+    log = await HostLog.open(args.userDataDir)
+    // A mano desde una terminal, también se ve en ella.
+    log.captureConsole({ tee: process.stderr.isTTY === true })
+  } catch (error) {
+    process.stderr.write(`[host] No se pudo abrir el log: ${error instanceof Error ? error.message : String(error)}\n`)
+  }
+
+  const runtime = process.versions['electron'] ? 'electron-node' : 'node'
+  console.info(`[host] Arrancando (pid ${process.pid}, ${runtime} ${process.versions['electron'] ?? process.version}).`)
+
+  const hostProcess = createHostProcess(
+    { userDataDir: args.userDataDir, appVersion: readAppVersion(), runtime, execPath: process.execPath },
+    {
+      createHost,
+      startLocalHostServer,
+      // Quedan timers y handles (PTYs, vigilancia, sondeos): la salida tiene que ser explícita.
+      exit: async (code) => {
+        await log?.close()
+        process.exit(code)
+      }
+    }
+  )
+
+  for (const signal of STOP_SIGNALS) process.on(signal, () => void hostProcess.stop(0, signal))
+  process.on('uncaughtException', (error) => {
+    console.error('[host] Error no capturado:', error)
+    void hostProcess.stop(1, 'uncaughtException')
+  })
+  process.on('unhandledRejection', (reason) => {
+    console.error('[host] Promesa rechazada sin capturar:', reason)
+    void hostProcess.stop(1, 'unhandledRejection')
+  })
+
+  await hostProcess.run().catch((error: unknown) => {
+    console.error('[host] Error al arrancar:', error)
+    void hostProcess.stop(1, 'arranque')
+  })
+}
+
+void main().catch((error: unknown) => {
+  console.error('[host] Error al arrancar:', error)
+  process.exitCode = 1
+  process.exit(1)
+})
