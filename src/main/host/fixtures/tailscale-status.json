@@ -1,0 +1,51 @@
+{
+  "Version": "1.80.2-t1234abcd",
+  "TUN": true,
+  "BackendState": "Running",
+  "HaveNodeKey": true,
+  "AuthURL": "",
+  "TailscaleIPs": ["100.101.102.103", "fd7a:115c:a1e0::1234:5678"],
+  "Self": {
+    "ID": "nSELF123CNTRL",
+    "PublicKey": "nodekey:aaaa",
+    "HostName": "portatil",
+    "DNSName": "portatil.tail1234.ts.net.",
+    "OS": "windows",
+    "UserID": 111,
+    "TailscaleIPs": ["100.101.102.103", "fd7a:115c:a1e0::1234:5678"],
+    "Online": true,
+    "InNetworkMap": true
+  },
+  "Health": [],
+  "MagicDNSSuffix": "tail1234.ts.net",
+  "CurrentTailnet": {
+    "Name": "luis@example.com",
+    "MagicDNSSuffix": "tail1234.ts.net",
+    "MagicDNSEnabled": true
+  },
+  "CertDomains": null,
+  "Peer": {
+    "nodekey:bbbb": {
+      "ID": "nPEER1CNTRL",
+      "HostName": "vps",
+      "DNSName": "vps.tail1234.ts.net.",
+      "OS": "linux",
+      "UserID": 111,
+      "TailscaleIPs": ["100.64.0.7", "fd7a:115c:a1e0::7"],
+      "Online": true
+    },
+    "nodekey:cccc": {
+      "ID": "nPEER2CNTRL",
+      "HostName": "movil",
+      "DNSName": "movil.tail1234.ts.net.",
+      "OS": "android",
+      "UserID": 222,
+      "TailscaleIPs": ["100.90.80.70"],
+      "Online": false
+    }
+  },
+  "User": {
+    "111": { "ID": 111, "LoginName": "luis@example.com", "DisplayName": "Luis" },
+    "222": { "ID": 222, "LoginName": "ana@example.com", "DisplayName": "Ana" }
+  }
+}

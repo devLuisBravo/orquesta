@@ -1,0 +1,17 @@
+{
+  "Node": {
+    "ID": 123,
+    "StableID": "nPEER1CNTRL",
+    "Name": "vps.tail1234.ts.net.",
+    "ComputedName": "vps",
+    "Addresses": ["100.64.0.7/32"],
+    "Hostinfo": { "OS": "linux", "Hostname": "vps-hetzner" }
+  },
+  "UserProfile": {
+    "ID": 111,
+    "LoginName": "luis@example.com",
+    "DisplayName": "Luis",
+    "ProfilePicURL": ""
+  },
+  "CapMap": {}
+}
