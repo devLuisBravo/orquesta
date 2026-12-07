@@ -1,0 +1,180 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND, INVOKE } from '@shared/ipc'
+import type { HostDispatchChannel, HostSendChannel } from '@shared/ipc'
+import { createDispatcher, errorMessage, SCOPE_DENIED_MESSAGE, UNKNOWN_CHANNEL_MESSAGE } from './dispatch'
+import type { HostHandlers, HostInvokeHandlers, HostSendHandlers } from './dispatch'
+import { HOST_SCOPES, INVOKE_SCOPES, scopeAllows, SEND_SCOPES } from './scope'
+
+const SPACE_ID = 'aaaaaaaa-2222-4333-8444-555555555555'
+const AGENT_ID = 'bbbbbbbb-2222-4333-8444-555555555555'
+const ABS_PATH = process.platform === 'win32' ? 'C:\\dev\\space' : '/dev/space'
+
+/** Un handler falso por canal: devuelve `{ channel, args }` salvo que el test lo cambie. */
+function setup() {
+  const invoke = Object.fromEntries(
+    [...Object.values(HOST_INVOKE), ...Object.values(HOST_LOCAL_INVOKE)].map((c) => [
+      c,
+      vi.fn((...args: unknown[]) => ({ channel: c, args }))
+    ])
+  ) as unknown as Record<HostDispatchChannel, ReturnType<typeof vi.fn>>
+  const send = Object.fromEntries(Object.values(HOST_SEND).map((c) => [c, vi.fn()])) as unknown as Record<
+    HostSendChannel,
+    ReturnType<typeof vi.fn>
+  >
+  const handlers: HostHandlers = {
+    invoke: invoke as unknown as HostInvokeHandlers,
+    send: send as unknown as HostSendHandlers
+  }
+  return { ...createDispatcher(handlers), invokeMocks: invoke, sendMocks: send }
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('dispatch', () => {
+  it('valida los argumentos y llama al handler', async () => {
+    const { dispatch, invokeMocks: invoke } = setup()
+    const result = await dispatch(HOST_INVOKE.spacesRemove, [SPACE_ID], 'full')
+    expect(result).toEqual({ ok: true, value: { channel: HOST_INVOKE.spacesRemove, args: [SPACE_ID] } })
+    expect(invoke[HOST_INVOKE.spacesRemove]).toHaveBeenCalledWith(SPACE_ID)
+  })
+
+  it('espera a los handlers asíncronos', async () => {
+    const { dispatch, invokeMocks: invoke } = setup()
+    invoke[HOST_INVOKE.spacesList].mockResolvedValueOnce({ spaces: [], activeSpaceId: null })
+    expect(await dispatch(HOST_INVOKE.spacesList, [], 'local')).toEqual({
+      ok: true,
+      value: { spaces: [], activeSpaceId: null }
+    })
+  })
+
+  it('argumentos no válidos: error en español y el handler no se llama', async () => {
+    const { dispatch, invokeMocks: invoke } = setup()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    for (const args of [['no-es-un-uuid'], [], [SPACE_ID, 'de más'], 'no es un array']) {
+      const result = await dispatch(HOST_INVOKE.spacesRemove, args as unknown[], 'full')
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.error).toMatch(/^Datos no válidos/)
+    }
+    expect(invoke[HOST_INVOKE.spacesRemove]).not.toHaveBeenCalled()
+    // Los datos no válidos no son un fallo del anfitrión: no se registran.
+    expect(error).not.toHaveBeenCalled()
+  })
+
+  it('canal desconocido, también los que heredaría cualquier objeto', async () => {
+    const { dispatch } = setup()
+    for (const channel of ['agents:nope', '', '__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+      expect(await dispatch(channel, [], 'local')).toEqual({ ok: false, error: UNKNOWN_CHANNEL_MESSAGE })
+    }
+  })
+
+  it('los canales del visor no son del anfitrión', async () => {
+    const { dispatch } = setup()
+    expect(await dispatch(INVOKE.clipboardRead, [], 'local')).toEqual({ ok: false, error: UNKNOWN_CHANNEL_MESSAGE })
+    expect(await dispatch(INVOKE.spacesAdd, [], 'local')).toEqual({ ok: false, error: UNKNOWN_CHANNEL_MESSAGE })
+  })
+
+  it('ámbito `local`: los canales de ruta solo desde el visor de esta máquina', async () => {
+    const { dispatch, invokeMocks: invoke } = setup()
+    const handler = invoke[HOST_LOCAL_INVOKE.spacesAddPath]
+    for (const scope of ['full', 'respond', 'view'] as const) {
+      expect(await dispatch(HOST_LOCAL_INVOKE.spacesAddPath, [ABS_PATH], scope)).toEqual({
+        ok: false,
+        error: SCOPE_DENIED_MESSAGE
+      })
+    }
+    expect(handler).not.toHaveBeenCalled()
+    expect(await dispatch(HOST_LOCAL_INVOKE.spacesAddPath, [ABS_PATH], 'local')).toMatchObject({ ok: true })
+    expect(await dispatch(HOST_LOCAL_INVOKE.projectAddPath, [SPACE_ID, ABS_PATH], 'local')).toMatchObject({ ok: true })
+    expect(handler).toHaveBeenCalledWith(ABS_PATH)
+  })
+
+  it('`local` incluye a `full`; `respond` y `view` aún no llegan a ningún canal', async () => {
+    const { dispatch } = setup()
+    expect(await dispatch(HOST_INVOKE.agentsList, [], 'full')).toMatchObject({ ok: true })
+    expect(await dispatch(HOST_INVOKE.agentsList, [], 'local')).toMatchObject({ ok: true })
+    expect(await dispatch(HOST_INVOKE.agentsList, [], 'respond')).toEqual({ ok: false, error: SCOPE_DENIED_MESSAGE })
+    expect(await dispatch(HOST_INVOKE.agentsList, [], 'view')).toEqual({ ok: false, error: SCOPE_DENIED_MESSAGE })
+  })
+
+  it('el ámbito se comprueba antes que los argumentos', async () => {
+    const { dispatch } = setup()
+    expect(await dispatch(HOST_LOCAL_INVOKE.spacesAddPath, [42], 'full')).toEqual({ ok: false, error: SCOPE_DENIED_MESSAGE })
+  })
+
+  it('un ámbito que no existe no permite nada', async () => {
+    const { dispatch } = setup()
+    expect(await dispatch(HOST_INVOKE.agentsList, [], 'root' as never)).toEqual({ ok: false, error: SCOPE_DENIED_MESSAGE })
+  })
+
+  it('errores del handler: su mensaje (y se registran) o uno genérico', async () => {
+    const { dispatch, invokeMocks: invoke } = setup()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    invoke[HOST_INVOKE.agentClose].mockRejectedValueOnce(new Error('Ese agente no existe.'))
+    expect(await dispatch(HOST_INVOKE.agentClose, [AGENT_ID], 'full')).toEqual({ ok: false, error: 'Ese agente no existe.' })
+    invoke[HOST_INVOKE.agentClose].mockImplementationOnce(() => {
+      throw 'cadena suelta'
+    })
+    expect(await dispatch(HOST_INVOKE.agentClose, [AGENT_ID], 'full')).toEqual({ ok: false, error: 'Error inesperado' })
+    expect(error).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('send', () => {
+  it('valida y llama al handler', () => {
+    const { send, sendMocks } = setup()
+    send(HOST_SEND.agentWrite, [AGENT_ID, 'hola\r'], 'full')
+    send(HOST_SEND.procResize, [AGENT_ID, 120, 40], 'local')
+    expect(sendMocks[HOST_SEND.agentWrite]).toHaveBeenCalledWith(AGENT_ID, 'hola\r')
+    expect(sendMocks[HOST_SEND.procResize]).toHaveBeenCalledWith(AGENT_ID, 120, 40)
+  })
+
+  it('descarta en silencio lo desconocido, lo no válido y lo que el ámbito no permite', () => {
+    const { send, sendMocks } = setup()
+    send('agent:nope', [AGENT_ID, 'x'], 'local')
+    send('__proto__', [], 'local')
+    send(HOST_SEND.agentWrite, ['no-es-un-uuid', 'x'], 'local')
+    send(HOST_SEND.agentResize, [AGENT_ID, 0, 10], 'local')
+    send(HOST_SEND.agentWrite, [AGENT_ID, 'x'], 'view')
+    for (const fn of Object.values(sendMocks)) expect(fn).not.toHaveBeenCalled()
+  })
+
+  it('un handler que lanza no rompe nada (se registra)', () => {
+    const { send, sendMocks } = setup()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    sendMocks[HOST_SEND.procWrite].mockImplementationOnce(() => {
+      throw new Error('boom')
+    })
+    expect(() => send(HOST_SEND.procWrite, [AGENT_ID, 'x'], 'full')).not.toThrow()
+    expect(error).toHaveBeenCalledOnce()
+  })
+})
+
+describe('ámbitos', () => {
+  it('de más a menos: local ⊃ full ⊃ respond ⊃ view', () => {
+    const order = ['local', 'full', 'respond', 'view'] as const
+    expect([...HOST_SCOPES]).toEqual([...order])
+    for (const [i, scope] of order.entries()) {
+      for (const [j, required] of order.entries()) expect(scopeAllows(scope, required)).toBe(i <= j)
+    }
+  })
+
+  it('cada canal del anfitrión tiene su ámbito: los de ruta, `local`; el resto, `full`', () => {
+    expect(Object.keys(INVOKE_SCOPES).sort()).toEqual(
+      [...Object.values(HOST_INVOKE), ...Object.values(HOST_LOCAL_INVOKE)].sort()
+    )
+    expect(Object.keys(SEND_SCOPES).sort()).toEqual(Object.values(HOST_SEND).sort())
+    for (const c of Object.values(HOST_LOCAL_INVOKE)) expect(INVOKE_SCOPES[c]).toBe('local')
+    for (const c of Object.values(HOST_INVOKE)) expect(INVOKE_SCOPES[c]).toBe('full')
+    for (const c of Object.values(HOST_SEND)) expect(SEND_SCOPES[c]).toBe('full')
+  })
+})
+
+describe('errorMessage', () => {
+  it('usa el mensaje del error o uno genérico', () => {
+    expect(errorMessage(new Error('Esa carpeta no existe.'))).toBe('Esa carpeta no existe.')
+    expect(errorMessage(new Error(''))).toBe('Error inesperado')
+    expect(errorMessage(undefined)).toBe('Error inesperado')
+  })
+})

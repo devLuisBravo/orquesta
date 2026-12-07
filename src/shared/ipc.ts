@@ -11,9 +11,9 @@
 //
 // Canales mixtos y cómo se parten al separar el anfitrión:
 // - `spacesAdd` y `projectAddExisting` son del visor: el diálogo nativo se abre en su main y la ruta elegida
-//   pasa a su anfitrión local por operaciones de ámbito `local` (`HostLocalOps` en `main/ipc.ts`; luego
-//   `spacesAddPath` y `projectAddPath`), que el renderer nunca puede llamar porque no manda rutas. El token de
-//   «no es un repo» lo guarda el anfitrión, así que `projectInitPending` es del anfitrión.
+//   pasa a su anfitrión local por los canales de ámbito `local` (`HOST_LOCAL_INVOKE`: `spacesAddPath` y
+//   `projectAddPath`), que el renderer nunca puede llamar porque no manda rutas. El token de «no es un repo» lo
+//   guarda el anfitrión, así que `projectInitPending` es del anfitrión.
 // - `appInfo` es del visor (su versión y su sistema) y `hostInfo` del anfitrión (sistema, versión y `claude`).
 // - `serverOpen` es del anfitrión y solo devuelve `{ port, url }`; el visor la abre con `openExternal`.
 
@@ -171,6 +171,18 @@ export const HOST_INVOKE = {
   accountSetRepo: 'account:set-repo'
 } as const
 
+/**
+ * Canales del anfitrión de ámbito `local`: solo los usa el main del visor de su misma máquina, con una ruta
+ * elegida en un diálogo nativo. No están en `INVOKE`: el preload no los expone y el adaptador IPC no los
+ * registra, así que el renderer no puede llamarlos.
+ */
+export const HOST_LOCAL_INVOKE = {
+  /** Añade (o activa, si ya estaba) el space de esa carpeta absoluta. */
+  spacesAddPath: 'spaces:add-path',
+  /** Añade un repo al space; si no es repo, guarda la ruta y devuelve un token para `projectInitPending`. */
+  projectAddPath: 'project:add-path'
+} as const
+
 /** Canales del visor con respuesta: los atiende siempre el main de la ventana. */
 export const CLIENT_INVOKE = {
   /** Versión y sistema de esta instalación. */
@@ -256,6 +268,9 @@ export const EVENT = { ...HOST_EVENT, ...CLIENT_EVENT } as const
 
 type Values<T> = T[keyof T]
 export type HostInvokeChannel = Values<typeof HOST_INVOKE>
+export type HostLocalInvokeChannel = Values<typeof HOST_LOCAL_INVOKE>
+/** Todo lo que despacha el anfitrión con respuesta: lo del renderer y lo de ámbito `local`. */
+export type HostDispatchChannel = HostInvokeChannel | HostLocalInvokeChannel
 export type ClientInvokeChannel = Values<typeof CLIENT_INVOKE>
 export type InvokeChannel = Values<typeof INVOKE>
 export type HostSendChannel = Values<typeof HOST_SEND>
@@ -332,6 +347,15 @@ export interface HostInvokeContract {
   [HOST_INVOKE.accountSetSpace]: { args: [spaceId: string, accountId: string | null]; result: AccountsState }
   [HOST_INVOKE.accountSetRepo]: { args: [projectPath: string, accountId: string | null]; result: AccountsState }
 }
+
+/** Argumentos y resultado de cada canal del anfitrión de ámbito `local`. */
+export interface HostLocalInvokeContract {
+  [HOST_LOCAL_INVOKE.spacesAddPath]: { args: [path: string]; result: Space }
+  [HOST_LOCAL_INVOKE.projectAddPath]: { args: [spaceId: string, path: string]; result: ProjectAddResult }
+}
+
+/** Argumentos y resultado de todo lo que despacha el anfitrión con respuesta. */
+export type HostDispatchContract = HostInvokeContract & HostLocalInvokeContract
 
 /** Argumentos y resultado de cada canal invoke del visor. */
 export interface ClientInvokeContract {

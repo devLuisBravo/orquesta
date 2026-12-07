@@ -15,9 +15,14 @@ import {
 import {
   CLIENT_INVOKE,
   HOST_INVOKE,
+  HOST_LOCAL_INVOKE,
   HOST_SEND,
   type ClientInvokeChannel,
+  type HostDispatchChannel,
+  type HostDispatchContract,
   type HostInvokeChannel,
+  type HostLocalInvokeChannel,
+  type HostSendContract,
   type InvokeChannel,
   type InvokeContract,
   type SendContract
@@ -453,6 +458,10 @@ type ArgSchemas<K extends keyof InvokeContract> = {
   [C in K]: z.ZodType<InvokeContract[C]['args']>
 }
 
+type DispatchArgSchemas<K extends HostDispatchChannel> = {
+  [C in K]: z.ZodType<HostDispatchContract[C]['args']>
+}
+
 /** Texto para Claude al rechazar un permiso o pedir cambios en un plan. Admite saltos de línea. */
 export const REQUEST_MESSAGE_MAX = 10_000
 
@@ -537,6 +546,18 @@ export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.accountSetRepo]: z.tuple([PathSchema, IdSchema.nullable()])
 }
 
+/** Canales de ámbito `local`: la ruta sale del diálogo nativo del visor de esta máquina (ya absoluta). */
+export const hostLocalInvokeArgSchemas: DispatchArgSchemas<HostLocalInvokeChannel> = {
+  [HOST_LOCAL_INVOKE.spacesAddPath]: z.tuple([PathSchema]),
+  [HOST_LOCAL_INVOKE.projectAddPath]: z.tuple([IdSchema, PathSchema])
+}
+
+/** Todo lo que despacha el anfitrión con respuesta (lo del renderer y lo de ámbito `local`). */
+export const hostDispatchArgSchemas: DispatchArgSchemas<HostDispatchChannel> = {
+  ...hostInvokeArgSchemas,
+  ...hostLocalInvokeArgSchemas
+}
+
 /** Validación de los argumentos de cada canal invoke del visor (como tupla). */
 export const clientInvokeArgSchemas: ArgSchemas<ClientInvokeChannel> = {
   [CLIENT_INVOKE.appInfo]: z.tuple([]),
@@ -556,14 +577,17 @@ export const clientInvokeArgSchemas: ArgSchemas<ClientInvokeChannel> = {
 /** Validación de los argumentos de cada canal invoke (los dos lados). */
 export const invokeArgSchemas: ArgSchemas<InvokeChannel> = { ...hostInvokeArgSchemas, ...clientInvokeArgSchemas }
 
-type SendArgSchemas = {
-  [C in keyof SendContract]: z.ZodType<SendContract[C]>
+type SendArgSchemas<T> = {
+  [C in keyof T]: z.ZodType<T[C]>
 }
 
-/** Validación de los argumentos de cada canal send (todos del anfitrión). */
-export const sendArgSchemas: SendArgSchemas = {
+/** Validación de los argumentos de cada canal send del anfitrión. */
+export const hostSendArgSchemas: SendArgSchemas<HostSendContract> = {
   [HOST_SEND.agentWrite]: z.tuple([IdSchema, z.string().max(1_000_000)]),
   [HOST_SEND.agentResize]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
   [HOST_SEND.procWrite]: z.tuple([IdSchema, z.string().max(1_000_000)]),
   [HOST_SEND.procResize]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema])
 }
+
+/** Validación de los argumentos de cada canal send (hoy, todos del anfitrión). */
+export const sendArgSchemas: SendArgSchemas<SendContract> = { ...hostSendArgSchemas }

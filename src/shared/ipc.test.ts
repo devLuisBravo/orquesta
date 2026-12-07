@@ -5,6 +5,7 @@ import {
   EVENT,
   HOST_EVENT,
   HOST_INVOKE,
+  HOST_LOCAL_INVOKE,
   HOST_SEND,
   INVOKE,
   SEND,
@@ -25,7 +26,15 @@ import {
   type SendChannel,
   type SendContract
 } from './ipc'
-import { clientInvokeArgSchemas, hostInvokeArgSchemas, invokeArgSchemas, sendArgSchemas } from './schemas'
+import {
+  clientInvokeArgSchemas,
+  hostDispatchArgSchemas,
+  hostInvokeArgSchemas,
+  hostLocalInvokeArgSchemas,
+  hostSendArgSchemas,
+  invokeArgSchemas,
+  sendArgSchemas
+} from './schemas'
 import { DEFAULT_CLIENT_PREFS, DEFAULT_HOST_SETTINGS } from './types'
 
 /** Comprueba que `host` y `client` no comparten nada y que juntos son exactamente `union`. */
@@ -68,6 +77,19 @@ describe('contrato partido entre anfitrión y visor', () => {
     expect(Object.keys(clientInvokeArgSchemas).sort()).toEqual(Object.values(CLIENT_INVOKE).sort())
     expect(Object.keys(invokeArgSchemas).sort()).toEqual(Object.values(INVOKE).sort())
     expect(Object.keys(sendArgSchemas).sort()).toEqual(Object.values(HOST_SEND).sort())
+    expect(Object.keys(hostSendArgSchemas).sort()).toEqual(Object.values(HOST_SEND).sort())
+    expect(Object.keys(hostLocalInvokeArgSchemas).sort()).toEqual(Object.values(HOST_LOCAL_INVOKE).sort())
+    expect(Object.keys(hostDispatchArgSchemas).sort()).toEqual(
+      [...Object.values(HOST_INVOKE), ...Object.values(HOST_LOCAL_INVOKE)].sort()
+    )
+  })
+
+  it('los canales de ámbito `local` no llegan al renderer ni chocan con ningún otro', () => {
+    const local = Object.values(HOST_LOCAL_INVOKE) as string[]
+    const others = [...Object.values(INVOKE), ...Object.values(SEND), ...Object.values(EVENT)] as string[]
+    expect(local.filter((c) => others.includes(c))).toEqual([])
+    expect(Object.keys(HOST_LOCAL_INVOKE).filter((k) => k in INVOKE || k in SEND)).toEqual([])
+    expect(new Set(local).size).toBe(local.length)
   })
 
   it('los contratos de tipos cubren exactamente los canales de su lado', () => {

@@ -1,0 +1,34 @@
+// Rutas del anfitrión dentro de su carpeta de datos. Hoy es la misma `userData` que la ventana (el anfitrión
+// corre en su proceso); al separarlo, la recibirá con `--user-data-dir`.
+//
+// Qué hay dentro:
+// - `orquesta.json`: spaces, agentes, cuentas, servidores, límites y, hasta que el visor tenga su `client.json`,
+//   también sus preferencias (`AppStore`).
+// - `accounts/<id>/`: carpeta de configuración de cada cuenta añadida en Orquesta (`AccountService`).
+// - `orchestrator-instructions.md`: instrucciones del modo orquestador (`InstructionsFile`).
+// - `claude-session-settings.json`, `statusline.cjs` y su envoltorio: lo que se pasa a cada agente con
+//   `--settings` (`writeSessionFiles`).
+// - `usage-probe/`: carpeta vacía donde corre `claude -p /usage`.
+
+import { isAbsolute, join } from 'node:path'
+import { STORE_FILE } from '../store/appStore'
+
+export const USAGE_PROBE_DIR = 'usage-probe'
+
+export interface HostPaths {
+  /** Carpeta de datos del anfitrión (absoluta). */
+  userDataDir: string
+  /** `orquesta.json`. */
+  storeFile: string
+  /** Carpeta vacía de la app para `claude -p /usage` (sin repo ni `CLAUDE.md` alrededor). */
+  usageProbeDir: string
+}
+
+export function hostPaths(userDataDir: string): HostPaths {
+  if (!isAbsolute(userDataDir)) throw new Error(`La carpeta de datos tiene que ser una ruta absoluta: ${userDataDir}`)
+  return {
+    userDataDir,
+    storeFile: join(userDataDir, STORE_FILE),
+    usageProbeDir: join(userDataDir, USAGE_PROBE_DIR)
+  }
+}

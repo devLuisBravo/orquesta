@@ -1,0 +1,530 @@
+// Anfitrión: todo lo de esta máquina (spaces, repos, agentes, historial, cuentas y límites, servidores de
+// desarrollo, tareas de la bienvenida, config de los repos y su vigilancia, hooks y `--settings`, sondeo de
+// `/usage`) sin Electron. Hoy lo crea la ventana en su mismo proceso (`index.ts`); más adelante correrá aparte
+// y le hablarán el visor local por un pipe y los remotos por Tailscale, siempre a través de `dispatch`.
+//
+// Lo que antes venía de Electron llega por opciones: carpeta de datos, versión, plataforma, ejecutable,
+// cómo emitir los eventos y si hay algún visor que pueda responder a una petición.
+
+import { promises as fs } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import treeKill from 'tree-kill'
+import { HOST_EVENT } from '@shared/ipc'
+import type { HostEventChannel, HostEventContract } from '@shared/ipc'
+import type { AccountsState, AgentInfo, ClaudeAuthStatus, HostInfo, Platform } from '@shared/types'
+import { inheritedConfigDir } from '../accounts/accountEnv'
+import { AccountService } from '../accounts/accountService'
+import { AgentHistory } from '../agents/agentHistory'
+import { AgentManager, buildPtyEnv } from '../agents/agentManager'
+import type { AgentSessionHooks } from '../agents/agentManager'
+import { InstructionsFile } from '../agents/orchestrator'
+import { unixProcessOps, windowsProcessOps } from '../agents/processTree'
+import type { ProcessTreeOps } from '../agents/processTree'
+import { createSubagentFiles } from '../agents/subagents'
+import { expiryOf } from '../agents/transcriptExpiry'
+import { currentBranch } from '../agents/worktree'
+import { ConfigService } from '../config/configService'
+import { ConfigWatcher } from '../config/configWatcher'
+import { claudeAuthLogout, claudeAuthStatus } from '../env/claudeAuth'
+import { claudeVersion, findClaude } from '../env/claudeBin'
+import { cleanEnv, resolveShellEnv } from '../env/shellEnv'
+import type { Env } from '../env/shellEnv'
+import { createHookRouter } from '../hooks/hookRouter'
+import { HookServer } from '../hooks/hookServer'
+import type { HookPayload } from '../hooks/payload'
+import { findNode, writeSessionFiles, writeSessionSettings } from '../hooks/sessionSettings'
+import type { SessionFiles } from '../hooks/sessionSettings'
+import { permissionHookFiles, userHasPermissionHooks } from '../hooks/userPermissionHooks'
+import { ProcRunner } from '../procs/procRunner'
+import { SetupManager } from '../procs/setupTasks'
+import { nodePtyFactory } from '../pty/ptyFactory'
+import type { PtyFactory } from '../pty/ptyFactory'
+import { ServerManager, STOP_ALL_TIMEOUT_MS } from '../servers/serverManager'
+import { findRegisteredRepo } from '../spaces/scanRepos'
+import { AccountLimits } from '../stats/accountLimits'
+import { UsageTracker } from '../stats/transcriptUsage'
+import { probeUsage, UsagePoller } from '../stats/usageProbe'
+import type { UsageWindows } from '../stats/usageProbe'
+import { AppStore } from '../store/appStore'
+import { createDispatcher } from './dispatch'
+import type { HostDispatch, HostSendDispatch } from './dispatch'
+import { createHostHandlers } from './handlers'
+import { hostPaths } from './paths'
+import type { HostPaths } from './paths'
+
+/**
+ * Con qué se ejecuta el anfitrión; decide cómo se lanza la status line si no hay `node` en el PATH:
+ * - `electron-node`: `execPath` es Electron (hoy, la propia ventana; luego, Electron con `ELECTRON_RUN_AS_NODE=1`).
+ *   Un envoltorio lo ejecuta en modo Node.
+ * - `node`: `execPath` es Node (el anfitrión de Linux, con su Node oficial). Se usa ese mismo.
+ */
+export type HostRuntime = 'electron-node' | 'node'
+
+/** Emite un evento del anfitrión a quien lo esté mirando (hoy, la ventana de este proceso). */
+export type HostEmit = <C extends HostEventChannel>(channel: C, payload: HostEventContract[C]) => void
+
+/** Lo que el anfitrión toma del sistema. Los tests lo sustituyen (PTY falso, sin `claude` real). */
+export interface HostSystem {
+  ptyFactory: PtyFactory
+  /** Entorno con el PATH de la shell de login. Se resuelve una vez, al crear el anfitrión. */
+  resolveEnv(): Promise<Env>
+  findClaude(env: Env): Promise<string | null>
+  claudeVersion(claudePath: string, env: Env): Promise<string | null>
+  claudeAuthStatus(claudePath: string, env: Env): Promise<ClaudeAuthStatus>
+  claudeAuthLogout(claudePath: string, env: Env): Promise<void>
+  probeUsage(claudePath: string, env: Env, cwd: string): Promise<UsageWindows | null>
+  /** Árbol de procesos de los agentes (null = sin foto ni limpieza de huérfanos). */
+  agentProcessOps: ProcessTreeOps | null
+  /** Árbol de procesos de los servidores de desarrollo. */
+  serverProcessOps: ProcessTreeOps | null
+  treeKill(pid: number): Promise<void>
+  homeDir: string
+  /** Entorno del proceso: cuenta heredada (`CLAUDE_CONFIG_DIR`) y carpetas que nunca se tocan. */
+  processEnv: NodeJS.ProcessEnv
+}
+
+export interface HostOptions {
+  /** Carpeta de datos (absoluta). Hoy, la `userData` de la ventana. */
+  userDataDir: string
+  appVersion: string
+  platform?: NodeJS.Platform
+  runtime: HostRuntime
+  /** Ejecutable que corre el anfitrión (para la status line). Omitido = `process.execPath`. */
+  execPath?: string
+  emit: HostEmit
+  /**
+   * ¿Hay algún visor que pueda responder a una petición de permiso ahora? Si no, la petición no se retiene y
+   * decide la terminal. Hoy: la ventana está abierta y la app no se está cerrando.
+   */
+  canHoldRequests(): boolean
+  /** Solo tests: sustituye partes del sistema. */
+  system?: Partial<HostSystem>
+}
+
+/** Agentes y servidores en marcha (para el aviso de cerrar). */
+export interface LiveWork {
+  agents: number
+  servers: number
+}
+
+export interface Host {
+  readonly paths: HostPaths
+  /** Canales con respuesta: valida (ámbito y zod) y llama al handler. Nunca lanza. */
+  dispatch: HostDispatch
+  /** Canales sin respuesta (escribir y redimensionar terminales). */
+  send: HostSendDispatch
+  /** Carga `orquesta.json` y arranca lo que trabaja solo (cuentas, sondeo de `/usage`, hooks). */
+  start(): Promise<void>
+  /**
+   * Cierre ordenado: para la vigilancia y los sondeos, cierra el servidor de hooks, cierra los agentes vivos
+   * (quedan como «de la última vez», `endedWithApp`), servidores y tareas, y guarda. Idempotente.
+   */
+  shutdown(): Promise<void>
+
+  // Lo que hoy usa la ventana de este mismo proceso (al separar el anfitrión irá por el protocolo).
+
+  hasLiveWork(): boolean
+  liveWork(): LiveWork
+  /** Cierra agentes (con `endedWithApp`), servidores y tareas, sin parar el resto («Cerrar agentes y salir»). */
+  closeAll(): Promise<void>
+  /** Ya no queda ningún visor que pueda responder: lo retenido vuelve a la terminal. */
+  releaseHeldRequests(): void
+  /** Información de un agente de la sesión (para el texto de las notificaciones); null si no está. */
+  agentInfo(agentId: string): AgentInfo | null
+  /** Preferencias del visor: siguen en `orquesta.json` hasta que el visor tenga su `client.json`. */
+  readonly clientPrefs: Pick<AppStore, 'getClientPrefs' | 'setClientPrefs'>
+}
+
+function platformName(p: NodeJS.Platform): Platform {
+  return p === 'win32' || p === 'darwin' || p === 'linux' ? p : 'other'
+}
+
+function defaultSystem(platform: NodeJS.Platform): HostSystem {
+  return {
+    ptyFactory: nodePtyFactory,
+    resolveEnv: () => resolveShellEnv(),
+    findClaude: (env) => findClaude(env),
+    claudeVersion: (claudePath, env) => claudeVersion(claudePath, env),
+    claudeAuthStatus: (claudePath, env) => claudeAuthStatus(claudePath, env),
+    claudeAuthLogout: (claudePath, env) => claudeAuthLogout(claudePath, env),
+    probeUsage: (claudePath, env, cwd) => probeUsage(claudePath, env, cwd),
+    agentProcessOps: platform === 'win32' ? windowsProcessOps : null,
+    serverProcessOps: platform === 'win32' ? windowsProcessOps : unixProcessOps,
+    treeKill: (pid) =>
+      new Promise<void>((resolve, reject) => treeKill(pid, (error) => (error ? reject(error) : resolve()))),
+    homeDir: homedir(),
+    processEnv: process.env
+  }
+}
+
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await fs.stat(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function createHost(options: HostOptions): Host {
+  const platform = options.platform ?? process.platform
+  const execPath = options.execPath ?? process.execPath
+  const sys: HostSystem = { ...defaultSystem(platform), ...options.system }
+  const paths = hostPaths(options.userDataDir)
+  const emit = options.emit
+  let shuttingDown: Promise<void> | null = null
+
+  const store = new AppStore(paths.userDataDir)
+  const envPromise: Promise<Env> = sys.resolveEnv()
+  let hostInfoPromise: Promise<HostInfo> | null = null
+
+  /** Se resuelve una vez; si no se encontró claude, se vuelve a buscar en la siguiente llamada. */
+  function getHostInfo(): Promise<HostInfo> {
+    if (!hostInfoPromise) {
+      hostInfoPromise = (async () => {
+        const env = await envPromise
+        const claudePath = await sys.findClaude(env)
+        const version = claudePath ? await sys.claudeVersion(claudePath, env) : null
+        const info: HostInfo = {
+          platform: platformName(platform),
+          appVersion: options.appVersion,
+          claudePath,
+          claudeVersion: version
+        }
+        if (!claudePath) hostInfoPromise = null
+        return info
+      })()
+    }
+    return hostInfoPromise
+  }
+
+  /** Vacía la caché y vuelve a buscar `claude` (también en `~/.local/bin`), p. ej. tras instalarlo. */
+  async function recheckClaude(): Promise<HostInfo> {
+    hostInfoPromise = null
+    const info = await getHostInfo()
+    // Con otro `claude` (o recién instalado), la versión y las sesiones pueden ser otras.
+    void accounts.refreshEnvironment()
+    void accounts.refreshAll()
+    return info
+  }
+
+  /** Compatibilidad (interfaz de una sola cuenta): la sesión de la cuenta global, comprobada ahora. */
+  function getClaudeAuthStatus(): Promise<ClaudeAuthStatus> {
+    return accounts.refreshAuth(accounts.globalId())
+  }
+
+  // Transcripts: solo dentro de `<carpeta de la cuenta del agente>/projects` (la 1: `CLAUDE_CONFIG_DIR` o `~/.claude`).
+  const usage = new UsageTracker({
+    projectsDir: (agentId) => accounts.projectsDirOf(manager.accountIdOf(agentId)),
+    onUpdate: (agentId, tokens) => manager.setTokens(agentId, tokens)
+  })
+  // Límites de 5 h y 7 d por cuenta. Se guardan en `orquesta.json` para verlos al arrancar, antes de que responda
+  // ningún agente.
+  const limits = new AccountLimits({ onPersist: (accountId, value) => store.setRateLimits(accountId, value) })
+
+  /** Cambiaron los límites visibles de una cuenta: lista de cuentas y, si es la global, el canal antiguo. */
+  function onLimitsChanged(accountId: string): void {
+    accounts.emit()
+    if (accountId === accounts.globalId()) emit(HOST_EVENT.rateLimits, limits.get(accountId))
+  }
+
+  // Sin status line, los límites salen de `claude -p /usage` (local, sin modelo) con la carpeta de cada cuenta con
+  // sesión, de una en una, en una carpeta vacía de la app.
+  const usagePoller = new UsagePoller({
+    accounts: () => accounts.loggedInIds(),
+    probe: async (accountId) => {
+      const { claudePath } = await getHostInfo()
+      if (!claudePath) return null
+      const cwd = paths.usageProbeDir
+      await fs.mkdir(cwd, { recursive: true })
+      return sys.probeUsage(claudePath, buildPtyEnv(await accounts.envFor(accountId)), cwd)
+    },
+    apply: (accountId, windows) => {
+      if (limits.update(accountId, windows)) onLimitsChanged(accountId)
+    },
+    lastStatusLineMs: (accountId) => limits.lastStatusLineMs(accountId),
+    knownResets: (accountId) => limits.knownResets(accountId)
+  })
+
+  const manager: AgentManager = new AgentManager({
+    ptyFactory: sys.ptyFactory,
+    platform,
+    persist: (record) => store.upsertAgent(record),
+    emitData: (event) => emit(HOST_EVENT.agentData, event),
+    emitUpdate: (info) => emit(HOST_EVENT.agentUpdate, info),
+    // Cada visor suena y notifica con sus preferencias al recibir el evento.
+    emitAlert: (alert) => emit(HOST_EVENT.agentAlert, alert),
+    onRemoved: (id) => {
+      usage.forget(id)
+      limits.forgetAgent(id)
+    },
+    pathExists,
+    currentBranch: async (dir) => currentBranch(dir, await envPromise),
+    processOps: sys.agentProcessOps,
+    // Subagentes: solo archivos dentro de los `projects` de la cuenta del agente.
+    subagentFilesFor: (record) => {
+      const dir = accounts.projectsDirOf(record.accountId)
+      return dir === null ? null : createSubagentFiles(() => dir)
+    },
+    agentDefaults: () => store.getHostSettings().agentDefaults,
+    instructionsFile: new InstructionsFile(paths.userDataDir)
+  })
+
+  const history = new AgentHistory({
+    manager,
+    store,
+    getEnv: () => envPromise,
+    getAgentAccount: (record) => accounts.agentAccount(record),
+    getClaudePath: async () => (await getHostInfo()).claudePath,
+    getExpiry: (record) => expiryOf(record, accounts.configDirOf(record.accountId)),
+    getSessionHooks: () => getSessionHooks(),
+    pathExists
+  })
+
+  const procs = new ProcRunner({
+    ptyFactory: sys.ptyFactory,
+    emitData: (event) => emit(HOST_EVENT.procData, event)
+  })
+
+  const setup = new SetupManager({
+    procs,
+    platform,
+    homeDir: sys.homeDir,
+    getEnv: () => envPromise,
+    getClaudePath: async () => (await getHostInfo()).claudePath,
+    emitUpdate: (info) => emit(HOST_EVENT.setupUpdate, info)
+  })
+
+  let lastGlobalAccountId: string | null = null
+
+  // Cuentas de Claude: cada una es una carpeta de configuración (`CLAUDE_CONFIG_DIR`); la 1 es el entorno heredado.
+  const accounts: AccountService = new AccountService({
+    store,
+    userDataDir: paths.userDataDir,
+    inheritedConfigDir: inheritedConfigDir(cleanEnv(sys.processEnv), sys.homeDir),
+    platform,
+    getEnv: () => envPromise,
+    getClaudePath: async () => (await getHostInfo()).claudePath,
+    getClaudeVersion: async () => (await getHostInfo()).claudeVersion,
+    authStatus: (claudePath, env) => sys.claudeAuthStatus(claudePath, buildPtyEnv(env)),
+    logout: (claudePath, env) => sys.claudeAuthLogout(claudePath, buildPtyEnv(env)),
+    setup,
+    liveAgentAccounts: () => manager.liveAgents().map((r) => r.accountId ?? null),
+    limits: (accountId) => limits.find(accountId),
+    emitChanged: (state: AccountsState) => {
+      emit(HOST_EVENT.accountsChanged, state)
+      // Canal antiguo (una sola cuenta): si cambia la global, sus límites son otros.
+      if (lastGlobalAccountId !== null && lastGlobalAccountId !== state.defaultAccountId) {
+        emit(HOST_EVENT.rateLimits, limits.get(state.defaultAccountId))
+      }
+      lastGlobalAccountId = state.defaultAccountId
+    },
+    onLoggedIn: () => usagePoller.kick(),
+    onLoggedOut: (accountId) => usagePoller.forget(accountId),
+    onRemoved: (accountId) => {
+      limits.forgetAccount(accountId)
+      usagePoller.forget(accountId)
+    }
+  })
+
+  const servers = new ServerManager({
+    procs,
+    platform,
+    getServers: () => store.getServers(),
+    setServers: (list) => store.setServers(list),
+    findRepo: (projectPath) => findRegisteredRepo(projectPath, store.getSpaces()),
+    getEnv: () => envPromise,
+    emitUpdate: (info) => emit(HOST_EVENT.serverUpdate, info),
+    emitRemoved: (id) => emit(HOST_EVENT.serverRemoved, id),
+    processOps: sys.serverProcessOps,
+    treeKill: (pid) => sys.treeKill(pid)
+  })
+
+  // Fase 4: archivos de configuración de Claude Code de los repos. Nunca `~/.claude`, `CLAUDE_CONFIG_DIR` ni la
+  // carpeta de ninguna cuenta (la lista se consulta en cada operación: las cuentas cambian con la app abierta).
+  const configWatcher = new ConfigWatcher({ emit: (event) => emit(HOST_EVENT.configChanged, event) })
+  const config = new ConfigService({
+    getDisabledHooks: () => store.getDisabledHooks(),
+    setDisabledHooks: (list) => store.setDisabledHooks(list),
+    forbiddenDirs: () => [
+      join(sys.homeDir, '.claude'),
+      ...(sys.processEnv['CLAUDE_CONFIG_DIR'] ? [sys.processEnv['CLAUDE_CONFIG_DIR']] : []),
+      ...accounts.configDirs()
+    ]
+  })
+
+  /** Cierre de agentes y servidores en paralelo, con el tope total de los servidores. */
+  async function closeAll(): Promise<void> {
+    // Los agentes vivos quedan marcados como «de la última vez» (se guarda con el flush de la salida).
+    await Promise.allSettled([
+      manager.closeAll({ endedWithApp: true }),
+      servers.stopAll(STOP_ALL_TIMEOUT_MS),
+      setup.killAll()
+    ])
+  }
+
+  const hasLiveWork = (): boolean => manager.hasLiveAgents() || servers.liveCount() > 0
+
+  const hookServer = new HookServer(
+    createHookRouter({
+      agents: {
+        resolveAgentId: (header, sessionId) => manager.resolveAgentId(header, sessionId),
+        applyHook: (id, hook) => manager.applyHook(id, hook),
+        applyStatus: (id, status) => manager.applyStatus(id, status),
+        setLimitShare: (id, percent) => manager.setLimitShare(id, percent),
+        accountOf: (id) => manager.accountIdOf(id) ?? accounts.primaryId()
+      },
+      usage,
+      limits,
+      emitRateLimits: (accountId) => onLimitsChanged(accountId),
+      requests: { open: (agentId, payload, signal) => openAgentRequest(agentId, payload, signal) }
+    })
+  )
+
+  /** ¿Se puede retener un `PermissionRequest` hasta que respondas? Hace falta un visor y no estar cerrando. */
+  function canHoldRequests(): boolean {
+    return !shuttingDown && options.canHoldRequests()
+  }
+
+  /**
+   * `PermissionRequest` de un agente: se retiene hasta que respondas en la app, salvo sin ventana, con la app
+   * cerrándose, con un agente que no está en marcha o si el usuario tiene hooks `PermissionRequest` propios para
+   * ese agente (Claude Code espera a todos: retener retrasaría los suyos). null = 204 ya y decide la terminal.
+   */
+  async function openAgentRequest(agentId: string, payload: HookPayload, signal: AbortSignal): Promise<object | null> {
+    const toolName = payload.toolName
+    if (!toolName || !canHoldRequests() || !manager.isLive(agentId)) return null
+    const { record } = manager.get(agentId)
+    const dirs = [record.worktree?.path ?? '', record.projectPath]
+    if (await userHasPermissionHooks(permissionHookFiles(accounts.configDirOf(record.accountId), dirs), toolName)) return null
+    if (!canHoldRequests()) return null
+    const input = {
+      toolName,
+      toolInput: payload.toolInput,
+      agentId: payload.agentId,
+      permissionSuggestions: payload.permissionSuggestions,
+      cwd: payload.cwd
+    }
+    return (await manager.openRequest(agentId, input, signal)) ?? null
+  }
+
+  let sessionHooksPromise: Promise<AgentSessionHooks | null> | null = null
+
+  /**
+   * Servidor de hooks y archivos de sesión (`--settings` y status line), una vez por arranque.
+   * Si algo falla, los agentes se lanzan como en la Fase 1 (sin colores ni tokens).
+   */
+  function getSessionHooks(): Promise<AgentSessionHooks | null> {
+    if (!sessionHooksPromise) {
+      sessionHooksPromise = (async () => {
+        try {
+          const port = await hookServer.start()
+          const env = await envPromise
+          const files = await writeSessionFiles({
+            userDataDir: paths.userDataDir,
+            port,
+            // Con Node, el mismo que ejecuta el anfitrión; con Electron, el del PATH o, si no hay, el envoltorio.
+            nodePath: options.runtime === 'node' ? execPath : await findNode(env),
+            electronPath: execPath,
+            platform,
+            voiceLanguage: store.getHostSettings().voiceLanguage
+          })
+          sessionFiles = { ...files, port }
+          return { settingsPath: files.settingsPath, token: hookServer.token, port }
+        } catch (error) {
+          console.error('[hooks] No se pudo preparar el servidor de hooks; los agentes no informarán de su estado:', error)
+          return null
+        }
+      })()
+    }
+    return sessionHooksPromise
+  }
+
+  let sessionFiles: (SessionFiles & { port: number }) | null = null
+  let sessionSettingsWrite: Promise<void> = Promise.resolve()
+
+  /**
+   * Regenera `claude-session-settings.json` con el idioma del dictado actual (para los agentes nuevos).
+   * En cola, para que la última escritura sea la del último cambio. Si aún no se escribió, ya saldrá con él.
+   */
+  function refreshSessionSettings(): void {
+    sessionSettingsWrite = sessionSettingsWrite
+      .then(async () => {
+        if (!sessionHooksPromise || !(await sessionHooksPromise) || !sessionFiles) return
+        await writeSessionSettings(sessionFiles.settingsPath, {
+          port: sessionFiles.port,
+          statusLineCommand: sessionFiles.statusLineCommand,
+          voiceLanguage: store.getHostSettings().voiceLanguage
+        })
+      })
+      .catch((error) => console.error('[hooks] No se pudo regenerar el settings de sesión:', error))
+  }
+
+  const { dispatch, send } = createDispatcher(
+    createHostHandlers({
+      store,
+      manager,
+      history,
+      getEnv: () => envPromise,
+      getHostInfo,
+      accounts,
+      getSessionHooks,
+      getRateLimits: () => limits.get(accounts.globalId()),
+      recheckClaude,
+      claudeAuthStatus: getClaudeAuthStatus,
+      setup,
+      servers,
+      procs,
+      config,
+      configWatcher,
+      onHostSettingsChanged: (patch) => {
+        if (patch.voiceLanguage !== undefined) refreshSessionSettings()
+      }
+    })
+  )
+
+  async function start(): Promise<void> {
+    try {
+      await store.load()
+    } catch (error) {
+      console.error('[app] No se pudo cargar orquesta.json:', error)
+    }
+    limits.restore(store.getAllRateLimits())
+    void getHostInfo()
+    void getSessionHooks()
+    // Primero el sondeo y luego las cuentas: cada cuenta que se vea con sesión se consulta enseguida (`kick`).
+    usagePoller.start()
+    accounts.start()
+  }
+
+  function shutdown(): Promise<void> {
+    shuttingDown ??= (async () => {
+      usage.dispose()
+      usagePoller.stop()
+      accounts.stop()
+      const stopping = Promise.allSettled([hookServer.stop(), configWatcher.close()])
+      // Si se sale sin pasar por la confirmación de la ventana, no pueden quedar agentes ni servidores vivos.
+      await (hasLiveWork() ? closeAll() : setup.killAll()).catch((error) =>
+        console.error('[app] Error al cerrar agentes y servidores:', error)
+      )
+      await store.flush().catch((error) => console.error('[app] No se pudo guardar al salir:', error))
+      await stopping
+    })()
+    return shuttingDown
+  }
+
+  return {
+    paths,
+    dispatch,
+    send,
+    start,
+    shutdown,
+    hasLiveWork,
+    liveWork: () => ({ agents: manager.liveAgents().length, servers: servers.liveCount() }),
+    closeAll,
+    releaseHeldRequests: () => manager.releaseAllRequests(),
+    agentInfo: (agentId) => (manager.has(agentId) ? manager.get(agentId) : null),
+    clientPrefs: store
+  }
+}

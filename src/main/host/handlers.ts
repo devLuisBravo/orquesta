@@ -1,0 +1,321 @@
+// Handlers de los canales del anfitrión. Reciben argumentos ya validados por `dispatch.ts` (zod y ámbito).
+
+import { randomUUID } from 'node:crypto'
+import { promises as fs } from 'node:fs'
+import { basename, dirname, isAbsolute } from 'node:path'
+import { HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
+import { slugify, uniqueSlug } from '@shared/slug'
+import type { ClaudeAuthStatus, HostInfo, HostSettings, Project, ProjectAddResult, RateLimits, Space } from '@shared/types'
+import { WORKTREE_NO_COMMITS_MESSAGE } from '@shared/types'
+import type { AccountService } from '../accounts/accountService'
+import type { AgentHistory } from '../agents/agentHistory'
+import type { AgentManager, AgentSessionHooks } from '../agents/agentManager'
+import { inspectProject, worktreePath } from '../agents/worktree'
+import type { ConfigService } from '../config/configService'
+import type { ConfigWatcher } from '../config/configWatcher'
+import type { Env } from '../env/shellEnv'
+import type { ProcRunner } from '../procs/procRunner'
+import type { SetupManager } from '../procs/setupTasks'
+import type { ServerManager } from '../servers/serverManager'
+import { createProjectFolder, findParentRepo, gitInit, PendingInitStore } from '../spaces/projects'
+import { findRegisteredRepo, findRegisteredRepoSpace, isGitRepo, isScanLocation, samePath, scanRepos } from '../spaces/scanRepos'
+import type { AppStore } from '../store/appStore'
+import type { HostHandlers, HostInvokeHandlers, HostSendHandlers } from './dispatch'
+
+/** Lo que necesitan los canales del anfitrión (todo lo de esta máquina). */
+export interface HostHandlerDeps {
+  store: AppStore
+  manager: AgentManager
+  /** Fase 5: dormidos y archivados, reanudar y worktrees. */
+  history: AgentHistory
+  getEnv(): Promise<Env>
+  getHostInfo(): Promise<HostInfo>
+  /** Cuentas de Claude: entorno por cuenta, cascada, sesión, alta/baja y fijadas por space y repo. */
+  accounts: AccountService
+  /** `--settings` y entorno de los hooks; null si el servidor de hooks no está disponible. */
+  getSessionHooks(): Promise<AgentSessionHooks | null>
+  /** Límites de la cuenta global (compatibilidad con la interfaz de una sola cuenta). */
+  getRateLimits(): RateLimits
+  /** Vacía la caché de `getHostInfo()` y vuelve a buscar `claude`. */
+  recheckClaude(): Promise<HostInfo>
+  /** Sesión de la cuenta global (compatibilidad). */
+  claudeAuthStatus(): Promise<ClaudeAuthStatus>
+  setup: SetupManager
+  servers: ServerManager
+  /** Terminales de los procesos auxiliares (servidores y tareas de la bienvenida). */
+  procs: ProcRunner
+  /** Fase 4: archivos de configuración de Claude Code de los repos. */
+  config: ConfigService
+  configWatcher: ConfigWatcher
+  /** Tras guardar ajustes (p. ej. para regenerar el settings de sesión si cambia el idioma del dictado). */
+  onHostSettingsChanged?(patch: Partial<HostSettings>, settings: HostSettings): void
+}
+
+const NOT_A_REPO_MESSAGE = 'Esa carpeta no es un repo de ninguno de tus spaces.'
+
+async function requireRepo(store: AppStore, projectPath: string): Promise<string> {
+  const repo = await findRegisteredRepo(projectPath, store.getSpaces())
+  if (!repo) throw new Error(NOT_A_REPO_MESSAGE)
+  return repo
+}
+
+/** Repo registrado y el space que lo contiene (para la cuenta del space en la cascada). */
+async function requireRepoSpace(store: AppStore, projectPath: string): Promise<{ repo: string; spaceId: string }> {
+  const found = await findRegisteredRepoSpace(projectPath, store.getSpaces())
+  if (!found) throw new Error(NOT_A_REPO_MESSAGE)
+  return found
+}
+
+/** Las rutas de los canales de ámbito `local` vienen de un diálogo nativo: absolutas en esta máquina. */
+function requireAbsolute(path: string): string {
+  if (!isAbsolute(path)) throw new Error('La ruta tiene que ser absoluta.')
+  return path
+}
+
+/** Todos los canales del anfitrión: los del renderer y los de ámbito `local` del visor de esta máquina. */
+export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
+  const { store, manager, accounts, history, config, configWatcher, servers, procs } = deps
+  const liveIn = (repo: string) => manager.liveAgents((r) => samePath(r.projectPath, repo))
+
+  const requireSpace = (spaceId: string): Space => {
+    const space = store.getSpace(spaceId)
+    if (!space) throw new Error('Ese space no existe.')
+    return space
+  }
+
+  const addSpacePath = (path: string): Space => {
+    const existing = store.getSpaces().find((s) => samePath(s.path, path))
+    if (existing) {
+      store.setActiveSpace(existing.id)
+      return { ...existing }
+    }
+    const space: Space = { id: randomUUID(), path, name: basename(path) || path, addedAt: new Date().toISOString() }
+    store.addSpace(space)
+    store.setActiveSpace(space.id)
+    return { ...space }
+  }
+
+  /** Engancha `path` (ya comprobado como repo) si `scanRepos` no lo encontraría y devuelve su proyecto. */
+  const registerProject = async (spaceId: string, path: string): Promise<Project> => {
+    const space = requireSpace(spaceId)
+    if (!isScanLocation(space.path, path)) store.addExtraProject(space.id, path)
+    const project = (await scanRepos(requireSpace(spaceId))).find((p) => samePath(p.path, path))
+    if (!project) throw new Error('No se pudo añadir el repositorio al space.')
+    return project
+  }
+
+  // La ruta solo sale del diálogo nativo del visor; si no es repo, se guarda aquí hasta que el renderer confirme.
+  const pendingInit = new PendingInitStore()
+
+  const addProjectPath = async (spaceId: string, path: string): Promise<ProjectAddResult> => {
+    const space = requireSpace(spaceId)
+    if (dirname(path) === path) throw new Error('No se puede añadir la raíz de una unidad como repositorio.')
+    const stat = await fs.stat(path).catch(() => null)
+    if (!stat?.isDirectory()) throw new Error('Esa carpeta no existe.')
+
+    if (await isGitRepo(path)) {
+      const before = await scanRepos(space).catch(() => [])
+      const alreadyAdded = before.some((p) => samePath(p.path, path))
+      return { kind: 'added', project: await registerProject(space.id, path), alreadyAdded }
+    }
+    const token = pendingInit.put({ spaceId: space.id, path })
+    return { kind: 'needs-init', token, name: basename(path), path, parentRepo: await findParentRepo(path) }
+  }
+
+  const invoke: HostInvokeHandlers = {
+    [HOST_INVOKE.hostInfo]: () => deps.getHostInfo(),
+
+    [HOST_INVOKE.spacesList]: () => store.getSpacesState(),
+
+    [HOST_INVOKE.spacesRemove]: (spaceId) => {
+      store.removeSpace(spaceId)
+      return store.getSpacesState()
+    },
+
+    [HOST_INVOKE.spacesSetActive]: (spaceId) => {
+      if (!store.getSpace(spaceId)) throw new Error('Ese space no existe.')
+      store.setActiveSpace(spaceId)
+      return store.getSpacesState()
+    },
+
+    [HOST_INVOKE.spacesScan]: async (spaceId) => {
+      const space = store.getSpace(spaceId)
+      if (!space) throw new Error('Ese space no existe.')
+      return scanRepos(space)
+    },
+
+    [HOST_INVOKE.projectInspect]: async (projectPath) => {
+      const { repo, spaceId } = await requireRepoSpace(store, projectPath)
+      // La rama base del usuario se lee de la cuenta que tocaría ahora (sin esperar a comprobar sesiones).
+      const accountId = accounts.peekForRepo(repo, spaceId)
+      return inspectProject(repo, {
+        userConfigDir: accounts.configDirOf(accountId) ?? accounts.configDirOf(null) ?? '',
+        env: await deps.getEnv(),
+        liveAgents: liveIn(repo).map((r) => ({ worktreeSlug: r.worktree?.slug ?? null }))
+      })
+    },
+
+    [HOST_INVOKE.projectCreate]: async (spaceId, name) => {
+      const space = requireSpace(spaceId)
+      const env = await deps.getEnv()
+      const path = await createProjectFolder(space.path, name, (dir) => gitInit(dir, env))
+      return registerProject(space.id, path)
+    },
+
+    [HOST_INVOKE.projectInitPending]: async (token) => {
+      const pending = pendingInit.take(token)
+      if (!pending) throw new Error('La petición ha caducado. Vuelve a elegir la carpeta.')
+      const stat = await fs.stat(pending.path).catch(() => null)
+      if (!stat?.isDirectory()) throw new Error('Esa carpeta ya no existe.')
+      if (!(await isGitRepo(pending.path))) await gitInit(pending.path, await deps.getEnv())
+      return registerProject(pending.spaceId, pending.path)
+    },
+
+    [HOST_INVOKE.projectRemoveExternal]: (spaceId, projectPath) => {
+      requireSpace(spaceId)
+      if (!store.removeExtraProject(spaceId, projectPath)) {
+        throw new Error('Ese repositorio no se añadió desde fuera de este space.')
+      }
+    },
+
+    [HOST_INVOKE.agentsList]: () => manager.list(),
+
+    [HOST_INVOKE.agentLaunch]: async (request) => {
+      const { repo, spaceId } = await requireRepoSpace(store, request.projectPath)
+      const hostInfo = await deps.getHostInfo()
+      if (!hostInfo.claudePath) {
+        throw new Error('No se encontró el ejecutable de claude. Instala Claude Code y reinicia Orquesta.')
+      }
+      // Cuenta en cascada (elegida > repo > space > global, solo con sesión) y su entorno (`CLAUDE_CONFIG_DIR`).
+      const { accountId } = await accounts.resolveForLaunch({ chosen: request.accountId ?? null, repo, spaceId })
+      const env = await accounts.envFor(accountId)
+      const userConfigDir = accounts.configDirOf(accountId)
+      if (userConfigDir === null) throw new Error('Esa cuenta no existe.')
+      const inspection = await inspectProject(repo, {
+        userConfigDir,
+        env,
+        liveAgents: liveIn(repo).map((r) => ({ worktreeSlug: r.worktree?.slug ?? null }))
+      })
+
+      let agentName: string | null = null
+      if (request.kind === 'orchestrator') {
+        if (!inspection.orchestrator) throw new Error('Este repo no tiene .claude/agents/orquestador.md.')
+        agentName = inspection.orchestrator.agentName
+      }
+
+      let worktree = null
+      if (request.worktree) {
+        if (!inspection.hasCommits) throw new Error(WORKTREE_NO_COMMITS_MESSAGE)
+        const slug = uniqueSlug(slugify(request.title), inspection.takenWorktreeSlugs)
+        worktree = { slug, path: worktreePath(repo, slug), baseRef: inspection.worktreeBase.ref }
+      }
+
+      const info = manager.launch({
+        claudePath: hostInfo.claudePath,
+        env,
+        accountId,
+        projectPath: repo,
+        title: request.title,
+        kind: request.kind,
+        agentName,
+        worktree,
+        branch: inspection.currentBranch,
+        model: request.model ?? null,
+        effort: request.effort ?? null,
+        permissionMode: request.permissionMode ?? null,
+        color: request.color ?? null,
+        orchestrate: request.orchestrate,
+        cols: request.cols,
+        rows: request.rows,
+        session: await deps.getSessionHooks()
+      })
+      accounts.emit() // un agente más en esa cuenta
+      return info
+    },
+
+    [HOST_INVOKE.agentClose]: (agentId) => manager.close(agentId),
+    [HOST_INVOKE.agentDismiss]: (agentId) => manager.dismiss(agentId),
+    [HOST_INVOKE.agentBuffer]: (agentId) => manager.getBuffer(agentId),
+
+    [HOST_INVOKE.hostSettingsGet]: () => store.getHostSettings(),
+    [HOST_INVOKE.hostSettingsSet]: (patch) => {
+      const settings = store.setHostSettings(patch)
+      deps.onHostSettingsChanged?.(patch, settings)
+      return settings
+    },
+    [HOST_INVOKE.rateLimitsGet]: () => deps.getRateLimits(),
+
+    [HOST_INVOKE.claudeRecheck]: () => deps.recheckClaude(),
+    [HOST_INVOKE.claudeAuthStatus]: () => deps.claudeAuthStatus(),
+    // Compatibilidad: «Iniciar sesión» de la interfaz de una sola cuenta es el de la cuenta global.
+    [HOST_INVOKE.setupRun]: (task, cols, rows) =>
+      task === 'login' ? accounts.login(accounts.globalId(), cols, rows) : deps.setup.run(task, cols, rows),
+
+    [HOST_INVOKE.accountsList]: () => accounts.state(),
+    [HOST_INVOKE.accountsRefresh]: async () => {
+      await accounts.refreshAll()
+      return accounts.state()
+    },
+    [HOST_INVOKE.accountCreate]: (name, cols, rows) => accounts.create(name, cols, rows),
+    [HOST_INVOKE.accountRename]: (accountId, name) => accounts.rename(accountId, name),
+    [HOST_INVOKE.accountRemove]: (accountId) => accounts.remove(accountId),
+    [HOST_INVOKE.accountLogin]: (accountId, cols, rows) => accounts.login(accountId, cols, rows),
+    [HOST_INVOKE.accountLogout]: (accountId) => accounts.logout(accountId),
+    [HOST_INVOKE.accountSetDefault]: (accountId) => accounts.setDefault(accountId),
+    [HOST_INVOKE.accountSetSpace]: (spaceId, accountId) => {
+      requireSpace(spaceId)
+      return accounts.setSpace(spaceId, accountId)
+    },
+    [HOST_INVOKE.accountSetRepo]: async (projectPath, accountId) =>
+      accounts.setRepo(await requireRepo(store, projectPath), accountId),
+    [HOST_INVOKE.agentSubagentPeek]: (agentId, subagentId) => manager.peekSubagent(agentId, subagentId),
+    [HOST_INVOKE.agentSetColor]: (agentId, color) => manager.setColor(agentId, color),
+    [HOST_INVOKE.agentRename]: (agentId, title) => manager.rename(agentId, title),
+    [HOST_INVOKE.agentRespondRequest]: (agentId, requestId, response) =>
+      manager.respondRequest(agentId, requestId, response),
+
+    [HOST_INVOKE.agentsHistory]: () => history.listWithExpiry(),
+    [HOST_INVOKE.agentResume]: (agentId, cols, rows) => history.resume(agentId, cols, rows),
+    [HOST_INVOKE.agentRestart]: (agentId, cols, rows) => history.restart(agentId, cols, rows),
+    [HOST_INVOKE.agentArchive]: (agentId) => history.archive(agentId),
+    [HOST_INVOKE.agentRestore]: (agentId) => history.restore(agentId),
+    [HOST_INVOKE.agentForget]: (agentId) => {
+      const list = history.forget(agentId)
+      accounts.emit() // un agente menos en su cuenta
+      return list
+    },
+    [HOST_INVOKE.worktreeStatus]: (agentId) => history.worktreeStatus(agentId),
+    [HOST_INVOKE.worktreeRemove]: (agentId, force) => history.removeWorktree(agentId, force),
+
+    [HOST_INVOKE.configOverview]: async (projectPath) => config.overview(await requireRepo(store, projectPath)),
+    [HOST_INVOKE.configRead]: async (projectPath, ref) => config.read(await requireRepo(store, projectPath), ref),
+    [HOST_INVOKE.configPreview]: async (projectPath, edit) => config.preview(await requireRepo(store, projectPath), edit),
+    [HOST_INVOKE.configApply]: async (projectPath, edit, baseHashes) =>
+      config.apply(await requireRepo(store, projectPath), edit, baseHashes),
+    [HOST_INVOKE.configWatch]: async (projectPath) =>
+      configWatcher.watch(projectPath === null ? null : await requireRepo(store, projectPath)),
+
+    [HOST_INVOKE.serversList]: () => servers.list(),
+    [HOST_INVOKE.serverSave]: (input) => servers.save(input),
+    [HOST_INVOKE.serverDelete]: (serverId) => servers.delete(serverId),
+    [HOST_INVOKE.serverDetect]: (projectPath) => servers.detect(projectPath),
+    [HOST_INVOKE.serverStart]: (serverId, force, cols, rows) => servers.start(serverId, force, cols, rows),
+    [HOST_INVOKE.serverStop]: (serverId) => servers.stop(serverId),
+    [HOST_INVOKE.serverRestart]: (serverId, cols, rows) => servers.restart(serverId, cols, rows),
+    [HOST_INVOKE.serverOpen]: (serverId) => servers.openTarget(serverId),
+    [HOST_INVOKE.procBuffer]: (procId) => procs.getBuffer(procId),
+
+    // Ámbito `local`: solo el visor de esta máquina, con la carpeta de su diálogo nativo.
+    [HOST_LOCAL_INVOKE.spacesAddPath]: (path) => addSpacePath(requireAbsolute(path)),
+    [HOST_LOCAL_INVOKE.projectAddPath]: (spaceId, path) => addProjectPath(spaceId, requireAbsolute(path))
+  }
+
+  const send: HostSendHandlers = {
+    [HOST_SEND.agentWrite]: (agentId, data) => manager.write(agentId, data),
+    [HOST_SEND.agentResize]: (agentId, cols, rows) => manager.resize(agentId, cols, rows),
+    [HOST_SEND.procWrite]: (procId, data) => procs.write(procId, data),
+    [HOST_SEND.procResize]: (procId, cols, rows) => procs.resize(procId, cols, rows)
+  }
+
+  return { invoke, send }
+}

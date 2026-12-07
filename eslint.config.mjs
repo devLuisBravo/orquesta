@@ -21,6 +21,35 @@ export default tseslint.config(
     languageOptions: { globals: { ...globals.node } }
   },
   {
+    // El anfitrión y sus servicios corren sin Electron (más adelante, en un proceso aparte con Node): solo la
+    // cáscara del visor puede importar `electron` (ventana, IPC, notificaciones e insignia, menú Inicio) ni los
+    // módulos que lo importan. `updates/` no lo necesita: recibe `openExternal`, `spawn`… por parámetros.
+    files: ['src/main/**/*.ts'],
+    ignores: [
+      'src/main/index.ts',
+      'src/main/ipc.ts',
+      'src/main/notify.ts',
+      'src/main/startMenu.ts',
+      'src/main/startMenu.test.ts',
+      'src/main/client/**'
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [{ name: 'electron', message: 'Solo el visor (index, ipc, notify, startMenu, client/) importa Electron.' }],
+          patterns: [
+            { group: ['electron/*'], message: 'Solo el visor importa Electron.' },
+            {
+              regex: '^(\\.\\./)+(index|ipc|notify|startMenu)$|^(\\.\\./)+client(/|$)',
+              message: 'Ese módulo es del visor e importa Electron: el anfitrión no puede depender de él.'
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
     // Scripts de empaquetado en CommonJS (los ejecuta electron-builder o electron, no el bundle).
     files: ['build/**/*.cjs'],
     languageOptions: { sourceType: 'commonjs', globals: { ...globals.node } },
