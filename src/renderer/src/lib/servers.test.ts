@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isServerActive, projectServerState } from './servers'
+import { isServerActive, projectServerState, serverUnreachableText } from './servers'
 
 describe('projectServerState', () => {
   it('nada sin servidores o con todos parados', () => {
@@ -17,5 +17,14 @@ describe('projectServerState', () => {
     expect(isServerActive('up')).toBe(true)
     expect(isServerActive('stopping')).toBe(true)
     expect(isServerActive('error')).toBe(false)
+  })
+})
+
+describe('serverUnreachableText', () => {
+  it('dice la máquina, la URL y cómo arrancarlo para que se vea desde fuera', () => {
+    const text = serverUnreachableText('vps', 'http://vps.tail1234.ts.net:5173')
+    expect(text).toContain('http://vps.tail1234.ts.net:5173')
+    expect(text).toContain('escucha solo en localhost de «vps»')
+    expect(text).toContain('--host 0.0.0.0')
   })
 })

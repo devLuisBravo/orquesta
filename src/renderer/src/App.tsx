@@ -10,6 +10,7 @@ import {
 import { connectCenterMode, connectShortcuts, connectTheme } from '@renderer/state/connect'
 import { connectUpdates } from '@renderer/state/updateStore'
 import { connectMachineStatus } from '@renderer/state/machineStore'
+import { connectMachineSnapshots } from '@renderer/state/remoteMachines'
 import { errorMessage } from '@renderer/lib/api'
 import { machineKey } from '@renderer/lib/machines'
 import { HostOfflineBanner } from '@renderer/components/HostOfflineBanner'
@@ -24,6 +25,7 @@ import { WelcomeScreen } from '@renderer/components/WelcomeScreen'
 import { LastSessionBanner } from '@renderer/components/LastSessionBanner'
 import { UpdateBanner } from '@renderer/components/UpdateBanner'
 import { DeleteAgentDialog } from '@renderer/components/dialogs/DeleteAgentDialog'
+import { RemoteFolderDialog } from '@renderer/components/dialogs/RemoteFolderDialog'
 import { AppSettingsModal } from '@renderer/components/appSettings/AppSettingsModal'
 import { RestartAgentsDialog } from '@renderer/components/settings/RestartAgentsDialog'
 import { AutostartOfferBanner } from '@renderer/components/thisMachine/AutostartOfferBanner'
@@ -47,7 +49,8 @@ export default function App(): React.JSX.Element {
         connectCenterMode,
         connectUpdates,
         connectVoice,
-        connectMachineStatus
+        connectMachineStatus,
+        connectMachineSnapshots
       ]) {
         disconnects.push(connect())
       }
@@ -77,6 +80,7 @@ export default function App(): React.JSX.Element {
         <NewAgentDialog key={machineKey(newAgentFor.machineId, newAgentFor.path)} project={newAgentFor} />
       )}
       <DeleteAgentDialog />
+      <RemoteFolderDialog />
       <AppSettingsModal />
       <RestartAgentsDialog />
       <ConfirmDialog />

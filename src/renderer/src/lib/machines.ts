@@ -107,6 +107,20 @@ export function isMachineOffline(machine: MachineInfo | undefined): boolean {
   return machine !== undefined && !machine.isLocal && machine.status !== 'online'
 }
 
+/** ¿Ese space de esa máquina está oculto en este visor (`hiddenSpaces` de `machines.json`)? */
+export function isSpaceHidden(space: { machineId: string; id: string }, machines: readonly MachineInfo[]): boolean {
+  const machine = machines.find((m) => m.machineId === space.machineId)
+  return machine?.remote?.hiddenSpaces.includes(space.id) ?? false
+}
+
+/** Los spaces que se enseñan: sin los que el usuario ocultó de cada máquina. */
+export function visibleSpaces<T extends { machineId: string; id: string }>(
+  spaces: readonly T[],
+  machines: readonly MachineInfo[]
+): T[] {
+  return spaces.filter((space) => !isSpaceHidden(space, machines))
+}
+
 /**
  * Las máquinas cuyos agentes cuentan para la insignia, «te necesita» y «más urgente»: las conectadas (y siempre la de
  * esta ventana, como antes de haber varias). Una que no está en la lista no cuenta.

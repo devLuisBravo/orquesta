@@ -5,7 +5,8 @@
 // - Arranque: preferencias del visor (`client.json`) → `ensureHost` (lo lanza si no está) → conexión local con el
 //   token local → `welcome` y comprobación de versión (`client/localMachine.ts`) → solo entonces la ventana. Si el
 //   anfitrión no arranca: diálogo con el error y la ruta de `logs/host.log`, y se sale.
-// - Máquinas (`client/machineRouter.ts`): hoy solo esta. Los canales del anfitrión llegan envueltos con la máquina
+// - Máquinas (`client/machineRouter.ts`): esta y las emparejadas por Tailscale (`client/remoteMachines.ts`, con
+//   `machines.json` y sus tokens cifrados con `safeStorage`). Los canales del anfitrión llegan envueltos con la máquina
 //   (`ipc.ts`) y van a su conexión, con las terminales por suscripción (`client/terminalBridge.ts`); sus eventos van a
 //   la ventana marcados con la máquina y los avisos también a las notificaciones del sistema
 //   (`client/agentDirectory.ts`, uno por máquina). El sonido lo pone el renderer con las preferencias del visor.
@@ -16,9 +17,9 @@
 
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, nativeTheme, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, nativeTheme, safeStorage, session, shell } from 'electron'
 import type { MessageBoxOptions } from 'electron'
 import treeKill from 'tree-kill'
 import { CLIENT_EVENT, HOST_EVENT, HOST_INVOKE, LOCAL_MACHINE_ARG, MACHINE_IPC } from '@shared/ipc'
@@ -26,6 +27,7 @@ import type { EventContract } from '@shared/ipc'
 import type { AgentAlert, AgentInfo, Platform } from '@shared/types'
 import { BUILD_ID } from './buildInfo'
 import { AgentDirectory } from './client/agentDirectory'
+import { alertMachine } from './client/alertText'
 import { runHostOnly } from './client/autostart'
 import { createAutostart } from './client/autostartElectron'
 import { ClientStore } from './client/clientStore'
@@ -34,6 +36,8 @@ import { HostRestartDeclinedError, LocalMachine, liveWorkCount } from './client/
 import type { RestartChoice, RestartPrompt } from './client/localMachine'
 import { MachineConnection } from './client/machineConnection'
 import { localRoutedMachine, MachineRouter } from './client/machineRouter'
+import { MachinesStore, safeStorageCipher } from './client/machinesStore'
+import { RemoteMachines } from './client/remoteMachines'
 import {
   BACKGROUND_NOTICE_BUTTONS,
   backgroundNoticeText,
@@ -65,6 +69,8 @@ let hostOnline = true
 let clientStore: ClientStore | null = null
 /** `machineId` de esta máquina (de su `welcome`), para el preload de la ventana. */
 let localMachineId: string | null = null
+/** Las otras máquinas (`machines.json`); null hasta abrirlo o si no se pudo leer. */
+let remotes: RemoteMachines | null = null
 
 const userDataDir = app.getPath('userData')
 
@@ -129,10 +135,13 @@ function directoryOf(machineId: string): AgentDirectory {
   return directory
 }
 
+/** Los de cualquier máquina conectada (con su nombre si no es esta); los de una desconectada, nunca. */
 async function notifyAlert(machineId: string, alert: AgentAlert): Promise<void> {
   try {
+    const machine = alertMachine(router.list(), machineId)
+    if (!machine) return
     const info = await directoryOf(machineId).resolve(alert.agentId)
-    if (info) notifier.alert(info, alert.kind, machineId)
+    if (info) notifier.alert(info, alert.kind, machineId, machine.name)
   } catch (error) {
     console.error('[notify] No se pudo mostrar el aviso:', error)
   }
@@ -481,12 +490,40 @@ if (isHostLaunch(process.argv)) {
       return
     }
 
-    // Esta máquina, por el mismo camino que tendrán las demás.
-    localMachineId = welcome.machineId
-    router.add(localRoutedMachine(connection, { machineId: welcome.machineId, fallbackName: welcome.machineName }))
-    void directoryOf(welcome.machineId).seed()
-    const localHost = router.host(welcome.machineId)
+    // Las otras máquinas (`machines.json`, con `safeStorage` ya disponible): si no se puede leer, solo esta.
+    let machinesStore: MachinesStore | null = null
+    try {
+      machinesStore = await MachinesStore.open(userDataDir, { cipher: safeStorageCipher(safeStorage) })
+    } catch (error) {
+      console.error('[machines] No se pudo leer machines.json:', error)
+    }
+
+    // Esta máquina, por el mismo camino que las demás.
+    const localId = welcome.machineId
+    localMachineId = localId
+    router.add(
+      localRoutedMachine(connection, {
+        machineId: localId,
+        fallbackName: welcome.machineName,
+        collapsed: () => machinesStore?.localCollapsed() ?? false
+      })
+    )
+    void directoryOf(localId).seed()
+    const localHost = router.host(localId)
     if (!localHost) throw new Error('No se pudo registrar la máquina de este equipo.')
+
+    // Las emparejadas: cada una con su conexión por Tailscale, en la lista desde ya (sin conexión hasta que salude).
+    if (machinesStore) {
+      remotes = new RemoteMachines({
+        store: machinesStore,
+        router,
+        client: { kind: 'desktop', version: app.getVersion() },
+        deviceId: () => store.deviceId,
+        deviceName: () => router.info(localId)?.name ?? hostname(),
+        localHost: () => router.host(localId)
+      })
+      remotes.start()
+    }
 
     // «Arrancar con el sistema»: la primera vez, el valor por defecto; si está activado, se vuelve a registrar.
     const autostart = createAutostart({ store, host: localHost, userDataDir })
@@ -503,7 +540,9 @@ if (isHostLaunch(process.argv)) {
       installer,
       clientInfo: { platform: platformName(), appVersion: app.getVersion() },
       prefs: store,
-      stopMachine: () => stopMachine(true)
+      stopMachine: () => stopMachine(true),
+      remotes: () => remotes,
+      machineAddress: (machineId) => remotes?.get(machineId)?.record.address ?? null
     })
     createWindow()
     updates.start()
@@ -521,8 +560,9 @@ if (isHostLaunch(process.argv)) {
     event.preventDefault()
     quitting = true
     updates.stop()
-    // Solo se cierra la conexión: el anfitrión sigue (y, sin visores, suelta lo retenido y vuelve a la terminal).
-    void Promise.allSettled([machine.close(), clientStore?.flush()]).finally(() => {
+    // Solo se cierran las conexiones: el anfitrión sigue (y, sin visores, suelta lo retenido y vuelve a la terminal).
+    // Las otras máquinas guardan cuándo se las vio por última vez.
+    void Promise.allSettled([machine.close(), clientStore?.flush(), remotes?.close()]).finally(() => {
       flushed = true
       // Diferido: si todo ya estaba resuelto, este callback corre mientras Electron aún procesa el preventDefault
       // de will-quit, y un app.quit() en ese momento se ignora (la app se queda colgada).

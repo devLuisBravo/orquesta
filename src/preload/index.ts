@@ -140,6 +140,7 @@ const api: OrquestaApi = {
     ...local.projects,
     addExisting: (spaceId) => invoke(CLIENT_INVOKE.projectAddExisting, spaceId)
   },
+  folders: local.folders,
   agents: {
     ...local.agents,
     onFocusRequest: (listener) => subscribe(CLIENT_EVENT.focusAgent, listener)
@@ -152,7 +153,8 @@ const api: OrquestaApi = {
     writeText: (text) => invoke(CLIENT_INVOKE.clipboardWrite, text)
   },
   shell: {
-    openExternal: (url) => invoke(CLIENT_INVOKE.openExternal, url)
+    openExternal: (url) => invoke(CLIENT_INVOKE.openExternal, url),
+    openServer: (machineId, serverId) => invoke(CLIENT_INVOKE.serverView, machineId, serverId)
   },
   updates: {
     check: () => invoke(CLIENT_INVOKE.updatesCheck),
@@ -182,7 +184,16 @@ const api: OrquestaApi = {
   localMachineId,
   machines: {
     list: () => invoke(CLIENT_INVOKE.machinesList),
-    onChanged: (listener) => subscribe(CLIENT_EVENT.machinesChanged, listener)
+    onChanged: (listener) => subscribe(CLIENT_EVENT.machinesChanged, listener),
+    peers: () => invoke(CLIENT_INVOKE.machinesPeers),
+    pair: (address, code) => invoke(CLIENT_INVOKE.machinesPair, address, code),
+    repair: (machineId, code) => invoke(CLIENT_INVOKE.machinesRepair, machineId, code),
+    rename: (machineId, name) => invoke(CLIENT_INVOKE.machinesRename, machineId, name),
+    disconnect: (machineId) => invoke(CLIENT_INVOKE.machinesDisconnect, machineId),
+    reconnect: (machineId) => invoke(CLIENT_INVOKE.machinesReconnect, machineId),
+    remove: (machineId) => invoke(CLIENT_INVOKE.machinesRemove, machineId),
+    setCollapsed: (machineId, collapsed) => invoke(CLIENT_INVOKE.machinesSetCollapsed, machineId, collapsed),
+    setHiddenSpaces: (machineId, spaceIds) => invoke(CLIENT_INVOKE.machinesSetHiddenSpaces, machineId, spaceIds)
   },
   machine
 }

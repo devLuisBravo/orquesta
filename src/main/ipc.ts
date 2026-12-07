@@ -24,6 +24,9 @@ import type { AutostartController } from './client/autostart'
 import type { LocalHost } from './client/localHost'
 import { isHostInvokeChannel, isHostSendChannel } from './client/machineRouter'
 import type { MachineRouter } from './client/machineRouter'
+import { MACHINES_UNAVAILABLE_MESSAGE } from './client/remoteMachines'
+import type { RemoteMachines } from './client/remoteMachines'
+import { probeTcp, viewServer } from './client/serverView'
 import { errorMessage } from './host/dispatch'
 import { nativeThemeSource } from './store/appStore'
 import type { UpdateChecker } from './updates/updateChecker'
@@ -51,6 +54,31 @@ export interface ClientIpcDeps {
   machines(): MachineInfo[]
   /** «Arrancar con el sistema» de esta máquina (`client/autostart.ts`). */
   autostart: Pick<AutostartController, 'info' | 'set'>
+  /** Las otras máquinas (`client/remoteMachines.ts`); null si no se pudo abrir `machines.json`. */
+  remotes(): RemoteMachinesApi | null
+  /** Dirección por Tailscale de otra máquina (sin puerto), para abrir sus servidores; null si no se sabe. */
+  machineAddress?(machineId: string): string | null
+}
+
+/** Lo que usan los canales `machines:*` de las otras máquinas. */
+export type RemoteMachinesApi = Pick<
+  RemoteMachines,
+  | 'peers'
+  | 'pairNew'
+  | 'repair'
+  | 'rename'
+  | 'disconnect'
+  | 'reconnect'
+  | 'remove'
+  | 'setCollapsed'
+  | 'setHiddenSpaces'
+>
+
+/** Las otras máquinas, o un error si no se pudo leer su lista. */
+function remotesOf(deps: Pick<ClientIpcDeps, 'remotes'>): RemoteMachinesApi {
+  const remotes = deps.remotes()
+  if (!remotes) throw new Error(MACHINES_UNAVAILABLE_MESSAGE)
+  return remotes
 }
 
 export interface IpcDeps extends ClientIpcDeps {
@@ -196,6 +224,7 @@ export function registerClientIpc(deps: ClientIpcDeps, host: LocalHost): void {
 
   handleClient(INVOKE.machineStop, getWindow, () => deps.stopMachine())
   handleClient(INVOKE.machinesList, getWindow, () => deps.machines())
+  registerMachinesIpc(deps)
 
   // Este equipo: a los canales de ámbito `local` de su anfitrión (el renderer no puede llamarlos).
   handleClient(INVOKE.thisMachineListenGet, getWindow, () => callHost(host, HOST_LOCAL_INVOKE.listenGet, []))
@@ -212,8 +241,43 @@ export function registerClientIpc(deps: ClientIpcDeps, host: LocalHost): void {
   handleClient(INVOKE.thisMachineAutostartSet, getWindow, (enabled) => deps.autostart.set(enabled))
 }
 
+/**
+ * Las otras máquinas (`machines:*`): emparejar, volver a emparejar, renombrar, desconectar, reconectar, quitar,
+ * plegar y ocultar spaces, y los equipos de Tailscale del asistente. Los tokens no salen de main.
+ */
+export function registerMachinesIpc(deps: Pick<ClientIpcDeps, 'getWindow' | 'remotes'>): void {
+  const { getWindow } = deps
+  handleClient(INVOKE.machinesPeers, getWindow, () => remotesOf(deps).peers())
+  handleClient(INVOKE.machinesPair, getWindow, (address, code) => remotesOf(deps).pairNew(address, code))
+  handleClient(INVOKE.machinesRepair, getWindow, (machineId, code) => remotesOf(deps).repair(machineId, code))
+  handleClient(INVOKE.machinesRename, getWindow, (machineId, name) => remotesOf(deps).rename(machineId, name))
+  handleClient(INVOKE.machinesDisconnect, getWindow, (machineId) => remotesOf(deps).disconnect(machineId))
+  handleClient(INVOKE.machinesReconnect, getWindow, (machineId) => remotesOf(deps).reconnect(machineId))
+  handleClient(INVOKE.machinesRemove, getWindow, (machineId) => remotesOf(deps).remove(machineId))
+  handleClient(INVOKE.machinesSetCollapsed, getWindow, (machineId, collapsed) =>
+    remotesOf(deps).setCollapsed(machineId, collapsed)
+  )
+  handleClient(INVOKE.machinesSetHiddenSpaces, getWindow, (machineId, spaceIds) =>
+    remotesOf(deps).setHiddenSpaces(machineId, spaceIds)
+  )
+}
+
 /** Los canales de la ventana: los del anfitrión (por la conexión local) y los del visor. */
 export function registerIpc(deps: IpcDeps): void {
   registerHostIpc(deps.getWindow, deps.router)
   registerClientIpc(deps, deps.host)
+  // Servidores de cualquier máquina: el anfitrión da el puerto; la dirección y la comprobación las pone este visor.
+  handleClient(INVOKE.serverView, deps.getWindow, (machineId, serverId) =>
+    viewServer(
+      {
+        invoke: (id, channel, args) => deps.router.invoke(id, channel, args),
+        isLocal: (id) => deps.machines().some((m) => m.machineId === id && m.isLocal),
+        address: (id) => deps.machineAddress?.(id) ?? null,
+        probe: (host, port) => probeTcp(host, port),
+        open: (url) => shell.openExternal(url)
+      },
+      machineId,
+      serverId
+    )
+  )
 }

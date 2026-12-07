@@ -1,5 +1,5 @@
-// Las máquinas de una ventana y el camino de cada llamada a la suya. Hoy hay una sola (la de esta ventana, por su
-// endpoint local); las remotas (Tailscale) entrarán por `add` con el adaptador `fromRemoteMachine`.
+// Las máquinas de una ventana y el camino de cada llamada a la suya: la de esta ventana (por su endpoint local,
+// `localRoutedMachine`) y las emparejadas (por Tailscale, `fromRemoteMachine`; las lleva `remoteMachines.ts`).
 //
 // - Cada máquina es una conexión del protocolo (`MachineConnection`) con su `TerminalBridge` (buffers de terminal por
 //   suscripción) y su `LocalHost` (`createLocalHost`: los canales del anfitrión, con los buffers resueltos aquí).
@@ -8,13 +8,16 @@
 // - Los eventos de cada anfitrión salen marcados con su `machineId` (`emitEvent`), también los datos de terminal que
 //   saca el puente de un `buf` no pedido.
 // - La lista (`list`, `emitMachines`): este equipo primero y después en el orden en que se añadieron, con su estado,
-//   cuándo se vio por última vez, el sistema (del `welcome`) y el tipo (de `host:machine-kind`, que se pide al conectar).
+//   cuándo se vio por última vez, el sistema y las versiones (del `welcome`), el tipo (de `host:machine-kind`, que se
+//   pide al conectar), si está plegada y, de las remotas, lo guardado en `machines.json` (nunca el token). Lo que
+//   cambia fuera del router (un nombre, el plegado) se manda con `refresh()`.
 //
 // No usa Electron.
 
 import { HOST_EVENT, HOST_INVOKE, HOST_SEND } from '@shared/ipc'
 import type { HostEventChannel, HostInvokeChannel, HostSendChannel, IpcResult } from '@shared/ipc'
-import type { MachineInfo, MachineKind, MachineLinkStatus, Platform } from '@shared/types'
+import type { MachineInfo, MachineKind, MachineLinkStatus, Platform, RemoteMachineInfo } from '@shared/types'
+import { formatMachineAddress } from './machineAddress'
 import { createLocalHost } from './localHost'
 import type { LocalHost } from './localHost'
 import type { MachineConnection, MachineStatus } from './machineConnection'
@@ -41,23 +44,55 @@ export interface RoutedMachine {
   readonly lastSeenAt: number | null
   /** Nombre visible (el que le dio el usuario o el de su `welcome`). */
   readonly name: string
+  /** Plegada en la columna izquierda. */
+  readonly collapsed: boolean
+  /** Lo guardado de una remota (para la interfaz, sin el token); null en la de esta ventana. */
+  readonly remote: RemoteMachineInfo | null
   close(): Promise<void>
 }
 
-/** Lo que expone la máquina remota (`remoteMachine.ts`, paso 11) y el router necesita. */
+/** Lo que expone la máquina remota (`remoteMachine.ts`) y el router necesita. */
 export interface RemoteMachineLike {
   readonly machineId: string
   readonly connection: RoutedConnection
   readonly status: MachineLinkStatus
   onStatusChange(listener: (status: MachineLinkStatus) => void): () => void
   readonly lastSeenAt: number | null
-  readonly record: { readonly name: string }
+  readonly record: {
+    readonly name: string
+    readonly address: string
+    readonly port: number
+    readonly deviceId: string
+    readonly collapsed: boolean
+    readonly hiddenSpaces: readonly string[]
+    readonly disconnectedAt: number | null
+  }
+  /** Qué hacer cuando no se conecta sola; null si nada. */
+  readonly message: string | null
   close(): Promise<void>
+}
+
+/** Lo de una remota para la interfaz. */
+export function remoteInfoOf(remote: Pick<RemoteMachineLike, 'record' | 'message'>): RemoteMachineInfo {
+  const { record } = remote
+  return {
+    address: formatMachineAddress(record.address, record.port),
+    deviceId: record.deviceId,
+    hiddenSpaces: [...record.hiddenSpaces],
+    disconnectedAt: record.disconnectedAt,
+    message: remote.message
+  }
 }
 
 /** Una máquina remota tal cual para el router. */
 export function fromRemoteMachine(remote: RemoteMachineLike): RoutedMachine {
   return {
+    get collapsed() {
+      return remote.record.collapsed
+    },
+    get remote() {
+      return remoteInfoOf(remote)
+    },
     get machineId() {
       return remote.machineId
     },
@@ -104,8 +139,9 @@ export function linkStatusOf(status: MachineStatus): MachineLinkStatus {
  */
 export function localRoutedMachine(
   connection: RoutedConnection & Pick<MachineConnection, 'close'>,
-  options: { machineId: string; fallbackName: string; now?: () => number }
+  options: { machineId: string; fallbackName: string; now?: () => number; collapsed?: () => boolean }
 ): RoutedMachine {
+  const collapsed = options.collapsed ?? (() => false)
   const now = options.now ?? (() => Date.now())
   let lastSeenAt: number | null = connection.status === 'online' ? now() : null
   // Se lleva la cuenta aquí (antes que los oyentes de fuera) para que `lastSeenAt` esté al día al avisar.
@@ -126,6 +162,10 @@ export function localRoutedMachine(
     get name() {
       return connection.welcome?.machineName ?? options.fallbackName
     },
+    get collapsed() {
+      return collapsed()
+    },
+    remote: null,
     close: () => connection.close()
   }
 }
@@ -180,7 +220,7 @@ export class MachineRouter {
     const emitTerminal: TerminalEmit = (channel, payload) => this.forward(machineId, channel, payload)
     const terminals = this.options.createTerminals
       ? this.options.createTerminals(connection, emitTerminal)
-      : new TerminalBridge({ connection, emit: emitTerminal })
+      : new TerminalBridge({ connection, emit: emitTerminal, keepOnDisconnect: !machine.isLocal })
     const entry: Entry = {
       machine,
       host: createLocalHost(connection, terminals),
@@ -213,6 +253,17 @@ export class MachineRouter {
 
   has(machineId: string): boolean {
     return this.entries.has(machineId)
+  }
+
+  /** La máquina tal como la ve la interfaz; null si no está. */
+  info(machineId: string): MachineInfo | null {
+    const entry = this.entries.get(machineId)
+    return entry ? this.infoOf(entry) : null
+  }
+
+  /** Vuelve a mandar la lista: algo de una máquina cambió fuera del router (su nombre, el plegado, los spaces ocultos). */
+  refresh(): void {
+    this.changed()
   }
 
   /** `machineId` de la máquina de esta ventana; null si aún no está. */
@@ -312,7 +363,8 @@ export class MachineRouter {
 
   private infoOf(entry: Entry): MachineInfo {
     const { machine } = entry
-    const platform: Platform | null = machine.connection.welcome?.platform ?? null
+    const welcome = machine.connection.welcome
+    const platform: Platform | null = welcome?.platform ?? null
     return {
       machineId: machine.machineId,
       name: machine.name,
@@ -320,7 +372,11 @@ export class MachineRouter {
       platform,
       isLocal: machine.isLocal,
       status: machine.status,
-      lastSeenAt: machine.lastSeenAt
+      lastSeenAt: machine.lastSeenAt,
+      hostVersion: welcome?.hostVersion ?? null,
+      claudeVersion: welcome?.claudeVersion ?? null,
+      collapsed: machine.collapsed,
+      remote: machine.remote
     }
   }
 

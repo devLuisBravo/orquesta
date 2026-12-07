@@ -65,6 +65,7 @@ import type { HostAutostartApi } from './autostart/hostFlag'
 import { createDispatcher } from './dispatch'
 import type { HostDispatch, HostSendDispatch } from './dispatch'
 import { createHostHandlers } from './handlers'
+import { FolderBrowser } from './fsBrowse'
 import { detectMachineKind } from './machineKind'
 import type { HostNetworkApi } from './network'
 import { hostPaths } from './paths'
@@ -634,7 +635,13 @@ export function createHost(options: HostOptions): Host {
       requestStop: options.requestStop,
       hostStatus,
       network: () => options.network?.() ?? null,
-      autostart: () => options.autostart?.() ?? null
+      autostart: () => options.autostart?.() ?? null,
+      // Nunca la carpeta de datos (cuentas, tokens) ni la de ninguna cuenta de Claude.
+      folders: new FolderBrowser({
+        platform,
+        homeDir: sys.homeDir,
+        excluded: () => [paths.userDataDir, join(sys.homeDir, '.claude'), ...accounts.configDirs()]
+      })
     })
   )
 

@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { SetupTaskInfo } from '@shared/types'
-import { dropOrphanLogins, loginTaskKey, setupStatusText, setupTaskKey, setupTaskLabel, upsertTask } from './setup'
+import {
+  dropOrphanLogins,
+  findLoginUrl,
+  isLoginUrl,
+  loginTaskKey,
+  setupStatusText,
+  setupTaskKey,
+  setupTaskLabel,
+  upsertTask
+} from './setup'
 
 const install: SetupTaskInfo = { id: 'i1', task: 'install-claude', status: 'running', exitCode: null }
 const loginA: SetupTaskInfo = { id: 'a1', task: 'login', status: 'running', exitCode: null, accountId: 'A' }
@@ -52,5 +61,41 @@ describe('dropOrphanLogins', () => {
     const tasks = upsertTask(upsertTask(upsertTask({}, install), loginA), loginB)
     expect(Object.keys(dropOrphanLogins(tasks, new Set(['A'])))).toEqual(['install-claude', 'login:A'])
     expect(dropOrphanLogins(tasks, new Set(['A', 'B']))).toBe(tasks)
+  })
+})
+
+describe('URL del inicio de sesión de otra máquina', () => {
+  const URL_OK = 'https://claude.ai/oauth/authorize?code=true&client_id=abc&redirect_uri=https%3A%2F%2Fconsole.anthropic.com%2Foauth%2Fcode%2Fcallback&state=xyz'
+
+  it('solo https y de Claude o Anthropic', () => {
+    expect(isLoginUrl(URL_OK)).toBe(true)
+    expect(isLoginUrl('https://console.anthropic.com/oauth/authorize?x=1')).toBe(true)
+    expect(isLoginUrl('https://platform.claude.com/oauth')).toBe(true)
+    expect(isLoginUrl('http://claude.ai/oauth/authorize')).toBe(false)
+    expect(isLoginUrl('https://claude.ai.malo.com/oauth')).toBe(false)
+    expect(isLoginUrl('https://notclaude.ai/x')).toBe(false)
+    expect(isLoginUrl('https://user:pass@claude.ai/x')).toBe(false)
+    expect(isLoginUrl('javascript:alert(1)')).toBe(false)
+    expect(isLoginUrl('no es una url')).toBe(false)
+  })
+
+  it('la encuentra en el texto, con colores y puntuación detrás', () => {
+    const out = `\x1b[1mBrowser didn't open?\x1b[22m Use the url below to sign in:\r\n\r\n\x1b[36m${URL_OK}\x1b[39m.\r\n\r\nPaste code here if prompted > `
+    expect(findLoginUrl(out)).toBe(URL_OK)
+  })
+
+  it('en un enlace OSC 8', () => {
+    expect(findLoginUrl(`\x1b]8;;${URL_OK}\x07Iniciar sesión\x1b]8;;\x07`)).toBe(URL_OK)
+  })
+
+  it('une una URL que la terminal partió en varias líneas', () => {
+    const wrapped = `${URL_OK.slice(0, 60)}\r\n${URL_OK.slice(60, 120)}\r\n${URL_OK.slice(120)}\r\n\r\nPaste code here if prompted >`
+    expect(findLoginUrl(wrapped)).toBe(URL_OK)
+  })
+
+  it('nada si no hay o si es de otro sitio; la última si hay varias', () => {
+    expect(findLoginUrl('Opening browser…')).toBeNull()
+    expect(findLoginUrl('visit https://malo.example.com/oauth to continue')).toBeNull()
+    expect(findLoginUrl(`https://claude.ai/primera\nOtra vez:\n${URL_OK}\n`)).toBe(URL_OK)
   })
 })

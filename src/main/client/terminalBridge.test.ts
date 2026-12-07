@@ -35,8 +35,8 @@ class FakeConnection implements TerminalConnection {
     }
   }
 
-  buf(stream: StreamRef, data: string, seq: number, reset: boolean): void {
-    this.bufferListener?.({ t: 'buf', kind: stream.kind, id: stream.id, data, seq, epoch: 'e1', reset })
+  buf(stream: StreamRef, data: string, seq: number, reset: boolean, epoch = 'e1'): void {
+    this.bufferListener?.({ t: 'buf', kind: stream.kind, id: stream.id, data, seq, epoch, reset })
   }
 
   setStatus(status: MachineStatus): void {
@@ -45,10 +45,15 @@ class FakeConnection implements TerminalConnection {
   }
 }
 
-function setup(timeoutMs?: number) {
+function setup(timeoutMs?: number, keepOnDisconnect?: boolean) {
   const connection = new FakeConnection()
   const emit = vi.fn()
-  const bridge = new TerminalBridge({ connection, emit, ...(timeoutMs !== undefined ? { timeoutMs } : {}) })
+  const bridge = new TerminalBridge({
+    connection,
+    emit,
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    ...(keepOnDisconnect !== undefined ? { keepOnDisconnect } : {})
+  })
   return { connection, emit, bridge }
 }
 
@@ -156,5 +161,58 @@ describe('TerminalBridge', () => {
     // Soltar uno que no se sigue no hace nada.
     bridge.release('proc', 'nada')
     expect(connection.unsubscribed).toEqual([AGENT])
+  })
+
+  it('un buf con reset de un stream que el anfitrión ya no tiene (vacío, sin epoch) no borra la terminal', async () => {
+    const { connection, emit, bridge } = setup()
+    const buffer = bridge.getBuffer('agent', 'a1')
+    connection.buf(AGENT, 'hola', 3, true)
+    await buffer
+    connection.buf(AGENT, '', 0, true, '')
+    expect(emit).not.toHaveBeenCalled()
+    // Un buffer nuevo de verdad (agente reanudado) sí.
+    connection.buf(AGENT, 'otra vez', 1, true, 'e2')
+    expect(emit).toHaveBeenLastCalledWith(HOST_EVENT.agentData, { id: 'a1', data: 'otra vez', seq: 1, reset: true })
+  })
+
+  describe('en una remota (keepOnDisconnect)', () => {
+    it('si la conexión se cae, lo pendiente falla pero las suscripciones siguen (la conexión las reanuda)', async () => {
+      const { connection, emit, bridge } = setup(undefined, true)
+      const done = bridge.getBuffer('proc', 'srv')
+      connection.buf(PROC, 'x', 1, true)
+      await done
+      const pending = bridge.getBuffer('agent', 'a1')
+      connection.setStatus('offline')
+      await expect(pending).rejects.toThrow(TERMINAL_OFFLINE_MESSAGE)
+      expect(connection.unsubscribed).toEqual([])
+      expect(bridge.streams).toEqual([PROC, AGENT])
+      // Al volver, lo que faltó desde el último `seq` llega como salida normal.
+      connection.setStatus('online')
+      connection.buf(PROC, ' y lo de mientras', 4, false)
+      expect(emit).toHaveBeenLastCalledWith(HOST_EVENT.procData, { id: 'srv', data: ' y lo de mientras', seq: 4 })
+      // Y la que se pidió sin respuesta, entera.
+      connection.buf(AGENT, 'todo', 2, true)
+      expect(emit).toHaveBeenLastCalledWith(HOST_EVENT.agentData, { id: 'a1', data: 'todo', seq: 2, reset: true })
+    })
+
+    it('conectando, getBuffer espera a su buf', async () => {
+      const { connection, bridge } = setup(undefined, true)
+      connection.status = 'connecting'
+      const buffer = bridge.getBuffer('agent', 'a1')
+      expect(connection.subscribed).toEqual([AGENT])
+      connection.setStatus('online')
+      connection.buf(AGENT, 'hola', 2, true)
+      await expect(buffer).resolves.toEqual({ data: 'hola', seq: 2 })
+    })
+
+    it('sin conexión, getBuffer falla enseguida pero se queda suscrito: al volver llega el buffer entero', async () => {
+      const { connection, emit, bridge } = setup(undefined, true)
+      connection.status = 'offline'
+      await expect(bridge.getBuffer('agent', 'a1')).rejects.toThrow(TERMINAL_OFFLINE_MESSAGE)
+      expect(connection.subscribed).toEqual([AGENT])
+      connection.setStatus('online')
+      connection.buf(AGENT, 'todo', 5, true)
+      expect(emit).toHaveBeenCalledWith(HOST_EVENT.agentData, { id: 'a1', data: 'todo', seq: 5, reset: true })
+    })
   })
 })

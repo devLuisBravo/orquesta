@@ -76,13 +76,18 @@ export function createMachineApi(machineId: string, transport: MachineTransport)
       list: () => invoke(HOST_INVOKE.spacesList),
       remove: (spaceId) => invoke(HOST_INVOKE.spacesRemove, spaceId),
       setActive: (spaceId) => invoke(HOST_INVOKE.spacesSetActive, spaceId),
-      scan: (spaceId) => invoke(HOST_INVOKE.spacesScan, spaceId)
+      scan: (spaceId) => invoke(HOST_INVOKE.spacesScan, spaceId),
+      addFromHandle: (handle) => invoke(HOST_INVOKE.spacesAddFromHandle, handle)
     },
     projects: {
       inspect: (projectPath) => invoke(HOST_INVOKE.projectInspect, projectPath),
       create: (spaceId, name) => invoke(HOST_INVOKE.projectCreate, spaceId, name),
+      addFromHandle: (spaceId, handle) => invoke(HOST_INVOKE.projectAddFromHandle, spaceId, handle),
       initPending: (token) => invoke(HOST_INVOKE.projectInitPending, token),
       removeExternal: (spaceId, projectPath) => invoke(HOST_INVOKE.projectRemoveExternal, spaceId, projectPath)
+    },
+    folders: {
+      browse: (handle) => invoke(HOST_INVOKE.fsBrowse, handle)
     },
     agents: {
       list: () => invoke(HOST_INVOKE.agentsList),
@@ -134,6 +139,11 @@ export function createMachineApi(machineId: string, transport: MachineTransport)
       write: (procId, data) => send(HOST_SEND.procWrite, procId, data),
       resize: (procId, cols, rows) => send(HOST_SEND.procResize, procId, cols, rows),
       onData: (listener) => on(HOST_EVENT.procData, listener)
+    },
+    devices: {
+      list: () => invoke(HOST_INVOKE.devicesList),
+      revoke: (deviceId) => invoke(HOST_INVOKE.devicesRevoke, deviceId),
+      onChanged: (listener) => on(HOST_EVENT.devicesChanged, listener)
     }
   }
 }

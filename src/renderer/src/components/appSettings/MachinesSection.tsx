@@ -1,19 +1,19 @@
-import { useCallback, useEffect, useState } from 'react'
-import type { AutostartInfo, ListenInfo, MachineInfo, PairedDevice } from '@shared/types'
+import { useEffect, useState } from 'react'
+import type { AutostartInfo, ListenInfo, MachineInfo } from '@shared/types'
 import { errorMessage, getApi } from '@renderer/lib/api'
 import { PLATFORM_LABEL } from '@renderer/lib/machines'
+import { connectedText } from '@renderer/lib/remoteMachines'
 import {
-  DEVICES_EMPTY_TEXT,
   PORT_INVALID_MESSAGE,
   autostartHelp,
-  deviceDetailText,
   listenBlockedReason,
   listenStateText,
   magicDnsName,
-  parsePort,
-  sortDevices
+  parsePort
 } from '@renderer/lib/thisMachine'
-import { GlobeIcon, MonitorIcon } from '../icons'
+import { ConnectMachineWizard } from '../machines/ConnectMachineWizard'
+import { PairedDevicesCard } from '../machines/PairedDevicesCard'
+import { YourMachinesCard } from '../machines/YourMachinesCard'
 import { buttonClass, Card, inputBase, smallButton } from '../settings/ui'
 import { PairCodeDialog } from '../thisMachine/PairCodeDialog'
 import { TailscaleStatusLine } from '../thisMachine/TailscaleStatusLine'
@@ -24,7 +24,6 @@ const LISTEN_HELP =
   'Para usar este equipo desde el móvil u otro ordenador. Desactivado por defecto; cada dispositivo necesita un código.'
 const TAILSCALE_HELP =
   'Tailscale une tus dispositivos en una red privada, estés donde estés, sin abrir puertos en el router. Gratis para uso personal.'
-const SCOPE_FULL_HELP = 'Todo: lanzar y cerrar agentes, escribir en sus terminales y cambiar ajustes.'
 
 /** La máquina de esta ventana (nombre y sistema), de la lista de máquinas del visor. */
 function useLocalMachine(): MachineInfo | null {
@@ -324,140 +323,34 @@ function ThisMachineCard(): React.JSX.Element {
   )
 }
 
-// ── Dispositivos emparejados ──────────────────────────────────────────────────────────────────────────────
-
-function DeviceRow({
-  device,
-  now,
-  onRevoke
-}: {
-  device: PairedDevice
-  now: number
-  onRevoke(): Promise<void>
-}): React.JSX.Element {
-  const [confirming, setConfirming] = useState(false)
-  const [revoking, setRevoking] = useState(false)
-  const Icon = device.kind === 'web' ? GlobeIcon : MonitorIcon
-
-  async function revoke(): Promise<void> {
-    setRevoking(true)
-    try {
-      await onRevoke()
-    } finally {
-      setRevoking(false)
-      setConfirming(false)
-    }
-  }
-
-  return (
-    <li className="border-b border-line last:border-b-0">
-      <div className="grid grid-cols-[24px_1fr_auto_auto] items-center gap-x-4 px-2 py-2.5">
-        <Icon className="size-4 text-muted" />
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="truncate text-fg">{device.name}</span>
-          <span className="truncate text-[11px] text-dim select-text">{deviceDetailText(device, now)}</span>
-        </div>
-        <span
-          className="rounded-md border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[10.5px] text-accent"
-          title={SCOPE_FULL_HELP}
-        >
-          Todo
-        </span>
-        <button
-          type="button"
-          className={buttonClass.danger}
-          title="Revocar: deja de poder conectarse al momento"
-          aria-label={`Revocar ${device.name}`}
-          disabled={confirming || revoking}
-          onClick={() => setConfirming(true)}
-        >
-          Revocar
-        </button>
-      </div>
-      {confirming && (
-        <div role="alert" className="mx-2 mb-2.5 flex flex-wrap items-center gap-2.5 rounded-md bg-danger/7 px-3 py-2">
-          <span className="flex-1 text-fg">¿Revocar «{device.name}»? Dejará de poder conectarse a este equipo al momento.</span>
-          <button type="button" className={buttonClass.danger} disabled={revoking} onClick={() => void revoke()}>
-            {revoking ? 'Revocando…' : 'Revocar'}
-          </button>
-          <button type="button" className={buttonClass.ghost} disabled={revoking} onClick={() => setConfirming(false)}>
-            Cancelar
-          </button>
-        </div>
-      )}
-    </li>
-  )
-}
-
-function PairedDevicesCard(): React.JSX.Element {
-  const [devices, setDevices] = useState<PairedDevice[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [now, setNow] = useState(() => Date.now())
-
-  useEffect(() => {
-    const api = getApi().thisMachine
-    let alive = true
-    api
-      .devices()
-      .then((list) => alive && setDevices(list))
-      .catch((err: unknown) => alive && setError(errorMessage(err)))
-    const off = api.onDevicesChanged((list) => {
-      setNow(Date.now())
-      setDevices(list)
-    })
-    // «visto hace…» al día.
-    const timer = setInterval(() => setNow(Date.now()), 30_000)
-    return () => {
-      alive = false
-      off()
-      clearInterval(timer)
-    }
-  }, [])
-
-  const revoke = useCallback(async (deviceId: string) => {
-    setError(null)
-    try {
-      setDevices(await getApi().thisMachine.revokeDevice(deviceId))
-    } catch (err) {
-      setError(errorMessage(err))
-    }
-  }, [])
-
-  return (
-    <Card
-      title="Dispositivos emparejados"
-      help="Quién puede conectarse a este equipo. Revocar corta el acceso al momento."
-    >
-      {error && (
-        <span role="alert" className="text-[11px] text-danger select-text">
-          {error}
-        </span>
-      )}
-      {devices === null ? (
-        !error && <span className="text-dim">Cargando…</span>
-      ) : devices.length === 0 ? (
-        <span className="text-dim">{DEVICES_EMPTY_TEXT}</span>
-      ) : (
-        <ul aria-label="Dispositivos emparejados" className="-my-2 flex flex-col">
-          {sortDevices(devices).map((device) => (
-            <DeviceRow key={device.id} device={device} now={now} onRevoke={() => revoke(device.id)} />
-          ))}
-        </ul>
-      )}
-    </Card>
-  )
-}
-
-/** Ajustes → Máquinas: este equipo (Tailscale, conexiones, arranque, parar) y los dispositivos emparejados con él. */
+/**
+ * Ajustes → Máquinas: «Tus máquinas» (con «＋ Conectar una máquina»), este equipo (Tailscale, conexiones, arranque,
+ * parar) y los dispositivos emparejados con cada máquina.
+ */
 export function MachinesSection(): React.JSX.Element {
+  const [wizard, setWizard] = useState<{ repair: MachineInfo | null } | null>(null)
+  const [connected, setConnected] = useState<{ machineId: string; text: string } | null>(null)
+
   return (
     <SectionFrame
       title="Máquinas"
       subtitle="Los ordenadores y servidores donde corren tus agentes. Cada uno tiene sus repos y su Claude Code."
+      actions={
+        <button type="button" className={buttonClass.primary} onClick={() => setWizard({ repair: null })}>
+          ＋ Conectar una máquina
+        </button>
+      }
     >
-      {/* «Tus máquinas» y «＋ Conectar una máquina» van aquí encima (paso 11 del plan). */}
+      <YourMachinesCard connected={connected} onRepair={(machine) => setWizard({ repair: machine })} />
       <ThisMachineCard />
       <PairedDevicesCard />
+      {wizard && (
+        <ConnectMachineWizard
+          repair={wizard.repair}
+          onClose={() => setWizard(null)}
+          onConnected={(machine, name) => setConnected({ machineId: machine.machineId, text: connectedText(name) })}
+        />
+      )}
     </SectionFrame>
   )
 }

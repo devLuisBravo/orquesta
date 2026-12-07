@@ -1,6 +1,7 @@
-// Las otras máquinas de este visor: `<userData>/machines.json` = `{ version: 1, machines: [...] }`, en el orden de
-// la lista, cada una `{ machineId, name, address, port, deviceId, tokenEnc, addedAt, lastSeenAt, disconnectedAt,
-// collapsed, hiddenSpaces }` (fechas en ISO).
+// Las otras máquinas de este visor: `<userData>/machines.json` = `{ version: 1, localCollapsed, machines: [...] }`,
+// en el orden de la lista, cada una `{ machineId, name, address, port, deviceId, tokenEnc, addedAt, lastSeenAt,
+// disconnectedAt, collapsed, hiddenSpaces }` (fechas en ISO). `localCollapsed`: la máquina de esta ventana, plegada
+// en la columna izquierda.
 //
 // - Token de dispositivo: cifrado con `safeStorage` de Electron (DPAPI en Windows) y en base64 (`tokenEnc`). El
 //   cifrador se inyecta (`TokenCipher`; `safeStorageCipher` adapta el de Electron), así los tests no necesitan
@@ -210,6 +211,8 @@ export class MachinesStore {
   private entries: Entry[] = []
   /** Claves desconocidas del nivel superior del archivo. */
   private fileExtra: Record<string, unknown> = {}
+  /** La máquina de esta ventana, plegada en la columna izquierda. */
+  private localCollapsedValue = false
   private queue: Promise<void> = Promise.resolve()
   private seenTimer: NodeJS.Timeout | null = null
   /** Hay un «visto por última vez» sin guardar. */
@@ -255,6 +258,26 @@ export class MachinesStore {
   get(machineId: string): MachineRecord | null {
     const entry = this.find(machineId)
     return entry ? copyRecord(entry.record) : null
+  }
+
+  /** La máquina de esta ventana está plegada en la columna izquierda. */
+  localCollapsed(): boolean {
+    return this.localCollapsedValue
+  }
+
+  /** Pliega o despliega la máquina de esta ventana. Lanza si no se puede guardar (y lo deja como estaba). */
+  async setLocalCollapsed(collapsed: boolean): Promise<void> {
+    const previous = this.localCollapsedValue
+    if (previous === collapsed) return
+    this.localCollapsedValue = collapsed
+    try {
+      await this.persist()
+    } catch (error) {
+      if (this.localCollapsedValue === collapsed) this.localCollapsedValue = previous
+      console.error(`[machines] No se pudo guardar ${MACHINES_FILE}: ${errorText(error)}`)
+      throw new Error(MACHINES_SAVE_FAILED_MESSAGE, { cause: error })
+    }
+    this.notify()
   }
 
   /** Avisa tras cada cambio guardado (no por `markSeen`). Devuelve la baja. */
@@ -490,8 +513,9 @@ export class MachinesStore {
       return
     }
 
-    const { version: _version, machines, ...extra } = file.data
+    const { version: _version, machines, localCollapsed, ...extra } = file.data
     this.fileExtra = extra
+    this.localCollapsedValue = localCollapsed === true
     let dropped = 0
     for (const raw of machines) {
       const entry = this.entryFrom(raw)
@@ -559,7 +583,8 @@ export class MachinesStore {
       collapsed: record.collapsed,
       hiddenSpaces: record.hiddenSpaces
     }))
-    return `${JSON.stringify({ ...this.fileExtra, version: MACHINES_FILE_VERSION, machines }, null, 2)}\n`
+    const file = { ...this.fileExtra, version: MACHINES_FILE_VERSION, localCollapsed: this.localCollapsedValue, machines }
+    return `${JSON.stringify(file, null, 2)}\n`
   }
 
   /** Escribe el estado del momento en que le toca, después de las escrituras anteriores. */

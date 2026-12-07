@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AccountInfo, AccountsState, RateLimitWindow } from '@shared/types'
+import type { AccountInfo, AccountsState, MachineInfo, RateLimitWindow } from '@shared/types'
 import { useStore } from '@renderer/state/store'
-import { errorMessage } from '@renderer/lib/api'
+import { errorMessage, machineApi } from '@renderer/lib/api'
+import { machineKey } from '@renderer/lib/machines'
+import { setupStatusText } from '@renderer/lib/setup'
 import { useNow } from '@renderer/lib/clock'
 import {
   accountSubtitle,
@@ -19,8 +21,10 @@ import { limitLoad, limitTooltip, limitView, noLimitsTooltip, type LimitLoad } f
 import { LockIcon, PencilIcon, PlusIcon, TrashIcon } from '../icons'
 import { AccountChip, ClaudeLogo } from '../accounts/AccountChip'
 import { buttonClass, Card, iconButton, inputBase, Notice, smallButton } from '../settings/ui'
+import { MachineKindIcon } from '../MachineBadge'
+import { TerminalView } from '../terminal/TerminalView'
 import { SectionFrame } from './parts'
-import { AccountWizard, type WizardTarget } from './AccountWizard'
+import { AccountWizard, accountsOn, setupTasksOn, type WizardTarget } from './AccountWizard'
 
 const BAR_COLOR: Record<LimitLoad, string> = { ok: 'bg-accent/60', warm: 'bg-warn', hot: 'bg-danger' }
 const TEXT_COLOR: Record<LimitLoad, string> = { ok: 'text-muted', warm: 'text-warn', hot: 'text-danger' }
@@ -84,17 +88,19 @@ function LimitLine({
 function NameCell({
   account,
   accounts,
+  machineId,
   editing,
   onEdit,
   onDone
 }: {
   account: AccountInfo
   accounts: AccountInfo[]
+  machineId: string
   editing: boolean
   onEdit(): void
   onDone(): void
 }): React.JSX.Element {
-  if (editing) return <NameEditor account={account} accounts={accounts} onDone={onDone} />
+  if (editing) return <NameEditor account={account} accounts={accounts} machineId={machineId} onDone={onDone} />
   return (
     <span
       className="min-w-0 truncate text-[13px] text-fg"
@@ -110,10 +116,12 @@ function NameCell({
 function NameEditor({
   account,
   accounts,
+  machineId,
   onDone
 }: {
   account: AccountInfo
   accounts: AccountInfo[]
+  machineId: string
   onDone(): void
 }): React.JSX.Element {
   const renameAccount = useStore((s) => s.renameAccount)
@@ -136,7 +144,7 @@ function NameEditor({
     }
     setSaving(true)
     try {
-      await renameAccount(account.id, value)
+      await renameAccount(account.id, value, machineId)
       done.current = true
       onDone()
     } catch (err) {
@@ -226,6 +234,7 @@ function RowAction({
 function AccountRow({
   account,
   accounts,
+  machineId,
   claudeFound,
   highlighted,
   onLogin,
@@ -233,6 +242,7 @@ function AccountRow({
 }: {
   account: AccountInfo
   accounts: AccountInfo[]
+  machineId: string
   claudeFound: boolean | null
   highlighted: boolean
   onLogin(accountId: string): void
@@ -269,7 +279,7 @@ function AccountRow({
     setBusy(true)
     onError(null)
     try {
-      await logoutAccount(account.id)
+      await logoutAccount(account.id, machineId)
     } catch (err) {
       onError(`No se pudo cerrar la sesión de «${account.name}»: ${errorMessage(err)}`)
     } finally {
@@ -281,7 +291,7 @@ function AccountRow({
     setBusy(true)
     onError(null)
     try {
-      await removeAccount(account.id)
+      await removeAccount(account.id, machineId)
     } catch (err) {
       onError(`No se pudo quitar «${account.name}»: ${errorMessage(err)}`)
       setBusy(false)
@@ -302,6 +312,7 @@ function AccountRow({
           <NameCell
             account={account}
             accounts={accounts}
+            machineId={machineId}
             editing={editing}
             onEdit={() => setEditing(true)}
             onDone={() => setEditing(false)}
@@ -414,7 +425,15 @@ function AccountRow({
 }
 
 /** «Para nuevos agentes»: la cuenta global (la última de la cascada). */
-function GlobalAccountCard({ state, onError }: { state: AccountsState; onError(message: string | null): void }): React.JSX.Element {
+function GlobalAccountCard({
+  state,
+  machineId,
+  onError
+}: {
+  state: AccountsState
+  machineId: string
+  onError(message: string | null): void
+}): React.JSX.Element {
   const setGlobalAccount = useStore((s) => s.setGlobalAccount)
   return (
     <Card
@@ -442,7 +461,7 @@ function GlobalAccountCard({ state, onError }: { state: AccountsState; onError(m
                 aria-label={account.name}
                 onChange={() => {
                   onError(null)
-                  setGlobalAccount(account.id).catch((err: unknown) =>
+                  setGlobalAccount(account.id, machineId).catch((err: unknown) =>
                     onError(`No se pudo cambiar la cuenta global: ${errorMessage(err)}`)
                   )
                 }}
@@ -464,10 +483,112 @@ function GlobalAccountCard({ state, onError }: { state: AccountsState; onError(m
   )
 }
 
-/** Ajustes de la app → Cuentas: las cuentas de Claude, su sesión y sus límites, y la cuenta global. */
+/** Una pestaña por máquina (con más de una): las desconectadas no se pueden elegir. */
+function MachinePicker({
+  machines,
+  selectedId,
+  onSelect
+}: {
+  machines: readonly MachineInfo[]
+  selectedId: string
+  onSelect(machineId: string): void
+}): React.JSX.Element {
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Máquina de las cuentas"
+      className="flex flex-wrap gap-0.5 self-start rounded-md border border-line bg-bg p-0.5"
+    >
+      {machines.map((m) => {
+        const checked = m.machineId === selectedId
+        const offline = !m.isLocal && m.status !== 'online'
+        return (
+          <button
+            key={m.machineId}
+            type="button"
+            role="radio"
+            aria-checked={checked}
+            disabled={offline}
+            title={offline ? `«${m.name}» no está conectada` : undefined}
+            onClick={() => onSelect(m.machineId)}
+            className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-50 ${
+              checked ? 'bg-accent/15 text-accent' : 'text-muted hover:bg-hover hover:text-fg'
+            }`}
+          >
+            <MachineKindIcon kind={m.kind} className="size-3" />
+            <span className="max-w-40 truncate">{m.isLocal ? 'Este equipo' : m.name}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
+ * Otra máquina sin `claude`: se instala allí, con su terminal aquí. Al terminar, el store vuelve a buscarlo y relee
+ * sus cuentas.
+ */
+function RemoteInstallCard({ machineId, machineName }: { machineId: string; machineName: string }): React.JSX.Element {
+  const install = useStore((s) => setupTasksOn(s, machineId)['install-claude'] ?? null)
+  const upsertSetupTask = useStore((s) => s.upsertSetupTask)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const running = install?.status === 'running'
+
+  async function run(): Promise<void> {
+    setBusy(true)
+    setError(null)
+    try {
+      upsertSetupTask(await machineApi(machineId).setup.run('install-claude', 100, 14), machineId)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card
+      title={`Claude Code no está en «${machineName}»`}
+      help="Las cuentas de esa máquina necesitan su propio Claude Code. Se instala allí con el instalador oficial."
+    >
+      <div className="flex flex-col gap-2.5">
+        <span className="flex items-center gap-2.5">
+          <button type="button" className={buttonClass.primary} disabled={busy || running} onClick={() => void run()}>
+            {running ? 'Instalando…' : `Instalar Claude Code en «${machineName}»`}
+          </button>
+          {install && <span className="text-[11px] text-dim">{setupStatusText(install)}</span>}
+        </span>
+        {error && <Notice tone="error">{error}</Notice>}
+        {install && (
+          <div className="h-40 overflow-hidden rounded-md border border-line bg-bg">
+            <TerminalView kind="proc" id={machineKey(machineId, install.id)} visible alive={running} inline />
+          </div>
+        )}
+      </div>
+    </Card>
+  )
+}
+
+/**
+ * Ajustes de la app → Cuentas: las cuentas de Claude, su sesión y sus límites, y la cuenta global. Con varias
+ * máquinas, las de la elegida (cada máquina tiene sus cuentas y su Claude Code).
+ */
 export function AccountsSection(): React.JSX.Element {
-  const state = useStore((s) => s.accounts)
-  const claudeFound = useStore((s) => (s.appInfo ? s.appInfo.claudePath !== null : null))
+  const machines = useStore((s) => s.machines)
+  const localMachineId = useStore((s) => s.localMachineId)
+  const [chosenId, setChosenId] = useState<string | null>(null)
+  // Una elegida que se desconecta o se quita vuelve a esta máquina.
+  const chosen = machines.find((m) => m.machineId === chosenId && !m.isLocal && m.status === 'online') ?? null
+  const machineId = chosen?.machineId ?? localMachineId
+  const remote = chosen !== null
+  const machineName = chosen?.name ?? 'Este equipo'
+  const state = useStore((s) => accountsOn(s, machineId))
+  const claudeFound = useStore((s) => {
+    if (machineId === s.localMachineId) return s.appInfo ? s.appInfo.claudePath !== null : null
+    const info = s.remoteHostInfo[machineId]
+    return info ? info.claudePath !== null : null
+  })
   const [wizard, setWizard] = useState<WizardTarget | null>(null)
   const [highlight, setHighlight] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -490,9 +611,21 @@ export function AccountsSection(): React.JSX.Element {
         </button>
       }
     >
+      {machines.length > 1 && (
+        <MachinePicker
+          machines={machines}
+          selectedId={machineId}
+          onSelect={(id) => {
+            setChosenId(id)
+            setHighlight(null)
+            setError(null)
+          }}
+        />
+      )}
       {overrides && <Notice tone="warn">{overrides}</Notice>}
       {state?.versionWarning && <Notice tone="warn">{state.versionWarning}</Notice>}
       {error && <Notice tone="error">{error}</Notice>}
+      {remote && claudeFound === false && <RemoteInstallCard machineId={machineId} machineName={machineName} />}
 
       {state === null ? (
         <span className="text-dim">Cargando las cuentas…</span>
@@ -518,6 +651,7 @@ export function AccountsSection(): React.JSX.Element {
                     key={account.id}
                     account={account}
                     accounts={state.accounts}
+                    machineId={machineId}
                     claudeFound={claudeFound}
                     highlighted={account.id === highlight}
                     onLogin={(id) => setWizard({ kind: 'login', accountId: id })}
@@ -528,14 +662,15 @@ export function AccountsSection(): React.JSX.Element {
             </div>
           </Card>
 
-          <GlobalAccountCard state={state} onError={setError} />
+          <GlobalAccountCard state={state} machineId={machineId} onError={setError} />
 
           <Notice>
             <span className="flex items-start gap-2">
               <LockIcon className="mt-0.5 size-3 shrink-0" />
               <span>
-                Cada cuenta es una carpeta de configuración propia de <code>claude</code> en este equipo. El inicio de
-                sesión lo hace el propio Claude Code en una terminal (<code>claude auth login</code>).{' '}
+                Cada cuenta es una carpeta de configuración propia de <code>claude</code> en{' '}
+                {remote ? `«${machineName}»` : 'este equipo'}. El inicio de sesión lo hace el propio Claude Code en una
+                terminal (<code>claude auth login</code>).{' '}
                 <span className="text-fg">Orquesta nunca ve ni guarda tus credenciales.</span>
               </span>
             </span>
@@ -545,7 +680,9 @@ export function AccountsSection(): React.JSX.Element {
 
       {wizard && (
         <AccountWizard
+          key={machineId}
           target={wizard}
+          machineId={machineId}
           onClose={() => setWizard(null)}
           onDone={(accountId) => {
             setWizard(null)

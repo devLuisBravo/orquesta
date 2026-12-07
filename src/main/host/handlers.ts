@@ -33,6 +33,7 @@ import { findRegisteredRepo, findRegisteredRepoSpace, isGitRepo, isScanLocation,
 import type { AppStore } from '../store/appStore'
 import type { HostAutostartApi } from './autostart/hostFlag'
 import type { HostHandlers, HostInvokeHandlers, HostSendHandlers } from './dispatch'
+import type { FolderBrowser } from './fsBrowse'
 import { NETWORK_UNAVAILABLE_MESSAGE } from './network'
 import type { HostNetworkApi } from './network'
 
@@ -80,6 +81,8 @@ export interface HostHandlerDeps {
   network?(): HostNetworkApi | null
   /** Arranque con el sistema de `host.json`. Solo en el anfitrión aparte; sin él, sus canales responden con error. */
   autostart?(): HostAutostartApi | null
+  /** Explorador de carpetas con handles opacos (`fsBrowse.ts`), para elegir una carpeta desde otra máquina. */
+  folders: Pick<FolderBrowser, 'browse' | 'resolve'>
 }
 
 export const HOST_STOP_UNAVAILABLE_MESSAGE = 'Este equipo no se puede parar desde aquí.'
@@ -221,6 +224,14 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
       if (!store.removeExtraProject(spaceId, projectPath)) {
         throw new Error('Ese repositorio no se añadió desde fuera de este space.')
       }
+    },
+
+    // Carpetas elegidas desde otra máquina: handles de `fsBrowse`, nunca rutas (la ruta la pone `resolve`).
+    [HOST_INVOKE.fsBrowse]: (handle) => deps.folders.browse(handle),
+    [HOST_INVOKE.spacesAddFromHandle]: async (handle) => addSpacePath(await deps.folders.resolve(handle)),
+    [HOST_INVOKE.projectAddFromHandle]: async (spaceId, handle) => {
+      requireSpace(spaceId)
+      return addProjectPath(spaceId, await deps.folders.resolve(handle))
     },
 
     [HOST_INVOKE.agentsList]: () => manager.list(),

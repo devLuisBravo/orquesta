@@ -1,7 +1,7 @@
 import type { RateLimitWindow } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { useNow } from '@renderer/lib/clock'
-import { footerRows, type FooterRow } from '@renderer/lib/account'
+import { footerRowsAcross, type FooterRow, type MachineAccounts } from '@renderer/lib/account'
 import { limitLoad, limitTooltip, limitView, type LimitLoad } from '@renderer/lib/limits'
 
 /** Marca, nombre y las dos columnas de límites (5 h y 7 d). */
@@ -56,6 +56,7 @@ function AccountRow({ row, now }: { row: FooterRow; now: number }): React.JSX.El
       </span>
       <span className={`min-w-0 truncate ${dimmed ? 'text-dim' : 'text-fg'}`} title={row.title}>
         {row.name}
+        {row.where && <span className="ml-1.5 text-[10px] text-dim">{row.where}</span>}
       </span>
       {row.state === 'on' ? (
         <>
@@ -84,16 +85,33 @@ function AccountRow({ row, now }: { row: FooterRow; now: number }): React.JSX.El
 }
 
 /**
- * Bloque «Cuentas» al pie de la columna izquierda: una fila por cuenta de Claude con su uso de 5 h y 7 d.
+ * Bloque «Cuentas» al pie de la columna izquierda: una fila por cuenta de Claude con su uso de 5 h y 7 d, de esta
+ * máquina y de las otras conectadas (la misma cuenta en varias, una sola vez y con dónde está).
  * Sin botones: las cuentas se añaden y se inician en Ajustes de la app → Cuentas, que abre el título.
  * Con muchas cuentas, la lista hace scroll (no come los repositorios).
  */
 export function AccountFooter(): React.JSX.Element {
   const accounts = useStore((s) => s.accounts)
   const claudeFound = useStore((s) => (s.appInfo ? s.appInfo.claudePath !== null : null))
+  const machines = useStore((s) => s.machines)
+  const localMachineId = useStore((s) => s.localMachineId)
+  const remoteAccounts = useStore((s) => s.remoteAccounts)
+  const remoteHostInfo = useStore((s) => s.remoteHostInfo)
   const openAppSettings = useStore((s) => s.openAppSettings)
   const now = useNow()
-  const rows = footerRows(accounts, claudeFound)
+  const groups: MachineAccounts[] = [{ machineId: localMachineId, machineName: 'Este equipo', state: accounts, claudeFound }]
+  for (const machine of machines) {
+    if (machine.isLocal || machine.status !== 'online') continue
+    const state = remoteAccounts[machine.machineId] ?? null
+    const host = remoteHostInfo[machine.machineId]
+    groups.push({
+      machineId: machine.machineId,
+      machineName: machine.name,
+      state,
+      claudeFound: host ? host.claudePath !== null : null
+    })
+  }
+  const rows = footerRowsAcross(groups)
 
   return (
     <section aria-label="Cuentas" className="shrink-0 border-t border-line bg-panel px-3 pt-1.5 pb-2">

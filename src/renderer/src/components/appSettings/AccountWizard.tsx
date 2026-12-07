@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { AccountsState, SetupTaskInfo } from '@shared/types'
+import type { AccountsState, AgentDataEvent, SetupTaskInfo } from '@shared/types'
 import { useStore } from '@renderer/state/store'
-import { errorMessage, getApi } from '@renderer/lib/api'
+import { errorMessage, getApi, machineApi } from '@renderer/lib/api'
 import { findAccount, planLabel, validateAccountName } from '@renderer/lib/account'
-import { loginTaskKey, setupStatusText } from '@renderer/lib/setup'
+import { findLoginUrl, LOGIN_OUTPUT_TAIL, loginTaskKey, setupStatusText } from '@renderer/lib/setup'
+import { machineKey } from '@renderer/lib/machines'
+import { terminalSource } from '@renderer/lib/terminalBus'
 import { CheckIcon, CloseIcon, LockIcon } from '../icons'
 import { useDialogFocus } from '../dialogs/useDialogFocus'
 import { TerminalView } from '../terminal/TerminalView'
@@ -43,35 +45,118 @@ function Steps({ steps, current }: { steps: string[]; current: number }): React.
   )
 }
 
+type OrquestaState = ReturnType<typeof useStore.getState>
+
+/** Cuentas de una máquina en el store: las de esta ventana o las de otra conectada. */
+export function accountsOn(state: OrquestaState, machineId: string): AccountsState | null {
+  return machineId === state.localMachineId ? state.accounts : (state.remoteAccounts[machineId] ?? null)
+}
+
+/** Tareas de bienvenida (instalar, inicios de sesión) de una máquina en el store. */
+export function setupTasksOn(state: OrquestaState, machineId: string): Record<string, SetupTaskInfo> {
+  return machineId === state.localMachineId ? state.setupTasks : (state.remoteSetupTasks[machineId] ?? EMPTY_TASKS)
+}
+
+const EMPTY_TASKS: Record<string, SetupTaskInfo> = {}
+
+/**
+ * La URL del inicio de sesión que `claude` escribe en la terminal `key` de otra máquina. Allí intenta abrir el
+ * navegador de esa máquina, que no es la tuya: la primera que aparece se abre sola aquí (solo https de Claude o
+ * Anthropic, ver `findLoginUrl`). Devuelve la última encontrada, para el botón «Abrir en el navegador».
+ */
+function useRemoteLoginUrl(key: string | null): string | null {
+  const [found, setFound] = useState<{ key: string; url: string } | null>(null)
+  useEffect(() => {
+    if (!key) return
+    const source = terminalSource('proc', key)
+    let alive = true
+    let tail = ''
+    let seq = -1
+    let ready = false
+    let opened = false
+    const pending: AgentDataEvent[] = []
+    const scan = (): void => {
+      const url = findLoginUrl(tail)
+      if (!url) return
+      setFound((prev) => (prev?.key === key && prev.url === url ? prev : { key, url }))
+      if (opened) return
+      opened = true
+      getApi()
+        .shell.openExternal(url)
+        .catch(() => undefined)
+    }
+    const apply = (event: AgentDataEvent): void => {
+      if (event.reset) tail = event.data
+      else if (event.seq <= seq) return
+      else tail += event.data
+      seq = event.seq
+      tail = tail.slice(-LOGIN_OUTPUT_TAIL)
+      scan()
+    }
+    const off = source.subscribe((event) => {
+      if (!alive) return
+      if (ready) apply(event)
+      else pending.push(event)
+    })
+    source
+      .getBuffer()
+      .then((snapshot) => {
+        if (!alive) return
+        tail = snapshot.data.slice(-LOGIN_OUTPUT_TAIL)
+        seq = snapshot.seq
+        ready = true
+        scan()
+        for (const event of pending.splice(0)) apply(event)
+      })
+      .catch(() => {
+        ready = true
+      })
+    return () => {
+      alive = false
+      off()
+    }
+  }, [key])
+  return found?.key === key ? found.url : null
+}
+
 /**
  * Asistente «Añadir cuenta»: 1) nombre (obligatorio); 2) inicio de sesión del propio `claude` en una terminal,
  * con una carpeta de configuración solo para esa cuenta; 3) hecho (correo y plan). Con `kind: 'login'` empieza
  * en el paso 2 de una cuenta que ya existe (y, si su inicio de sesión ya está en marcha, muestra esa terminal).
- * Va encima del modal de ajustes.
+ * Todo en la máquina `machineId` (la terminal también es de allí). Va encima del modal de ajustes.
  */
 export function AccountWizard({
   target,
+  machineId,
   onClose,
   onDone
 }: {
   target: WizardTarget
+  machineId: string
   onClose(): void
   /** «Listo»: la cuenta añadida o con la sesión iniciada. */
   onDone(accountId: string): void
 }): React.JSX.Element {
   const adding = target.kind === 'add'
   const steps = adding ? ['Nombre', 'Iniciar sesión', 'Hecho'] : ['Iniciar sesión', 'Hecho']
-  const accounts = useStore((s) => s.accounts)
+  const remote = useStore((s) => machineId !== s.localMachineId)
+  const machineName = useStore((s) =>
+    machineId === s.localMachineId
+      ? 'Este equipo'
+      : (s.machines.find((m) => m.machineId === machineId)?.name ?? 'otra máquina')
+  )
+  const accounts = useStore((s) => accountsOn(s, machineId))
   const upsertSetupTask = useStore((s) => s.upsertSetupTask)
   const setAccounts = useStore((s) => s.setAccounts)
   const setGlobalAccount = useStore((s) => s.setGlobalAccount)
+  const api = machineApi(machineId)
 
   const [accountId, setAccountId] = useState<string | null>(target.kind === 'login' ? target.accountId : null)
   const account = findAccount(accounts, accountId)
   // Si ya había un inicio de sesión en marcha (p. ej. «Ver terminal»), se sigue ese.
   const [initialTask] = useState<SetupTaskInfo | null>(() => {
     if (target.kind !== 'login') return null
-    const task = useStore.getState().setupTasks[loginTaskKey(target.accountId)]
+    const task = setupTasksOn(useStore.getState(), machineId)[loginTaskKey(target.accountId)]
     return task?.status === 'running' ? task : null
   })
   const [step, setStep] = useState(adding ? 1 : 2)
@@ -81,8 +166,11 @@ export function AccountWizard({
   const [phase, setPhase] = useState<Phase>(initialTask ? 'running' : 'idle')
   const [failure, setFailure] = useState<string | null>(null)
   const [makeGlobal, setMakeGlobal] = useState(false)
-  const task = useStore((s) => (accountId ? (s.setupTasks[loginTaskKey(accountId)] ?? null) : null))
+  const task = useStore((s) => (accountId ? (setupTasksOn(s, machineId)[loginTaskKey(accountId)] ?? null) : null))
   const ownTask = task !== null && task.id === taskId ? task : null
+  // En otra máquina, la terminal se identifica con su clave (`machineId|id`).
+  const terminalKey = taskId ? (remote ? machineKey(machineId, taskId) : taskId) : null
+  const loginUrl = useRemoteLoginUrl(remote && ownTask?.status === 'running' ? terminalKey : null)
 
   const dialogRef = useRef<HTMLDivElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
@@ -103,10 +191,10 @@ export function AccountWizard({
     void (async () => {
       let state: AccountsState | null
       try {
-        state = await getApi().accounts.refresh()
-        setAccounts(state)
+        state = await machineApi(machineId).accounts.refresh()
+        setAccounts(state, machineId)
       } catch {
-        state = useStore.getState().accounts
+        state = accountsOn(useStore.getState(), machineId)
       }
       if (cancelled) return
       setPhase(findAccount(state, accountId)?.auth?.loggedIn === true ? 'ok' : 'error')
@@ -114,7 +202,7 @@ export function AccountWizard({
     return () => {
       cancelled = true
     }
-  }, [exited, accountId, setAccounts])
+  }, [exited, accountId, machineId, setAccounts])
 
   const shownPhase: Phase | 'checking' = exited ? 'checking' : phase
   const busy = shownPhase === 'starting' || shownPhase === 'running' || shownPhase === 'checking'
@@ -136,13 +224,13 @@ export function AccountWizard({
     try {
       let info: SetupTaskInfo
       if (accountId === null) {
-        const created = await getApi().accounts.create(name.trim(), LOGIN_SIZE.cols, LOGIN_SIZE.rows)
+        const created = await api.accounts.create(name.trim(), LOGIN_SIZE.cols, LOGIN_SIZE.rows)
         setAccountId(created.account.id)
         info = created.login
       } else {
-        info = await getApi().accounts.login(accountId, LOGIN_SIZE.cols, LOGIN_SIZE.rows)
+        info = await api.accounts.login(accountId, LOGIN_SIZE.cols, LOGIN_SIZE.rows)
       }
-      upsertSetupTask(info)
+      upsertSetupTask(info, machineId)
       setTaskId(info.id)
       setPhase('running')
     } catch (err) {
@@ -155,7 +243,7 @@ export function AccountWizard({
     if (!accountId) return
     if (makeGlobal) {
       try {
-        await setGlobalAccount(accountId)
+        await setGlobalAccount(accountId, machineId)
       } catch (err) {
         setFailure(`No se pudo usar como cuenta global: ${errorMessage(err)}`)
         return
@@ -165,7 +253,8 @@ export function AccountWizard({
   }
 
   const stepIndex = adding ? step - 1 : step - 2
-  const title = adding ? 'Añadir cuenta' : `Iniciar sesión · ${account?.name ?? 'cuenta'}`
+  const where = remote ? ` en «${machineName}»` : ''
+  const title = adding ? `Añadir cuenta${where}` : `Iniciar sesión · ${account?.name ?? 'cuenta'}${where}`
 
   let body: React.ReactNode
   let footer: React.ReactNode
@@ -254,16 +343,23 @@ export function AccountWizard({
             <span className="text-dim">cuenta de Claude</span>
           </dd>
           <dt className="text-dim">Equipo</dt>
-          <dd>Este equipo</dd>
+          <dd>{machineName}</dd>
         </dl>
         <div className="overflow-hidden rounded-md border border-line bg-bg">
           <div className="flex items-center gap-1.5 border-b border-line px-2.5 py-1 text-[11px] text-muted">
-            <span>Terminal · Este equipo</span>
+            <span>Terminal · {machineName}</span>
             <span className="ml-auto text-dim">{shownPhase === 'checking' ? 'comprobando la sesión…' : terminalState}</span>
           </div>
           <div className="h-48">
-            {taskId ? (
-              <TerminalView kind="proc" id={taskId} visible focused alive={ownTask?.status === 'running'} inline />
+            {terminalKey ? (
+              <TerminalView
+                kind="proc"
+                id={terminalKey}
+                visible
+                focused
+                alive={ownTask?.status === 'running'}
+                inline
+              />
             ) : (
               <p className="px-3 py-2 text-dim">
                 {shownPhase === 'starting'
@@ -273,6 +369,30 @@ export function AccountWizard({
             )}
           </div>
         </div>
+        {remote && busy && shownPhase !== 'starting' && (
+          <div className="flex flex-col gap-1.5 rounded-md border border-line px-3 py-2 text-[11px] leading-relaxed text-muted">
+            <span>
+              El navegador se abre en este equipo, no en «{machineName}». Si al terminar te da un código, pégalo en la
+              terminal de arriba y pulsa Enter.
+            </span>
+            {loginUrl ? (
+              <span className="flex items-center gap-2">
+                <button
+                  type="button"
+                  className={buttonClass.ghost}
+                  onClick={() => void getApi().shell.openExternal(loginUrl).catch(() => undefined)}
+                >
+                  Abrir en el navegador
+                </button>
+                <span className="min-w-0 truncate text-dim select-text" title={loginUrl}>
+                  {new URL(loginUrl).host}
+                </span>
+              </span>
+            ) : (
+              <span className="text-dim">Esperando la dirección de inicio de sesión…</span>
+            )}
+          </div>
+        )}
         {shownPhase === 'ok' && account?.auth && (
           <p className="flex items-center gap-1.5 text-status-done">
             <CheckIcon className="size-3.5" />
@@ -292,7 +412,8 @@ export function AccountWizard({
             <LockIcon className="mt-0.5 size-3 shrink-0" />
             <span>
               <span className="text-fg">Orquesta no ve tu contraseña: el inicio de sesión lo hace Claude Code. </span>
-              Las credenciales se quedan en la carpeta de la cuenta, en este equipo.
+              Las credenciales se quedan en la carpeta de la cuenta, en{' '}
+              {remote ? `«${machineName}»` : 'este equipo'}.
             </span>
           </span>
         </Notice>
@@ -345,7 +466,11 @@ export function AccountWizard({
               <span className="text-[11px] text-dim">cuenta de Claude</span>
             </span>
             <span className="text-[11px] text-muted select-text" data-account-result>
-              {[account?.auth?.email, plan ? `plan ${plan}` : null, 'sesión iniciada en este equipo']
+              {[
+                account?.auth?.email,
+                plan ? `plan ${plan}` : null,
+                `sesión iniciada en ${remote ? `«${machineName}»` : 'este equipo'}`
+              ]
                 .filter(Boolean)
                 .join(' · ')}
             </span>

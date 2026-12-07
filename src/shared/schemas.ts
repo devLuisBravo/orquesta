@@ -37,6 +37,7 @@ import {
   type AgentDefaults,
   AGENT_STATUSES,
   EFFORT_LEVELS,
+  FOLDER_HANDLE_PATTERN,
   PERMISSION_MODES,
   PROJECT_NAME_MAX,
   type AccountRecord,
@@ -66,6 +67,9 @@ export const PathSchema = z
   .min(1)
   .max(4096)
   .refine((s) => !CONTROL_CHARS.test(s), 'Ruta con caracteres no válidos')
+
+/** Handle opaco de una carpeta de `fs:browse`: una ruta en claro no tiene esta forma y no pasa. */
+export const FolderHandleSchema = z.string().regex(FOLDER_HANDLE_PATTERN, 'Carpeta no válida')
 
 export const TitleSchema = z
   .string()
@@ -238,6 +242,17 @@ export const ListenPatchSchema: z.ZodType<ListenPatch> = z
 
 /** `deviceId` de un dispositivo emparejado (el que mandó su visor en `pair`). */
 export const DeviceIdSchema = z.string().regex(DEVICE_ID_PATTERN, 'Identificador de dispositivo no válido')
+
+// ── Otras máquinas en el visor (`machines:*`) ──
+
+/** `machineId` de una máquina de la lista (el de su `host.json`: un UUID en la práctica). */
+export const MachineIdSchema = z.string().regex(DEVICE_ID_PATTERN, 'Identificador de máquina no válido')
+/** Lo que escribe el usuario en «Dirección» (lo interpreta `parseMachineAddress` en main). */
+export const MachineAddressInputSchema = z.string().max(300, 'Esa dirección es demasiado larga.')
+/** El código tal como lo teclea el usuario (con espacios o guiones; lo normaliza main). */
+export const PairCodeInputSchema = z.string().max(32, 'El código tiene 6 caracteres.')
+export const MachineNameSchema = z.string().max(200, 'El nombre es demasiado largo.')
+export const HiddenSpacesSchema = z.array(z.string().min(1).max(200)).max(1000)
 
 // ── Fase 3: servidores de desarrollo ──
 
@@ -510,6 +525,9 @@ export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.projectInitPending]: z.tuple([IdSchema]),
   // La ruta solo se compara con `extraProjects` para quitarla; nunca añade nada.
   [HOST_INVOKE.projectRemoveExternal]: z.tuple([IdSchema, PathSchema]),
+  [HOST_INVOKE.fsBrowse]: z.tuple([FolderHandleSchema.nullable()]),
+  [HOST_INVOKE.spacesAddFromHandle]: z.tuple([FolderHandleSchema]),
+  [HOST_INVOKE.projectAddFromHandle]: z.tuple([IdSchema, FolderHandleSchema]),
   [HOST_INVOKE.agentsList]: z.tuple([]),
   [HOST_INVOKE.agentLaunch]: z.tuple([LaunchRequestSchema]),
   [HOST_INVOKE.agentClose]: z.tuple([IdSchema]),
@@ -595,6 +613,7 @@ export const clientInvokeArgSchemas: ArgSchemas<ClientInvokeChannel> = {
   [CLIENT_INVOKE.clipboardRead]: z.tuple([]),
   [CLIENT_INVOKE.clipboardWrite]: z.tuple([z.string().max(10_000_000)]),
   [CLIENT_INVOKE.openExternal]: z.tuple([UrlSchema]),
+  [CLIENT_INVOKE.serverView]: z.tuple([MachineIdSchema, IdSchema]),
   [CLIENT_INVOKE.clientPrefsGet]: z.tuple([]),
   [CLIENT_INVOKE.clientPrefsSet]: z.tuple([ClientPrefsPatchSchema]),
   [CLIENT_INVOKE.setBadge]: z.tuple([z.int().min(0).max(999), BadgeImageSchema.nullable()]),
@@ -609,7 +628,16 @@ export const clientInvokeArgSchemas: ArgSchemas<ClientInvokeChannel> = {
   [CLIENT_INVOKE.thisMachineTailscaleLogin]: z.tuple([]),
   [CLIENT_INVOKE.thisMachineAutostartGet]: z.tuple([]),
   [CLIENT_INVOKE.thisMachineAutostartSet]: z.tuple([z.boolean()]),
-  [CLIENT_INVOKE.machinesList]: z.tuple([])
+  [CLIENT_INVOKE.machinesList]: z.tuple([]),
+  [CLIENT_INVOKE.machinesPeers]: z.tuple([]),
+  [CLIENT_INVOKE.machinesPair]: z.tuple([MachineAddressInputSchema, PairCodeInputSchema]),
+  [CLIENT_INVOKE.machinesRepair]: z.tuple([MachineIdSchema, PairCodeInputSchema]),
+  [CLIENT_INVOKE.machinesRename]: z.tuple([MachineIdSchema, MachineNameSchema]),
+  [CLIENT_INVOKE.machinesDisconnect]: z.tuple([MachineIdSchema]),
+  [CLIENT_INVOKE.machinesReconnect]: z.tuple([MachineIdSchema]),
+  [CLIENT_INVOKE.machinesRemove]: z.tuple([MachineIdSchema]),
+  [CLIENT_INVOKE.machinesSetCollapsed]: z.tuple([MachineIdSchema, z.boolean()]),
+  [CLIENT_INVOKE.machinesSetHiddenSpaces]: z.tuple([MachineIdSchema, HiddenSpacesSchema])
 }
 
 /** Validación de los argumentos de cada canal invoke (los dos lados). */

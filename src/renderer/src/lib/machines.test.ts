@@ -7,6 +7,7 @@ import {
   forAttention,
   groupByMachine,
   isMachineOffline,
+  isSpaceHidden,
   lastSeenText,
   machineKey,
   machineTitle,
@@ -23,7 +24,8 @@ import {
   showMachineGroups,
   snapshotOf,
   spaceKey,
-  usedAtOf
+  usedAtOf,
+  visibleSpaces
 } from './machines'
 
 const LOCAL = '11111111-1111-4111-8111-111111111111'
@@ -38,6 +40,13 @@ function machine(machineId: string, extra: Partial<MachineInfo> = {}): MachineIn
     isLocal: machineId === LOCAL,
     status: 'online',
     lastSeenAt: null,
+    hostVersion: null,
+    claudeVersion: null,
+    collapsed: false,
+    remote:
+      machineId === LOCAL
+        ? null
+        : { address: 'torre.tail1234.ts.net', deviceId: 'visor', hiddenSpaces: [], disconnectedAt: null, message: null },
     ...extra
   }
 }
@@ -132,6 +141,21 @@ describe('máquinas', () => {
     expect(lastSeenText(machine(REMOTE, { lastSeenAt: null }), now)).toBe('sin conexión')
     expect(machineTitle(machine(LOCAL), now)).toBe('Portátil · Windows · conectada')
     expect(machineTitle(machines[0], now)).toBe('Torre · Windows · sin conexión, visto hace 5 min')
+  })
+
+  it('spaces ocultos: solo los de esa máquina, por id', () => {
+    const remote = machine(REMOTE)
+    remote.remote = { ...remote.remote!, hiddenSpaces: ['s2'] }
+    const list = [machine(LOCAL), remote]
+    const spaces = [
+      { machineId: LOCAL, id: 's2' },
+      { machineId: REMOTE, id: 's1' },
+      { machineId: REMOTE, id: 's2' },
+      { machineId: 'otra', id: 's2' }
+    ]
+    expect(visibleSpaces(spaces, list)).toEqual([spaces[0], spaces[1], spaces[3]])
+    expect(isSpaceHidden(spaces[2], list)).toBe(true)
+    expect(isSpaceHidden(spaces[0], list)).toBe(false)
   })
 })
 

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { DevServerInfo, MachineInfo } from '@shared/types'
 import { useStore } from '@renderer/state/store'
+import { toggleMachineCollapsed } from '@renderer/state/remoteMachines'
 import { displayState, mostUrgentState, STATE_STYLE, type SeenDone, type VisibleState } from '@renderer/lib/agentState'
 import { needsYou } from '@renderer/lib/agentsView'
 import { samePath, spaceOfProject } from '@renderer/lib/paths'
@@ -18,6 +19,7 @@ import {
   showMachineGroups,
   spaceKey,
   usedAtOf,
+  visibleSpaces,
   type MachineAgent,
   type MachineProject,
   type MachineSpace
@@ -112,35 +114,50 @@ function sortSpaces(
 
 /**
  * Cabecera de una máquina en la columna (solo con más de una): tipo, nombre, punto de la conexión y, sin ella,
- * «sin conexión». Clic: pliega o despliega sus spaces.
+ * «sin conexión». Clic: pliega o despliega sus spaces. «＋»: añadir un space en esa máquina (en otra, con el
+ * explorador de carpetas de su anfitrión); sin conexión, desactivado.
  */
 function MachineHeader({
   machine,
   collapsed,
-  onToggle
+  onToggle,
+  onAddSpace
 }: {
   machine: MachineInfo
   collapsed: boolean
   onToggle(): void
+  onAddSpace(): void
 }): React.JSX.Element {
   const now = useNow()
   const offline = isMachineOffline(machine)
   return (
-    <button
-      type="button"
-      aria-expanded={!collapsed}
-      onClick={onToggle}
-      title={machineTitle(machine, now)}
-      className={`flex h-6 w-full items-center gap-1.5 rounded-md px-3 text-left text-[11px] hover:bg-hover ${
-        offline ? 'text-dim' : 'text-muted'
-      }`}
-    >
-      <ChevronIcon className={`size-2.5 shrink-0 text-dim ${collapsed ? '' : 'rotate-90'}`} />
-      <MachineKindIcon kind={machine.kind} className="size-3 text-dim" />
-      <span className="min-w-0 truncate">{machine.name}</span>
-      <MachineStatusDot machine={machine} />
-      {offline && <span className="ml-auto shrink-0 text-[10px] text-dim">sin conexión</span>}
-    </button>
+    <div className="flex h-6 items-center rounded-md hover:bg-hover">
+      <button
+        type="button"
+        aria-expanded={!collapsed}
+        onClick={onToggle}
+        title={machineTitle(machine, now)}
+        className={`flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md pr-1 pl-3 text-left text-[11px] ${
+          offline ? 'text-dim' : 'text-muted'
+        }`}
+      >
+        <ChevronIcon className={`size-2.5 shrink-0 text-dim ${collapsed ? '' : 'rotate-90'}`} />
+        <MachineKindIcon kind={machine.kind} className="size-3 text-dim" />
+        <span className="min-w-0 truncate">{machine.name}</span>
+        <MachineStatusDot machine={machine} />
+        {offline && <span className="ml-auto shrink-0 text-[10px] text-dim">sin conexión</span>}
+      </button>
+      <button
+        type="button"
+        onClick={onAddSpace}
+        disabled={offline}
+        className="mr-1.5 rounded p-0.5 text-dim hover:bg-raised hover:text-fg disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-dim"
+        title={`Añadir space en ${machine.name} (una carpeta con varios repos)`}
+        aria-label={`Añadir space en ${machine.name}`}
+      >
+        <PlusIcon className="size-3" />
+      </button>
+    </div>
   )
 }
 
@@ -254,7 +271,7 @@ function NeedsYouBadge({ count, className = '' }: { count: number; className?: s
 }
 
 export function LeftSidebar(): React.JSX.Element {
-  const spaces = useStore((s) => s.spaces)
+  const allSpaces = useStore((s) => s.spaces)
   const activeSpaceKey = useStore((s) => s.activeSpaceKey)
   const projects = useStore((s) => s.projects)
   const projectsLoading = useStore((s) => s.projectsLoading)
@@ -267,6 +284,7 @@ export function LeftSidebar(): React.JSX.Element {
   const setActiveSpace = useStore((s) => s.setActiveSpace)
   const selectProject = useStore((s) => s.selectProject)
   const removeExternalProject = useStore((s) => s.removeExternalProject)
+  const openAppSettings = useStore((s) => s.openAppSettings)
   const projectUsedAt = useStore((s) => s.projectUsedAt)
   const summaries = useStore(
     useShallow((s) =>
@@ -279,8 +297,8 @@ export function LeftSidebar(): React.JSX.Element {
       )
     )
   )
-  // Máquinas plegadas en la columna (solo en esta ventana).
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
+  // Sin los spaces que el usuario ocultó de una remota (`hiddenSpaces`).
+  const spaces = useMemo(() => visibleSpaces(allSpaces, machines), [allSpaces, machines])
   const grouped = showMachineGroups(machines)
 
   // Los repos son del space activo, de una sola máquina.
@@ -297,14 +315,6 @@ export function LeftSidebar(): React.JSX.Element {
     () => sortProjectsByUse(projects, projectsMachine ? usedAtOf(projectUsedAt, projectsMachine) : {}, windows),
     [projects, projectUsedAt, projectsMachine, windows]
   )
-
-  const toggleMachine = (machineId: string): void =>
-    setCollapsed((prev) => {
-      const next = new Set(prev)
-      if (next.has(machineId)) next.delete(machineId)
-      else next.add(machineId)
-      return next
-    })
 
   const spaceItem = (space: MachineSpace, indented: boolean, offline: boolean): React.JSX.Element => {
     const key = spaceKey(space)
@@ -367,13 +377,21 @@ export function LeftSidebar(): React.JSX.Element {
         ) : grouped ? (
           <ul className="flex flex-col gap-1.5 px-1.5">
             {groupByMachine(sortedSpaces, (s) => s.machineId, machines, true).map(({ machine, items }) => {
-              const folded = collapsed.has(machine.machineId)
+              // Plegada o no se guarda en `machines.json`.
+              const folded = machine.collapsed
               const offline = isMachineOffline(machine)
               return (
                 <li key={machine.machineId}>
-                  <MachineHeader machine={machine} collapsed={folded} onToggle={() => toggleMachine(machine.machineId)} />
+                  <MachineHeader
+                    machine={machine}
+                    collapsed={folded}
+                    onToggle={() => void toggleMachineCollapsed(machine)}
+                    onAddSpace={() => void addSpace(machine.machineId)}
+                  />
                   {!folded && items.length > 0 && (
-                    <ul className="flex flex-col gap-px">{items.map((space) => spaceItem(space, true, offline))}</ul>
+                    <ul aria-label={`Spaces de ${machine.name}`} className="flex flex-col gap-px">
+                      {items.map((space) => spaceItem(space, true, offline))}
+                    </ul>
                   )}
                 </li>
               )
@@ -382,6 +400,15 @@ export function LeftSidebar(): React.JSX.Element {
         ) : (
           <ul className="flex flex-col gap-px px-1.5">{sortedSpaces.map((space) => spaceItem(space, false, false))}</ul>
         )}
+        <button
+          type="button"
+          onClick={() => openAppSettings('machines')}
+          className="mx-1.5 mt-1.5 flex w-[calc(100%-0.75rem)] items-center gap-1.5 rounded-md px-3 py-1 text-left text-[11px] text-dim hover:bg-hover hover:text-fg"
+          title="Ajustes de la app → Máquinas"
+        >
+          <PlusIcon className="size-3" />
+          Conectar máquina
+        </button>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto border-t border-line pt-2 pb-3">

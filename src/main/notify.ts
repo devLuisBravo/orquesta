@@ -1,25 +1,15 @@
 // Avisos del sistema: notificación si la ventana no tiene el foco, parpadeo y contador en el icono.
 
-import { basename } from 'node:path'
 import { app, nativeImage, Notification } from 'electron'
 import type { BrowserWindow } from 'electron'
 import type { AgentAlertKind, AgentInfo, AgentRef } from '@shared/types'
+import { notificationText } from './client/alertText'
+
+export { notificationText }
 
 /** `setAppUserModelId`: sin él, Windows no muestra las notificaciones ni enlaza el clic. */
 export function appUserModelId(isPackaged: boolean, execPath: string): string {
   return isPackaged ? 'com.orquesta.app' : execPath
-}
-
-const TITLES: Record<AgentAlertKind, (title: string) => string> = {
-  attention: (t) => `«${t}» te necesita`,
-  done: (t) => `«${t}» ha terminado`,
-  error: (t) => `«${t}» ha fallado`
-}
-
-export function notificationText(info: AgentInfo, kind: AgentAlertKind): { title: string; body: string } {
-  const project = basename(info.record.projectPath) || info.record.projectPath
-  const branch = info.record.branch ? ` · ${info.record.branch}` : ''
-  return { title: TITLES[kind](info.record.title), body: `${project}${branch}` }
 }
 
 export function badgeDescription(count: number): string {
@@ -53,13 +43,16 @@ export class Notifier {
     return !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused()
   }
 
-  /** Aviso de un agente de esa máquina. Solo actúa si la ventana no tiene el foco. */
-  alert(info: AgentInfo, kind: AgentAlertKind, machineId: string): void {
+  /**
+   * Aviso de un agente de esa máquina (`machineName`: la de otra, para el texto; null en la de esta ventana). Solo
+   * actúa si la ventana no tiene el foco.
+   */
+  alert(info: AgentInfo, kind: AgentAlertKind, machineId: string, machineName: string | null = null): void {
     const win = this.deps.getWindow()
     if (this.hasFocus(win)) return
     if (kind === 'attention' && win && !win.isDestroyed()) win.flashFrame(true)
     if (!Notification.isSupported()) return
-    const { title, body } = notificationText(info, kind)
+    const { title, body } = notificationText(info, kind, machineName)
     // silent: el sonido lo pone el renderer (y respeta el volumen y el silencio de la app).
     const n = new Notification({ title, body, silent: true })
     const release = (): void => {

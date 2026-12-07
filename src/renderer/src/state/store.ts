@@ -2,8 +2,8 @@
 // ventana): cada agente, space, proyecto, servidor y terminal lleva su `machineId` y se identifica con una clave
 // compuesta (`lib/machines.ts`: `agentKey`, `serverKey`, `spaceKey`, `projectKey`, `machineKey`). Los paneles, lo
 // visto, los borradores, la memoria de la interfaz y las terminales usan esas claves; las llamadas van a la máquina
-// de cada cosa (`machineApi`). Lo de las cuentas, los ajustes del anfitrión y las tareas de bienvenida es de esta
-// máquina.
+// de cada cosa (`machineApi`). Las cuentas y las tareas de bienvenida de esta máquina van en `accounts` y
+// `setupTasks`; las de las otras conectadas, en `remoteAccounts` y `remoteSetupTasks` (por `machineId`).
 import { create } from 'zustand'
 import {
   DEFAULT_CLIENT_PREFS,
@@ -18,6 +18,7 @@ import {
   type HostSettings,
   type LaunchRequest,
   type MachineInfo,
+  type ProjectAddResult,
   type SetupTask,
   type SetupTaskInfo,
   type SpacesState
@@ -32,7 +33,7 @@ import { waitForState } from '@renderer/lib/waitFor'
 import { drawBadge } from '@renderer/lib/badge'
 import { playSound } from '@renderer/lib/sounds'
 import { belongsToSpace, detectWindows, samePath, spaceOfProject } from '@renderer/lib/paths'
-import { isServerActive } from '@renderer/lib/servers'
+import { isServerActive, serverUnreachableText } from '@renderer/lib/servers'
 import { getLastTerminalSize, terminalSource } from '@renderer/lib/terminalBus'
 import * as panes from '@renderer/lib/panes'
 import type { AppSettingsSection } from '@renderer/lib/appSettings'
@@ -56,6 +57,7 @@ import { dormantIds } from '@renderer/lib/history'
 import { projectToOpen, trimUsedAt, type UsedAt } from '@renderer/lib/recent'
 import {
   agentKey,
+  attentionMachines,
   forAttention,
   MACHINE_CACHE_KEY,
   machineKey,
@@ -115,6 +117,12 @@ export interface CenterProc {
   id: string
 }
 
+/**
+ * Explorador de carpetas de otra máquina abierto (su diálogo nativo no ve discos ajenos): para añadir un space o una
+ * carpeta al space `spaceKey`. Se navega con handles de su anfitrión, nunca con rutas.
+ */
+export type FolderPicker = { machineId: string; purpose: 'space' } | { machineId: string; purpose: 'project'; spaceKey: string }
+
 /** Tamaño con el que se arranca un proceso auxiliar; la terminal se ajusta al mostrarse. */
 const DEFAULT_PROC_SIZE = { cols: 120, rows: 30 }
 
@@ -142,6 +150,14 @@ interface OrquestaState {
    * (`login:<id>`, ver `setupTaskKey`): cada cuenta tiene su propia terminal.
    */
   setupTasks: Record<string, SetupTaskInfo>
+  /** Cuentas de las otras máquinas conectadas (por `machineId`), para Ajustes → Cuentas y el bloque de abajo. */
+  remoteAccounts: Record<string, AccountsState>
+  /** Tareas de instalar y de inicio de sesión de las otras máquinas (por `machineId` y `setupTaskKey`). */
+  remoteSetupTasks: Record<string, Record<string, SetupTaskInfo>>
+  /** `claude` en las otras máquinas conectadas (por `machineId`): si está y su versión. */
+  remoteHostInfo: Record<string, HostInfo>
+  /** Explorador de carpetas de otra máquina abierto; null si no. */
+  folderPicker: FolderPicker | null
 
   /** Spaces de todas las máquinas. */
   spaces: MachineSpace[]
@@ -242,8 +258,11 @@ interface OrquestaState {
   setNotice(notice: string | null): void
 
   recheckClaude(): Promise<void>
-  /** Estado de cuentas nuevo (de main): también recoge sus inicios de sesión. */
-  setAccounts(accounts: AccountsState): void
+  /**
+   * Estado de cuentas nuevo (de main): también recoge sus inicios de sesión. Sin `machineId` (o con el de esta
+   * ventana), las de esta máquina; con otro, las de esa.
+   */
+  setAccounts(accounts: AccountsState, machineId?: string): void
   /** Vuelve a comprobar la sesión de todas las cuentas (`claude auth status` de cada una). */
   refreshAccounts(): Promise<void>
   /**
@@ -256,26 +275,39 @@ interface OrquestaState {
    * terminal pasa al centro. Los errores van a `notice` y devuelve null.
    */
   loginAccount(accountId: string, showInCenter: boolean): Promise<SetupTaskInfo | null>
-  upsertSetupTask(info: SetupTaskInfo): void
-  /** Cambios de cuentas: aplican el estado que devuelve main. Lanzan el error de main (en español). */
-  setGlobalAccount(accountId: string): Promise<void>
+  /** Sin `machineId` (o con el de esta ventana), una tarea de esta máquina; con otro, de esa. */
+  upsertSetupTask(info: SetupTaskInfo, machineId?: string): void
+  /**
+   * Cambios de cuentas: aplican el estado que devuelve main. Lanzan el error de main (en español). Los que llevan
+   * `machineId` valen para cualquier máquina (Ajustes → Cuentas con su selector); sin él, esta.
+   */
+  setGlobalAccount(accountId: string, machineId?: string): Promise<void>
   /** null: el space hereda la global. Solo afecta a los agentes nuevos. */
   setSpaceAccount(spaceId: string, accountId: string | null): Promise<void>
   /** null: el repo hereda la de su space o la global. Solo afecta a los agentes nuevos. */
   setRepoAccount(projectPath: string, accountId: string | null): Promise<void>
-  renameAccount(accountId: string, name: string): Promise<void>
+  renameAccount(accountId: string, name: string, machineId?: string): Promise<void>
   /** Cierra su sesión y borra su carpeta (nunca la principal ni una con agentes: main lo impide). */
-  removeAccount(accountId: string): Promise<void>
-  logoutAccount(accountId: string): Promise<void>
+  removeAccount(accountId: string, machineId?: string): Promise<void>
+  logoutAccount(accountId: string, machineId?: string): Promise<void>
 
-  /** Diálogo de carpeta de esta máquina: añade el space y lo activa. */
-  addSpace(): Promise<void>
+  /**
+   * Añade un space y lo activa. En esta máquina (sin `machineId` o con el suyo), con su diálogo nativo; en otra, con
+   * el explorador de carpetas de su anfitrión (`folderPicker`).
+   */
+  addSpace(machineId?: string): Promise<void>
+  /** Carpeta elegida en el explorador de otra máquina (su handle): añade el space o la carpeta y cierra el explorador. */
+  pickRemoteFolder(handle: string): Promise<void>
+  closeFolderPicker(): void
   removeSpace(space: MachineSpace): Promise<void>
   setActiveSpace(spaceKey: string): Promise<void>
   loadProjects(): Promise<void>
   /** Crea `<carpeta del space activo>/<nombre>` con `git init` y lo selecciona. Lanza el error para el formulario. */
   createProject(name: string): Promise<void>
-  /** Diálogo de carpeta (en main); si no es repo, confirma `git init`. Los errores van a `notice`. */
+  /**
+   * Diálogo de carpeta (en main; en otra máquina, el explorador de su anfitrión); si no es repo, confirma `git init`.
+   * Los errores van a `notice`.
+   */
   addExistingProject(): Promise<void>
   /** Confirma y lo quita de su space (no borra nada del disco). */
   removeExternalProject(project: MachineProject): Promise<void>
@@ -603,6 +635,40 @@ function readSavedUi(): SavedUi | null {
 
 const savedUi = readSavedUi()
 
+/**
+ * Lo que sigue a elegir una carpeta para el space `key` (diálogo nativo o explorador de otra máquina): si no es repo,
+ * confirma `git init`; después recarga los spaces de su máquina (los externos van en `extraProjects`) y la
+ * selecciona. Los errores van a `notice`.
+ */
+async function completeProjectAdd(key: string, result: ProjectAddResult): Promise<void> {
+  const store = (): OrquestaState => useStore.getState()
+  const { machineId } = keyParts(key)
+  const api = machineApi(machineId)
+  try {
+    if (result.kind === 'canceled') return
+    let project = result.kind === 'added' ? result.project : null
+    if (result.kind === 'needs-init') {
+      const nested = result.parentRepo ? ` Está dentro del repo ${result.parentRepo}: quedará como un repo aparte.` : ''
+      const ok = await store().askConfirm({
+        title: 'Inicializar git',
+        message: `«${result.name}» (${result.path}) no es un repo git. ¿Ejecutar git init en ella y añadirla al space?${nested}`,
+        confirmLabel: 'Inicializar y añadir'
+      })
+      if (!ok) return
+      project = await api.projects.initPending(result.token)
+    }
+    if (!project) return
+    const spaces = await api.spaces.list()
+    useStore.setState((s) => spacesPatch(s, machineId, spaces, false))
+    if (store().activeSpaceKey === key) {
+      await store().loadProjects()
+      store().selectProject({ machineId, path: project.path })
+    }
+  } catch (err) {
+    store().setNotice(errorMessage(err))
+  }
+}
+
 export const useStore = create<OrquestaState>()((rawSet, get) => {
   /** `set` con los paneles sincronizados (ver `syncPanes`) y los terminados vistos al día. */
   const set = (update: Patch | ((state: OrquestaState) => Patch)): void => {
@@ -722,6 +788,10 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     notice: null,
     accounts: null,
     setupTasks: {},
+    remoteAccounts: {},
+    remoteSetupTasks: {},
+    remoteHostInfo: {},
+    folderPicker: null,
     spaces: [],
     activeSpaceKey: null,
     projects: [],
@@ -855,11 +925,17 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       await get().refreshAccounts()
     },
 
-    setAccounts(accounts) {
+    setAccounts(accounts, machineId) {
       set((state) => {
-        let tasks = dropOrphanLogins(state.setupTasks, new Set(accounts.accounts.map((a) => a.id)))
+        const remote = machineId !== undefined && machineId !== state.localMachineId
+        const current = remote ? (state.remoteSetupTasks[machineId] ?? {}) : state.setupTasks
+        let tasks = dropOrphanLogins(current, new Set(accounts.accounts.map((a) => a.id)))
         for (const account of accounts.accounts) if (account.login) tasks = upsertTask(tasks, account.login)
-        return { accounts, setupTasks: tasks }
+        if (!remote) return { accounts, setupTasks: tasks }
+        return {
+          remoteAccounts: { ...state.remoteAccounts, [machineId]: accounts },
+          remoteSetupTasks: { ...state.remoteSetupTasks, [machineId]: { ...tasks } }
+        }
       })
     },
 
@@ -905,15 +981,21 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       }
     },
 
-    upsertSetupTask(info) {
+    upsertSetupTask(info, machineId) {
       set((state) => {
+        if (machineId !== undefined && machineId !== state.localMachineId) {
+          const current = state.remoteSetupTasks[machineId] ?? {}
+          const next = upsertTask(current, info)
+          return next === current ? {} : { remoteSetupTasks: { ...state.remoteSetupTasks, [machineId]: { ...next } } }
+        }
         const tasks = upsertTask(state.setupTasks, info)
         return tasks === state.setupTasks ? {} : { setupTasks: tasks }
       })
     },
 
-    async setGlobalAccount(accountId) {
-      get().setAccounts(await localApi().accounts.setDefault(accountId))
+    async setGlobalAccount(accountId, machineId) {
+      const id = machineId ?? get().localMachineId
+      get().setAccounts(await machineApi(id).accounts.setDefault(accountId), id)
     },
 
     async setSpaceAccount(spaceId, accountId) {
@@ -924,19 +1006,27 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       get().setAccounts(await localApi().accounts.setRepo(projectPath, accountId))
     },
 
-    async renameAccount(accountId, name) {
-      get().setAccounts(await localApi().accounts.rename(accountId, name.trim()))
+    async renameAccount(accountId, name, machineId) {
+      const id = machineId ?? get().localMachineId
+      get().setAccounts(await machineApi(id).accounts.rename(accountId, name.trim()), id)
     },
 
-    async removeAccount(accountId) {
-      get().setAccounts(await localApi().accounts.remove(accountId))
+    async removeAccount(accountId, machineId) {
+      const id = machineId ?? get().localMachineId
+      get().setAccounts(await machineApi(id).accounts.remove(accountId), id)
     },
 
-    async logoutAccount(accountId) {
-      get().setAccounts(await localApi().accounts.logout(accountId))
+    async logoutAccount(accountId, machineId) {
+      const id = machineId ?? get().localMachineId
+      get().setAccounts(await machineApi(id).accounts.logout(accountId), id)
     },
 
-    async addSpace() {
+    async addSpace(machineId) {
+      // Otra máquina: su diálogo nativo no ve sus discos; se elige con el explorador de su anfitrión.
+      if (machineId !== undefined && machineId !== get().localMachineId) {
+        set({ folderPicker: { machineId, purpose: 'space' } })
+        return
+      }
       try {
         const local = get().localMachineId
         // El diálogo de carpeta es de esta máquina: el space se añade en su anfitrión.
@@ -948,6 +1038,33 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       } catch (err) {
         set({ notice: errorMessage(err) })
       }
+    },
+
+    async pickRemoteFolder(handle) {
+      const picker = get().folderPicker
+      if (!picker) return
+      const api = machineApi(picker.machineId)
+      // Un fallo al añadir lo enseña el explorador (sigue abierto); lo de después, como siempre, en `notice`.
+      if (picker.purpose === 'space') {
+        const space = await api.spaces.addFromHandle(handle)
+        set({ folderPicker: null })
+        try {
+          const state = await api.spaces.setActive(space.id)
+          set((s) => spacesPatch(s, picker.machineId, state, true))
+          await get().loadProjects()
+        } catch (err) {
+          set({ notice: errorMessage(err) })
+        }
+        return
+      }
+      const { id: spaceId } = keyParts(picker.spaceKey)
+      const result = await api.projects.addFromHandle(spaceId, handle)
+      set({ folderPicker: null })
+      await completeProjectAdd(picker.spaceKey, result)
+    },
+
+    closeFolderPicker() {
+      set({ folderPicker: null })
     },
 
     async removeSpace(space) {
@@ -1039,34 +1156,14 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       const key = get().activeSpaceKey
       if (!key) return
       const { id: spaceId, machineId } = keyParts(key)
-      // El diálogo de carpeta es de esta máquina.
+      // El diálogo nativo es de esta máquina; en otra, el explorador de carpetas de su anfitrión.
       if (machineId !== get().localMachineId) {
-        set({ notice: 'Por ahora solo se pueden añadir carpetas de este equipo.' })
+        set({ folderPicker: { machineId, purpose: 'project', spaceKey: key } })
         return
       }
       try {
-        const api = getApi()
-        const result = await api.projects.addExisting(spaceId)
-        if (result.kind === 'canceled') return
-        let project = result.kind === 'added' ? result.project : null
-        if (result.kind === 'needs-init') {
-          const nested = result.parentRepo ? ` Está dentro del repo ${result.parentRepo}: quedará como un repo aparte.` : ''
-          const ok = await get().askConfirm({
-            title: 'Inicializar git',
-            message: `«${result.name}» (${result.path}) no es un repo git. ¿Ejecutar git init en ella y añadirla al space?${nested}`,
-            confirmLabel: 'Inicializar y añadir'
-          })
-          if (!ok) return
-          project = await localApi().projects.initPending(result.token)
-        }
-        if (!project) return
-        // Los externos van en `extraProjects` del space: se recargan los spaces y luego los proyectos.
-        const spaces = await localApi().spaces.list()
-        set((s) => spacesPatch(s, machineId, spaces, false))
-        if (get().activeSpaceKey === key) {
-          await get().loadProjects()
-          get().selectProject({ machineId, path: project.path })
-        }
+        const result = await getApi().projects.addExisting(spaceId)
+        await completeProjectAdd(key, result)
       } catch (err) {
         set({ notice: errorMessage(err) })
       }
@@ -1327,10 +1424,14 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
 
     async openServer(key) {
       try {
-        // El anfitrión dice qué abrir y lo abre el visor.
-        const { api, id } = apiFor(key)
-        const { url } = await api.servers.openTarget(id)
-        await getApi().shell.openExternal(url)
+        // El anfitrión dice qué puerto abrir y el visor lo abre: en otra máquina, con su dirección de Tailscale,
+        // si responde desde aquí.
+        const { id, machineId } = apiFor(key)
+        const result = await getApi().shell.openServer(machineId, id)
+        if (result.kind === 'unreachable') {
+          const name = get().machines.find((m) => m.machineId === machineId)?.name ?? 'esa máquina'
+          set({ notice: serverUnreachableText(name, result.url) })
+        }
       } catch (err) {
         set({ notice: errorMessage(err) })
       }
@@ -1689,38 +1790,54 @@ export function connectVoice(): () => void {
 
 // ── Máquinas ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Avisos de una máquina: suenan si el sonido está activado. */
-function playAlert(kind: Parameters<typeof playSound>[0]): void {
-  const { clientPrefs } = useStore.getState()
+/**
+ * Avisos de una máquina: suenan si el sonido está activado y la máquina cuenta para los avisos (la de esta ventana
+ * o una conectada; una desconectada nunca, como en la insignia y las notificaciones).
+ */
+function playAlert(machineId: string, kind: Parameters<typeof playSound>[0]): void {
+  const { clientPrefs, machines, localMachineId } = useStore.getState()
+  if (!attentionMachines(machines, localMachineId).has(machineId)) return
   if (clientPrefs.soundEnabled) playSound(kind, clientPrefs.volume)
 }
 
+/** Vuelve a buscar `claude` en otra máquina (tras instalarlo allí) y relee sus cuentas. */
+async function recheckRemoteClaude(machineId: string): Promise<void> {
+  const api = machineApi(machineId)
+  try {
+    const info = await api.claude.recheck()
+    useStore.setState((s) => ({ remoteHostInfo: { ...s.remoteHostInfo, [machineId]: info } }))
+    useStore.getState().setAccounts(await api.accounts.refresh(), machineId)
+  } catch (err) {
+    useStore.getState().setNotice(errorMessage(err))
+  }
+}
+
 /**
- * Eventos del anfitrión de una máquina: agentes, avisos y servidores. Las tareas de bienvenida y las cuentas son,
- * por ahora, solo de esta máquina. Devuelve la baja.
+ * Eventos del anfitrión de una máquina: agentes, avisos, servidores, tareas de bienvenida y cuentas. Devuelve la
+ * baja.
  */
 function connectMachineEvents(machineId: string, isLocal: boolean): () => void {
   const api = machineApi(machineId)
   const store = (): OrquestaState => useStore.getState()
+  const tasksOf = (): Record<string, SetupTaskInfo> =>
+    isLocal ? store().setupTasks : (store().remoteSetupTasks[machineId] ?? {})
   const offs = [
     api.agents.onUpdate((info) => store().upsertAgent(onMachine(machineId, info))),
-    api.agents.onAlert((alert) => playAlert(alert.kind)),
+    api.agents.onAlert((alert) => playAlert(machineId, alert.kind)),
     api.servers.onUpdate((info) => store().upsertServer(onMachine(machineId, info))),
-    api.servers.onRemoved((id) => store().forgetServer(machineKey(machineId, id)))
-  ]
-  if (isLocal) {
+    api.servers.onRemoved((id) => store().forgetServer(machineKey(machineId, id))),
     // Al terminar la instalación, se vuelve a buscar `claude`. Al terminar un inicio de sesión no hace falta
-    // nada: main vuelve a comprobar esa cuenta y manda las cuentas.
-    offs.push(
-      api.setup.onUpdate((info) => {
-        const prev = store().setupTasks[setupTaskKey(info)]
-        store().upsertSetupTask(info)
-        const justExited = info.status === 'exited' && !(prev?.id === info.id && prev.status === 'exited')
-        if (justExited && info.task === 'install-claude') void store().recheckClaude()
-      }),
-      api.accounts.onChanged((accounts) => store().setAccounts(accounts))
-    )
-  }
+    // nada: el anfitrión vuelve a comprobar esa cuenta y manda las cuentas.
+    api.setup.onUpdate((info) => {
+      const prev = tasksOf()[setupTaskKey(info)]
+      store().upsertSetupTask(info, machineId)
+      const justExited = info.status === 'exited' && !(prev?.id === info.id && prev.status === 'exited')
+      if (!justExited || info.task !== 'install-claude') return
+      if (isLocal) void store().recheckClaude()
+      else void recheckRemoteClaude(machineId)
+    }),
+    api.accounts.onChanged((accounts) => store().setAccounts(accounts, machineId))
+  ]
   return () => {
     for (const off of offs) off()
   }
@@ -1733,7 +1850,7 @@ function connectMachineEvents(machineId: string, isLocal: boolean): () => void {
 export function connectMachines(): () => void {
   const local = useStore.getState().localMachineId
   const connected = new Map<string, () => void>([[local, connectMachineEvents(local, true)]])
-  const offList = getApi().machines.onChanged((machines) => {
+  const sync = (machines: MachineInfo[]): void => {
     for (const machine of machines) {
       if (!connected.has(machine.machineId)) {
         connected.set(machine.machineId, connectMachineEvents(machine.machineId, machine.isLocal))
@@ -1745,8 +1862,20 @@ export function connectMachines(): () => void {
         connected.delete(machineId)
       }
     }
+  }
+  let changed = false
+  const offList = getApi().machines.onChanged((machines) => {
+    changed = true
+    sync(machines)
     useStore.getState().setMachines(machines)
   })
+  // Las que ya estaban conectadas al cargar (o recargar) la ventana no vuelven a avisar: sus eventos, desde ya.
+  getApi()
+    .machines.list()
+    .then((machines) => {
+      if (!changed) sync(machines)
+    })
+    .catch(() => undefined)
   return () => {
     offList()
     for (const off of connected.values()) off()
@@ -1802,6 +1931,30 @@ async function loadMachineData(machineId: string): Promise<void> {
   } catch (err) {
     useStore.getState().setNotice(`No se pudo cargar una máquina: ${errorMessage(err)}`)
   }
+  await loadMachineAccounts(machineId)
+}
+
+/**
+ * Cuentas, tareas de bienvenida y `claude` de otra máquina recién conectada (Ajustes → Cuentas y el bloque de
+ * abajo). Aparte de lo demás: un anfitrión sin cuentas legibles no deja la máquina sin spaces ni agentes.
+ */
+async function loadMachineAccounts(machineId: string): Promise<void> {
+  const api = machineApi(machineId)
+  try {
+    const [accounts, hostInfo] = await Promise.all([api.accounts.list(), api.host.info()])
+    if (useStore.getState().machines.find((m) => m.machineId === machineId)?.status !== 'online') return
+    useStore.setState((s) => ({ remoteHostInfo: { ...s.remoteHostInfo, [machineId]: hostInfo } }))
+    // Los inicios de sesión en curso vienen con sus cuentas (`login`).
+    useStore.getState().setAccounts(accounts, machineId)
+  } catch {
+    // Sin cuentas de esa máquina: Ajustes → Cuentas lo dice al elegirla.
+  }
+}
+
+/** `record` sin la clave `key` (el mismo objeto si no la tenía). */
+function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T> {
+  if (!Object.hasOwn(record, key)) return record
+  return Object.fromEntries(Object.entries(record).filter(([k]) => k !== key))
 }
 
 /** Una máquina que ya no está en la lista: fuera todo lo suyo (sus paneles los quita `syncPanes`). */
@@ -1813,12 +1966,15 @@ function dropMachineData(machineId: string): void {
     agents: state.agents.filter((a) => a.machineId !== machineId),
     servers: state.servers.filter((s) => s.machineId !== machineId),
     history: state.history.filter((r) => r.machineId !== machineId),
+    remoteAccounts: withoutKey(state.remoteAccounts, machineId),
+    remoteSetupTasks: withoutKey(state.remoteSetupTasks, machineId),
+    remoteHostInfo: withoutKey(state.remoteHostInfo, machineId),
     ...(activeGone ? { activeSpaceKey: null, projects: [] } : {}),
     ...(state.selectedProject?.machineId === machineId ? { selectedProject: null } : {})
   })
 }
 
-function readMachineCache(): ReturnType<typeof parseMachineCache> {
+export function readMachineCache(): ReturnType<typeof parseMachineCache> {
   try {
     return parseMachineCache(globalThis.localStorage?.getItem(MACHINE_CACHE_KEY) ?? null)
   } catch {
@@ -1826,8 +1982,11 @@ function readMachineCache(): ReturnType<typeof parseMachineCache> {
   }
 }
 
-/** Se desconectó: lo que se ve de ella se queda como última foto (y se guarda para la próxima vez). */
-function saveMachineSnapshot(machineId: string): void {
+/**
+ * Se desconectó: lo que se ve de ella se queda como última foto (y se guarda para la próxima vez). También mientras
+ * está conectada (`state/remoteMachines.ts`), para tenerla al abrir otra vez la app.
+ */
+export function saveMachineSnapshot(machineId: string): void {
   const cache = readMachineCache()
   cache[machineId] = snapshotOf(useStore.getState(), machineId, Date.now())
   try {

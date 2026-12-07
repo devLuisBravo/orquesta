@@ -280,3 +280,24 @@ export function GlobeIcon({ className }: IconProps): React.JSX.Element {
     </svg>
   )
 }
+
+/** Desconectar (enchufe suelto). */
+export function UnplugIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M6 2.5v2.5M10 2.5v2.5M4.5 5h7v2.5a3.5 3.5 0 0 1-7 0V5zM8 11v2.5M2.5 2.5l11 11" />
+    </svg>
+  )
+}
+
+/** Red (equipos de Tailscale). */
+export function NetworkIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <circle cx="8" cy="3.5" r="1.75" />
+      <circle cx="3.5" cy="12.5" r="1.75" />
+      <circle cx="12.5" cy="12.5" r="1.75" />
+      <path d="M7.1 5l-2.7 5.9M8.9 5l2.7 5.9M5.25 12.5h5.5" />
+    </svg>
+  )
+}

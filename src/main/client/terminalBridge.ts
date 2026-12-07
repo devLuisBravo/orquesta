@@ -9,8 +9,13 @@
 // - Un `buf` que nadie pidió (tras un `resync`, p. ej. un agente reanudado con el mismo id o un servidor
 //   reiniciado): con `reset`, va a la ventana como `agent:data`/`proc:data` con `reset: true` y el buffer entero
 //   (el renderer limpia la terminal); sin `reset` y con datos, como un evento normal con el `seq` del `buf`.
-// - Al caerse la conexión, lo pendiente falla y se olvidan todas las suscripciones: al volver, `index.ts` recarga
-//   el renderer, que vuelve a pedir lo que pinta.
+// - Al caerse la conexión, lo pendiente falla. En la de esta ventana se olvidan todas las suscripciones: al volver,
+//   `index.ts` recarga el renderer, que vuelve a pedir lo que pinta. En una remota (`keepOnDisconnect`) se quedan:
+//   la conexión se vuelve a suscribir sola desde el último `seq` visto (`afterSeq` y `epoch`) y lo que faltó llega
+//   como salida normal, sin tocar lo que ya se ve. Una que se pide sin conexión también se queda: al volver llega
+//   el buffer entero (con `reset`).
+// - Un `buf` con `reset` de un stream que ese anfitrión ya no tiene (vacío y sin `epoch`: se reinició y el agente
+//   no sigue) no va a la ventana: la terminal se queda con lo último que pintó.
 // - `release` deja de seguir un stream (agente quitado de la sesión o servidor borrado). Sin evento del anfitrión
 //   para «agente quitado», el resto se queda suscrito mientras viva la ventana: un stream de un agente terminado no
 //   manda nada, y hasta ahora la ventana ya recibía la salida de todos los agentes.
@@ -38,6 +43,8 @@ export interface TerminalBridgeOptions {
   /** A la ventana: un `buf` que nadie pidió, como evento de datos. */
   emit(channel: DataChannel, payload: HostEventContract[DataChannel]): void
   timeoutMs?: number
+  /** Mantener las suscripciones si se cae la conexión (una remota: la ventana no se recarga al volver). */
+  keepOnDisconnect?: boolean
 }
 
 interface Pending {
@@ -66,10 +73,18 @@ export class TerminalBridge {
 
   /** Buffer entero de esa terminal; desde ahí, su salida llega como eventos. */
   getBuffer(kind: StreamKind, id: string): Promise<AgentBufferSnapshot> {
-    const { connection } = this.options
-    if (connection.status !== 'online') return Promise.reject(new Error(TERMINAL_OFFLINE_MESSAGE))
+    const { connection, keepOnDisconnect = false } = this.options
     const stream: StreamRef = { kind, id }
     const key = streamKey(stream)
+    if (connection.status !== 'online') {
+      if (!keepOnDisconnect) return Promise.reject(new Error(TERMINAL_OFFLINE_MESSAGE))
+      // Remota sin conexión: se sigue igual (al volver llega el buffer entero como salida) y, si se está
+      // conectando, se espera a su `buf`.
+      if (connection.status !== 'connecting') {
+        this.follow(key, stream)
+        return Promise.reject(new Error(TERMINAL_OFFLINE_MESSAGE))
+      }
+    }
     return new Promise<AgentBufferSnapshot>((resolve, reject) => {
       const existing = this.pending.get(key)
       if (existing) {
@@ -78,9 +93,14 @@ export class TerminalBridge {
       }
       const timer = setTimeout(() => this.fail(key, new Error(TERMINAL_TIMEOUT_MESSAGE)), this.timeoutMs)
       this.pending.set(key, { waiters: [{ resolve, reject }], timer })
-      this.subscribed.set(key, stream)
-      connection.subscribe(stream)
+      this.follow(key, stream)
     })
+  }
+
+  /** Suscripción entera (sin `afterSeq`): el anfitrión contesta con el buffer entero y `reset`. */
+  private follow(key: string, stream: StreamRef): void {
+    this.subscribed.set(key, stream)
+    this.options.connection.subscribe(stream)
   }
 
   /** Deja de seguir esa terminal (agente quitado de la sesión, servidor borrado). */
@@ -116,6 +136,8 @@ export class TerminalBridge {
     }
     if (!this.subscribed.has(key)) return
     const channel = DATA_CHANNEL[buf.kind]
+    // Ese anfitrión ya no tiene el stream (se reinició y el agente no sigue): se queda lo último que se pintó.
+    if (buf.reset && buf.epoch === '' && buf.data === '') return
     if (buf.reset) {
       this.options.emit(channel, { id: buf.id, data: buf.data, seq: buf.seq, reset: true })
       return
@@ -125,7 +147,12 @@ export class TerminalBridge {
 
   private onStatus(status: MachineStatus): void {
     if (status === 'online' || status === 'connecting') return
-    this.dropAll()
+    if (!this.options.keepOnDisconnect) {
+      this.dropAll()
+      return
+    }
+    // Remota: la conexión se vuelve a suscribir sola al volver, desde el último `seq` visto.
+    for (const key of [...this.pending.keys()]) this.fail(key, new Error(TERMINAL_OFFLINE_MESSAGE))
   }
 
   /** Sin conexión: lo pendiente falla y se olvidan las suscripciones (el renderer volverá a pedirlas). */

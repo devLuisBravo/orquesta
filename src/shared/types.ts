@@ -433,6 +433,42 @@ export interface MachineInfo {
   status: MachineLinkStatus
   /** Epoch ms de la última vez que estuvo conectada (ahora, si lo está); null si nunca. */
   lastSeenAt: number | null
+  /** Versiones de Orquesta y de `claude` en esa máquina (de su último `welcome`); null mientras no se sepan. */
+  hostVersion: string | null
+  claudeVersion: string | null
+  /** Plegada en la columna izquierda (`machines.json` del visor). */
+  collapsed: boolean
+  /** Lo guardado de una remota (`machines.json`, sin nada del token); null en la de esta ventana. */
+  remote: RemoteMachineInfo | null
+}
+
+/** Lo que el visor guarda de otra máquina y puede ver la interfaz. */
+export interface RemoteMachineInfo {
+  /** Para mostrar: nombre de Tailscale o IP, con el puerto si no es el de siempre. */
+  address: string
+  /** Con qué dispositivo se emparejó este visor (para marcarlo como «este equipo» en sus dispositivos). */
+  deviceId: string
+  /** Spaces de esa máquina que no se enseñan aquí (ids). */
+  hiddenSpaces: string[]
+  /** La desconectó el usuario (epoch ms); null si no. */
+  disconnectedAt: number | null
+  /** Qué hacer cuando no se conecta sola (`auth-failed`, `incompatible`, `mismatch`); null si nada. */
+  message: string | null
+}
+
+/** Un equipo de la red de Tailscale de este equipo, para «Conectar una máquina» (canal `machines:peers`). */
+export interface MachinePeer {
+  id: string
+  hostName: string
+  /** MagicDNS sin el punto final ('' si no tiene). */
+  dnsName: string
+  /** IPv4 de Tailscale (o la primera que tenga); null si ninguna. */
+  ip: string | null
+  os: string
+  /** Lo que se escribe en «Dirección» al elegirlo. */
+  address: string
+  /** Nombre con el que ya está en la lista de máquinas; null si no está. */
+  connectedAs: string | null
 }
 
 /** Un agente de una máquina (clic en una notificación del sistema). */
@@ -644,6 +680,39 @@ export type ProjectAddResult =
   | { kind: 'canceled' }
   | { kind: 'added'; project: Project; alreadyAdded: boolean }
   | { kind: 'needs-init'; token: string; name: string; path: string; parentRepo: string | null }
+
+// ── Carpetas de otra máquina (`fs:browse`) ──────────────────────────────────────────────────────
+
+/**
+ * Forma de un handle de carpeta: 16 bytes aleatorios en base64url. Es lo único que manda el renderer para elegir
+ * una carpeta de otra máquina (nunca una ruta); el anfitrión lo cambia por la ruta que guardó al listarla.
+ */
+export const FOLDER_HANDLE_PATTERN = /^[A-Za-z0-9_-]{22}$/
+
+/** Una carpeta que se puede abrir o elegir en el explorador de carpetas de otra máquina. */
+export interface FolderEntry {
+  /** Opaco: caduca a los 10 min sin usarse y no vale en otro arranque del anfitrión. */
+  handle: string
+  name: string
+  /** `home`: la carpeta personal; `drive`: una unidad o `/`; `folder`: cualquier otra. */
+  kind: 'home' | 'drive' | 'folder'
+  /** Tiene `.git` (carpeta o archivo). */
+  isRepo: boolean
+  /** Solo en las raíces: su ruta, para mostrarla. */
+  path?: string
+}
+
+/** Respuesta de `fs:browse`: las raíces (`current` null) o las subcarpetas de una carpeta. */
+export interface FolderListing {
+  /** La carpeta que se está viendo (con su ruta, para mostrarla); null en las raíces. */
+  current: { handle: string; name: string; path: string; isRepo: boolean } | null
+  /** Handle de la carpeta de arriba; null si no hay o no se puede ver (entonces se vuelve a las raíces). */
+  parent: string | null
+  /** Solo carpetas, por nombre. */
+  entries: FolderEntry[]
+  /** Había más de las que caben en una respuesta. */
+  truncated: boolean
+}
 
 export type WorktreeBaseMode = 'fresh' | 'head'
 export type WorktreeBaseModeSource = 'settings.local' | 'settings' | 'user' | 'default'
@@ -1020,6 +1089,13 @@ export interface DevServerOpenTarget {
   port: number
   url: string
 }
+
+/**
+ * Resultado de abrir un servidor en el navegador de este visor (`server:view`). En otra máquina, la URL va con su
+ * dirección de Tailscale y el puerto; si desde aquí no responde (lo normal si solo escucha en su localhost), no se
+ * abre y la interfaz explica cómo arrancarlo para que se vea.
+ */
+export type ServerViewResult = { kind: 'opened'; url: string } | { kind: 'unreachable'; url: string; port: number }
 
 /** Propuesta de la autodetección: nunca se ejecuta sin que el usuario la guarde y la levante. */
 export interface DevServerSuggestion {

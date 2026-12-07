@@ -15,7 +15,8 @@
 //   `projectAddPath`), que el renderer nunca puede llamar porque no manda rutas. El token de «no es un repo» lo
 //   guarda el anfitrión, así que `projectInitPending` es del anfitrión.
 // - `appInfo` es del visor (su versión y su sistema) y `hostInfo` del anfitrión (sistema, versión y `claude`).
-// - `serverOpen` es del anfitrión y solo devuelve `{ port, url }`; el visor la abre con `openExternal`.
+// - `serverOpen` es del anfitrión y solo devuelve `{ port, url }`; el renderer pide abrirlo al visor con
+//   `server:view`, que en otra máquina cambia `localhost` por su dirección de Tailscale y antes comprueba el puerto.
 //
 // Varias máquinas: el renderer no usa los canales del anfitrión sueltos, sino envueltos con la máquina
 // (`MACHINE_IPC`: `host:invoke(machineId, canal, …args)`, `host:send(…)` y `host:event(machineId, canal, payload)`).
@@ -50,6 +51,7 @@ import type {
   DevServerOpenTarget,
   DevServerStartResult,
   DevServerSuggestion,
+  FolderListing,
   HostAutostart,
   HostInfo,
   HostSettings,
@@ -60,6 +62,7 @@ import type {
   ListenPatch,
   MachineInfo,
   MachineKind,
+  MachinePeer,
   MachineStatusEvent,
   PairChangedEvent,
   PairCodeInfo,
@@ -70,6 +73,7 @@ import type {
   ProjectAddResult,
   ProjectInspection,
   RateLimits,
+  ServerViewResult,
   SetupTask,
   SetupTaskInfo,
   Space,
@@ -105,6 +109,15 @@ export const HOST_INVOKE = {
   projectInitPending: 'project:init-pending',
   /** Quita del space un proyecto externo (solo de la lista; no toca el disco). */
   projectRemoveExternal: 'project:remove-external',
+  /**
+   * Explorador de carpetas para un visor de otra máquina (`host/fsBrowse.ts`): las raíces (null) o las subcarpetas
+   * de un handle opaco. Solo carpetas; fuera las ocultas, las del sistema y las de credenciales.
+   */
+  fsBrowse: 'fs:browse',
+  /** Como `spacesAddPath`, pero con un handle de `fsBrowse` (nunca una ruta). */
+  spacesAddFromHandle: 'spaces:add-from-handle',
+  /** Como `projectAddPath`, pero con un handle de `fsBrowse` (nunca una ruta). */
+  projectAddFromHandle: 'project:add-from-handle',
   agentsList: 'agents:list',
   agentLaunch: 'agent:launch',
   /** Salida limpia con tiempo límite y luego kill. Resuelve cuando el proceso ha terminado. */
@@ -267,6 +280,11 @@ export const CLIENT_INVOKE = {
   clipboardWrite: 'clipboard:write',
   /** Solo http y https; main lo valida. */
   openExternal: 'shell:open-external',
+  /**
+   * Abre en el navegador de este equipo el servidor de desarrollo de una máquina: el anfitrión da el puerto y main
+   * pone la dirección (localhost en la suya, la de Tailscale en otra) y, en otra, comprueba antes que responde.
+   */
+  serverView: 'server:view',
   /** Sonido, volumen, tema y aviso de versiones de esta instalación. */
   clientPrefsGet: 'client-prefs:get',
   /** Cambio parcial; devuelve las preferencias completas ya guardadas. */
@@ -300,8 +318,26 @@ export const CLIENT_INVOKE = {
   thisMachineAutostartGet: 'this-machine:autostart-get',
   /** Lo guarda en el anfitrión y registra (o quita) la clave Run de Windows. También contesta al aviso. */
   thisMachineAutostartSet: 'this-machine:autostart-set',
-  /** Las máquinas de esta ventana (hoy, solo la suya) con su estado de conexión. */
-  machinesList: 'machines:list'
+  /** Las máquinas de esta ventana (esta y las emparejadas) con su estado de conexión. */
+  machinesList: 'machines:list',
+  // Otras máquinas (Ajustes → Máquinas, asistente «Conectar una máquina» y columna izquierda). Las guarda el visor
+  // en `machines.json`; el token de cada una nunca sale de main.
+  /** Los equipos de la red de Tailscale de este equipo (solo los conectados), para elegir uno en el asistente. */
+  machinesPeers: 'machines:peers',
+  /** Empareja con la máquina de esa dirección con su código, la guarda y la conecta. Devuelve la máquina. */
+  machinesPair: 'machines:pair',
+  /** Vuelve a emparejar una máquina que ya no acepta a este equipo (`auth-failed`), en su dirección guardada. */
+  machinesRepair: 'machines:repair',
+  machinesRename: 'machines:rename',
+  /** Deja de conectarse (también tras reiniciar) hasta «Reconectar». En esa máquina no se toca nada. */
+  machinesDisconnect: 'machines:disconnect',
+  machinesReconnect: 'machines:reconnect',
+  /** La quita de la lista (y su token). En esa máquina no se borra nada. */
+  machinesRemove: 'machines:remove',
+  /** Plegada o no en la columna izquierda (también la de esta ventana). */
+  machinesSetCollapsed: 'machines:set-collapsed',
+  /** Spaces de una remota que no se enseñan aquí. */
+  machinesSetHiddenSpaces: 'machines:set-hidden-spaces'
 } as const
 
 /** Canales renderer → main con respuesta: unión de los dos lados. */
@@ -405,6 +441,9 @@ export interface HostInvokeContract {
   [HOST_INVOKE.projectCreate]: { args: [spaceId: string, name: string]; result: Project }
   [HOST_INVOKE.projectInitPending]: { args: [token: string]; result: Project }
   [HOST_INVOKE.projectRemoveExternal]: { args: [spaceId: string, projectPath: string]; result: void }
+  [HOST_INVOKE.fsBrowse]: { args: [handle: string | null]; result: FolderListing }
+  [HOST_INVOKE.spacesAddFromHandle]: { args: [handle: string]; result: Space }
+  [HOST_INVOKE.projectAddFromHandle]: { args: [spaceId: string, handle: string]; result: ProjectAddResult }
   [HOST_INVOKE.agentsList]: { args: []; result: AgentInfo[] }
   [HOST_INVOKE.agentLaunch]: { args: [request: LaunchRequest]; result: AgentInfo }
   [HOST_INVOKE.agentClose]: { args: [agentId: string]; result: AgentInfo }
@@ -493,6 +532,7 @@ export interface ClientInvokeContract {
   [CLIENT_INVOKE.clipboardRead]: { args: []; result: string }
   [CLIENT_INVOKE.clipboardWrite]: { args: [text: string]; result: void }
   [CLIENT_INVOKE.openExternal]: { args: [url: string]; result: void }
+  [CLIENT_INVOKE.serverView]: { args: [machineId: string, serverId: string]; result: ServerViewResult }
   [CLIENT_INVOKE.clientPrefsGet]: { args: []; result: ClientPrefs }
   [CLIENT_INVOKE.clientPrefsSet]: { args: [patch: Partial<ClientPrefs>]; result: ClientPrefs }
   [CLIENT_INVOKE.setBadge]: { args: [count: number, pngDataUrl: string | null]; result: void }
@@ -508,6 +548,15 @@ export interface ClientInvokeContract {
   [CLIENT_INVOKE.thisMachineAutostartGet]: { args: []; result: AutostartInfo }
   [CLIENT_INVOKE.thisMachineAutostartSet]: { args: [enabled: boolean]; result: AutostartInfo }
   [CLIENT_INVOKE.machinesList]: { args: []; result: MachineInfo[] }
+  [CLIENT_INVOKE.machinesPeers]: { args: []; result: MachinePeer[] }
+  [CLIENT_INVOKE.machinesPair]: { args: [address: string, code: string]; result: MachineInfo }
+  [CLIENT_INVOKE.machinesRepair]: { args: [machineId: string, code: string]; result: MachineInfo }
+  [CLIENT_INVOKE.machinesRename]: { args: [machineId: string, name: string]; result: void }
+  [CLIENT_INVOKE.machinesDisconnect]: { args: [machineId: string]; result: void }
+  [CLIENT_INVOKE.machinesReconnect]: { args: [machineId: string]; result: void }
+  [CLIENT_INVOKE.machinesRemove]: { args: [machineId: string]; result: void }
+  [CLIENT_INVOKE.machinesSetCollapsed]: { args: [machineId: string, collapsed: boolean]; result: void }
+  [CLIENT_INVOKE.machinesSetHiddenSpaces]: { args: [machineId: string, spaceIds: string[]]; result: void }
 }
 
 /** Argumentos y resultado de cada canal invoke (los dos lados). */
@@ -613,13 +662,21 @@ export interface OrquestaApi {
     remove(spaceId: string): Promise<SpacesState>
     setActive(spaceId: string): Promise<SpacesState>
     scan(spaceId: string): Promise<Project[]>
+    /** La carpeta de un handle de `folders.browse` (otra máquina: sin diálogo nativo). */
+    addFromHandle(handle: string): Promise<Space>
   }
   projects: {
     inspect(projectPath: string): Promise<ProjectInspection>
     create(spaceId: string, name: string): Promise<Project>
     addExisting(spaceId: string): Promise<ProjectAddResult>
+    /** La carpeta de un handle de `folders.browse` (otra máquina: sin diálogo nativo). */
+    addFromHandle(spaceId: string, handle: string): Promise<ProjectAddResult>
     initPending(token: string): Promise<Project>
     removeExternal(spaceId: string, projectPath: string): Promise<void>
+  }
+  /** Explorador de carpetas del anfitrión (para elegir una de otra máquina): con handles opacos, nunca rutas. */
+  folders: {
+    browse(handle: string | null): Promise<FolderListing>
   }
   agents: {
     list(): Promise<AgentInfo[]>
@@ -685,6 +742,11 @@ export interface OrquestaApi {
   }
   shell: {
     openExternal(url: string): Promise<void>
+    /**
+     * Abre en este navegador el servidor de desarrollo de cualquier máquina (en otra, con su dirección de Tailscale).
+     * `unreachable`: no se abrió porque desde aquí no responde.
+     */
+    openServer(machineId: string, serverId: string): Promise<ServerViewResult>
   }
   /** Aviso de versión nueva vía GitHub Releases. */
   updates: {
@@ -722,10 +784,19 @@ export interface OrquestaApi {
    * esa máquina: lo mismo que `machine(localMachineId)`.
    */
   localMachineId: string
-  /** Las máquinas de esta ventana (hoy, solo la suya). */
+  /** Las máquinas de esta ventana: la suya y las emparejadas (sus tokens nunca llegan aquí). */
   machines: {
     list(): Promise<MachineInfo[]>
     onChanged(listener: (machines: MachineInfo[]) => void): () => void
+    peers(): Promise<MachinePeer[]>
+    pair(address: string, code: string): Promise<MachineInfo>
+    repair(machineId: string, code: string): Promise<MachineInfo>
+    rename(machineId: string, name: string): Promise<void>
+    disconnect(machineId: string): Promise<void>
+    reconnect(machineId: string): Promise<void>
+    remove(machineId: string): Promise<void>
+    setCollapsed(machineId: string, collapsed: boolean): Promise<void>
+    setHiddenSpaces(machineId: string, spaceIds: string[]): Promise<void>
   }
   /** La API del anfitrión de una máquina. El mismo camino para la de esta ventana y las demás. */
   machine(machineId: string): MachineApi
@@ -747,9 +818,16 @@ export interface MachineApi {
   spaces: Omit<OrquestaApi['spaces'], 'add'>
   /** Sin `addExisting`: el diálogo de carpeta es del visor y solo para su máquina. */
   projects: Omit<OrquestaApi['projects'], 'addExisting'>
+  folders: OrquestaApi['folders']
   /** Sin `onFocusRequest`: es del visor (notificaciones del sistema). */
   agents: Omit<OrquestaApi['agents'], 'onFocusRequest'>
   config: OrquestaApi['config']
   servers: OrquestaApi['servers']
   procs: OrquestaApi['procs']
+  /** Dispositivos emparejados con esa máquina (Ajustes → Máquinas, con su selector). */
+  devices: {
+    list(): Promise<PairedDevice[]>
+    revoke(deviceId: string): Promise<PairedDevice[]>
+    onChanged(listener: (devices: PairedDevice[]) => void): () => void
+  }
 }

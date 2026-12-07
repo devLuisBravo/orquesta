@@ -128,7 +128,16 @@ function fakeRemote(connection: FakeConnection, status: MachineLinkStatus = 'onl
     connection,
     status,
     lastSeenAt: 1_000 as number | null,
-    record: { name: 'Torre de casa' },
+    record: {
+      name: 'Torre de casa',
+      address: 'torre.tail1234.ts.net',
+      port: 47100,
+      deviceId: 'visor-1',
+      collapsed: false,
+      hiddenSpaces: ['s-oculto'] as string[],
+      disconnectedAt: null as number | null
+    },
+    message: null as string | null,
     onStatusChange(listener: (s: MachineLinkStatus) => void) {
       listeners.add(listener)
       return () => listeners.delete(listener)
@@ -214,7 +223,7 @@ describe('MachineRouter', () => {
     const remote = new FakeConnection(REMOTE, 'server')
     const local = new FakeConnection(LOCAL, 'laptop')
     router.add(fromRemoteMachine(fakeRemote(remote)))
-    router.add(localRoutedMachine(local as never, { machineId: LOCAL, fallbackName: 'x', now: () => 5 }))
+    router.add(localRoutedMachine(local as never, { machineId: LOCAL, fallbackName: 'x', now: () => 5, collapsed: () => true }))
     await flush()
     expect(router.localMachineId).toBe(LOCAL)
     expect(router.list()).toEqual([
@@ -225,7 +234,11 @@ describe('MachineRouter', () => {
         platform: 'win32',
         isLocal: true,
         status: 'online',
-        lastSeenAt: 5
+        lastSeenAt: 5,
+        hostVersion: '1.0.0',
+        claudeVersion: null,
+        collapsed: true,
+        remote: null
       },
       {
         machineId: REMOTE,
@@ -234,9 +247,21 @@ describe('MachineRouter', () => {
         platform: 'win32',
         isLocal: false,
         status: 'online',
-        lastSeenAt: 1_000
+        lastSeenAt: 1_000,
+        hostVersion: '1.0.0',
+        claudeVersion: null,
+        collapsed: false,
+        remote: {
+          address: 'torre.tail1234.ts.net',
+          deviceId: 'visor-1',
+          hiddenSpaces: ['s-oculto'],
+          disconnectedAt: null,
+          message: null
+        }
       }
     ])
+    expect(router.info(REMOTE)?.name).toBe('Torre de casa')
+    expect(router.info('otra')).toBeNull()
     // Cada cambio manda la lista entera.
     expect(lists.at(-1)).toEqual(router.list())
   })
@@ -285,6 +310,36 @@ describe('MachineRouter', () => {
     first.emit(HOST_EVENT.agentUpdate, 'viejo')
     second.emit(HOST_EVENT.agentUpdate, 'nuevo')
     expect(events.map((e) => e.payload)).toEqual(['nuevo'])
+  })
+
+  it('una remota: dirección con su puerto si no es el de siempre, mensaje y cambios guardados con refresh()', () => {
+    const { router, lists } = setup()
+    const fake = fakeRemote(new FakeConnection(REMOTE), 'auth-failed')
+    fake.record.port = 47200
+    fake.message = 'Vuelve a emparejarla'
+    router.add(fromRemoteMachine(fake))
+    expect(lists.at(-1)?.[0]?.remote).toMatchObject({ address: 'torre.tail1234.ts.net:47200', message: 'Vuelve a emparejarla' })
+
+    // Lo que cambia en `machines.json` no avisa al router: `refresh()` manda la lista nueva.
+    const sent = lists.length
+    fake.record.name = 'Torre'
+    fake.record.collapsed = true
+    fake.record.hiddenSpaces = []
+    router.refresh()
+    expect(lists).toHaveLength(sent + 1)
+    expect(lists.at(-1)?.[0]).toMatchObject({ name: 'Torre', collapsed: true, remote: { hiddenSpaces: [] } })
+  })
+
+  it('una remota sin conexión: sin pedir el tipo; al volver, lo pide y manda la lista', async () => {
+    const { router, lists } = setup()
+    const connection = new FakeConnection(REMOTE, 'desktop')
+    const fake = fakeRemote(connection, 'offline')
+    router.add(fromRemoteMachine(fake))
+    await flush()
+    expect(lists.at(-1)?.[0]).toMatchObject({ status: 'offline', kind: null, lastSeenAt: 1_000 })
+    fake.set('online')
+    await flush()
+    expect(lists.at(-1)?.[0]).toMatchObject({ status: 'online', kind: 'desktop' })
   })
 
   it('un oyente que lanza no corta a los demás', () => {

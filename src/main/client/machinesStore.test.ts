@@ -226,6 +226,21 @@ describe('MachinesStore: cambios y validación', () => {
     expect(saved['futuro']).toEqual({ a: 1 })
     expect(saved.machines[0]).toMatchObject({ icono: 'servidor', name: 'cambiado' })
   })
+
+  it('la máquina de esta ventana plegada: se guarda en el archivo, avisa y se lee al volver a abrir', async () => {
+    const store = await open()
+    expect(store.localCollapsed()).toBe(false)
+    const heard: number[] = []
+    store.onChange((machines) => heard.push(machines.length))
+    await store.setLocalCollapsed(true)
+    expect(store.localCollapsed()).toBe(true)
+    expect(fileJson()).toMatchObject({ version: 1, localCollapsed: true, machines: [] })
+    expect(heard).toEqual([0])
+    // Sin cambio, ni escribe ni avisa.
+    await store.setLocalCollapsed(true)
+    expect(heard).toHaveLength(1)
+    expect((await open()).localCollapsed()).toBe(true)
+  })
 })
 
 describe('MachinesStore: archivo', () => {

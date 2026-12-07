@@ -306,6 +306,8 @@ export interface FooterRow {
   limits: RateLimits | null
   /** Motivo si no hay cifras (para el `title` de las barras). */
   noData: string
+  /** Con varias máquinas: en cuáles está («Este equipo y vps»). Sin varias, no está. */
+  where?: string
 }
 
 /** Una fila por cuenta, en el orden de la lista (la principal primero). */
@@ -330,5 +332,78 @@ export function footerRows(state: AccountsState | null, claudeFound: boolean | n
       limits: account.limits,
       noData: noLimitsTooltip(claudeFound, account.auth === null ? undefined : loggedIn)
     }
+  })
+}
+
+// ── Varias máquinas: cuentas juntas por email ────────────────────────────────────────────────────
+
+/** Las cuentas de una máquina conectada, para juntarlas con las de las demás. */
+export interface MachineAccounts {
+  machineId: string
+  /** «Este equipo» para la de esta ventana; el suyo para las demás. */
+  machineName: string
+  state: AccountsState | null
+  claudeFound: boolean | null
+}
+
+/** Clave para juntar una cuenta con la de otra máquina: su email en minúsculas; null si no se sabe (sin sesión). */
+export function accountEmailKey(info: Pick<AccountInfo, 'auth'>): string | null {
+  if (info.auth?.loggedIn !== true) return null
+  const email = info.auth.email?.trim().toLowerCase()
+  return email ? email : null
+}
+
+/** «Este equipo», «Este equipo y vps», «Este equipo, vps y nas». */
+export function machineListText(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? ''
+  return `${names.slice(0, -1).join(', ')} y ${names[names.length - 1]}`
+}
+
+function limitsAge(limits: RateLimits | null): number {
+  const at = limits?.updatedAt ? Date.parse(limits.updatedAt) : NaN
+  return Number.isNaN(at) ? -Infinity : at
+}
+
+interface MergedRow {
+  row: FooterRow
+  machines: string[]
+}
+
+/**
+ * Filas del bloque «Cuentas» con las cuentas de varias máquinas. La misma cuenta de Claude (mismo email) iniciada en
+ * varias máquinas va en una sola fila: sus límites son de la cuenta, así que se toman los más recientes. Las que no
+ * tienen email conocido (sin sesión o comprobándose) van cada una por su lado. Con una sola máquina, lo mismo que
+ * `footerRows`; con varias, cada fila dice en cuáles está (`where`) y su `id` lleva la máquina (`machineId|id`).
+ */
+export function footerRowsAcross(groups: readonly MachineAccounts[]): FooterRow[] {
+  const withState = groups.filter((g) => g.state !== null)
+  if (withState.length <= 1) {
+    const only = withState[0]
+    return only ? footerRows(only.state, only.claudeFound) : []
+  }
+  const merged: MergedRow[] = []
+  const byEmail = new Map<string, MergedRow>()
+  for (const group of withState) {
+    const state = group.state as AccountsState
+    const rows = footerRows(state, group.claudeFound)
+    state.accounts.forEach((account, index) => {
+      const row = rows[index]
+      const key = accountEmailKey(account)
+      const existing = key ? byEmail.get(key) : undefined
+      if (existing) {
+        if (!existing.machines.includes(group.machineName)) existing.machines.push(group.machineName)
+        if (limitsAge(row.limits) > limitsAge(existing.row.limits)) {
+          existing.row = { ...existing.row, limits: row.limits, noData: row.noData }
+        }
+        return
+      }
+      const entry: MergedRow = { row: { ...row, id: `${group.machineId}|${row.id}` }, machines: [group.machineName] }
+      merged.push(entry)
+      if (key) byEmail.set(key, entry)
+    })
+  }
+  return merged.map(({ row, machines }) => {
+    const where = machineListText(machines)
+    return { ...row, where, title: `${row.title}\nEn ${where}` }
   })
 }

@@ -94,6 +94,43 @@ describe('createHost', () => {
     await vi.waitFor(() => expect(of(HOST_EVENT.accountsChanged).length).toBeGreaterThan(0))
   })
 
+  it('desde otra máquina: explora con handles, añade el space y un repo con ellos, y nunca acepta una ruta', async () => {
+    const { host, spaceDir, userData } = setup()
+    await host.start()
+    await fs.mkdir(join(spaceDir, 'repo-a', '.git'), { recursive: true })
+    // Una ruta en claro no pasa de zod, ni siquiera con ámbito `full`.
+    for (const raw of [spaceDir, 'C:\\', '../..']) {
+      const denied = await host.dispatch('spaces:add-from-handle', [raw], 'full')
+      expect(denied).toMatchObject({ ok: false, error: expect.stringMatching(/^Datos no válidos/) })
+      expect(await host.dispatch('fs:browse', [raw], 'full')).toMatchObject({ ok: false })
+    }
+    // La carpeta personal del anfitrión de pruebas es `base`: ahí están `space` y `userdata` (que no se ve).
+    const roots = value(await host.dispatch(HOST_INVOKE.fsBrowse, [null], 'full'))
+    const homeEntry = roots.entries.find((e) => e.kind === 'home')
+    expect(homeEntry?.path).toBe(base)
+    const home = value(await host.dispatch(HOST_INVOKE.fsBrowse, [homeEntry?.handle as string], 'full'))
+    expect(home.entries.map((e) => e.name)).toContain('space')
+    expect(home.entries.map((e) => e.name)).not.toContain('userdata')
+    expect(userData).toBe(join(base, 'userdata'))
+    const spaceEntry = home.entries.find((e) => e.name === 'space')
+    const space = value(await host.dispatch(HOST_INVOKE.spacesAddFromHandle, [spaceEntry?.handle as string], 'full'))
+    expect(space).toMatchObject({ path: spaceDir, name: 'space' })
+    // Un repo de fuera del space (otra carpeta de la personal) por su handle.
+    await fs.mkdir(join(base, 'fuera', '.git'), { recursive: true })
+    const again = value(await host.dispatch(HOST_INVOKE.fsBrowse, [homeEntry?.handle as string], 'full'))
+    const outside = again.entries.find((e) => e.name === 'fuera')
+    expect(outside?.isRepo).toBe(true)
+    const added = value(
+      await host.dispatch(HOST_INVOKE.projectAddFromHandle, [space.id, outside?.handle as string], 'full')
+    )
+    expect(added).toMatchObject({ kind: 'added', project: { path: join(base, 'fuera') } })
+    // Un handle que no es de este anfitrión.
+    expect(await host.dispatch(HOST_INVOKE.spacesAddFromHandle, ['A'.repeat(22)], 'full')).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/caducado/)
+    })
+  })
+
   it('lanza un agente en un PTY, emite sus eventos, recibe lo que se escribe y lo cierra al apagar', async () => {
     const { host, userData, spaceDir, ptys, of } = setup()
     await host.start()

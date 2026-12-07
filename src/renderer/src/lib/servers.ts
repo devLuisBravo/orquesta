@@ -37,3 +37,14 @@ export function projectServerState(statuses: Iterable<DevServerStatus>): Project
   if (hasStarting) return 'starting'
   return hasUp ? 'up' : null
 }
+
+/**
+ * Aviso cuando el servidor de otra máquina no responde desde aquí (`server:view` → `unreachable`): casi siempre es que
+ * solo escucha en el localhost de esa máquina.
+ */
+export function serverUnreachableText(machineName: string, url: string): string {
+  return (
+    `No se puede abrir ${url} desde este equipo: el servidor escucha solo en localhost de «${machineName}». ` +
+    'Arráncalo con --host 0.0.0.0 (o la opción equivalente de tu herramienta) para verlo desde otras máquinas.'
+  )
+}
