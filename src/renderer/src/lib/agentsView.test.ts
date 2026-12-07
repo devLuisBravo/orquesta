@@ -7,6 +7,7 @@ import {
   fieldOrder,
   hasDraft,
   LOOSE_GROUP_NAME,
+  needsYou,
   needsYouCount,
   stepSelection,
   summaryCounts,
@@ -155,6 +156,13 @@ describe('summaryCounts y summaryParts', () => {
       { key: 'done', count: 1, label: 'listo' }
     ])
     expect(summaryParts({ needs: 0, working: 0, done: 0, waiting: 0 })).toEqual([])
+  })
+
+  it('needsYou: pide algo o error, solo en marcha (misma regla que el contador de la columna)', () => {
+    expect(needsYou(agent('a', { activity: 'needs-input' }))).toBe(true)
+    expect(needsYou(agent('b', { activity: 'failed' }))).toBe(true)
+    expect(needsYou(agent('c', { activity: 'working' }))).toBe(false)
+    expect(needsYou(agent('d', { activity: 'failed', status: 'closing' }))).toBe(false)
   })
 
   it('needsYouCount: los que piden algo y los que tienen error, vivos y en marcha', () => {

@@ -232,10 +232,3 @@ export function stateLabel(
   if (elapsed) parts.push(elapsed)
   return parts.join(' · ')
 }
-
-/** Agentes que te necesitan (para la insignia): vivos y en naranja. */
-export function needsInputCount(runtimes: Iterable<RuntimeLike>): number {
-  let count = 0
-  for (const r of runtimes) if (r.status === 'running' && r.activity === 'needs-input') count++
-  return count
-}

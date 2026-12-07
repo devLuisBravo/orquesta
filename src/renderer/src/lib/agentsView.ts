@@ -140,13 +140,14 @@ export function summaryCounts(agents: readonly AgentInfo[], seenDone: SeenDone):
  * pestaña «Agentes» de la cabecera; el mismo que «te necesitan» del resumen). No depende de lo visto.
  */
 export function needsYouCount(agents: readonly AgentInfo[]): number {
-  let count = 0
-  for (const agent of agents) {
-    if (agent.runtime.status !== 'running') continue
-    const activity = agent.runtime.activity
-    if (activity === 'needs-input' || activity === 'failed') count++
-  }
-  return count
+  return agents.filter(needsYou).length
+}
+
+/** Un agente vivo te necesita: pide algo o se paró por un error. La regla única (vista Agentes, columna, insignia). */
+export function needsYou(agent: Pick<AgentInfo, 'runtime'>): boolean {
+  if (agent.runtime.status !== 'running') return false
+  const activity = agent.runtime.activity
+  return activity === 'needs-input' || activity === 'failed'
 }
 
 export interface SummaryPart {

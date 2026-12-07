@@ -18,7 +18,8 @@ import {
 } from '@shared/types'
 import { errorMessage, getApi } from '@renderer/lib/api'
 import { baseName, isAlive } from '@renderer/lib/format'
-import { markSeen, needsInputCount, seenAfterChange, type SeenDone } from '@renderer/lib/agentState'
+import { markSeen, seenAfterChange, type SeenDone } from '@renderer/lib/agentState'
+import { needsYouCount } from '@renderer/lib/agentsView'
 import { nextPendingAgent } from '@renderer/lib/pending'
 import { waitForState } from '@renderer/lib/waitFor'
 import { drawBadge } from '@renderer/lib/badge'
@@ -1567,7 +1568,7 @@ export function connectBadge(): () => void {
   let last: number | null = null
   const update = (state: OrquestaState): void => {
     if (!state.initialized) return
-    const count = needsInputCount(state.agents.map((a) => a.runtime))
+    const count = needsYouCount(state.agents)
     if (count === last) return
     last = count
     const image = count > 0 ? drawBadge(count) : null

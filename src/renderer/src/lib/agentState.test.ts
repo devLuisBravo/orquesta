@@ -6,7 +6,6 @@ import {
   markSeen,
   mostUrgentState,
   seenAfterChange,
-  needsInputCount,
   stateLabel,
   visibleState,
   waitingDetail,
@@ -50,14 +49,6 @@ describe('mostUrgentState', () => {
   it('null si no hay ninguno encendido', () => {
     expect(mostUrgentState([])).toBeNull()
     expect(mostUrgentState(['closed', 'closing'])).toBeNull()
-  })
-})
-
-describe('needsInputCount', () => {
-  it('solo cuenta vivos en naranja', () => {
-    expect(
-      needsInputCount([rt('running', 'needs-input'), rt('running', 'needs-input'), rt('closing', 'needs-input'), rt('running', 'working')])
-    ).toBe(2)
   })
 })
 

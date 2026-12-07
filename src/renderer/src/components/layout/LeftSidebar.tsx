@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { AgentInfo, DevServerInfo, Project, Space } from '@shared/types'
 import { useStore } from '@renderer/state/store'
-import { displayState, mostUrgentState, STATE_STYLE, visibleState, type SeenDone, type VisibleState } from '@renderer/lib/agentState'
+import { displayState, mostUrgentState, STATE_STYLE, type SeenDone, type VisibleState } from '@renderer/lib/agentState'
+import { needsYou } from '@renderer/lib/agentsView'
 import { samePath, spaceOfProject } from '@renderer/lib/paths'
 import { sortProjectsByUse, sortSpacesByUse } from '@renderer/lib/recent'
 import { projectServerState, SERVER_STYLE, type ProjectServerState } from '@renderer/lib/servers'
@@ -37,7 +38,7 @@ function parseSummary(key: string | undefined): GroupSummary {
 function summarize(agents: AgentInfo[], seenDone: SeenDone): string {
   return summaryKey({
     state: groupState(agents, seenDone),
-    needYou: agents.filter((a) => visibleState(a.runtime) === 'needs-input').length
+    needYou: agents.filter(needsYou).length
   })
 }
 
