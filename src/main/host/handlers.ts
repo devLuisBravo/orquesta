@@ -5,7 +5,17 @@ import { promises as fs } from 'node:fs'
 import { basename, dirname, isAbsolute } from 'node:path'
 import { HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
 import { slugify, uniqueSlug } from '@shared/slug'
-import type { ClaudeAuthStatus, HostInfo, HostSettings, Project, ProjectAddResult, RateLimits, Space } from '@shared/types'
+import type {
+  ClaudeAuthStatus,
+  HostInfo,
+  HostSettings,
+  HostStatus,
+  HostStopOptions,
+  Project,
+  ProjectAddResult,
+  RateLimits,
+  Space
+} from '@shared/types'
 import { WORKTREE_NO_COMMITS_MESSAGE } from '@shared/types'
 import type { AccountService } from '../accounts/accountService'
 import type { AgentHistory } from '../agents/agentHistory'
@@ -50,10 +60,13 @@ export interface HostHandlerDeps {
   /** Tras guardar ajustes (p. ej. para regenerar el settings de sesión si cambia el idioma del dictado). */
   onHostSettingsChanged?(patch: Partial<HostSettings>, settings: HostSettings): void
   /**
-   * Pide la parada ordenada del proceso del anfitrión («Parar este equipo»). Solo la da el anfitrión aparte
-   * (`host/main.ts`); sin ella, `host:stop` falla (la ventana con el anfitrión dentro se cierra a su manera).
+   * Pide la parada ordenada del proceso del anfitrión («Parar este equipo», o para actualizar con `forUpdate`).
+   * Solo la da el anfitrión aparte (`host/main.ts`); sin ella, `host:stop` falla (la ventana con el anfitrión
+   * dentro se cierra a su manera).
    */
-  requestStop?(): void
+  requestStop?(options: HostStopOptions): void
+  /** `host:status`: pid, versión y compilación, desde cuándo, visores y trabajo vivo. */
+  hostStatus(): HostStatus
 }
 
 export const HOST_STOP_UNAVAILABLE_MESSAGE = 'Este equipo no se puede parar desde aquí.'
@@ -315,12 +328,14 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     // Ámbito `local`: solo el visor de esta máquina (la carpeta de su diálogo nativo y «Parar este equipo»).
     [HOST_LOCAL_INVOKE.spacesAddPath]: (path) => addSpacePath(requireAbsolute(path)),
     [HOST_LOCAL_INVOKE.projectAddPath]: (spaceId, path) => addProjectPath(spaceId, requireAbsolute(path)),
-    [HOST_LOCAL_INVOKE.hostStop]: () => {
+    [HOST_LOCAL_INVOKE.hostStop]: (options) => {
       const requestStop = deps.requestStop
       if (!requestStop) throw new Error(HOST_STOP_UNAVAILABLE_MESSAGE)
+      const stopOptions: HostStopOptions = { forUpdate: options?.forUpdate === true }
       // La respuesta sale antes: `dispatch` y el servidor la escriben en microtareas, que van antes que `setImmediate`.
-      setImmediate(requestStop)
-    }
+      setImmediate(() => requestStop(stopOptions))
+    },
+    [HOST_LOCAL_INVOKE.hostStatus]: () => deps.hostStatus()
   }
 
   const send: HostSendHandlers = {

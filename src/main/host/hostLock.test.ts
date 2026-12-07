@@ -11,6 +11,7 @@ import {
   HOST_CONFIG_FILE,
   HOST_LOCK_FILE,
   LOCAL_TOKEN_FILE,
+  markHostLockStopping,
   pidAlive,
   readHostLock,
   readLocalToken,
@@ -84,6 +85,41 @@ describe('host.lock', () => {
     } finally {
       await new Promise<void>((r) => server.close(() => r()))
     }
+  })
+
+  it('`buildId` va y vuelve; un lock sin él (anterior al campo) sigue valiendo', async () => {
+    await writeHostLock(base, lock({ buildId: '20261207T100000Z-0a1b2c3d' }))
+    expect(await readHostLock(base)).toEqual(lock({ buildId: '20261207T100000Z-0a1b2c3d' }))
+    // `lock()` no lleva `buildId` ni `stopping`.
+    writeFileSync(join(base, HOST_LOCK_FILE), JSON.stringify(lock()))
+    expect(await readHostLock(base)).toEqual(lock())
+  })
+
+  it('marcar «parando»: solo su pid; con el pid vivo es `stopping` sin mirar el endpoint; muerto, viejo', async () => {
+    const endpointAnswers = vi.fn(async () => true)
+    expect(await markHostLockStopping(base)).toBe(false) // sin lock
+    await writeHostLock(base, lock())
+    expect(await markHostLockStopping(base, process.pid + 1)).toBe(false)
+    expect(await readHostLock(base)).toEqual(lock())
+
+    expect(await markHostLockStopping(base)).toBe(true)
+    expect(await readHostLock(base)).toEqual(lock({ stopping: true }))
+    expect(await markHostLockStopping(base)).toBe(true) // idempotente
+    expect(await checkHostLock(base, { pidAlive: () => true, endpointAnswers })).toEqual({
+      state: 'stopping',
+      lock: lock({ stopping: true })
+    })
+    expect(endpointAnswers).not.toHaveBeenCalled()
+    expect(await checkHostLock(base, { pidAlive: () => false, endpointAnswers })).toMatchObject({
+      state: 'stale',
+      reason: 'pid'
+    })
+    // Sin la marca, el pid vivo con el endpoint mudo es un lock viejo (pid reutilizado): no hay que esperar.
+    await writeHostLock(base, lock())
+    expect(await checkHostLock(base, { pidAlive: () => true, endpointAnswers: async () => false })).toMatchObject({
+      state: 'stale',
+      reason: 'endpoint'
+    })
   })
 })
 

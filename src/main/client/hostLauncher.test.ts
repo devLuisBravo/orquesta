@@ -3,7 +3,7 @@ import type { SpawnOptions } from 'node:child_process'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { HostLock, HostLockState } from '../host/hostLock'
-import { ensureHost, HOST_START_TIMEOUT_MS, HostLaunchError } from './hostLauncher'
+import { ensureHost, HOST_START_TIMEOUT_MS, HOST_STOP_WAIT_MS, HostLaunchError } from './hostLauncher'
 import type { HostLauncherDeps, LaunchedChild } from './hostLauncher'
 
 const USER_DATA = process.platform === 'win32' ? 'C:\\Users\\ana\\AppData\\Roaming\\Orquesta' : '/home/ana/.config/Orquesta'
@@ -160,6 +160,71 @@ describe('ensureHost', () => {
     await expect(ensureHost({ userDataDir: USER_DATA, execPath: EXEC, hostScript: SCRIPT, deps: h.deps })).rejects.toThrow(
       'No se pudo lanzar el anfitrión: spawn Orquesta.exe ENOENT'
     )
+  })
+
+  describe('con un anfitrión que se está parando', () => {
+    const stopping: HostLockState = { state: 'stopping', lock: { ...lock(55), stopping: true } }
+
+    it('espera a que salga (lock fuera o pid muerto) y solo entonces lanza otro', async () => {
+      const h = harness([stopping, stopping, stopping, NONE, NONE, { state: 'live', lock: lock(4321) }], (n) => {
+        // Mientras se espera, aún no se ha lanzado nada.
+        if (n <= 3) expect(h.spawn).not.toHaveBeenCalled()
+      })
+      const started = h.clock()
+      await expect(ensureHost({ userDataDir: USER_DATA, execPath: EXEC, hostScript: SCRIPT, deps: h.deps })).resolves.toEqual({
+        lock: lock(4321),
+        launched: true
+      })
+      expect(h.spawn).toHaveBeenCalledTimes(1)
+      // Tres esperas de 100 ms hasta que dejó de estar «parando»; después, lanzar y esperar a que escuche.
+      expect(h.clock() - started).toBe(400)
+    })
+
+    it('un lock viejo tras la parada (pid muerto) tampoco vale: se lanza otro', async () => {
+      const dead: HostLockState = { state: 'stale', lock: { ...lock(55), stopping: true }, reason: 'pid' }
+      const h = harness([stopping, dead, { state: 'live', lock: lock(4321) }])
+      await expect(ensureHost({ userDataDir: USER_DATA, execPath: EXEC, hostScript: SCRIPT, deps: h.deps })).resolves.toEqual({
+        lock: lock(4321),
+        launched: true
+      })
+      expect(h.spawn).toHaveBeenCalledTimes(1)
+    })
+
+    it('si mientras tanto otro visor lanzó uno que ya escucha, vale ese sin lanzar nada', async () => {
+      const h = harness([stopping, stopping, { state: 'live', lock: lock(999) }])
+      await expect(ensureHost({ userDataDir: USER_DATA, execPath: EXEC, hostScript: SCRIPT, deps: h.deps })).resolves.toEqual({
+        lock: lock(999),
+        launched: false
+      })
+      expect(h.spawn).not.toHaveBeenCalled()
+    })
+
+    it('con el tope (35 s por defecto) lanza otro igualmente', async () => {
+      const h = harness([stopping])
+      // «Parando» hasta que se lanza el nuevo; el nuevo escucha enseguida.
+      h.deps.checkHostLock = async () => (h.spawn.mock.calls.length > 0 ? { state: 'live', lock: lock(4321) } : stopping)
+      const started = h.clock()
+      const result = ensureHost({ userDataDir: USER_DATA, execPath: EXEC, hostScript: SCRIPT, deps: h.deps })
+      await expect(result).resolves.toEqual({ lock: lock(4321), launched: true })
+      expect(h.spawn).toHaveBeenCalledTimes(1)
+      expect(h.clock() - started).toBe(HOST_STOP_WAIT_MS)
+    })
+
+    it('el tope se puede cambiar', async () => {
+      const h = harness([stopping, stopping, stopping, stopping, stopping, { state: 'live', lock: lock(4321) }])
+      const result = ensureHost({
+        userDataDir: USER_DATA,
+        execPath: EXEC,
+        hostScript: SCRIPT,
+        stopWaitMs: 200,
+        pollIntervalMs: 100,
+        deps: h.deps
+      })
+      await expect(result).resolves.toEqual({ lock: lock(4321), launched: true })
+      // La de antes, dos esperas hasta el tope (200 ms) y, ya lanzado, hasta que escucha.
+      expect(h.spawn).toHaveBeenCalledTimes(1)
+      expect(h.checks()).toBe(6)
+    })
   })
 
   it('si `spawn` lanza, también', async () => {

@@ -10,6 +10,7 @@ import {
   normalizeAccounts,
   normalizeClientPrefs,
   normalizeHostSettings,
+  normalizeResumeOnStart,
   normalizeSettings,
   STORE_FILE,
   writeFileAtomic,
@@ -552,5 +553,51 @@ describe('AppStore: cuentas', () => {
     expect(n.repoAccounts).toEqual({ 'C:\\dev\\a': primary.id })
     expect(Object.keys(n.rateLimits)).toEqual([OTHER])
     expect(n.changed).toBe(true)
+  })
+})
+
+describe('AppStore: agentes que reanudar al arrancar (anfitrión que se paró para actualizar)', () => {
+  const A = 'aaaaaaaa-2222-4333-8444-555555555555'
+  const B = 'bbbbbbbb-2222-4333-8444-555555555555'
+  const read = async (): Promise<Record<string, unknown>> =>
+    JSON.parse(await fs.readFile(join(dir, STORE_FILE), 'utf8')) as Record<string, unknown>
+
+  it('sin lista, la clave no se escribe; con ella, ida y vuelta', async () => {
+    const s = new AppStore(dir)
+    await s.load()
+    expect(s.getResumeOnStart()).toEqual([])
+    s.upsertAgent(agent(A, 'closed'))
+    await s.flush()
+    expect(await read()).not.toHaveProperty('resumeOnStart')
+
+    s.setResumeOnStart([A, B, A])
+    await s.flush()
+    expect((await read())['resumeOnStart']).toEqual([A, B])
+    const again = new AppStore(dir)
+    await again.load()
+    expect(again.getResumeOnStart()).toEqual([A, B])
+  })
+
+  it('`take` la devuelve y la vacía en disco', async () => {
+    const s = new AppStore(dir)
+    await s.load()
+    s.setResumeOnStart([A])
+    expect(s.takeResumeOnStart()).toEqual([A])
+    expect(s.takeResumeOnStart()).toEqual([])
+    await s.flush()
+    expect(await read()).not.toHaveProperty('resumeOnStart')
+  })
+
+  it('lo que no es un id se descarta, sin apartar el archivo', async () => {
+    const base = { version: 1, spaces: [], activeSpaceId: null, agents: [] }
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify({ ...base, resumeOnStart: [A, 42, 'no-es-un-id', null] }))
+    const s = new AppStore(dir)
+    await s.load()
+    expect(s.getResumeOnStart()).toEqual([A])
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify({ ...base, resumeOnStart: 'todo' }))
+    const t = new AppStore(dir)
+    await t.load()
+    expect(t.getResumeOnStart()).toEqual([])
+    expect(normalizeResumeOnStart(undefined)).toEqual([])
   })
 })

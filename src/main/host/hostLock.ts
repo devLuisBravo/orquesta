@@ -1,6 +1,9 @@
 // Archivos del anfitrión en su carpeta de datos para que el visor de la misma máquina lo encuentre y le hable:
-// - `host.lock`: quién escucha ahora (pid, versión, protocolo, máquina y endpoint). Se escribe (atómico) después de
-//   escuchar y se borra al salir limpio. Si el pid ya no existe o el endpoint no conecta, es un lock viejo.
+// - `host.lock`: quién escucha ahora (pid, versión y compilación, protocolo, máquina y endpoint). Se escribe
+//   (atómico) después de escuchar. Al parar se marca `stopping` antes de dejar de escuchar y se borra al final,
+//   después de guardarlo todo: mientras, el visor espera en vez de lanzar otro anfitrión que cargaría
+//   `orquesta.json` a medio guardar. Si el pid ya no existe, o vive sin `stopping` y el endpoint no conecta (un pid
+//   reutilizado tras caerse), es un lock viejo.
 // - `local-client.token`: 32 bytes aleatorios en hex. Lo presenta el visor local en `hello` y da ámbito `local`.
 //   Hace falta aunque el pipe sea local (su DACL por defecto deja leer a todos los usuarios).
 // - `host.json`: identidad de la máquina (`machineId`, nombre) y, más adelante, la escucha por Tailscale (apagada).
@@ -30,7 +33,11 @@ const HostLockSchema = z.object({
   machineId: z.string().min(1),
   endpoint: z.string().min(1),
   tcp: z.object({ addr: z.string(), port: z.number().int().min(0).max(65535) }).nullable(),
-  startedAt: z.string()
+  startedAt: z.string(),
+  /** Compilación (`buildInfo.ts`). Los locks anteriores a este campo no lo tienen y siguen valiendo. */
+  buildId: z.string().min(1).optional(),
+  /** El anfitrión se está parando: ya no atiende y borrará el lock al terminar de guardar. */
+  stopping: z.boolean().optional()
 })
 
 export type HostLock = z.infer<typeof HostLockSchema>
@@ -60,6 +67,17 @@ export async function removeHostLock(userDataDir: string, pid: number = process.
   const lock = await readHostLock(userDataDir)
   if (lock && lock.pid !== pid) return
   await fs.rm(join(userDataDir, HOST_LOCK_FILE), { force: true })
+}
+
+/**
+ * Marca el lock de ese pid como `stopping` (al empezar a parar, antes de dejar de escuchar). Devuelve false si el
+ * lock ya no es suyo o no existe.
+ */
+export async function markHostLockStopping(userDataDir: string, pid: number = process.pid): Promise<boolean> {
+  const lock = await readHostLock(userDataDir)
+  if (!lock || lock.pid !== pid) return false
+  if (!lock.stopping) await writeHostLock(userDataDir, { ...lock, stopping: true })
+  return true
 }
 
 /** ¿Existe ese proceso? (`EPERM` = existe pero es de otro usuario). */
@@ -92,8 +110,13 @@ export function endpointAnswers(endpoint: string, timeoutMs = ENDPOINT_PROBE_TIM
 
 export type HostLockState =
   | { state: 'none' }
-  /** `pid`: el proceso ya no existe; `endpoint`: existe (o se reutilizó el pid) pero no contesta. */
+  /**
+   * `pid`: el proceso ya no existe; `endpoint`: existe pero no contesta y no dice que se esté parando (p. ej. un
+   * anfitrión que se cayó y cuyo pid ya es de otro proceso).
+   */
   | { state: 'stale'; lock: HostLock; reason: 'pid' | 'endpoint' }
+  /** Se está parando (`stopping` y el pid vive): aún guarda; hay que esperar a que salga antes de lanzar otro. */
+  | { state: 'stopping'; lock: HostLock }
   | { state: 'live'; lock: HostLock }
 
 export interface LockCheckDeps {
@@ -109,6 +132,8 @@ export async function checkHostLock(
   const lock = await readHostLock(userDataDir)
   if (!lock) return { state: 'none' }
   if (!deps.pidAlive(lock.pid)) return { state: 'stale', lock, reason: 'pid' }
+  // Aunque el endpoint aún conteste un instante, ya no atiende a nadie nuevo.
+  if (lock.stopping) return { state: 'stopping', lock }
   if (!(await deps.endpointAnswers(lock.endpoint))) return { state: 'stale', lock, reason: 'endpoint' }
   return { state: 'live', lock }
 }

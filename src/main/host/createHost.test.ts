@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
 import type { AgentDataEvent, AgentInfo } from '@shared/types'
+import { DEV_BUILD_ID } from '../buildInfo'
 import { SESSION_SETTINGS_FILE } from '../hooks/sessionSettings'
+import { RESUME_ON_START_COLS, RESUME_ON_START_ROWS } from './createHost'
 import type { Host, HostOptions } from './createHost'
 import { SCOPE_DENIED_MESSAGE } from './dispatch'
 import { agentOutput, createTestHost, FAKE_CLAUDE, launchAgent } from './testing'
@@ -163,6 +165,107 @@ describe('createHost', () => {
     const before = extra.length
     await agentOutput(th, pty, id, ' cuatro')
     expect(extra).toHaveLength(before)
+  })
+
+  it('`host:status` (solo ámbito local): pid, versión, compilación, desde cuándo, visores y trabajo vivo', async () => {
+    let viewers = 2
+    const th = setup({ buildId: 'compilacion-1', processStatus: { startedAt: '2026-12-07T09:00:00.000Z', viewers: () => viewers } })
+    await th.host.start()
+    expect(await th.host.dispatch(HOST_LOCAL_INVOKE.hostStatus, [], 'full')).toEqual({ ok: false, error: SCOPE_DENIED_MESSAGE })
+    expect(value(await th.host.dispatch(HOST_LOCAL_INVOKE.hostStatus, [], 'local'))).toEqual({
+      pid: process.pid,
+      version: '9.9.9',
+      buildId: 'compilacion-1',
+      startedAt: '2026-12-07T09:00:00.000Z',
+      viewers: 2,
+      liveWork: { agents: 0, servers: 0 }
+    })
+    await launchAgent(th)
+    viewers = 1
+    expect(value(await th.host.dispatch(HOST_LOCAL_INVOKE.hostStatus, [], 'local'))).toMatchObject({
+      viewers: 1,
+      liveWork: { agents: 1, servers: 0 }
+    })
+  })
+
+  it('`host:status` sin el proceso (la ventana con el anfitrión dentro): esta compilación, su creación y 0 visores', async () => {
+    const before = Date.now()
+    const { host } = setup()
+    await host.start()
+    const status = value(await host.dispatch(HOST_LOCAL_INVOKE.hostStatus, [], 'local'))
+    expect(status).toMatchObject({ pid: process.pid, buildId: DEV_BUILD_ID, viewers: 0 })
+    expect(Date.parse(status.startedAt)).toBeGreaterThanOrEqual(before - 1000)
+  })
+
+  it('`host:stop` valida sus opciones: sin argumentos o con `{ forUpdate }`; nada más', async () => {
+    const requestStop = vi.fn()
+    const { host } = setup({ requestStop })
+    await host.start()
+    expect((await host.dispatch(HOST_LOCAL_INVOKE.hostStop, [], 'local')).ok).toBe(true)
+    expect((await host.dispatch(HOST_LOCAL_INVOKE.hostStop, [{ forUpdate: true }], 'local')).ok).toBe(true)
+    for (const bad of [[null], [{ forUpdate: 'sí' }], [{ otra: true }], [{}, 1]]) {
+      const result = await host.dispatch(HOST_LOCAL_INVOKE.hostStop, bad, 'local')
+      expect(result.ok).toBe(false)
+    }
+    await vi.waitFor(() => expect(requestStop).toHaveBeenCalledTimes(2))
+    expect(requestStop.mock.calls).toEqual([[{ forUpdate: false }], [{ forUpdate: true }]])
+  })
+
+  describe('reanudar tras actualizar', () => {
+    type Saved = { resumeOnStart?: string[]; agents: { id: string; endedWithApp?: boolean }[] }
+    const readSaved = async (h: Host): Promise<Saved> => JSON.parse(await fs.readFile(h.paths.storeFile, 'utf8')) as Saved
+
+    it('`shutdown({ forUpdate })` apunta solo los agentes en marcha; el siguiente `start()` los reanuda y vacía la lista', async () => {
+      const first = setup()
+      await first.host.start()
+      const alive = await launchAgent(first)
+      const closed = await launchAgent(first)
+      value(await first.host.dispatch(HOST_INVOKE.agentClose, [closed.id], 'full'))
+      await first.host.shutdown({ forUpdate: true })
+      const saved = await readSaved(first.host)
+      expect(saved.resumeOnStart).toEqual([alive.id])
+      expect(saved.agents.find((a) => a.id === alive.id)?.endedWithApp).toBe(true)
+
+      const next = setup()
+      await next.host.start()
+      // Al terminar `start()`, ya en marcha (como «Reanudar»: mismo id, `--resume` de su sesión).
+      expect(next.ptys).toHaveLength(1)
+      const args = next.ptys[0].options.args
+      expect(Array.isArray(args) ? args.join(' ') : args).toContain(`--resume ${alive.id}`)
+      expect(next.ptys[0].options).toMatchObject({ cols: RESUME_ON_START_COLS, rows: RESUME_ON_START_ROWS })
+      expect(next.host.agentInfo(alive.id)?.runtime.status).toBe('running')
+      expect(next.host.agentInfo(closed.id)).toBeNull()
+      await next.host.shutdown()
+      expect(await readSaved(next.host)).not.toHaveProperty('resumeOnStart')
+    })
+
+    it('sin `forUpdate`, nada que reanudar; el que no se puede reanudar se anota y queda «de la última vez»', async () => {
+      const first = setup()
+      await first.host.start()
+      const gone = await launchAgent(first)
+      const plain = await launchAgent(first)
+      await first.host.shutdown({ forUpdate: true })
+      // La carpeta de uno desaparece mientras se actualiza.
+      const goneRepo = first.host.agentInfo(gone.id)?.record.projectPath as string
+      await fs.rm(goneRepo, { recursive: true, force: true })
+
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const next = setup()
+      await next.host.start()
+      expect(next.host.agentInfo(plain.id)?.runtime.status).toBe('running')
+      expect(next.host.agentInfo(gone.id)).toBeNull()
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`No se pudo reanudar el agente ${gone.id} tras actualizar`))
+      const history = value(await next.host.dispatch(HOST_INVOKE.agentsHistory, [], 'full'))
+      expect(history.find((r) => r.id === gone.id)?.endedWithApp).toBe(true)
+      await next.host.shutdown()
+      warn.mockRestore()
+
+      // Parar sin `forUpdate` no deja nada para el siguiente.
+      const third = setup()
+      await third.host.start()
+      expect(third.ptys).toHaveLength(0)
+      expect(third.host.agentInfo(plain.id)).toBeNull()
+    })
   })
 
   it('un canal desconocido o con datos no válidos no llega a ningún servicio', async () => {

@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import treeKill from 'tree-kill'
 import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
-import type { AgentDataEvent } from '@shared/types'
+import type { AgentDataEvent, AgentInfo, HostStatus } from '@shared/types'
 import { ensureHost } from '../src/main/client/hostLauncher'
 import type { EnsuredHost } from '../src/main/client/hostLauncher'
 import { MachineConnection } from '../src/main/client/machineConnection'
@@ -61,13 +61,32 @@ function trackedSpawn(command: string, args: readonly string[], options: SpawnOp
 }
 
 /** Lo que hará la ventana: asegurar el anfitrión de su carpeta de datos. */
-function ensure(): Promise<EnsuredHost> {
+function ensure(extraEnv: Record<string, string> = {}): Promise<EnsuredHost> {
   return ensureHost({
     userDataDir: env.userData,
     execPath: electronPath,
     hostScript: HOST_SCRIPT,
-    deps: { env: appEnv(env), spawn: trackedSpawn }
+    deps: { env: appEnv(env, extraEnv), spawn: trackedSpawn }
   })
+}
+
+/** `orquesta.json` del perfil tal cual está en disco. */
+function savedStore(): { resumeOnStart?: string[]; agents: { id: string; endedWithApp?: boolean }[] } {
+  return JSON.parse(readFileSync(join(env.userData, 'orquesta.json'), 'utf8')) as {
+    resumeOnStart?: string[]
+    agents: { id: string; endedWithApp?: boolean }[]
+  }
+}
+
+/** Lanza un agente en el repo del perfil y espera a que el `claude` falso arranque. */
+async function launchAgent(connection: MachineConnection, title: string): Promise<AgentInfo> {
+  const before = claudeLaunches(env).length
+  const launched = await connection.invoke(HOST_INVOKE.agentLaunch, [
+    { projectPath: env.repoDir, title, kind: 'claude', worktree: false, cols: 100, rows: 30 }
+  ])
+  if (!launched.ok) throw new Error(launched.error)
+  await expect.poll(() => claudeLaunches(env).length, { timeout: 30_000 }).toBe(before + 1)
+  return launched.value
 }
 
 async function connect(lock: HostLock): Promise<MachineConnection> {
@@ -106,6 +125,9 @@ test('anfitrión aparte: saludo, canales, agente y «Parar este equipo»', async
   expect(welcome.hostVersion).toBe(APP_VERSION)
   expect(welcome.scope).toBe('local')
   expect(welcome.claudeVersion).toBe('9.9.9 (Claude Code)')
+  // La compilación de `out/` (con `define`), la misma en el lock y en `welcome`.
+  expect(lock.buildId).toMatch(/^\d{8}T\d{6}Z-[0-9a-f]{8}$/)
+  expect(welcome.buildId).toBe(lock.buildId)
 
   const info = await connection.invoke(HOST_INVOKE.hostInfo, [])
   expect(info.ok && info.value).toMatchObject({ appVersion: APP_VERSION, claudeVersion: '9.9.9 (Claude Code)' })
@@ -133,6 +155,18 @@ test('anfitrión aparte: saludo, canales, agente y «Parar este equipo»', async
   connection.send(HOST_SEND.agentWrite, [agentId, 'hola desde el visor\r'])
   await expect.poll(() => claudeInputs(env), { timeout: 15_000 }).toContain('hola desde el visor')
   await expect.poll(() => output.replace(ANSI, ''), { timeout: 15_000 }).toContain('eco: hola desde el visor')
+
+  // Estado del proceso, para «Parar este equipo» y comparar compilaciones.
+  const status = await connection.invoke(HOST_LOCAL_INVOKE.hostStatus, [])
+  const expected: HostStatus = {
+    pid: lock.pid,
+    version: APP_VERSION,
+    buildId: lock.buildId ?? '',
+    startedAt: lock.startedAt,
+    viewers: 1,
+    liveWork: { agents: 1, servers: 0 }
+  }
+  expect(status.ok && status.value).toEqual(expected)
 
   // «Parar este equipo»: responde, sale con 0, borra el lock y el agente queda «de la última vez».
   const exited = exitCodeOf(host)
@@ -190,4 +224,143 @@ test('dos visores lanzando a la vez acaban con el mismo anfitrión', async () =>
   const exited = exitCodeOf(winner as ChildProcess)
   expect((await connection.invoke(HOST_LOCAL_INVOKE.hostStop, [])).ok).toBe(true)
   expect(await exited).toBe(0)
+})
+
+test('un visor que llega mientras el anfitrión se para espera a que suelte el lock y después lanza otro', async () => {
+  const first = await ensure()
+  const connection = await connect(first.lock)
+  await connection.ready()
+  // Con un agente vivo, la parada tarda un poco (cerrarlo y guardar): da tiempo a verla.
+  await launchAgent(connection, 'Agente que alarga la parada')
+
+  const lockFile = join(env.userData, HOST_LOCK_FILE)
+  const lockNow = (): HostLock | null => {
+    try {
+      return JSON.parse(readFileSync(lockFile, 'utf8')) as HostLock
+    } catch {
+      return null
+    }
+  }
+  /** Lo que había en `host.lock` justo al lanzar el segundo anfitrión. */
+  let lockAtLaunch: HostLock | null | undefined
+  const firstExited = exitCodeOf(children[0])
+  void connection.invoke(HOST_LOCAL_INVOKE.hostStop, [])
+  await expect.poll(() => lockNow()?.stopping ?? false, { intervals: [5], timeout: 10_000 }).toBe(true)
+  expect(await readHostLock(env.userData)).toMatchObject({ pid: first.lock.pid, stopping: true })
+
+  const second = await ensureHost({
+    userDataDir: env.userData,
+    execPath: electronPath,
+    hostScript: HOST_SCRIPT,
+    deps: {
+      env: appEnv(env),
+      spawn: (command, args, options) => {
+        lockAtLaunch = lockNow()
+        return trackedSpawn(command, args, options)
+      }
+    }
+  })
+  expect(await firstExited).toBe(0)
+  expect(second.launched).toBe(true)
+  expect(second.lock.pid).not.toBe(first.lock.pid)
+  // No se lanzó hasta que el primero terminó de guardar y soltó el lock.
+  expect(lockAtLaunch).toBeNull()
+  expect(savedStore().agents).toHaveLength(1)
+  expect(savedStore().agents[0]).toMatchObject({ endedWithApp: true })
+
+  const viewer = await connect(second.lock)
+  await viewer.ready()
+  const exited = exitCodeOf(children[1])
+  expect((await viewer.invoke(HOST_LOCAL_INVOKE.hostStop, [])).ok).toBe(true)
+  expect(await exited).toBe(0)
+})
+
+test('actualizar: `host:stop` con `forUpdate` y el anfitrión nuevo reanuda el agente vivo con `--resume`', async () => {
+  const first = await ensure()
+  const connection = await connect(first.lock)
+  await connection.ready()
+  const agent = await launchAgent(connection, 'Agente que sobrevive a actualizar')
+  const agentId = agent.record.id
+  const launch = claudeLaunches(env)[0]
+  const sessionId = launch[launch.indexOf('--session-id') + 1]
+  expect(sessionId).toBeTruthy()
+
+  // El actualizador para el anfitrión: los agentes vivos quedan apuntados para volver.
+  const exited = exitCodeOf(children[0])
+  expect(await connection.invoke(HOST_LOCAL_INVOKE.hostStop, [{ forUpdate: true }])).toEqual({ ok: true, value: undefined })
+  expect(await exited).toBe(0)
+  expect(existsSync(join(env.userData, HOST_LOCK_FILE))).toBe(false)
+  expect(savedStore().resumeOnStart).toEqual([agentId])
+  expect(savedStore().agents.find((a) => a.id === agentId)).toMatchObject({ endedWithApp: true })
+  if (agent.runtime.pid) await expect.poll(() => pidAlive(agent.runtime.pid as number), { timeout: 10_000 }).toBe(false)
+  expect(hostLog()).toMatch(/Parando \(host:stop para actualizar\)/)
+
+  // Vuelve el anfitrión (la versión nueva): reanuda solo ese agente, con su sesión.
+  const second = await ensure()
+  expect(second.launched).toBe(true)
+  expect(second.lock.pid).not.toBe(first.lock.pid)
+  await expect.poll(() => claudeLaunches(env).length, { timeout: 30_000 }).toBe(2)
+  const resumed = claudeLaunches(env)[1]
+  expect(resumed).toContain('--resume')
+  expect(resumed[resumed.indexOf('--resume') + 1]).toBe(sessionId)
+  await expect.poll(() => savedStore().resumeOnStart, { timeout: 10_000 }).toBeUndefined()
+
+  const viewer = await connect(second.lock)
+  await viewer.ready()
+  const list = await viewer.invoke(HOST_INVOKE.agentsList, [])
+  if (!list.ok) throw new Error(list.error)
+  const again = list.value.find((a) => a.record.id === agentId)
+  expect(again?.runtime.status).toBe('running')
+  expect(hostLog()).toMatch(/Reanudando 1 agente\(s\) que seguían vivos al actualizar/)
+
+  // Limpieza: parar el nuevo sin dejar el agente huérfano.
+  const exitedAgain = exitCodeOf(children[1])
+  expect((await viewer.invoke(HOST_LOCAL_INVOKE.hostStop, [])).ok).toBe(true)
+  expect(await exitedAgain).toBe(0)
+  if (again?.runtime.pid) await expect.poll(() => pidAlive(again.runtime.pid as number), { timeout: 10_000 }).toBe(false)
+  expect(savedStore()).not.toHaveProperty('resumeOnStart')
+})
+
+test('sin visores ni trabajo, el anfitrión se apaga solo; un visor conectado lo impide', async () => {
+  const { lock } = await ensure({ ORQUESTA_HOST_IDLE_MS: '1000' })
+  const host = children[0]
+  const viewer = await connect(lock)
+  await viewer.ready()
+  // Con un visor, ni a los 3 s.
+  await new Promise((r) => setTimeout(r, 3000))
+  expect(host.exitCode).toBeNull()
+  expect(pidAlive(lock.pid)).toBe(true)
+
+  const exited = exitCodeOf(host)
+  await viewer.close()
+  expect(await exited).toBe(0)
+  expect(existsSync(join(env.userData, HOST_LOCK_FILE))).toBe(false)
+  expect(hostLog()).toMatch(/Sin visores ni trabajo en 1 s: se apaga solo/)
+  expect(hostLog()).toMatch(/Parando \(inactividad\)/)
+  expect(hostLog()).toMatch(/Parado \(código 0\)/)
+})
+
+test('sin visores pero con un agente vivo, el anfitrión sigue', async () => {
+  const { lock } = await ensure({ ORQUESTA_HOST_IDLE_MS: '1000' })
+  const host = children[0]
+  const viewer = await connect(lock)
+  await viewer.ready()
+  const agent = await launchAgent(viewer, 'Agente sin visor')
+  await viewer.close()
+
+  await expect.poll(() => hostLog(), { timeout: 15_000 }).toMatch(/Sin visores, pero con agentes o servidores en marcha: sigue/)
+  // Varias vueltas del temporizador después, sigue vivo con su agente.
+  await new Promise((r) => setTimeout(r, 3000))
+  expect(host.exitCode).toBeNull()
+  expect(pidAlive(lock.pid)).toBe(true)
+  if (agent.runtime.pid) expect(pidAlive(agent.runtime.pid)).toBe(true)
+  expect(hostLog()).not.toMatch(/Parando/)
+
+  // Limpieza sin huérfanos: otro visor lo para.
+  const again = await connect(lock)
+  await again.ready()
+  const exited = exitCodeOf(host)
+  expect((await again.invoke(HOST_LOCAL_INVOKE.hostStop, [])).ok).toBe(true)
+  expect(await exited).toBe(0)
+  if (agent.runtime.pid) await expect.poll(() => pidAlive(agent.runtime.pid as number), { timeout: 10_000 }).toBe(false)
 })

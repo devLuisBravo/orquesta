@@ -7,16 +7,18 @@
 //
 // - El orden de arranque y la parada están en `hostProcess.ts`; aquí solo se conecta con `process`.
 // - Log en `<userData>/logs/host.log` (`hostLog.ts`): toda la consola va ahí.
-// - Parada ordenada con `SIGINT`, `SIGTERM`, `SIGBREAK` y `SIGHUP`, con el canal `host:stop` («Parar este equipo»)
+// - Parada ordenada con `SIGINT`, `SIGTERM`, `SIGBREAK` y `SIGHUP`, con el canal `host:stop` («Parar este equipo»
+//   o, con `forUpdate`, para actualizar), sola sin visores ni trabajo (`ORQUESTA_HOST_IDLE_MS`, 10 min por defecto)
 //   y, con código 1, ante un error no capturado. En Windows, `process.kill(pid)` es `TerminateProcess`: mata sin
 //   dejar cerrar (los agentes no quedan «de la última vez» y `host.lock` se queda viejo). Por eso la parada buena
 //   desde otro proceso es `host:stop`.
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { BUILD_ID } from '../buildInfo'
 import { createHost } from './createHost'
 import { HostLog } from './hostLog'
-import { createHostProcess, HOST_USAGE, parseHostArgs } from './hostProcess'
+import { createHostProcess, HOST_USAGE, IDLE_SHUTDOWN_ENV, idleShutdownMsFromEnv, parseHostArgs } from './hostProcess'
 import { startLocalHostServer } from './hostServer'
 
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'] as const
@@ -38,8 +40,10 @@ async function main(): Promise<void> {
     process.stderr.write(`${args.error}\n${HOST_USAGE}\n`)
     process.exit(2)
   }
-  // Ya hizo su efecto al arrancar: que no lo hereden `git`, `claude` ni los servidores de desarrollo.
+  // Ya hicieron su efecto al arrancar: que no lo hereden `git`, `claude` ni los servidores de desarrollo.
   delete process.env['ELECTRON_RUN_AS_NODE']
+  const idleShutdownMs = idleShutdownMsFromEnv(process.env[IDLE_SHUTDOWN_ENV])
+  delete process.env[IDLE_SHUTDOWN_ENV]
 
   let log: HostLog | null = null
   try {
@@ -51,13 +55,17 @@ async function main(): Promise<void> {
   }
 
   const runtime = process.versions['electron'] ? 'electron-node' : 'node'
-  console.info(`[host] Arrancando (pid ${process.pid}, ${runtime} ${process.versions['electron'] ?? process.version}).`)
+  console.info(
+    `[host] Arrancando (pid ${process.pid}, ${runtime} ${process.versions['electron'] ?? process.version}, compilación ${BUILD_ID}).`
+  )
 
   const hostProcess = createHostProcess(
-    { userDataDir: args.userDataDir, appVersion: readAppVersion(), runtime, execPath: process.execPath },
+    { userDataDir: args.userDataDir, appVersion: readAppVersion(), runtime, execPath: process.execPath, idleShutdownMs },
     {
       createHost,
       startLocalHostServer,
+      // El arranque con el sistema llega en el paso 8 (`host/autostart/`): hasta entonces, nunca.
+      isAutostartEnabled: () => false,
       // Quedan timers y handles (PTYs, vigilancia, sondeos): la salida tiene que ser explícita.
       exit: async (code) => {
         await log?.close()

@@ -9,6 +9,7 @@ import type { IpcResult } from '@shared/ipc'
 import { PROTOCOL } from '@shared/protocol'
 import type { BufferMessage, HostMessage, WelcomeMessage } from '@shared/protocol'
 import type { AgentDataEvent, AgentInfo, HostInfo, SpacesState } from '@shared/types'
+import { DEV_BUILD_ID } from '../buildInfo'
 import { encodeFrame, FrameDecoder, HOST_FRAME_MAX_BYTES } from '../net/framing'
 import { checkHostLock, readHostLock, readLocalToken, writeHostLock } from './hostLock'
 import {
@@ -164,8 +165,16 @@ describe('hostServer: saludo', () => {
   it('con el token local: welcome con la máquina, ámbito local y versiones; lock escrito y visores contados', async () => {
     const server = await start()
     const lock = await readHostLock(th.userData)
-    expect(lock).toMatchObject({ pid: process.pid, version: '9.9.9', protocol: PROTOCOL, endpoint: server.endpoint, tcp: null })
+    expect(lock).toMatchObject({
+      pid: process.pid,
+      version: '9.9.9',
+      buildId: DEV_BUILD_ID,
+      protocol: PROTOCOL,
+      endpoint: server.endpoint,
+      tcp: null
+    })
     expect(lock?.machineId).toBe(server.identity.machineId)
+    expect(lock?.stopping).toBeUndefined()
 
     const c = await raw(server)
     const before = Date.now()
@@ -176,6 +185,7 @@ describe('hostServer: saludo', () => {
       machineId: server.identity.machineId,
       machineName: server.identity.name,
       hostVersion: '9.9.9',
+      buildId: DEV_BUILD_ID,
       claudeVersion: FAKE_CLAUDE_VERSION,
       scope: 'local',
       caps: []
@@ -464,6 +474,38 @@ describe('hostServer: vida de la conexión', () => {
 
     await first.close()
     servers = servers.filter((s) => s !== first)
+    // Cerrado pero aún guardando: el lock dice «parando» hasta que se suelta.
+    expect(await checkHostLock(th.userData)).toMatchObject({ state: 'stopping', lock: { pid: process.pid, stopping: true } })
+    await first.releaseLock()
     expect(await checkHostLock(th.userData)).toEqual({ state: 'none' })
+  })
+
+  it('al cerrar: lock «parando» antes de dejar de escuchar, conexiones cortadas; `releaseLock` lo borra si es suyo', async () => {
+    const server = await start()
+    const c = await viewer(server)
+    await server.close()
+    await vi.waitFor(() => expect(c.closed).toBe(true))
+    expect(await readHostLock(th.userData)).toMatchObject({ pid: process.pid, stopping: true })
+    await expect(RawClient.connect(server.endpoint)).rejects.toThrow()
+    // Otro anfitrión escribió su lock mientras tanto: no se toca.
+    await writeHostLock(th.userData, { ...server.lock, pid: process.pid + 1, stopping: undefined })
+    await server.releaseLock()
+    expect(await readHostLock(th.userData)).toMatchObject({ pid: process.pid + 1 })
+  })
+
+  it('`buildId` del lock y de `welcome` se pueden fijar; `startedAt` del lock también', async () => {
+    await th.host.start()
+    const server = await startLocalHostServer({
+      host: th.host,
+      userDataDir: th.userData,
+      hostVersion: '9.9.9',
+      buildId: 'compilacion-de-prueba',
+      startedAt: '2026-12-07T09:00:00.000Z',
+      timings: FAST
+    })
+    servers.push(server)
+    expect(await readHostLock(th.userData)).toMatchObject({ buildId: 'compilacion-de-prueba', startedAt: '2026-12-07T09:00:00.000Z' })
+    const c = await raw(server)
+    expect((await c.hello(await token())).buildId).toBe('compilacion-de-prueba')
   })
 })

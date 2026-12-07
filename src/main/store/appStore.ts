@@ -57,10 +57,21 @@ const StoreFileSchema = z.object({
   accounts: z.array(z.unknown()).optional(),
   defaultAccountId: z.unknown().optional(),
   spaceAccounts: z.unknown().optional(),
-  repoAccounts: z.unknown().optional()
+  repoAccounts: z.unknown().optional(),
+  // Anfitrión aparte: agentes vivos al parar para actualizar, que el siguiente arranque reanuda. Laxo.
+  resumeOnStart: z.unknown().optional()
 })
 
-type NormalizedKeys = 'settings' | 'servers' | 'disabledHooks' | 'rateLimits' | 'accounts' | 'defaultAccountId' | 'spaceAccounts' | 'repoAccounts'
+type NormalizedKeys =
+  | 'settings'
+  | 'servers'
+  | 'disabledHooks'
+  | 'rateLimits'
+  | 'accounts'
+  | 'defaultAccountId'
+  | 'spaceAccounts'
+  | 'repoAccounts'
+  | 'resumeOnStart'
 
 /**
  * `settings` de `orquesta.json`: las preferencias del visor y los ajustes del anfitrión en un solo objeto plano
@@ -82,6 +93,11 @@ export type StoreData = Omit<z.infer<typeof StoreFileSchema>, NormalizedKeys> & 
   spaceAccounts: Record<string, string>
   /** Ruta del repo (la canónica de `findRegisteredRepo`) → id de cuenta. */
   repoAccounts: Record<string, string>
+  /**
+   * Ids de los agentes que seguían vivos al parar el anfitrión para actualizar: el siguiente arranque los reanuda
+   * y vacía la lista. Sin ninguno, la clave no se escribe.
+   */
+  resumeOnStart?: string[]
 }
 
 /** La cuenta 1: el entorno heredado (`configDir: null`). */
@@ -293,6 +309,13 @@ export function normalizeHostSettings(raw: unknown): HostSettings {
   return pickValid(src, base, HostSettingsSchema, keys)
 }
 
+/** `resumeOnStart`: solo ids válidos y sin repetir; lo demás se descarta. */
+export function normalizeResumeOnStart(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const ids = raw.filter((id): id is string => IdSchema.safeParse(id).success)
+  return [...new Set(ids)]
+}
+
 /**
  * El `settings` de `orquesta.json` con los dos lados normalizados. Un archivo antiguo puede traer más claves
  * (p. ej. `showCost`): se ignoran al cargar.
@@ -368,6 +391,7 @@ export class AppStore {
       }
       // La migración (cuenta 1 nueva, límites antiguos) se guarda con el siguiente cambio, que llega enseguida.
       const accounts = normalizeAccounts(parsed, new Set(parsed.spaces.map((sp) => sp.id)))
+      const resumeOnStart = normalizeResumeOnStart(parsed.resumeOnStart)
       this.data = {
         ...parsed,
         settings: normalizeSettings(parsed.settings),
@@ -377,7 +401,8 @@ export class AppStore {
         accounts: accounts.accounts,
         defaultAccountId: accounts.defaultAccountId,
         spaceAccounts: accounts.spaceAccounts,
-        repoAccounts: accounts.repoAccounts
+        repoAccounts: accounts.repoAccounts,
+        resumeOnStart: resumeOnStart.length > 0 ? resumeOnStart : undefined
       }
     } catch (error) {
       const backup = `${this.file}.corrupt-${timestampForFile(new Date())}`
@@ -611,6 +636,26 @@ export class AppStore {
     for (const path of Object.keys(this.data.repoAccounts)) if (samePath(path, repo)) delete this.data.repoAccounts[path]
     if (accountId !== null) this.data.repoAccounts[repo] = accountId
     this.scheduleSave()
+  }
+
+  /** Agentes que el siguiente arranque tiene que reanudar (los vivos al parar para actualizar). */
+  getResumeOnStart(): string[] {
+    return [...(this.data.resumeOnStart ?? [])]
+  }
+
+  /** Sustituye la lista; vacía, quita la clave de `orquesta.json`. */
+  setResumeOnStart(ids: readonly string[]): void {
+    const list = normalizeResumeOnStart(ids)
+    if (list.length === 0 && this.data.resumeOnStart === undefined) return
+    this.data.resumeOnStart = list.length > 0 ? list : undefined
+    this.scheduleSave()
+  }
+
+  /** Devuelve la lista y la vacía (se guarda enseguida, con el debounce de siempre). */
+  takeResumeOnStart(): string[] {
+    const ids = this.getResumeOnStart()
+    this.setResumeOnStart([])
+    return ids
   }
 
   /** Preferencias del visor (hasta que pasen a `client.json`, se guardan aquí). */

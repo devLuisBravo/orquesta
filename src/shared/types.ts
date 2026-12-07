@@ -364,6 +364,35 @@ export interface HostInfo {
   claudeVersion: string | null
 }
 
+/** Opciones de «Parar este equipo» (canal de ámbito `local` `host:stop`). */
+export interface HostStopOptions {
+  /**
+   * Se para para actualizar: los agentes vivos en ese momento se guardan (`resumeOnStart` en `orquesta.json`) y
+   * el siguiente anfitrión los reanuda solos con `--resume`. Sin esto, quedan «de la última vez».
+   */
+  forUpdate?: boolean
+}
+
+/** Agentes y servidores de desarrollo en marcha en el anfitrión. */
+export interface HostLiveWork {
+  agents: number
+  servers: number
+}
+
+/** Estado del proceso del anfitrión (canal de ámbito `local` `host:status`). */
+export interface HostStatus {
+  pid: number
+  /** Versión de Orquesta del anfitrión. */
+  version: string
+  /** Compilación del anfitrión: distingue dos builds con la misma versión (en desarrollo, siempre la misma). */
+  buildId: string
+  /** ISO: cuándo arrancó el proceso. */
+  startedAt: string
+  /** Visores conectados con el saludo aceptado (también el que pregunta). */
+  viewers: number
+  liveWork: HostLiveWork
+}
+
 /**
  * Lo que guarda la interfaz mientras haya una sola máquina: el `HostInfo` de su anfitrión con la versión de
  * Orquesta del visor. Con varias máquinas, cada una traerá el suyo.

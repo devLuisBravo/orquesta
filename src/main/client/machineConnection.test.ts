@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOST_EVENT, HOST_INVOKE } from '@shared/ipc'
 import type { BufferMessage } from '@shared/protocol'
 import type { AgentDataEvent } from '@shared/types'
+import { DEV_BUILD_ID } from '../buildInfo'
 import type { HostEmit } from '../host/createHost'
 import type { HostDispatch, HostSendDispatch } from '../host/dispatch'
 import { readLocalToken } from '../host/hostLock'
@@ -97,6 +98,9 @@ describe('MachineConnection', () => {
     await fakeServer(endpoint, target)
     const welcome = await c.ready()
     expect(welcome).toMatchObject({ machineId: '0b0c3f8a-2222-4333-8444-555555555555', machineName: 'torre', scope: 'local' })
+    // La compilación del anfitrión, para que el visor note uno de otro build con la misma versión.
+    expect(welcome.buildId).toBe(DEV_BUILD_ID)
+    expect(c.welcome?.buildId).toBe(DEV_BUILD_ID)
   })
 
   it('token malo: auth-failed, ready falla y no reintenta hasta reconnectNow', async () => {

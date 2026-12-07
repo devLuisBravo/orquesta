@@ -1,18 +1,29 @@
 // El anfitrión como proceso propio, sin ventana (`host/main.ts` lo conecta con `process`): argumentos, orden de
-// arranque y parada ordenada. Aquí no se escuchan señales ni se sale del proceso: crear el anfitrión, escuchar y
-// salir llegan por dependencias, para poder probarlo.
+// arranque, parada ordenada y apagado por inactividad. Aquí no se escuchan señales ni se sale del proceso: crear
+// el anfitrión, escuchar y salir llegan por dependencias, para poder probarlo.
 //
-// Arranque: `createHost` → servidor local (pipe; escribe `host.lock`) → `host.start()` (carga `orquesta.json`).
+// Arranque: `createHost` → servidor local (pipe; escribe `host.lock`) → `host.start()` (carga `orquesta.json` y
+// reanuda los agentes que seguían vivos al parar para actualizar).
 // - Si el pipe ya es de otro anfitrión con la misma carpeta (`EADDRINUSE`), se sale con 0 sin `start()`: serían dos
 //   escritores de `orquesta.json`.
 // - Los `inv` que lleguen antes de que `start()` termine esperan a que termine (también el `welcome`, que pide
 //   `hostInfo`): nada se atiende con el anfitrión sin cargar.
 // - Las peticiones de permiso solo se retienen con algún visor conectado; al irse el último, vuelven a la terminal.
 //
-// Parada (una sola, idempotente): cerrar el servidor local (borra el lock) → `host.shutdown()` (agentes «de la
-// última vez», servidores y tareas cerrados, `orquesta.json` guardado) → salir con el código más alto pedido.
+// Parada (una sola, idempotente):
+// 1. Lock marcado «parando», sin escuchar y sin conexiones: un visor que llegue ahora espera (`ensureHost`).
+// 2. `host.shutdown()`: agentes «de la última vez» (o apuntados para reanudarlos, si se para para actualizar),
+//    servidores y tareas cerrados, `orquesta.json` guardado.
+// 3. Fuera el lock (si sigue siendo suyo): ahora sí puede arrancar otro anfitrión.
+// 4. Salir con el código más alto pedido.
+//
+// Apagado por inactividad (decisión 3): sin visores durante `idleShutdownMs` (10 min), sin agentes ni servidores
+// en marcha y sin arranque con el sistema, parada ordenada con 0. Con trabajo vivo, se vuelve a mirar pasado otro
+// tanto. Un visor que conecta lo cancela.
 
 import { posix, win32 } from 'node:path'
+import type { HostStopOptions } from '@shared/types'
+import { BUILD_ID } from '../buildInfo'
 import type { Host, HostOptions, HostRuntime } from './createHost'
 import type { HostDispatch } from './dispatch'
 import type { LocalHostServer, LocalHostServerOptions } from './hostServer'
@@ -58,6 +69,20 @@ export function parseHostArgs(argv: readonly string[], platform: NodeJS.Platform
   return { ok: true, command: 'run', userDataDir: path.resolve(userDataDir) }
 }
 
+// ── Inactividad ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Sin visores, cuánto se espera antes de mirar si el anfitrión se apaga solo. */
+export const IDLE_SHUTDOWN_MS = 10 * 60_000
+/** Variable de entorno que lo cambia (los e2e la ponen corta). `host/main.ts` la lee y la quita. */
+export const IDLE_SHUTDOWN_ENV = 'ORQUESTA_HOST_IDLE_MS'
+
+/** Milisegundos de `ORQUESTA_HOST_IDLE_MS`: un entero positivo; cualquier otra cosa, el valor por defecto. */
+export function idleShutdownMsFromEnv(value: string | undefined): number | undefined {
+  if (value === undefined || value.trim() === '') return undefined
+  const ms = Number(value)
+  return Number.isSafeInteger(ms) && ms > 0 ? ms : undefined
+}
+
 // ── Proceso ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Tope de la parada ordenada: pasado, se sale igualmente (con código 1 si no había otro peor). */
@@ -69,6 +94,10 @@ export interface HostProcessOptions {
   runtime: HostRuntime
   execPath: string
   stopTimeoutMs?: number
+  /** Sin visores, tras cuánto se mira si apagarse (y cada cuánto se vuelve a mirar). Omitido, 10 min. */
+  idleShutdownMs?: number
+  /** Compilación (lock, `welcome` y `host:status`). Omitida = la de este build. */
+  buildId?: string
 }
 
 export interface HostProcessDeps {
@@ -76,6 +105,11 @@ export interface HostProcessDeps {
   startLocalHostServer(options: LocalHostServerOptions): Promise<LocalHostServer>
   /** Vacía el log y termina el proceso con ese código. */
   exit(code: number): void | Promise<void>
+  /**
+   * ¿Arranca este anfitrión con el sistema? Entonces no se apaga solo por quedarse sin visores. Omitido, false
+   * (el arranque con el sistema llega en el paso 8).
+   */
+  isAutostartEnabled?(): boolean
 }
 
 export interface HostProcess {
@@ -86,9 +120,10 @@ export interface HostProcess {
   run(): Promise<void>
   /**
    * Parada ordenada. Idempotente: la primera llamada la empieza y las siguientes solo pueden subir el código de
-   * salida (p. ej. un error no capturado a mitad de la parada sale con 1).
+   * salida (p. ej. un error no capturado a mitad de la parada sale con 1) o pedir `forUpdate` mientras no se haya
+   * llegado a `host.shutdown()`.
    */
-  stop(code: number, reason: string): Promise<void>
+  stop(code: number, reason: string, options?: HostStopOptions): Promise<void>
   /** Visores conectados con el saludo aceptado. */
   readonly viewerCount: number
 }
@@ -97,14 +132,27 @@ function errorCode(error: unknown): string | undefined {
   return typeof error === 'object' && error !== null ? (error as NodeJS.ErrnoException).code : undefined
 }
 
+/** «10 min», «1,5 s»: para el log. */
+function describeMs(ms: number): string {
+  if (ms >= 60_000) return `${(ms / 60_000).toLocaleString('es-ES', { maximumFractionDigits: 1 })} min`
+  return `${(ms / 1000).toLocaleString('es-ES', { maximumFractionDigits: 1 })} s`
+}
+
 export function createHostProcess(options: HostProcessOptions, deps: HostProcessDeps): HostProcess {
   const stopTimeoutMs = options.stopTimeoutMs ?? STOP_TIMEOUT_MS
+  const idleMs = options.idleShutdownMs ?? IDLE_SHUTDOWN_MS
+  const buildId = options.buildId ?? BUILD_ID
+  const isAutostartEnabled = deps.isAutostartEnabled ?? (() => false)
   let host: Host | null = null
   let viewers = 0
   let exitCode = 0
+  let forUpdate = false
   let listening: Promise<LocalHostServer> | null = null
   let starting: Promise<void> | null = null
   let stopping: Promise<void> | null = null
+  let idleTimer: NodeJS.Timeout | null = null
+  /** Ya se anotó en este periodo sin visores que no se apaga porque hay trabajo (para no repetirlo cada vez). */
+  let idleBusyLogged = false
   let markStarted: () => void = () => undefined
   /** Se resuelve cuando `host.start()` termina: los `inv` esperan a esto. */
   const started = new Promise<void>((resolve) => {
@@ -113,19 +161,58 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
 
   function onViewerCountChange(count: number): void {
     viewers = count
+    if (count > 0) {
+      clearIdleTimer()
+      idleBusyLogged = false
+      return
+    }
     // Sin nadie que pueda responder, lo retenido vuelve a decidirse en la terminal.
-    if (count === 0) host?.releaseHeldRequests()
+    host?.releaseHeldRequests()
+    armIdleTimer()
+  }
+
+  function armIdleTimer(): void {
+    if (idleTimer || stopping || viewers > 0) return
+    idleTimer = setTimeout(checkIdle, idleMs)
+    idleTimer.unref()
+  }
+
+  function clearIdleTimer(): void {
+    if (idleTimer) clearTimeout(idleTimer)
+    idleTimer = null
+  }
+
+  function checkIdle(): void {
+    idleTimer = null
+    if (stopping || viewers > 0) return
+    // Con arranque con el sistema no se apaga; se sigue mirando por si se desactiva.
+    if (isAutostartEnabled()) {
+      armIdleTimer()
+      return
+    }
+    if (host?.hasLiveWork()) {
+      if (!idleBusyLogged) console.info('[host] Sin visores, pero con agentes o servidores en marcha: sigue.')
+      idleBusyLogged = true
+      armIdleTimer()
+      return
+    }
+    console.info(`[host] Sin visores ni trabajo en ${describeMs(idleMs)}: se apaga solo.`)
+    void stop(0, 'inactividad')
   }
 
   async function run(): Promise<void> {
     if (host || stopping) return
+    const startedAt = new Date().toISOString()
     const created = deps.createHost({
       userDataDir: options.userDataDir,
       appVersion: options.appVersion,
       runtime: options.runtime,
       execPath: options.execPath,
+      buildId,
+      processStatus: { startedAt, viewers: () => viewers },
       canHoldRequests: () => viewers > 0,
-      requestStop: () => void stop(0, 'host:stop')
+      requestStop: (stopOptions) =>
+        void stop(0, stopOptions.forUpdate ? 'host:stop para actualizar' : 'host:stop', stopOptions)
     })
     host = created
     // Lo mismo que el anfitrión, pero sus canales con respuesta esperan a que esté cargado.
@@ -138,6 +225,8 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
       host: { ...created, dispatch },
       userDataDir: options.userDataDir,
       hostVersion: options.appVersion,
+      buildId,
+      startedAt,
       onViewerCountChange
     })
     let local: LocalHostServer
@@ -154,7 +243,9 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
       return
     }
     if (stopping) return
-    console.info(`[host] Escuchando en ${local.endpoint} (pid ${local.lock.pid}, versión ${options.appVersion}).`)
+    console.info(
+      `[host] Escuchando en ${local.endpoint} (pid ${local.lock.pid}, versión ${options.appVersion}, compilación ${buildId}).`
+    )
 
     starting = created.start()
     try {
@@ -165,12 +256,18 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
       return
     }
     markStarted()
-    if (!stopping) console.info('[host] Listo.')
+    if (stopping) return
+    console.info('[host] Listo.')
+    // Lanzado por un visor que no llegó a conectar (o a mano): también se apaga solo.
+    armIdleTimer()
   }
 
-  function stop(code: number, reason: string): Promise<void> {
+  function stop(code: number, reason: string, stopOptions: HostStopOptions = {}): Promise<void> {
     exitCode = Math.max(exitCode, code)
+    // Mientras no se haya llegado a `host.shutdown()`, una petición para actualizar aún cuenta.
+    if (stopOptions.forUpdate) forUpdate = true
     if (stopping) return stopping
+    clearIdleTimer()
     console.info(`[host] Parando (${reason})…`)
     // Si algo se atasca (un agente que no sale, un disco lento), se sale igualmente.
     const timer = setTimeout(() => {
@@ -178,7 +275,7 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
       void deps.exit(Math.max(exitCode, 1))
     }, stopTimeoutMs)
     stopping = (async () => {
-      // 1. Nadie más entra y se borra el lock: un visor que llegue ahora lanzará otro anfitrión.
+      // 1. Nadie más entra: lock «parando» y conexiones cortadas. Un visor que llegue ahora espera a que salga.
       const local = await listening?.catch(() => null)
       try {
         await local?.close()
@@ -189,10 +286,16 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
       if (starting && host) {
         await starting.catch(() => undefined)
         try {
-          await host.shutdown()
+          await host.shutdown({ forUpdate })
         } catch (error) {
           console.error('[host] Error al cerrar el anfitrión:', error)
         }
+      }
+      // 3. Todo guardado: fuera el lock. Desde aquí, otro anfitrión puede cargar `orquesta.json`.
+      try {
+        await local?.releaseLock()
+      } catch (error) {
+        console.error('[host] No se pudo borrar host.lock:', error)
       }
       clearTimeout(timer)
       console.info(`[host] Parado (código ${exitCode}).`)

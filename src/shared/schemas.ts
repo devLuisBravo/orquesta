@@ -46,6 +46,7 @@ import {
   type DevServerConfig,
   type DevServerConfigInput,
   type HostSettings,
+  type HostStopOptions,
   type LaunchRequest,
   SETUP_TASKS,
   UPDATE_OPEN_KINDS,
@@ -224,6 +225,9 @@ export const HostSettingsSchema: z.ZodType<HostSettings> = z.object(hostSettings
 
 /** Cambio parcial de los ajustes del anfitrión: solo sus claves. `agentDefaults` va completo. */
 export const HostSettingsPatchSchema: z.ZodType<Partial<HostSettings>> = z.object(hostSettingsShape).partial().strict()
+
+/** Opciones de «Parar este equipo» (`host:stop`). */
+export const HostStopOptionsSchema: z.ZodType<HostStopOptions> = z.object({ forUpdate: z.boolean().optional() }).strict()
 
 // ── Fase 3: servidores de desarrollo ──
 
@@ -550,7 +554,9 @@ export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
 export const hostLocalInvokeArgSchemas: DispatchArgSchemas<HostLocalInvokeChannel> = {
   [HOST_LOCAL_INVOKE.spacesAddPath]: z.tuple([PathSchema]),
   [HOST_LOCAL_INVOKE.projectAddPath]: z.tuple([IdSchema, PathSchema]),
-  [HOST_LOCAL_INVOKE.hostStop]: z.tuple([])
+  // Sin argumentos sigue valiendo. Por el protocolo va en JSON: `[undefined]` llega como `[null]` y no vale.
+  [HOST_LOCAL_INVOKE.hostStop]: z.tuple([HostStopOptionsSchema.optional()]),
+  [HOST_LOCAL_INVOKE.hostStatus]: z.tuple([])
 }
 
 /** Todo lo que despacha el anfitrión con respuesta (lo del renderer y lo de ámbito `local`). */

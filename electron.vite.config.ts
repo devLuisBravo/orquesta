@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
@@ -5,9 +6,13 @@ import tailwindcss from '@tailwindcss/vite'
 
 const shared = resolve(__dirname, 'src/shared')
 
+/** Compilación (`src/main/buildInfo.ts`): fecha y hora UTC + 8 hex aleatorios, p. ej. `20261207T153012Z-9f2c01ab`. */
+const buildId = `${new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}-${randomBytes(4).toString('hex')}`
+
 export default defineConfig({
   main: {
     resolve: { alias: { '@shared': shared } },
+    define: { __ORQUESTA_BUILD_ID__: JSON.stringify(buildId) },
     build: {
       rolldownOptions: {
         // Dos entradas: la ventana (`out/main/index.js`, el `main` de package.json) y el anfitrión sin ventana

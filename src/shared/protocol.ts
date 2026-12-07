@@ -121,6 +121,11 @@ export interface WelcomeMessage {
   platform: Platform
   /** Versión de Orquesta del anfitrión. */
   hostVersion: string
+  /**
+   * Compilación del anfitrión (`src/main/buildInfo.ts`): con la misma versión, otro `buildId` es otro código (en
+   * desarrollo la versión no cambia). Aditivo: un anfitrión anterior a este campo no lo manda.
+   */
+  buildId?: string
   /** `claude --version` en el anfitrión; null si no está instalado. */
   claudeVersion: string | null
   /** Reloj del anfitrión (ms desde 1970), para corregir el desfase al mostrar horas. */

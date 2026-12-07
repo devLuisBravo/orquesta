@@ -45,6 +45,8 @@ import type {
   DevServerSuggestion,
   HostInfo,
   HostSettings,
+  HostStatus,
+  HostStopOptions,
   LaunchRequest,
   ProcBufferSnapshot,
   ProcDataEvent,
@@ -184,8 +186,14 @@ export const HOST_LOCAL_INVOKE = {
   /**
    * «Parar este equipo»: el anfitrión responde y justo después se para ordenadamente (agentes «de la última vez»,
    * servidores y tareas cerrados, `orquesta.json` guardado, `host.lock` borrado). Solo con el anfitrión aparte.
+   * Con `{ forUpdate: true }` (el actualizador), los agentes vivos se reanudan solos al volver a arrancar.
    */
-  hostStop: 'host:stop'
+  hostStop: 'host:stop',
+  /**
+   * Estado del proceso del anfitrión: pid, versión y compilación, desde cuándo, visores y trabajo vivo. Para
+   * confirmar «Parar este equipo» y para ver si el anfitrión es de otra compilación que el visor.
+   */
+  hostStatus: 'host:status'
 } as const
 
 /** Canales del visor con respuesta: los atiende siempre el main de la ventana. */
@@ -357,7 +365,8 @@ export interface HostInvokeContract {
 export interface HostLocalInvokeContract {
   [HOST_LOCAL_INVOKE.spacesAddPath]: { args: [path: string]; result: Space }
   [HOST_LOCAL_INVOKE.projectAddPath]: { args: [spaceId: string, path: string]; result: ProjectAddResult }
-  [HOST_LOCAL_INVOKE.hostStop]: { args: []; result: void }
+  [HOST_LOCAL_INVOKE.hostStop]: { args: [options?: HostStopOptions]; result: void }
+  [HOST_LOCAL_INVOKE.hostStatus]: { args: []; result: HostStatus }
 }
 
 /** Argumentos y resultado de todo lo que despacha el anfitrión con respuesta. */

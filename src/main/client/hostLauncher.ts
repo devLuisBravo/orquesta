@@ -8,6 +8,10 @@
 // Dos visores a la vez: los dos lanzan, el segundo anfitrión choca con el pipe (`EADDRINUSE`) y sale con 0 sin
 // cargar nada, y los dos ven el lock del primero. Por eso una salida con 0 no es un error: se sigue esperando.
 //
+// Un anfitrión que se está parando (lock `stopping` con su pid vivo) ya no escucha pero aún guarda `orquesta.json`:
+// se espera a que salga o borre el lock (tope `stopWaitMs`, 35 s, por encima de los 30 s de su parada) y solo
+// entonces se lanza otro. Si mientras tanto aparece uno escuchando (lo lanzó otro visor), vale ese.
+//
 // No usa Electron (todo llega por dependencias, para probarlo sin procesos reales).
 
 import { spawn as nodeSpawn } from 'node:child_process'
@@ -18,6 +22,8 @@ import { hostLogPaths } from '../host/hostLog'
 
 export const HOST_START_TIMEOUT_MS = 15_000
 export const HOST_POLL_INTERVAL_MS = 100
+/** Lo que se espera a que salga un anfitrión que se está parando (su parada tiene un tope de 30 s). */
+export const HOST_STOP_WAIT_MS = 35_000
 
 /** Lo que el lanzador usa del proceso hijo. */
 export interface LaunchedChild {
@@ -45,6 +51,8 @@ export interface EnsureHostOptions {
   hostScript: string
   /** Cuánto esperar a que escuche. */
   timeoutMs?: number
+  /** Cuánto esperar, antes de lanzar otro, a que salga uno que se está parando. */
+  stopWaitMs?: number
   pollIntervalMs?: number
   deps?: Partial<HostLauncherDeps>
 }
@@ -86,7 +94,10 @@ export async function ensureHost(options: EnsureHostOptions): Promise<EnsuredHos
   const pollIntervalMs = options.pollIntervalMs ?? HOST_POLL_INTERVAL_MS
   const logPath = hostLogPaths(options.userDataDir).file
 
-  const current = await deps.checkHostLock(options.userDataDir)
+  let current = await deps.checkHostLock(options.userDataDir)
+  if (current.state === 'stopping') {
+    current = await waitWhileStopping(options.userDataDir, deps, options.stopWaitMs ?? HOST_STOP_WAIT_MS, pollIntervalMs)
+  }
   if (current.state === 'live') return { lock: current.lock, launched: false }
 
   const deadline = deps.now() + timeoutMs
@@ -131,6 +142,24 @@ export async function ensureHost(options: EnsureHostOptions): Promise<EnsuredHos
       )
     }
     await deps.sleep(pollIntervalMs)
+  }
+}
+
+/**
+ * Espera a que el anfitrión que se está parando salga o borre el lock, o a que pase el tope. Devuelve el último
+ * estado visto (con el tope, aún `stopping`: se lanza otro igualmente).
+ */
+async function waitWhileStopping(
+  userDataDir: string,
+  deps: HostLauncherDeps,
+  stopWaitMs: number,
+  pollIntervalMs: number
+): Promise<HostLockState> {
+  const deadline = deps.now() + stopWaitMs
+  for (;;) {
+    await deps.sleep(pollIntervalMs)
+    const state = await deps.checkHostLock(userDataDir)
+    if (state.state !== 'stopping' || deps.now() >= deadline) return state
   }
 }
 

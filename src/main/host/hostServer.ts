@@ -29,11 +29,12 @@ import type {
   SubscribeMessage
 } from '@shared/protocol'
 import type { AgentDataEvent, BufferDelta, Platform } from '@shared/types'
+import { BUILD_ID } from '../buildInfo'
 import { CLIENT_FRAME_MAX_BYTES, encodeFrame, FrameDecoder, FrameError, HOST_FRAME_MAX_BYTES } from '../net/framing'
 import { platformName } from './createHost'
 import type { HostEmit } from './createHost'
 import type { HostDispatch, HostSendDispatch } from './dispatch'
-import { ensureHostIdentity, ensureLocalToken, removeHostLock, writeHostLock } from './hostLock'
+import { ensureHostIdentity, ensureLocalToken, markHostLockStopping, removeHostLock, writeHostLock } from './hostLock'
 import type { HostIdentity, HostLock } from './hostLock'
 import { listenExclusive, localEndpoint } from './localEndpoint'
 import { invokeIdOf, parseClientMessage } from './protocolSchemas'
@@ -85,6 +86,8 @@ export interface HostServerOptions {
   authenticate(token: string): HostScope | null
   /** Sistema y versiones para `welcome` (se pide en cada saludo; `claude` puede haberse instalado después). */
   describe(): Promise<HostDescription>
+  /** Compilación que se dice en `welcome`. Omitida = la de este build (`buildInfo.ts`). */
+  buildId?: string
   /** Comprimir los marcos grandes (solo TCP). */
   compress?: boolean
   timings?: Partial<HostServerTimings>
@@ -318,6 +321,7 @@ export class HostServer {
       machineName: this.options.identity.name,
       platform: description.platform,
       hostVersion: description.hostVersion,
+      buildId: this.options.buildId ?? BUILD_ID,
       claudeVersion: description.claudeVersion,
       now: Date.now(),
       scope,
@@ -502,6 +506,10 @@ export interface LocalHostServerOptions {
   userDataDir: string
   /** Versión de Orquesta (para el lock; la de `welcome` sale de `hostInfo`). */
   hostVersion: string
+  /** Compilación (lock y `welcome`). Omitida = la de este build (`buildInfo.ts`). */
+  buildId?: string
+  /** ISO: cuándo arrancó el proceso (para el lock). Omitida = ahora. */
+  startedAt?: string
   platform?: NodeJS.Platform
   /** Solo tests: otro endpoint. */
   endpoint?: string
@@ -514,8 +522,13 @@ export interface LocalHostServer {
   endpoint: string
   identity: HostIdentity
   lock: HostLock
-  /** Deja de escuchar, cierra las conexiones y borra el lock (si sigue siendo suyo). */
+  /**
+   * Marca el lock `stopping` (si sigue siendo suyo), deja de escuchar y cierra las conexiones. El lock se queda:
+   * un visor que llegue ahora espera a que se borre (`releaseLock`) en vez de lanzar otro anfitrión.
+   */
   close(): Promise<void>
+  /** Borra el lock si sigue siendo suyo. Después de `close()` y de guardarlo todo (`host.shutdown()`). */
+  releaseLock(): Promise<void>
 }
 
 /**
@@ -524,6 +537,7 @@ export interface LocalHostServer {
  */
 export async function startLocalHostServer(options: LocalHostServerOptions): Promise<LocalHostServer> {
   const platform = options.platform ?? process.platform
+  const buildId = options.buildId ?? BUILD_ID
   const identity = await ensureHostIdentity(options.userDataDir)
   const token = await ensureLocalToken(options.userDataDir)
   const endpoint = options.endpoint ?? localEndpoint(options.userDataDir, platform)
@@ -536,6 +550,7 @@ export async function startLocalHostServer(options: LocalHostServerOptions): Pro
       if (!info.ok) return { platform: platformName(platform), hostVersion: options.hostVersion, claudeVersion: null }
       return { platform: info.value.platform, hostVersion: info.value.appVersion, claudeVersion: info.value.claudeVersion }
     },
+    buildId,
     timings: options.timings,
     onViewerCountChange: options.onViewerCountChange
   })
@@ -543,11 +558,12 @@ export async function startLocalHostServer(options: LocalHostServerOptions): Pro
   const lock: HostLock = {
     pid: process.pid,
     version: options.hostVersion,
+    buildId,
     protocol: PROTOCOL,
     machineId: identity.machineId,
     endpoint,
     tcp: null,
-    startedAt: new Date().toISOString()
+    startedAt: options.startedAt ?? new Date().toISOString()
   }
   try {
     await writeHostLock(options.userDataDir, lock)
@@ -561,8 +577,12 @@ export async function startLocalHostServer(options: LocalHostServerOptions): Pro
     identity,
     lock,
     close: async () => {
+      // Primero la marca: entre dejar de escuchar y borrar el lock, un visor no debe tomarlo por viejo.
+      await markHostLockStopping(options.userDataDir, lock.pid).catch((error: unknown) =>
+        console.error('[host] No se pudo marcar host.lock como «parando»:', error)
+      )
       await server.close()
-      await removeHostLock(options.userDataDir, lock.pid)
-    }
+    },
+    releaseLock: () => removeHostLock(options.userDataDir, lock.pid)
   }
 }

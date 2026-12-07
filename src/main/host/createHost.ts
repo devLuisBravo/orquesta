@@ -13,7 +13,17 @@ import treeKill from 'tree-kill'
 import { HOST_EVENT } from '@shared/ipc'
 import type { HostEventChannel, HostEventContract } from '@shared/ipc'
 import type { StreamKind } from '@shared/protocol'
-import type { AccountsState, AgentInfo, BufferDelta, ClaudeAuthStatus, HostInfo, Platform } from '@shared/types'
+import type {
+  AccountsState,
+  AgentInfo,
+  BufferDelta,
+  ClaudeAuthStatus,
+  HostInfo,
+  HostLiveWork,
+  HostStatus,
+  HostStopOptions,
+  Platform
+} from '@shared/types'
 import { inheritedConfigDir } from '../accounts/accountEnv'
 import { AccountService } from '../accounts/accountService'
 import { AgentHistory } from '../agents/agentHistory'
@@ -48,6 +58,7 @@ import { UsageTracker } from '../stats/transcriptUsage'
 import { probeUsage, UsagePoller } from '../stats/usageProbe'
 import type { UsageWindows } from '../stats/usageProbe'
 import { AppStore } from '../store/appStore'
+import { BUILD_ID } from '../buildInfo'
 import { createDispatcher } from './dispatch'
 import type { HostDispatch, HostSendDispatch } from './dispatch'
 import { createHostHandlers } from './handlers'
@@ -101,19 +112,41 @@ export interface HostOptions {
    */
   canHoldRequests(): boolean
   /**
-   * Pide la parada ordenada del proceso («Parar este equipo», canal `host:stop`). La da el anfitrión aparte
-   * (`host/main.ts`); sin ella, `host:stop` responde con error.
+   * Pide la parada ordenada del proceso («Parar este equipo», canal `host:stop`, con sus opciones). La da el
+   * anfitrión aparte (`host/main.ts`); sin ella, `host:stop` responde con error.
    */
-  requestStop?: () => void
+  requestStop?: (options: HostStopOptions) => void
+  /** Compilación (`host:status`). Omitida = la de este build (`buildInfo.ts`). */
+  buildId?: string
+  /**
+   * Lo que sabe el proceso y no el anfitrión (`host:status`): cuándo arrancó y cuántos visores tiene. Lo da el
+   * anfitrión aparte (`hostProcess.ts`); omitido, cuándo se creó el anfitrión y 0 visores.
+   */
+  processStatus?: HostProcessStatus
   /** Solo tests: sustituye partes del sistema. */
   system?: Partial<HostSystem>
 }
 
-/** Agentes y servidores en marcha (para el aviso de cerrar). */
-export interface LiveWork {
-  agents: number
-  servers: number
+export interface HostProcessStatus {
+  /** ISO. */
+  startedAt: string
+  viewers(): number
 }
+
+/** Agentes y servidores en marcha (para el aviso de cerrar). */
+export type LiveWork = HostLiveWork
+
+export interface HostShutdownOptions {
+  /**
+   * Se para para actualizar: antes de cerrar los agentes, los que siguen en marcha se apuntan en `orquesta.json`
+   * (`resumeOnStart`) y el siguiente `start()` los reanuda.
+   */
+  forUpdate?: boolean
+}
+
+/** Tamaño de terminal con el que se reanudan los agentes tras actualizar (el visor lo ajusta al mirarlos). */
+export const RESUME_ON_START_COLS = 120
+export const RESUME_ON_START_ROWS = 30
 
 export interface Host {
   readonly paths: HostPaths
@@ -132,13 +165,18 @@ export interface Host {
    * (su `seq` queda dentro de lo devuelto). Un agente que no está en la sesión da un buffer vacío (`epoch` vacío).
    */
   streamBuffer(kind: StreamKind, id: string, afterSeq?: number, epoch?: string): BufferDelta
-  /** Carga `orquesta.json` y arranca lo que trabaja solo (cuentas, sondeo de `/usage`, hooks). */
+  /**
+   * Carga `orquesta.json`, arranca lo que trabaja solo (cuentas, sondeo de `/usage`, hooks) y reanuda los agentes
+   * que seguían vivos al parar para actualizar (`resumeOnStart`; el que falle se anota en el log y queda «de la
+   * última vez»).
+   */
   start(): Promise<void>
   /**
    * Cierre ordenado: para la vigilancia y los sondeos, cierra el servidor de hooks, cierra los agentes vivos
-   * (quedan como «de la última vez», `endedWithApp`), servidores y tareas, y guarda. Idempotente.
+   * (quedan como «de la última vez», `endedWithApp`), servidores y tareas, y guarda. Idempotente: valen las
+   * opciones de la primera llamada.
    */
-  shutdown(): Promise<void>
+  shutdown(options?: HostShutdownOptions): Promise<void>
 
   // Lo que hoy usa la ventana de este mismo proceso (al separar el anfitrión irá por el protocolo).
 
@@ -201,6 +239,10 @@ export function createHost(options: HostOptions): Host {
     }
   }
   let shuttingDown: Promise<void> | null = null
+  const processStatus: HostProcessStatus = options.processStatus ?? {
+    startedAt: new Date().toISOString(),
+    viewers: () => 0
+  }
 
   const store = new AppStore(paths.userDataDir)
   const envPromise: Promise<Env> = sys.resolveEnv()
@@ -392,6 +434,50 @@ export function createHost(options: HostOptions): Host {
   }
 
   const hasLiveWork = (): boolean => manager.hasLiveAgents() || servers.liveCount() > 0
+  const liveWork = (): HostLiveWork => ({ agents: manager.liveAgents().length, servers: servers.liveCount() })
+
+  /** `host:status`: el proceso, su compilación, sus visores y lo que sigue en marcha. */
+  function hostStatus(): HostStatus {
+    return {
+      pid: process.pid,
+      version: options.appVersion,
+      buildId: options.buildId ?? BUILD_ID,
+      startedAt: processStatus.startedAt,
+      viewers: processStatus.viewers(),
+      liveWork: liveWork()
+    }
+  }
+
+  /**
+   * Al parar para actualizar: apunta en `orquesta.json` los agentes en marcha para reanudarlos al volver. Uno que
+   * ya se estaba cerrando lo cerró el usuario: no se apunta. Sin ninguno, la lista queda vacía.
+   */
+  function rememberLiveForUpdate(): void {
+    const ids = manager
+      .list()
+      .filter((info) => info.runtime.status === 'running')
+      .map((info) => info.record.id)
+    store.setResumeOnStart(ids)
+    if (ids.length > 0) console.info(`[host] Se reanudarán al volver a arrancar: ${ids.length} agente(s).`)
+  }
+
+  /**
+   * Reanuda (como «Reanudar» de la interfaz) los agentes que seguían vivos al parar para actualizar y vacía la
+   * lista antes, para no repetirlo en bucle si algo cae a mitad. El que falle queda «de la última vez». Nunca lanza.
+   */
+  async function resumeAfterUpdate(): Promise<void> {
+    const ids = store.takeResumeOnStart()
+    if (ids.length === 0) return
+    console.info(`[host] Reanudando ${ids.length} agente(s) que seguían vivos al actualizar.`)
+    const results = await Promise.allSettled(
+      ids.map((id) => history.resume(id, RESUME_ON_START_COLS, RESUME_ON_START_ROWS))
+    )
+    results.forEach((result, i) => {
+      if (result.status === 'fulfilled') return
+      const reason = result.reason instanceof Error ? result.reason.message : String(result.reason)
+      console.warn(`[host] No se pudo reanudar el agente ${ids[i]} tras actualizar (queda «de la última vez»): ${reason}`)
+    })
+  }
 
   const hookServer = new HookServer(
     createHookRouter({
@@ -508,7 +594,8 @@ export function createHost(options: HostOptions): Host {
       onHostSettingsChanged: (patch) => {
         if (patch.voiceLanguage !== undefined) refreshSessionSettings()
       },
-      requestStop: options.requestStop
+      requestStop: options.requestStop,
+      hostStatus
     })
   )
 
@@ -524,10 +611,13 @@ export function createHost(options: HostOptions): Host {
     // Primero el sondeo y luego las cuentas: cada cuenta que se vea con sesión se consulta enseguida (`kick`).
     usagePoller.start()
     accounts.start()
+    // Dentro de `start()`: el primer `agentsList` de un visor ya los ve en marcha.
+    await resumeAfterUpdate()
   }
 
-  function shutdown(): Promise<void> {
+  function shutdown(shutdownOptions: HostShutdownOptions = {}): Promise<void> {
     shuttingDown ??= (async () => {
+      if (shutdownOptions.forUpdate) rememberLiveForUpdate()
       usage.dispose()
       usagePoller.stop()
       accounts.stop()
@@ -564,7 +654,7 @@ export function createHost(options: HostOptions): Host {
     start,
     shutdown,
     hasLiveWork,
-    liveWork: () => ({ agents: manager.liveAgents().length, servers: servers.liveCount() }),
+    liveWork,
     closeAll,
     releaseHeldRequests: () => manager.releaseAllRequests(),
     agentInfo: (agentId) => (manager.has(agentId) ? manager.get(agentId) : null),

@@ -7,13 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOST_INVOKE, HOST_LOCAL_INVOKE } from '@shared/ipc'
 import { PROTOCOL } from '@shared/protocol'
 import type { HostMessage } from '@shared/protocol'
+import { DEV_BUILD_ID } from '../buildInfo'
 import { encodeFrame, FrameDecoder, HOST_FRAME_MAX_BYTES } from '../net/framing'
+import { RESUME_ON_START_COLS, RESUME_ON_START_ROWS } from './createHost'
 import type { Host, HostOptions } from './createHost'
 import { SCOPE_DENIED_MESSAGE } from './dispatch'
 import { HOST_STOP_UNAVAILABLE_MESSAGE } from './handlers'
 import { HOST_LOCK_FILE, readLocalToken } from './hostLock'
-import { createHostProcess, parseHostArgs } from './hostProcess'
-import type { HostProcessDeps } from './hostProcess'
+import { createHostProcess, IDLE_SHUTDOWN_MS, idleShutdownMsFromEnv, parseHostArgs } from './hostProcess'
+import type { HostProcess, HostProcessDeps, HostProcessOptions } from './hostProcess'
 import { startLocalHostServer } from './hostServer'
 import type { LocalHostServer, LocalHostServerOptions } from './hostServer'
 import { createTestHost, launchAgent } from './testing'
@@ -86,6 +88,8 @@ describe('createHostProcess (con dobles)', () => {
   let startGate: ReturnType<typeof deferred<void>>
   let listen: ReturnType<typeof deferred<LocalHostServer>>
   let exit: ReturnType<typeof vi.fn<(code: number) => void>>
+  /** Se resuelve con el código al llamar a `exit`. */
+  let exited: ReturnType<typeof deferred<number>>
 
   const fakeServer = (): LocalHostServer =>
     ({
@@ -93,10 +97,13 @@ describe('createHostProcess (con dobles)', () => {
       lock: { pid: 1234 },
       close: vi.fn(async () => {
         calls.push('close')
+      }),
+      releaseLock: vi.fn(async () => {
+        calls.push('release')
       })
     }) as unknown as LocalHostServer
 
-  function setup(overrides: Partial<HostProcessDeps> = {}, stopTimeoutMs?: number) {
+  function setup(overrides: Partial<HostProcessDeps> = {}, extra: Partial<HostProcessOptions> = {}) {
     const deps: HostProcessDeps = {
       createHost: (options) => {
         calls.push('createHost')
@@ -112,9 +119,19 @@ describe('createHostProcess (con dobles)', () => {
       ...overrides
     }
     return createHostProcess(
-      { userDataDir: DATA_DIR, appVersion: '1.2.3', runtime: 'electron-node', execPath: 'electron.exe', stopTimeoutMs },
+      { userDataDir: DATA_DIR, appVersion: '1.2.3', runtime: 'electron-node', execPath: 'electron.exe', ...extra },
       deps
     )
+  }
+
+  /** Arrancado y listo (servidor escuchando y `start()` terminado). */
+  async function ready(overrides: Partial<HostProcessDeps> = {}, extra: Partial<HostProcessOptions> = {}) {
+    const proc = setup(overrides, extra)
+    const running = proc.run()
+    listen.resolve(fakeServer())
+    startGate.resolve()
+    await running
+    return { proc, server: serverOptions as LocalHostServerOptions, options: hostOptions as HostOptions }
   }
 
   beforeEach(() => {
@@ -123,8 +140,10 @@ describe('createHostProcess (con dobles)', () => {
     serverOptions = null
     startGate = deferred()
     listen = deferred<LocalHostServer>()
-    exit = vi.fn<(code: number) => void>(() => {
+    exited = deferred<number>()
+    exit = vi.fn<(code: number) => void>((code) => {
       calls.push('exit')
+      exited.resolve(code)
     })
     vi.spyOn(console, 'info').mockImplementation(() => undefined)
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
@@ -140,7 +159,8 @@ describe('createHostProcess (con dobles)', () => {
       shutdown: vi.fn(async () => {
         calls.push('shutdown')
       }),
-      releaseHeldRequests: vi.fn()
+      releaseHeldRequests: vi.fn(),
+      hasLiveWork: vi.fn(() => false)
     } as unknown as Host
   })
 
@@ -153,7 +173,7 @@ describe('createHostProcess (con dobles)', () => {
     const running = proc.run()
     expect(calls).toEqual(['createHost', 'listen'])
     expect(hostOptions).toMatchObject({ userDataDir: DATA_DIR, appVersion: '1.2.3', runtime: 'electron-node' })
-    expect(serverOptions).toMatchObject({ userDataDir: DATA_DIR, hostVersion: '1.2.3' })
+    expect(serverOptions).toMatchObject({ userDataDir: DATA_DIR, hostVersion: '1.2.3', buildId: DEV_BUILD_ID })
     listen.resolve(fakeServer())
     await vi.waitFor(() => expect(calls).toEqual(['createHost', 'listen', 'start']))
     startGate.resolve()
@@ -221,41 +241,71 @@ describe('createHostProcess (con dobles)', () => {
     expect(fakeHost.releaseHeldRequests).toHaveBeenCalledTimes(1)
   })
 
-  it('parada: servidor local, `shutdown()` y salida, una sola vez y con el código más alto pedido', async () => {
-    const proc = setup()
-    const running = proc.run()
-    listen.resolve(fakeServer())
-    startGate.resolve()
-    await running
+  it('da al anfitrión y al lock la compilación y cuándo arrancó, y al anfitrión sus visores (`host:status`)', async () => {
+    const proc = setup({}, { buildId: 'compilacion-1' })
+    void proc.run()
+    const options = hostOptions as HostOptions
+    const server = serverOptions as LocalHostServerOptions
+    expect(options.buildId).toBe('compilacion-1')
+    expect(server.buildId).toBe('compilacion-1')
+    expect(Date.parse(options.processStatus?.startedAt ?? '')).not.toBeNaN()
+    expect(server.startedAt).toBe(options.processStatus?.startedAt)
+    expect(options.processStatus?.viewers()).toBe(0)
+    server.onViewerCountChange?.(3)
+    expect(options.processStatus?.viewers()).toBe(3)
+  })
+
+  it('parada: servidor local cerrado, `shutdown()`, lock fuera y salida, una sola vez y con el código más alto', async () => {
+    const { proc } = await ready()
     calls = []
     const first = proc.stop(0, 'SIGINT')
     const second = proc.stop(1, 'uncaughtException')
     expect(second).toBe(first)
     await first
-    expect(calls).toEqual(['close', 'shutdown', 'exit'])
+    // El lock se borra después de guardar: hasta entonces, un visor que llegue espera en vez de lanzar otro.
+    expect(calls).toEqual(['close', 'shutdown', 'release', 'exit'])
+    expect(fakeHost.shutdown).toHaveBeenCalledWith({ forUpdate: false })
     expect(exit).toHaveBeenCalledTimes(1)
     expect(exit).toHaveBeenCalledWith(1)
   })
 
   it('`requestStop` (canal `host:stop`) para con 0', async () => {
+    const { options } = await ready()
+    options.requestStop?.({})
+    expect(await exited.promise).toBe(0)
+    expect(fakeHost.shutdown).toHaveBeenCalledTimes(1)
+    expect(fakeHost.shutdown).toHaveBeenCalledWith({ forUpdate: false })
+    expect(console.info).toHaveBeenCalledWith('[host] Parando (host:stop)…')
+  })
+
+  it('`requestStop` con `forUpdate` se lo pasa a `shutdown()` (apunta los agentes vivos para reanudarlos)', async () => {
+    const { options } = await ready()
+    options.requestStop?.({ forUpdate: true })
+    expect(await exited.promise).toBe(0)
+    expect(fakeHost.shutdown).toHaveBeenCalledWith({ forUpdate: true })
+    expect(console.info).toHaveBeenCalledWith('[host] Parando (host:stop para actualizar)…')
+  })
+
+  it('`forUpdate` aún cuenta si llega con la parada empezada, antes de `shutdown()`', async () => {
     const proc = setup()
     const running = proc.run()
     listen.resolve(fakeServer())
+    await vi.waitFor(() => expect(fakeHost.start).toHaveBeenCalled())
+    const stopping = proc.stop(0, 'SIGTERM')
+    expect(proc.stop(0, 'host:stop para actualizar', { forUpdate: true })).toBe(stopping)
     startGate.resolve()
-    await running
-    ;(hostOptions as HostOptions).requestStop?.()
-    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0))
-    expect(fakeHost.shutdown).toHaveBeenCalledTimes(1)
+    await Promise.all([running, stopping])
+    expect(fakeHost.shutdown).toHaveBeenCalledWith({ forUpdate: true })
   })
 
-  it('una parada mientras escucha cierra el servidor y no llega a `start()`', async () => {
+  it('una parada mientras escucha cierra el servidor, borra el lock y no llega a `start()`', async () => {
     const proc = setup()
     const running = proc.run()
     const stopping = proc.stop(0, 'SIGTERM')
     listen.resolve(fakeServer())
     await running
     await stopping
-    expect(calls).toEqual(['createHost', 'listen', 'close', 'exit'])
+    expect(calls).toEqual(['createHost', 'listen', 'close', 'release', 'exit'])
   })
 
   it('una parada durante `start()` espera a que termine para cerrarlo', async () => {
@@ -268,18 +318,111 @@ describe('createHostProcess (con dobles)', () => {
     expect(fakeHost.shutdown).not.toHaveBeenCalled()
     startGate.resolve()
     await Promise.all([running, stopping])
-    expect(calls).toEqual(['createHost', 'listen', 'start', 'close', 'shutdown', 'exit'])
+    expect(calls).toEqual(['createHost', 'listen', 'start', 'close', 'shutdown', 'release', 'exit'])
   })
 
   it('si la parada se atasca, sale igualmente con 1 al pasar el tope', async () => {
     fakeHost.shutdown = vi.fn(() => new Promise<void>(() => undefined))
-    const proc = setup({}, 30)
-    const running = proc.run()
-    listen.resolve(fakeServer())
-    startGate.resolve()
-    await running
+    const { proc } = await ready({}, { stopTimeoutMs: 30 })
     void proc.stop(0, 'SIGINT')
     await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1))
+  })
+
+  describe('apagado por inactividad', () => {
+    const IDLE = 60_000
+    const BUSY_MESSAGE = '[host] Sin visores, pero con agentes o servidores en marcha: sigue.'
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    const idleStopped = (): boolean =>
+      vi.mocked(console.info).mock.calls.some(([message]) => message === '[host] Parando (inactividad)…')
+
+    async function idleReady(overrides: Partial<HostProcessDeps> = {}): Promise<HostProcess> {
+      const { proc } = await ready(overrides, { idleShutdownMs: IDLE })
+      return proc
+    }
+
+    it('10 min por defecto', () => {
+      expect(IDLE_SHUTDOWN_MS).toBe(600_000)
+    })
+
+    it('sin visores ni trabajo, se para sola con 0 pasado el tiempo (también si ningún visor llegó a conectar)', async () => {
+      await idleReady()
+      await vi.advanceTimersByTimeAsync(IDLE - 1)
+      expect(idleStopped()).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(idleStopped()).toBe(true)
+      expect(await exited.promise).toBe(0)
+      expect(calls.slice(-4)).toEqual(['close', 'shutdown', 'release', 'exit'])
+    })
+
+    it('un visor que conecta lo cancela; cuenta otra vez desde que se va el último', async () => {
+      await idleReady()
+      const server = serverOptions as LocalHostServerOptions
+      await vi.advanceTimersByTimeAsync(IDLE / 2)
+      server.onViewerCountChange?.(1)
+      server.onViewerCountChange?.(2)
+      await vi.advanceTimersByTimeAsync(IDLE * 3)
+      expect(idleStopped()).toBe(false)
+      server.onViewerCountChange?.(1)
+      await vi.advanceTimersByTimeAsync(IDLE * 3)
+      expect(idleStopped()).toBe(false)
+      server.onViewerCountChange?.(0)
+      await vi.advanceTimersByTimeAsync(IDLE - 1)
+      expect(idleStopped()).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(idleStopped()).toBe(true)
+    })
+
+    it('con agentes o servidores en marcha sigue y vuelve a mirar cada tanto; sin ellos, se para', async () => {
+      const busy = vi.fn(() => true)
+      fakeHost.hasLiveWork = busy
+      await idleReady()
+      await vi.advanceTimersByTimeAsync(IDLE)
+      expect(busy).toHaveBeenCalledTimes(1)
+      expect(idleStopped()).toBe(false)
+      await vi.advanceTimersByTimeAsync(IDLE)
+      expect(busy).toHaveBeenCalledTimes(2)
+      expect(idleStopped()).toBe(false)
+      // Se anota una vez por periodo sin visores, no en cada vuelta.
+      expect(vi.mocked(console.info).mock.calls.filter(([m]) => m === BUSY_MESSAGE)).toHaveLength(1)
+      busy.mockReturnValue(false)
+      await vi.advanceTimersByTimeAsync(IDLE)
+      expect(idleStopped()).toBe(true)
+      expect(await exited.promise).toBe(0)
+    })
+
+    it('con arranque con el sistema no se apaga solo', async () => {
+      await idleReady({ isAutostartEnabled: () => true })
+      await vi.advanceTimersByTimeAsync(IDLE * 5)
+      expect(idleStopped()).toBe(false)
+      expect(fakeHost.hasLiveWork).not.toHaveBeenCalled()
+      expect(exit).not.toHaveBeenCalled()
+    })
+
+    it('una parada por otra causa quita el temporizador', async () => {
+      const proc = await idleReady()
+      await proc.stop(0, 'SIGINT')
+      exit.mockClear()
+      await vi.advanceTimersByTimeAsync(IDLE * 2)
+      expect(idleStopped()).toBe(false)
+      expect(exit).not.toHaveBeenCalled()
+    })
+  })
+})
+
+describe('idleShutdownMsFromEnv', () => {
+  it('un entero positivo de milisegundos; lo demás, el valor por defecto (undefined)', () => {
+    expect(idleShutdownMsFromEnv('1500')).toBe(1500)
+    for (const value of [undefined, '', '  ', '0', '-5', '1.5', 'abc', '1e400']) {
+      expect(idleShutdownMsFromEnv(value)).toBeUndefined()
+    }
   })
 })
 
@@ -386,6 +529,95 @@ describe('createHostProcess (anfitrión y pipe de verdad)', () => {
       agents: { id: string; endedWithApp?: boolean }[]
     }
     expect(saved.agents.find((a) => a.id === id)).toMatchObject({ endedWithApp: true })
+  })
+
+  it('`host:status` y `host:stop` con `forUpdate`: el siguiente anfitrión reanuda el agente vivo con `--resume`', async () => {
+    const userData = join(base, 'userdata')
+    const cleanups: (() => Promise<unknown>)[] = []
+    /** Un proceso del anfitrión sobre la misma carpeta de datos (como tras actualizar). */
+    const hostProcessOnce = () => {
+      const state: { th: TestHost | null; local: LocalHostServer | null } = { th: null, local: null }
+      const exit = vi.fn<(code: number) => void>()
+      const proc = createHostProcess(
+        { userDataDir: userData, appVersion: '9.9.9', runtime: 'node', execPath: process.execPath },
+        {
+          createHost: (options) => {
+            const created = createTestHost(base, {
+              canHoldRequests: options.canHoldRequests,
+              requestStop: options.requestStop,
+              buildId: options.buildId,
+              processStatus: options.processStatus
+            })
+            state.th = created
+            cleanups.push(() => created.host.shutdown())
+            return created.host
+          },
+          startLocalHostServer: async (options) => {
+            const server = await startLocalHostServer({ ...options, timings: { closeGraceMs: 200 } })
+            state.local = server
+            cleanups.push(() => server.close())
+            return server
+          },
+          exit
+        }
+      )
+      return { proc, exit, state }
+    }
+    const readStore = async () =>
+      JSON.parse(await fs.readFile(join(userData, 'orquesta.json'), 'utf8')) as {
+        resumeOnStart?: string[]
+        agents: { id: string; endedWithApp?: boolean }[]
+      }
+
+    try {
+      const first = hostProcessOnce()
+      await first.proc.run()
+      const firstHost = first.state.th as unknown as TestHost
+      const firstServer = first.state.local as unknown as LocalHostServer
+      const { id } = await launchAgent(firstHost)
+      // Otro que el usuario cerró antes de actualizar: no se reanuda.
+      const { id: otherId } = await launchAgent(firstHost)
+      expect((await firstHost.host.dispatch(HOST_INVOKE.agentClose, [otherId], 'full')).ok).toBe(true)
+
+      client = await PipeClient.open(firstServer.endpoint, (await readLocalToken(userData)) ?? '')
+      const status = await client.invoke(HOST_LOCAL_INVOKE.hostStatus, [])
+      expect(status).toMatchObject({
+        t: 'res',
+        ok: true,
+        value: {
+          pid: process.pid,
+          version: '9.9.9',
+          buildId: DEV_BUILD_ID,
+          startedAt: firstServer.lock.startedAt,
+          viewers: 1,
+          liveWork: { agents: 1, servers: 0 }
+        }
+      })
+
+      expect(await client.invoke(HOST_LOCAL_INVOKE.hostStop, [{ forUpdate: true }])).toMatchObject({ t: 'res', ok: true })
+      await vi.waitFor(() => expect(first.exit).toHaveBeenCalledWith(0), { timeout: 10_000 })
+      expect(existsSync(join(userData, HOST_LOCK_FILE))).toBe(false)
+      const saved = await readStore()
+      expect(saved.resumeOnStart).toEqual([id])
+      expect(saved.agents.find((a) => a.id === id)).toMatchObject({ endedWithApp: true })
+
+      // Vuelve (la versión nueva): al terminar `run()`, el agente ya está en marcha con `--resume` de su sesión.
+      const next = hostProcessOnce()
+      await next.proc.run()
+      const nextHost = next.state.th as unknown as TestHost
+      expect(nextHost.ptys).toHaveLength(1)
+      const { options } = nextHost.ptys[0]
+      const args = Array.isArray(options.args) ? options.args.join(' ') : options.args
+      expect(args).toContain(`--resume ${id}`)
+      expect(options).toMatchObject({ cols: RESUME_ON_START_COLS, rows: RESUME_ON_START_ROWS })
+      expect(nextHost.host.agentInfo(id)?.runtime.status).toBe('running')
+      expect(nextHost.host.agentInfo(id)?.record.endedWithApp).toBeUndefined()
+      expect(nextHost.host.agentInfo(otherId)).toBeNull()
+      await vi.waitFor(() => expect(readStore()).resolves.not.toHaveProperty('resumeOnStart'))
+      await next.proc.stop(0, 'fin del test')
+    } finally {
+      for (const cleanup of cleanups.reverse()) await cleanup().catch(() => undefined)
+    }
   })
 
   it('sin `requestStop` (la ventana con el anfitrión dentro), `host:stop` falla', async () => {
