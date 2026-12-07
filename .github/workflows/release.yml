@@ -1,0 +1,159 @@
+# Publicación de Orquesta: compila el ZIP portátil de Windows y crea la Release en GitHub.
+# Se dispara al subir un tag `v*` (lo hace `npm run release`). Con «Run workflow» se prueba sin publicar:
+# por defecto deja un borrador. De momento solo Windows (macOS y Linux están aparcados).
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: 'Dejar la Release como borrador (sin publicar)'
+        type: boolean
+        default: true
+
+# Una sola publicación por tag; nunca se cancela una a medias.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  # package.json exige node >=24 (el de Electron 45).
+  NODE_VERSION: '24'
+
+jobs:
+  release:
+    name: Release (windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Historial y tags completos: las notas listan los commits desde el tag anterior.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci
+
+      # La versión de package.json tiene que ser la del tag. En ejecución manual no hay tag: se usa v<versión> o,
+      # en borrador, v<versión>-test.<n.º de ejecución> (para probar aunque esa versión ya esté publicada).
+      - name: Versión y tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          DRAFT: ${{ inputs.draft }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="$REF_NAME"
+            if [ "$TAG" != "v$VERSION" ]; then
+              echo "::error::El tag $TAG no coincide con la versión de package.json (v$VERSION)."
+              exit 1
+            fi
+          elif [ "$DRAFT" = "true" ]; then
+            TAG="v$VERSION-test.$RUN_NUMBER"
+          else
+            TAG="v$VERSION"
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+      # Falla pronto, antes de compilar, si ya hay una Release con ese tag. Nunca se sobrescribe.
+      - name: Comprobar que la Release no existe
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::Ya existe una Release con el tag $TAG. No se sobrescribe: bórrala a mano si quieres volver a publicarla."
+            exit 1
+          fi
+
+      - run: npm run typecheck
+
+      - run: npm run lint
+
+      # Reintentos solo en CI (ver ci.yml). Los e2e ya los pasa ci.yml en el mismo commit.
+      - run: npm test -- --retry=2
+
+      - name: ZIP portátil de Windows
+        run: npm run dist:win
+
+      # Orquesta.exe tiene que ser el electron.exe oficial sin tocar: si no, Smart App Control lo bloquea
+      # (ver build/afterPack.cjs).
+      - name: Comprobar Orquesta.exe
+        run: |
+          node -e "
+            const { createHash } = require('node:crypto')
+            const { readFileSync } = require('node:fs')
+            const sha = (f) => createHash('sha256').update(readFileSync(f)).digest('hex')
+            if (sha('dist/win-unpacked/Orquesta.exe') !== sha(require('electron'))) {
+              console.error('Orquesta.exe no es el electron.exe oficial. Revisa build/afterPack.cjs.')
+              process.exit(1)
+            }
+            console.log('Orquesta.exe = electron.exe oficial.')
+          "
+
+      # El nombre del ZIP no puede cambiar: las versiones instaladas buscan «-win-x64.zip» (updateChecker).
+      - name: SHA256SUMS
+        working-directory: dist
+        run: |
+          ZIP="Orquesta-$VERSION-win-x64.zip"
+          if [ ! -f "$ZIP" ]; then
+            echo "::error::No se encontró dist/$ZIP tras el build."
+            exit 1
+          fi
+          sha256sum "$ZIP" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Crear la Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          # Notas: commits desde el tag anterior (o los últimos 30).
+          LAST_TAG=$(git describe --tags --abbrev=0 --exclude "$TAG" HEAD 2>/dev/null || true)
+          if [ -n "$LAST_TAG" ]; then
+            COMMITS=$(git log --oneline "$LAST_TAG..HEAD")
+            HEADER="Cambios desde $LAST_TAG:"
+          else
+            COMMITS=$(git log --oneline -30)
+            HEADER="Últimos cambios:"
+          fi
+          {
+            echo "Orquesta $VERSION"
+            echo
+            echo "Para actualizar: en Orquesta, «Actualizar ahora». O cierra Orquesta y descomprime el ZIP nuevo encima de la carpeta actual. No se pierde nada de lo guardado."
+            echo
+            echo "$HEADER"
+            echo
+            if [ -n "$COMMITS" ]; then echo "$COMMITS" | sed 's/^/- /'; else echo "- (sin commits nuevos)"; fi
+          } > "$RUNNER_TEMP/notes.md"
+
+          ARGS=()
+          # Con tag, la Release sale publicada (es lo que busca el aviso de actualización).
+          # En ejecución manual solo se publica si se desmarca «draft».
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            ARGS+=(--target "$GITHUB_SHA")
+            if [ "$DRAFT" = "true" ]; then ARGS+=(--draft); fi
+          else
+            ARGS+=(--verify-tag)
+          fi
+
+          gh release create "$TAG" "dist/Orquesta-$VERSION-win-x64.zip" dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Orquesta $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            "${ARGS[@]}"

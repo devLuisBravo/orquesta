@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { parse as parseYaml } from 'yaml'
 import type { UpdateCheckResult } from '@shared/types'
 import {
   CHECK_INTERVAL_MS,
@@ -259,5 +262,17 @@ describe('UpdateChecker: programación', () => {
     const pending = checker.check()
     await vi.advanceTimersByTimeAsync(10_000)
     expect((await pending).error).toBe('GitHub no respondió a tiempo.')
+  })
+})
+
+describe('nombre del ZIP de Windows', () => {
+  it('el artifactName de electron-builder.yml lo encuentra parseRelease', () => {
+    const builder = parseYaml(readFileSync(join(__dirname, '../../../electron-builder.yml'), 'utf8')) as {
+      win: { artifactName: string }
+    }
+    const name = builder.win.artifactName.replace('${productName}', 'Orquesta').replace('${version}', '1.2.0').replace('${arch}', 'x64').replace('${ext}', 'zip')
+    const url = `https://github.com/${REPO}/releases/download/v1.2.0/${name}`
+    const info = parseRelease(release({ assets: [{ name, browser_download_url: url }] }), 'win32')
+    expect(info.downloadUrl).toBe(url)
   })
 })
