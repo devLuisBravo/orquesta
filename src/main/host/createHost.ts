@@ -36,7 +36,7 @@ import { HookServer } from '../hooks/hookServer'
 import type { HookPayload } from '../hooks/payload'
 import { findNode, writeSessionFiles, writeSessionSettings } from '../hooks/sessionSettings'
 import type { SessionFiles } from '../hooks/sessionSettings'
-import { permissionHookFiles, userHasPermissionHooks } from '../hooks/userPermissionHooks'
+import { permissionHookSources, userHasPermissionHooks } from '../hooks/userPermissionHooks'
 import { ProcRunner } from '../procs/procRunner'
 import { SetupManager } from '../procs/setupTasks'
 import { nodePtyFactory } from '../pty/ptyFactory'
@@ -424,7 +424,7 @@ export function createHost(options: HostOptions): Host {
     if (!toolName || !canHoldRequests() || !manager.isLive(agentId)) return null
     const { record } = manager.get(agentId)
     const dirs = [record.worktree?.path ?? '', record.projectPath]
-    if (await userHasPermissionHooks(permissionHookFiles(accounts.configDirOf(record.accountId), dirs), toolName)) return null
+    if (await userHasPermissionHooks(permissionHookSources(accounts.configDirOf(record.accountId), dirs), toolName)) return null
     if (!canHoldRequests()) return null
     const input = {
       toolName,
