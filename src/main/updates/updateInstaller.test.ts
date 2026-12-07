@@ -370,7 +370,7 @@ ${run.stderr}`
       windowsHide: true,
       encoding: 'utf8'
     })
-    expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0)
+    expect(run.status, diagnostics(workDir, run)).toBe(0)
 
     expect(existsSync(join(installDir, 'nuevo.txt')), diagnostics(workDir, run)).toBe(true)
     expect(await fs.readFile(join(installDir, 'nuevo.txt'), 'utf8')).toBe('nuevo')
