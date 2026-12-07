@@ -48,18 +48,33 @@ export const PEEK_PREVIEW_CHARS = 280
 type PeekRuntime = Pick<AgentRuntimeState, 'status' | 'activity' | 'summary' | 'lastMessage' | 'waiting'>
 
 export type PeekBody =
-  /** Terminado con resumen: el resumen y, aparte, el mensaje completo. */
-  | { kind: 'summary'; text: string; fullMessage: string | null }
+  /**
+   * Terminado con resumen: el resumen y, aparte, el mensaje completo (null si no hay o si dice lo mismo).
+   * `includesSummary`: el mensaje empieza por el resumen; al desplegarlo, el resumen sobra.
+   */
+  | { kind: 'summary'; text: string; fullMessage: string | null; includesSummary: boolean }
   /** Sin resumen: el último mensaje recortado; `long` si hay más que ver. */
   | { kind: 'message'; preview: string; full: string; long: boolean }
   /** Nada que leer: una línea según el estado. */
   | { kind: 'status'; text: string }
 
+/** Texto para comparar resumen y mensaje: sin Markdown y con los espacios juntos. */
+function comparableText(text: string): string {
+  return stripMarkdown(text).replace(/\s+/g, ' ').trim()
+}
+
 /** Qué se enseña en el cuerpo del panel: resumen, último mensaje o una línea según el estado. */
 export function peekBody(state: VisibleState, runtime: PeekRuntime): PeekBody {
   const message = runtime.lastMessage?.trim() ?? ''
   const summary = doneSummary(runtime)
-  if (summary) return { kind: 'summary', text: summary, fullMessage: message === '' ? null : message }
+  if (summary) {
+    const shortText = comparableText(summary)
+    const fullText = message === '' ? '' : comparableText(message)
+    if (fullText === '' || fullText === shortText) {
+      return { kind: 'summary', text: summary, fullMessage: null, includesSummary: false }
+    }
+    return { kind: 'summary', text: summary, fullMessage: message, includesSummary: fullText.startsWith(shortText) }
+  }
   const plain = message === '' ? '' : stripMarkdown(message)
   if (plain !== '') {
     return {

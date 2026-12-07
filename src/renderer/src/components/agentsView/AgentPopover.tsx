@@ -256,7 +256,9 @@ function PopoverSummary({
       {body.kind !== 'status' && (
         <div className="section-label mb-1.5">{body.kind === 'summary' ? 'Resumen' : 'Último mensaje'}</div>
       )}
-      {body.kind === 'summary' && <p className="text-[12.5px] leading-relaxed text-fg select-text">{body.text}</p>}
+      {body.kind === 'summary' && !(expanded && full && body.includesSummary) && (
+        <p className="text-[12.5px] leading-relaxed text-fg select-text">{body.text}</p>
+      )}
       {body.kind === 'message' && !(expanded && full) && (
         <p className="text-[12px] leading-relaxed text-muted select-text">{body.preview}</p>
       )}

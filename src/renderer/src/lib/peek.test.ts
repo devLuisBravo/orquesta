@@ -47,7 +47,26 @@ const base = {
 describe('peekBody', () => {
   it('terminado con resumen: el resumen y el mensaje completo aparte', () => {
     const body = peekBody('done', { ...base, summary: 'Arreglado el build', lastMessage: '## Hecho\nTodo bien' })
-    expect(body).toEqual({ kind: 'summary', text: 'Arreglado el build', fullMessage: '## Hecho\nTodo bien' })
+    expect(body).toEqual({
+      kind: 'summary',
+      text: 'Arreglado el build',
+      fullMessage: '## Hecho\nTodo bien',
+      includesSummary: false
+    })
+  })
+
+  it('resumen que es el principio del mensaje: lo dice, para no repetirlo al desplegar', () => {
+    const body = peekBody('done', {
+      ...base,
+      summary: 'Arreglado el build.',
+      lastMessage: '**Arreglado** el build.\n\nCambié la config de vite y los tests pasan.'
+    })
+    expect(body).toMatchObject({ kind: 'summary', includesSummary: true })
+  })
+
+  it('mensaje igual al resumen: sin «Ver mensaje completo»', () => {
+    const body = peekBody('done', { ...base, summary: 'Arreglado el build.', lastMessage: '  Arreglado   el build.\n' })
+    expect(body).toEqual({ kind: 'summary', text: 'Arreglado el build.', fullMessage: null, includesSummary: false })
   })
 
   it('sin resumen: el último mensaje recortado y si hay más', () => {

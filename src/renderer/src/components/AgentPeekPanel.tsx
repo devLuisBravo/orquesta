@@ -91,7 +91,9 @@ function PeekContent({ agentId }: { agentId: string }): React.JSX.Element | null
     <>
       <span className="section-label truncate">{record.title}</span>
 
-      {body.kind === 'summary' && <p className="text-sm leading-snug text-fg select-text">{body.text}</p>}
+      {body.kind === 'summary' && !(expanded && full && body.includesSummary) && (
+        <p className="text-sm leading-snug text-fg select-text">{body.text}</p>
+      )}
       {body.kind === 'message' && !expanded && (
         <div className="flex flex-col gap-1">
           <span className="section-label">Último mensaje</span>
