@@ -124,6 +124,7 @@ export function buildUpdateScript(input: UpdateScriptInput): string {
     '  while ($true) {',
     '    try {',
     '      Expand-Archive -LiteralPath $ZipPath -DestinationPath $InstallDir -Force',
+    '      Write-UpdateLog ("Descomprimido en " + $InstallDir)',
     '      break',
     '    } catch {',
     '      $attempt++',
@@ -152,6 +153,9 @@ export function buildUpdateScript(input: UpdateScriptInput): string {
     'if (-not $failed) {',
     '  Set-Location -LiteralPath ([IO.Path]::GetTempPath())',
     '  Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue',
+    '} else {',
+    '  # Con fallo, el código de salida lo refleja (y `update.log` queda en la carpeta temporal).',
+    '  exit 1',
     '}',
     ''
   ]

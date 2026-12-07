@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, promises as fs } from 'node:fs'
+import { existsSync, readFileSync, promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, win32 } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -312,8 +312,22 @@ describe.skipIf(process.platform !== 'win32')('update.ps1 de verdad (Windows)', 
     root = await fs.mkdtemp(join(tmpdir(), "orquesta update O'Brien \u2019 "))
   })
   afterEach(async () => {
-    await fs.rm(root, { recursive: true, force: true })
+    // Un proceso relanzado puede tardar en soltar su carpeta (antivirus, cwd): se reintenta.
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
   })
+
+  /** Para entender un fallo en la CI: `update.log` (si existe) y la salida del script. */
+  const diagnostics = (workDir: string, run: { stdout: string; stderr: string; status: number | null }): string => {
+    const log = join(workDir, 'update.log')
+    const logText = existsSync(log) ? readFileSync(log, 'utf8') : '(no hay update.log)'
+    return `status=${String(run.status)}
+update.log:
+${logText}
+stdout:
+${run.stdout}
+stderr:
+${run.stderr}`
+  }
 
   const powershell = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 
@@ -358,6 +372,7 @@ describe.skipIf(process.platform !== 'win32')('update.ps1 de verdad (Windows)', 
     })
     expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0)
 
+    expect(existsSync(join(installDir, 'nuevo.txt')), diagnostics(workDir, run)).toBe(true)
     expect(await fs.readFile(join(installDir, 'nuevo.txt'), 'utf8')).toBe('nuevo')
     expect(await fs.readFile(join(installDir, 'viejo.txt'), 'utf8')).toBe('viejo')
     const marker = join(installDir, 'relanzado con espacios.txt')
