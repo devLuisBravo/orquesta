@@ -6,7 +6,7 @@ import type { ElectronApplication, Page } from '@playwright/test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentInfo, AgentRequest, AgentRequestResponse } from '../src/shared/types'
-import { claudeLaunches, cleanupEnvs, close, createEnv, launch, selectProject } from './helpers'
+import { claudeLaunches, cleanupEnvs, close, createEnv, launch, selectProject, stopHosts } from './helpers'
 import type { Env } from './helpers'
 
 let env: Env
@@ -19,6 +19,8 @@ test.beforeEach(() => {
 test.afterEach(async () => {
   if (app) await close(app)
   app = null
+  // Cerrar la ventana no para el anfitrión: fuera él y sus agentes antes de borrar el perfil.
+  await stopHosts()
   cleanupEnvs()
 })
 

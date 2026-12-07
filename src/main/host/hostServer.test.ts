@@ -1,16 +1,12 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
-import { connect } from 'node:net'
-import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
-import type { IpcResult } from '@shared/ipc'
 import { PROTOCOL } from '@shared/protocol'
-import type { BufferMessage, HostMessage, WelcomeMessage } from '@shared/protocol'
+import type { BufferMessage } from '@shared/protocol'
 import type { AgentDataEvent, AgentInfo, HostInfo, SpacesState } from '@shared/types'
 import { DEV_BUILD_ID } from '../buildInfo'
-import { encodeFrame, FrameDecoder, HOST_FRAME_MAX_BYTES } from '../net/framing'
 import { checkHostLock, readHostLock, readLocalToken, writeHostLock } from './hostLock'
 import {
   BAD_TOKEN_MESSAGE,
@@ -22,85 +18,8 @@ import {
 } from './hostServer'
 import type { HostServerTimings, LocalHostServer } from './hostServer'
 import { localEndpoint } from './localEndpoint'
-import { agentOutput, createTestHost, FAKE_CLAUDE_VERSION, launchAgent } from './testing'
+import { agentOutput, createTestHost, FAKE_CLAUDE_VERSION, launchAgent, RawClient } from './testing'
 import type { FakePty, TestHost } from './testing'
-
-/**
- * Cliente del protocolo a mano (el visor de verdad, `client/machineConnection.ts`, tiene sus propios tests): guarda
- * todo lo que llega y permite mandar lo que un visor normal no mandaría.
- */
-class RawClient {
-  readonly messages: HostMessage[] = []
-  closed = false
-  /** Contestar a los `ping` (como un visor normal). */
-  autoPong = true
-  private nextId = 1
-  private readonly decoder = new FrameDecoder({ maxBytes: HOST_FRAME_MAX_BYTES })
-
-  constructor(readonly socket: Socket) {
-    socket.on('data', (chunk: Buffer) =>
-      this.decoder.push(chunk, (m) => {
-        const message = m as HostMessage
-        this.messages.push(message)
-        if (message.t === 'ping' && this.autoPong) this.send({ t: 'pong' })
-      })
-    )
-    socket.on('close', () => (this.closed = true))
-    socket.on('error', () => undefined)
-  }
-
-  static connect(endpoint: string): Promise<RawClient> {
-    return new Promise((resolve, reject) => {
-      const socket = connect({ path: endpoint })
-      socket.once('connect', () => resolve(new RawClient(socket)))
-      socket.once('error', reject)
-    })
-  }
-
-  send(message: unknown): void {
-    this.socket.write(encodeFrame(message, { maxBytes: HOST_FRAME_MAX_BYTES }))
-  }
-
-  of<T extends HostMessage['t']>(t: T): Extract<HostMessage, { t: T }>[] {
-    return this.messages.filter((m): m is Extract<HostMessage, { t: T }> => m.t === t)
-  }
-
-  async next<T extends HostMessage['t']>(t: T, from = 0): Promise<Extract<HostMessage, { t: T }>> {
-    let found: Extract<HostMessage, { t: T }> | undefined
-    await vi.waitFor(() => {
-      found = this.messages.slice(from).find((m): m is Extract<HostMessage, { t: T }> => m.t === t)
-      expect(found).toBeDefined()
-    })
-    return found as Extract<HostMessage, { t: T }>
-  }
-
-  async hello(token: string, protocol = PROTOCOL): Promise<WelcomeMessage> {
-    this.send({ t: 'hello', protocol, minProtocol: protocol, client: { kind: 'desktop', version: 'test' }, token })
-    return this.next('welcome')
-  }
-
-  async invoke<T = unknown>(ch: string, args: unknown[]): Promise<IpcResult<T>> {
-    const id = this.nextId++
-    this.send({ t: 'inv', id, ch, args })
-    let res: Extract<HostMessage, { t: 'res' }> | undefined
-    await vi.waitFor(
-      () => {
-        res = this.of('res').find((m) => m.id === id)
-        expect(res).toBeDefined()
-      },
-      { interval: 5 }
-    )
-    const r = res as Extract<HostMessage, { t: 'res' }>
-    return r.ok ? { ok: true, value: r.value as T } : { ok: false, error: r.error }
-  }
-
-  /** Eventos (`ev`) de un canal recibidos hasta ahora. */
-  events<T>(ch: string): T[] {
-    return this.of('ev')
-      .filter((e) => e.ch === ch)
-      .map((e) => e.p as T)
-  }
-}
 
 const FAST: Partial<HostServerTimings> = { helloTimeoutMs: 2000, closeGraceMs: 200 }
 

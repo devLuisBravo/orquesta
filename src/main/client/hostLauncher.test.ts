@@ -1,10 +1,21 @@
 import { EventEmitter } from 'node:events'
+import { spawn as nodeSpawn } from 'node:child_process'
 import type { SpawnOptions } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { HostLock, HostLockState } from '../host/hostLock'
-import { ensureHost, HOST_START_TIMEOUT_MS, HOST_STOP_WAIT_MS, HostLaunchError } from './hostLauncher'
-import type { HostLauncherDeps, LaunchedChild } from './hostLauncher'
+import {
+  ensureHost,
+  HOST_START_TIMEOUT_MS,
+  HOST_STOP_WAIT_MS,
+  HostLaunchError,
+  quoteWindowsArg,
+  spawnWithoutHandles,
+  startProcessScript
+} from './hostLauncher'
+import type { HostLauncherDeps, LaunchedChild, SpawnWithoutHandlesDeps } from './hostLauncher'
 
 const USER_DATA = process.platform === 'win32' ? 'C:\\Users\\ana\\AppData\\Roaming\\Orquesta' : '/home/ana/.config/Orquesta'
 const EXEC = process.platform === 'win32' ? 'C:\\Orquesta\\Orquesta.exe' : '/opt/Orquesta/orquesta'
@@ -236,4 +247,105 @@ describe('ensureHost', () => {
       HostLaunchError
     )
   })
+})
+
+describe('lanzar sin heredar handles (Windows)', () => {
+  it('quoteWindowsArg: comillas solo si hacen falta, con las barras y comillas escapadas', () => {
+    expect(quoteWindowsArg('run')).toBe('run')
+    expect(quoteWindowsArg('C:\\Orquesta\\host.js')).toBe('C:\\Orquesta\\host.js')
+    expect(quoteWindowsArg('C:\\Users\\Ana López\\AppData')).toBe('"C:\\Users\\Ana López\\AppData"')
+    expect(quoteWindowsArg('C:\\con espacio\\')).toBe('"C:\\con espacio\\\\"')
+    expect(quoteWindowsArg('di "hola"')).toBe('"di \\"hola\\""')
+    expect(quoteWindowsArg('')).toBe('""')
+  })
+
+  it('el script de PowerShell lleva el ejecutable y la línea de órdenes como literales', () => {
+    const script = startProcessScript("C:\\Users\\O'Brien\\Orquesta.exe", [
+      'C:\\app\\host.js',
+      'run',
+      '--user-data-dir',
+      "C:\\Users\\O'Brien\\Mis datos"
+    ])
+    expect(script).toContain("$ErrorActionPreference = 'Stop'")
+    // Windows PowerShell carga su propio módulo aunque herede el PSModulePath de PowerShell 7.
+    expect(script).toContain(
+      'Import-Module "$PSHOME\\Modules\\Microsoft.PowerShell.Management\\Microsoft.PowerShell.Management.psd1" -Force'
+    )
+    expect(script.indexOf('Import-Module')).toBeLessThan(script.indexOf('Start-Process'))
+    expect(script).toContain(
+      `Start-Process -FilePath 'C:\\Users\\O''Brien\\Orquesta.exe' -ArgumentList 'C:\\app\\host.js run --user-data-dir "C:\\Users\\O''Brien\\Mis datos"' -WindowStyle Hidden`
+    )
+  })
+
+  it('lanza powershell.exe de SystemRoot con el script codificado y el entorno del anfitrión', () => {
+    const child = new FakeChild()
+    const spawn = vi.fn<SpawnWithoutHandlesDeps['spawn']>(() => child)
+    const env = { Path: 'C:\\Windows', ELECTRON_RUN_AS_NODE: '1' }
+    const launched = spawnWithoutHandles(EXEC, [SCRIPT, 'run'], { env, detached: true, stdio: 'ignore' }, {
+      spawn,
+      systemRoot: 'C:\\Windows'
+    })
+    expect(launched).toBe(child)
+    const [command, args, options] = spawn.mock.calls[0] as [string, string[], SpawnOptions]
+    expect(command).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
+    expect(args.slice(0, -1)).toEqual(['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand'])
+    expect(Buffer.from(args.at(-1)!, 'base64').toString('utf16le')).toBe(startProcessScript(EXEC, [SCRIPT, 'run']))
+    expect(options).toEqual({ env, windowsHide: true, stdio: 'ignore' })
+  })
+
+  it.runIf(process.platform === 'win32')(
+    'de verdad: el proceso lanzado recibe argumentos y entorno, y no retiene los pipes de quien lanzó',
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'orquesta-launch-'))
+      const out = join(dir, "salida con 'comillas'.json")
+      try {
+        const script = join(dir, 'hijo.js')
+        // Escribe lo que recibe y sigue vivo 20 s (más que el padre).
+        writeFileSync(
+          script,
+          'require("fs").writeFileSync(process.argv[2], JSON.stringify({ pid: process.pid, args: process.argv.slice(2), env: process.env.ORQUESTA_PRUEBA ?? null }))\n' +
+            'setTimeout(() => {}, 20000)\n'
+        )
+        // La orden que daría `spawnWithoutHandles` (se captura sin lanzar)…
+        let call: { command: string; args: readonly string[]; env: SpawnOptions['env'] } | null = null
+        spawnWithoutHandles(
+          process.execPath,
+          [script, out, 'dos palabras'],
+          { env: { ...process.env, ORQUESTA_PRUEBA: 'sí' } },
+          {
+            spawn: (command, args, options) => {
+              call = { command, args, env: options.env }
+              return new FakeChild()
+            },
+            systemRoot: process.env['SystemRoot'] ?? 'C:\\Windows'
+          }
+        )
+        const captured = call as unknown as { command: string; args: readonly string[]; env: SpawnOptions['env'] }
+        // …la da un padre con su salida en pipes (como Playwright con la ventana), que sale cuando acaba PowerShell.
+        const parentCode = [
+          `const { spawn } = require('node:child_process')`,
+          `const call = ${JSON.stringify(captured)}`,
+          `spawn(call.command, call.args, { env: call.env, windowsHide: true, stdio: 'ignore' }).once('exit', (code) => process.exit(code ?? 1))`
+        ].join('\n')
+        const started = Date.now()
+        const parent = nodeSpawn(process.execPath, ['-e', parentCode], { stdio: ['ignore', 'pipe', 'pipe', 'pipe'] })
+        parent.stdout?.resume()
+        parent.stderr?.resume()
+        // `close` (todos sus pipes cerrados) llega sin esperar al hijo, que sigue vivo.
+        const code = await new Promise<number | null>((resolve) => parent.once('close', (c) => resolve(c)))
+        expect(code).toBe(0)
+        expect(Date.now() - started).toBeLessThan(15_000)
+        await vi.waitFor(() => expect(existsSync(out)).toBe(true), { timeout: 10_000 })
+        expect(JSON.parse(readFileSync(out, 'utf8'))).toMatchObject({ args: [out, 'dos palabras'], env: 'sí' })
+      } finally {
+        try {
+          process.kill((JSON.parse(readFileSync(out, 'utf8')) as { pid: number }).pid)
+        } catch {
+          // No llegó a arrancar o ya salió.
+        }
+        rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+      }
+    },
+    40_000
+  )
 })

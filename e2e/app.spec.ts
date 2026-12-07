@@ -2,9 +2,21 @@
 import { expect, test } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { claudeInputs, claudeLaunches, cleanupEnvs, close, createEnv, launch, selectProject } from './helpers'
+import type { AgentDataEvent, AgentInfo } from '../src/shared/types'
+import { readHostLock } from '../src/main/host/hostLock'
+import {
+  claudeInputs,
+  claudeLaunches,
+  cleanupEnvs,
+  close,
+  createEnv,
+  launch,
+  selectProject,
+  stopHost,
+  stopHosts
+} from './helpers'
 import type { Env, SeedAgent } from './helpers'
 
 let env: Env
@@ -17,6 +29,8 @@ test.beforeEach(() => {
 test.afterEach(async () => {
   if (app) await close(app)
   app = null
+  // Cerrar la ventana no para el anfitrión: fuera él y sus agentes antes de borrar el perfil.
+  await stopHosts()
   cleanupEnvs()
 })
 
@@ -26,10 +40,14 @@ async function start(): Promise<Page> {
   return launched.page
 }
 
-/** Cierra la app y la vuelve a abrir con el mismo perfil. */
+/**
+ * Cierra la app, para el anfitrión de este equipo (como «Parar este equipo») y la vuelve a abrir con el mismo
+ * perfil: lo que antes hacía cerrar la app, porque ahora cerrar la ventana no cierra los agentes (decisión 3).
+ */
 async function restart(): Promise<Page> {
   await close(app!)
   app = null
+  await stopHost(env.userData)
   return start()
 }
 
@@ -82,7 +100,7 @@ test('4. dormir y reanudar', async () => {
   expect(first).toContain('--session-id')
   const sessionId = first[first.indexOf('--session-id') + 1]
 
-  // Cierra con el agente vivo y relanza con el mismo perfil.
+  // Cierra con el agente vivo, para este equipo y relanza con el mismo perfil.
   page = await restart()
   await selectProject(page)
   await expect(page.getByText('Agente 1', { exact: true }).first()).toBeVisible()
@@ -420,6 +438,116 @@ test('13. vista Agentes: tarjeta con su estado, minimodal, responder con texto y
   await expect(agents).toHaveAttribute('aria-checked', 'true')
   await page.keyboard.press('Control+Shift+A')
   await expect(terminals).toHaveAttribute('aria-checked', 'true')
+})
+
+type AgentsBridge = {
+  orquesta: {
+    agents: {
+      list(): Promise<AgentInfo[]>
+      getBuffer(id: string): Promise<{ data: string; seq: number }>
+      onData(listener: (event: AgentDataEvent) => void): () => void
+    }
+  }
+}
+
+/** Agentes de la sesión según la ventana. */
+function listAgents(page: Page): Promise<AgentInfo[]> {
+  return page.evaluate(() => (globalThis as unknown as AgentsBridge).orquesta.agents.list())
+}
+
+/** Teclea una línea en la terminal del primer panel y la manda con Enter. */
+async function typeInTerminal(page: Page, text: string): Promise<void> {
+  await page.locator('.xterm-helper-textarea').first().focus()
+  await page.keyboard.type(text)
+  await page.keyboard.press('Enter')
+}
+
+/** Marcas del visor en `client.json` (se guarda con un pequeño retardo). */
+function savedMarks(e: Env): { backgroundNoticeShown?: boolean } | null {
+  try {
+    const data = JSON.parse(readFileSync(join(e.userData, 'client.json'), 'utf8')) as {
+      marks?: { backgroundNoticeShown?: boolean }
+    }
+    return data.marks ?? null
+  } catch {
+    return null
+  }
+}
+
+test('15. cerrar la ventana deja al agente trabajando: al volver, su terminal tiene lo de antes y responde', async () => {
+  let page = await start()
+  await selectProject(page)
+  await page.getByRole('button', { name: 'Nuevo agente', exact: true }).last().click()
+  await expect.poll(() => claudeLaunches(env).length, { timeout: 30_000 }).toBe(1)
+  await expect(page.locator('.xterm-helper-textarea').first()).toBeAttached()
+  await typeInTerminal(page, 'antes de cerrar')
+  await expect.poll(() => claudeInputs(env), { timeout: 15_000 }).toContain('antes de cerrar')
+  const [agent] = await listAgents(page)
+  expect(agent?.runtime.pid).toBeTruthy()
+  const agentPid = agent!.runtime.pid!
+  const hostPid = (await readHostLock(env.userData))?.pid
+  expect(hostPid).toBeTruthy()
+
+  // Cerrar la ventana (con el aviso «siguen en segundo plano» sustituido por «Entendido»): el agente y el anfitrión
+  // siguen vivos, y el aviso queda apuntado para no volver a salir.
+  await close(app!)
+  app = null
+  expect(alive(agentPid)).toBe(true)
+  expect(alive(hostPid!)).toBe(true)
+  expect(savedMarks(env)?.backgroundNoticeShown).toBe(true)
+
+  page = await start()
+  await selectProject(page)
+  // El mismo agente, vivo (no «de la última vez») y sin relanzar `claude`.
+  await expect(page.getByRole('main').getByText('Agente 1', { exact: true })).toBeVisible()
+  await expect(page.getByText(/de la última vez/i)).toHaveCount(0)
+  expect(claudeLaunches(env)).toHaveLength(1)
+  expect((await listAgents(page)).map((a) => a.runtime.pid)).toEqual([agentPid])
+  // Su terminal trae lo de antes de cerrar…
+  const id = agent!.record.id
+  const buffer = await page.evaluate((agentId) => (globalThis as unknown as AgentsBridge).orquesta.agents.getBuffer(agentId), id)
+  expect(buffer.data).toContain('eco: antes de cerrar')
+  // …y responde: lo tecleado llega al agente y su salida vuelve a la ventana en directo.
+  await page.evaluate((agentId) => {
+    const g = globalThis as unknown as AgentsBridge & { e2eOutput: string }
+    g.e2eOutput = ''
+    g.orquesta.agents.onData((event) => {
+      if (event.id === agentId) g.e2eOutput += event.data
+    })
+  }, id)
+  await typeInTerminal(page, 'al volver')
+  await expect.poll(() => claudeInputs(env), { timeout: 15_000 }).toContain('al volver')
+  await expect
+    .poll(() => page.evaluate(() => (globalThis as unknown as { e2eOutput: string }).e2eOutput), { timeout: 15_000 })
+    .toContain('eco: al volver')
+})
+
+test('16. «Parar este equipo» en Ajustes: se cierran la app y el anfitrión, y el agente queda «de la última vez»', async () => {
+  let page = await start()
+  await selectProject(page)
+  await page.getByRole('button', { name: 'Nuevo agente', exact: true }).last().click()
+  await expect.poll(() => claudeLaunches(env).length, { timeout: 30_000 }).toBe(1)
+  await expect.poll(async () => (await listAgents(page))[0]?.runtime.pid ?? null, { timeout: 15_000 }).not.toBeNull()
+  const agentPid = (await listAgents(page))[0]!.runtime.pid!
+  const hostPid = (await readHostLock(env.userData))?.pid
+  expect(hostPid).toBeTruthy()
+
+  await page.getByRole('banner').getByRole('button', { name: 'Ajustes de la app' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Ajustes de la app' })
+  await expect(dialog.getByText('Cerrar la ventana no para los agentes', { exact: false })).toBeVisible()
+  const closed = app!.waitForEvent('close', { timeout: 45_000 })
+  // La confirmación nativa («Se cerrarán 1 agente…») está sustituida por su primer botón: «Parar este equipo».
+  await dialog.getByRole('button', { name: 'Parar este equipo', exact: true }).click()
+  await closed
+  app = null
+  await expect.poll(() => alive(hostPid!), { timeout: 40_000 }).toBe(false)
+  expect(existsSync(join(env.userData, 'host.lock'))).toBe(false)
+  expect(alive(agentPid)).toBe(false)
+
+  page = await start()
+  await selectProject(page)
+  await expect(page.getByText('Agente 1', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText(/de la última vez/i).first()).toBeVisible()
 })
 
 /** `spaceAccounts` de `orquesta.json` (ids de las cuentas). */

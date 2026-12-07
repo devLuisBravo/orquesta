@@ -62,6 +62,7 @@ import { BUILD_ID } from '../buildInfo'
 import { createDispatcher } from './dispatch'
 import type { HostDispatch, HostSendDispatch } from './dispatch'
 import { createHostHandlers } from './handlers'
+import type { HostNetworkApi } from './network'
 import { hostPaths } from './paths'
 import type { HostPaths } from './paths'
 
@@ -123,6 +124,11 @@ export interface HostOptions {
    * anfitrión aparte (`hostProcess.ts`); omitido, cuándo se creó el anfitrión y 0 visores.
    */
   processStatus?: HostProcessStatus
+  /**
+   * Red del anfitrión aparte (escucha por Tailscale, códigos y dispositivos: `network.ts`). Se abre después de
+   * crear el anfitrión, por eso va con una función. Omitida o null: sus canales responden que no está disponible.
+   */
+  network?: () => HostNetworkApi | null
   /** Solo tests: sustituye partes del sistema. */
   system?: Partial<HostSystem>
 }
@@ -159,6 +165,8 @@ export interface Host {
    * se emiten, sin esperar; el fallo de uno no afecta a los demás. Devuelve la baja.
    */
   onEmit(listener: HostEmit): () => void
+  /** Emite un evento del anfitrión a todos los oyentes (lo usa la red del anfitrión aparte). */
+  emit: HostEmit
   /**
    * Buffer de repetición de una terminal (agente o proceso auxiliar) para una suscripción: lo que va después de
    * `afterSeq`, o el buffer entero con `reset` (también si `epoch` no es el del buffer). Antes emite lo pendiente
@@ -595,7 +603,8 @@ export function createHost(options: HostOptions): Host {
         if (patch.voiceLanguage !== undefined) refreshSessionSettings()
       },
       requestStop: options.requestStop,
-      hostStatus
+      hostStatus,
+      network: () => options.network?.() ?? null
     })
   )
 
@@ -650,6 +659,7 @@ export function createHost(options: HostOptions): Host {
     dispatch,
     send,
     onEmit,
+    emit,
     streamBuffer,
     start,
     shutdown,

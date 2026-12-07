@@ -310,7 +310,8 @@ export class TerminalController {
     this.ready = true
     const pending = this.queue
     this.queue = []
-    for (const event of pending) this.handleData(event)
+    // Un buffer entero (`reset`) que llegó antes que el snapshot y es más viejo que él ya está dentro.
+    for (const event of pending) if (!event.reset || event.seq >= this.lastSeq) this.handleData(event)
 
     if (snapshot.data) {
       this.needsRedraw = true
@@ -321,6 +322,17 @@ export class TerminalController {
   private handleData(event: AgentDataEvent): void {
     if (!this.ready) {
       this.queue.push(event)
+      return
+    }
+    if (event.reset) {
+      // El anfitrión mandó el buffer entero (se reinició, o este id tiene un buffer nuevo): se pinta desde cero,
+      // aunque su `seq` sea menor que el último visto.
+      this.lastSeq = event.seq
+      if (this.frozen) return
+      this.term.reset()
+      if (event.data) this.term.write(event.data)
+      this.needsRedraw = true
+      if (this.visible) this.fitAndResize(true)
       return
     }
     if (event.seq <= this.lastSeq) return

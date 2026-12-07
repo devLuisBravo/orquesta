@@ -1,6 +1,8 @@
 // «Actualizar ahora» (solo el ZIP portátil de Windows): descarga el ZIP de la versión nueva de GitHub, deja un
-// script de PowerShell que espera a que Orquesta se cierre, lo descomprime encima de la carpeta de instalación
-// y vuelve a abrir Orquesta con los mismos argumentos. Nunca se ejecuta nada descargado: solo se descomprime.
+// script de PowerShell que espera a que Orquesta se cierre (la ventana y el anfitrión de esta máquina, que corre
+// con el mismo `Orquesta.exe` y tiene abiertos `app.asar` y `pty.node`), lo descomprime encima de la carpeta de
+// instalación y vuelve a abrir Orquesta con los mismos argumentos. Nunca se ejecuta nada descargado: solo se
+// descomprime. Al volver, la ventana lanza el anfitrión nuevo, que reanuda los agentes que seguían vivos.
 // Las rutas de la instalación son de Windows (`path.win32`, sin depender del SO que ejecuta el código);
 // las de la carpeta temporal (`join`) son del sistema de archivos real donde corre la app.
 
@@ -75,8 +77,8 @@ export function psQuote(value: string): string {
 }
 
 export interface UpdateScriptInput {
-  /** PID de Orquesta, que tiene que haber terminado antes de descomprimir. */
-  pid: number
+  /** PIDs de Orquesta (la ventana y su anfitrión), que tienen que haber terminado antes de descomprimir. */
+  pids: readonly number[]
   zipPath: string
   installDir: string
   /** `Orquesta.exe` que se vuelve a abrir al terminar (pase lo que pase). */
@@ -89,7 +91,9 @@ export interface UpdateScriptInput {
 
 /** Script de PowerShell 5.1 que hace la actualización. Los datos van como literales entre comillas simples. */
 export function buildUpdateScript(input: UpdateScriptInput): string {
-  if (!Number.isInteger(input.pid) || input.pid <= 0) throw new Error('PID no válido.')
+  if (input.pids.length === 0 || input.pids.some((pid) => !Number.isInteger(pid) || pid <= 0)) {
+    throw new Error('PID no válido.')
+  }
   const argLine = input.args.map(quoteWindowsArg).join(' ')
   const lines = [
     '# Actualizacion de Orquesta (generado por Orquesta). Solo descomprime el ZIP y vuelve a abrir la app.',
@@ -98,7 +102,7 @@ export function buildUpdateScript(input: UpdateScriptInput): string {
     // Si la app se abrió desde PowerShell 7, su PSModulePath se hereda y Windows PowerShell cargaría la versión
     // de PS7 del módulo de ZIP, que aquí falla («ExtractToDirectory» con 3 argumentos): se fija el del sistema.
     "try { Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Archive') -Force } catch {}",
-    `$OrquestaPid = ${input.pid}`,
+    `$OrquestaPids = @(${input.pids.join(', ')})`,
     `$ZipPath = ${psQuote(input.zipPath)}`,
     `$InstallDir = ${psQuote(input.installDir)}`,
     `$ExePath = ${psQuote(input.exePath)}`,
@@ -113,16 +117,19 @@ export function buildUpdateScript(input: UpdateScriptInput): string {
     '  } catch {}',
     '}',
     '',
+    // Alguno de los PIDs sigue vivo y es Orquesta (un PID reutilizado por otro programa no cuenta).
     'function Test-OrquestaRunning {',
-    '  $p = Get-Process -Id $OrquestaPid -ErrorAction SilentlyContinue',
-    '  if (-not $p) { return $false }',
-    '  return $p.ProcessName -eq [IO.Path]::GetFileNameWithoutExtension($ExePath)',
+    '  foreach ($id in $OrquestaPids) {',
+    '    $p = Get-Process -Id $id -ErrorAction SilentlyContinue',
+    '    if ($p -and $p.ProcessName -eq [IO.Path]::GetFileNameWithoutExtension($ExePath)) { return $true }',
+    '  }',
+    '  return $false',
     '}',
     '',
     'try {',
     `  $deadline = (Get-Date).AddSeconds(${WAIT_FOR_EXIT_S})`,
     '  while ((Test-OrquestaRunning) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 250 }',
-    `  if (Test-OrquestaRunning) { throw "Orquesta (PID $OrquestaPid) no se cerro en ${WAIT_FOR_EXIT_S} s." }`,
+    `  if (Test-OrquestaRunning) { throw ("Orquesta (PID " + ($OrquestaPids -join ', ') + ") no se cerro en ${WAIT_FOR_EXIT_S} s.") }`,
     '  $attempt = 0',
     '  while ($true) {',
     '    try {',
@@ -298,7 +305,10 @@ export function waitForExit(child: SpawnedProcess, timeoutMs: number): Promise<n
 export interface UpdateInstallerDeps extends InstallLocation {
   /** `process.argv`: se vuelve a abrir con `argv.slice(1)`. */
   argv: readonly string[]
+  /** PID de la ventana. */
   pid: number
+  /** PID del anfitrión de esta máquina (`host:status` o `host.lock`); null si no se sabe. */
+  hostPid(): Promise<number | null>
   /** `os.tmpdir()`. */
   tmpDir: string
   /** `%SystemRoot%`, para usar el `powershell.exe` del sistema. */
@@ -307,8 +317,11 @@ export interface UpdateInstallerDeps extends InstallLocation {
   fetch: DownloadFetch
   emitProgress(progress: UpdateProgress): void
   spawn(file: string, args: string[], options: { stdio: 'ignore'; windowsHide: true; cwd: string }): SpawnedProcess
-  /** Cierre de siempre (agentes con `endedWithApp`, servidores) y `app.quit()`, sin diálogo. */
-  quit(): void
+  /**
+   * Para el anfitrión para actualizar (`host:stop` con `forUpdate`: los agentes vivos se reanudan solos al volver),
+   * espera a que salga su proceso y cierra la app, sin diálogo. No lanza.
+   */
+  quit(): void | Promise<void>
   fs?: {
     rm(path: string, options: { recursive: true; force: true }): Promise<void>
     mkdir(path: string, options: { recursive: true }): Promise<unknown>
@@ -361,8 +374,10 @@ export class UpdateInstaller {
       })
       emit({ phase: 'installing', percent: null, message: null })
       const scriptPath = join(workDir, SCRIPT_FILE)
+      // El anfitrión también corre con `Orquesta.exe` y tiene abiertos `app.asar` y `pty.node`: se espera a los dos.
+      const hostPid = await this.deps.hostPid().catch(() => null)
       const script = buildUpdateScript({
-        pid: this.deps.pid,
+        pids: hostPid !== null && hostPid !== this.deps.pid ? [this.deps.pid, hostPid] : [this.deps.pid],
         zipPath,
         installDir,
         exePath: win32.join(installDir, EXE_NAME),
@@ -389,6 +404,10 @@ export class UpdateInstaller {
     }
     emit({ phase: 'restarting', percent: null, message: null })
     // Después de responder al renderer: el cierre no espera a la respuesta del IPC.
-    setTimeout(() => this.deps.quit(), 100)
+    setTimeout(() => {
+      Promise.resolve()
+        .then(() => this.deps.quit())
+        .catch((error: unknown) => console.error('[updates] Error al cerrar para actualizar:', error))
+    }, 100)
   }
 }

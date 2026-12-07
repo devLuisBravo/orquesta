@@ -12,10 +12,13 @@ import {
   HOST_LOCK_FILE,
   LOCAL_TOKEN_FILE,
   markHostLockStopping,
+  parseListenConfig,
   pidAlive,
   readHostLock,
+  readListenConfig,
   readLocalToken,
   removeHostLock,
+  updateListenConfig,
   writeHostLock
 } from './hostLock'
 import type { HostLock } from './hostLock'
@@ -187,5 +190,46 @@ describe('host.json', () => {
     const other = join(base, 'otra')
     const [a, b] = await Promise.all([ensureHostIdentity(other, 'x'), ensureHostIdentity(other, 'x')])
     expect(a).toEqual(b)
+  })
+})
+
+describe('host.json: escucha por Tailscale', () => {
+  const hostJson = (): unknown => JSON.parse(readFileSync(join(base, HOST_CONFIG_FILE), 'utf8'))
+
+  it('apagada y en el 47100 por defecto; solo `enabled: true` la activa y un puerto raro vale lo de siempre', () => {
+    expect(parseListenConfig(undefined)).toEqual({ enabled: false, port: 47100 })
+    expect(parseListenConfig({ enabled: 'true', port: 47101 })).toEqual({ enabled: false, port: 47101 })
+    expect(parseListenConfig({ enabled: true, port: 0 })).toEqual({ enabled: true, port: 0 })
+    for (const port of [-1, 65536, 1.5, '47100', null]) {
+      expect(parseListenConfig({ enabled: true, port })).toEqual({ enabled: true, port: 47100 })
+    }
+  })
+
+  it('sin host.json o sin `listen`: la de por defecto', async () => {
+    expect(await readListenConfig(base)).toEqual({ enabled: false, port: 47100 })
+    await ensureHostIdentity(base, 'torre')
+    expect(await readListenConfig(base)).toEqual({ enabled: false, port: 47100 })
+  })
+
+  it('cambiar la escucha solo toca lo pedido y conserva las claves que no conoce (fuera y dentro de `listen`)', async () => {
+    writeFileSync(
+      join(base, HOST_CONFIG_FILE),
+      JSON.stringify({ machineId: 'm-1', name: 'torre', listen: { enabled: false, futuro: 'x' }, otra: [1] })
+    )
+    expect(await updateListenConfig(base, { enabled: true })).toEqual({ enabled: true, port: 47100 })
+    expect(hostJson()).toEqual({ machineId: 'm-1', name: 'torre', listen: { enabled: true, futuro: 'x' }, otra: [1] })
+    expect(await updateListenConfig(base, { port: 0 })).toEqual({ enabled: true, port: 0 })
+    expect(await updateListenConfig(base, {})).toEqual({ enabled: true, port: 0 })
+    expect(hostJson()).toEqual({ machineId: 'm-1', name: 'torre', listen: { enabled: true, futuro: 'x', port: 0 }, otra: [1] })
+    expect(await readListenConfig(base)).toEqual({ enabled: true, port: 0 })
+  })
+
+  it('un puerto fuera de rango no se guarda; un host.json roto no se pisa (perdería la identidad)', async () => {
+    await ensureHostIdentity(base, 'torre')
+    await expect(updateListenConfig(base, { port: 70000 })).rejects.toThrow('Puerto no válido.')
+    writeFileSync(join(base, HOST_CONFIG_FILE), '{roto')
+    await expect(updateListenConfig(base, { enabled: true })).rejects.toThrow(/no se entiende/)
+    expect(readFileSync(join(base, HOST_CONFIG_FILE), 'utf8')).toBe('{roto')
+    expect(await readListenConfig(base)).toEqual({ enabled: false, port: 47100 })
   })
 })

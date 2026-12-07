@@ -31,6 +31,8 @@ import { createProjectFolder, findParentRepo, gitInit, PendingInitStore } from '
 import { findRegisteredRepo, findRegisteredRepoSpace, isGitRepo, isScanLocation, samePath, scanRepos } from '../spaces/scanRepos'
 import type { AppStore } from '../store/appStore'
 import type { HostHandlers, HostInvokeHandlers, HostSendHandlers } from './dispatch'
+import { NETWORK_UNAVAILABLE_MESSAGE } from './network'
+import type { HostNetworkApi } from './network'
 
 /** Lo que necesitan los canales del anfitrión (todo lo de esta máquina). */
 export interface HostHandlerDeps {
@@ -67,6 +69,11 @@ export interface HostHandlerDeps {
   requestStop?(options: HostStopOptions): void
   /** `host:status`: pid, versión y compilación, desde cuándo, visores y trabajo vivo. */
   hostStatus(): HostStatus
+  /**
+   * Escucha por Tailscale, códigos y dispositivos (`network.ts`). Solo en el anfitrión aparte; sin ella, esos
+   * canales responden con `NETWORK_UNAVAILABLE_MESSAGE`.
+   */
+  network?(): HostNetworkApi | null
 }
 
 export const HOST_STOP_UNAVAILABLE_MESSAGE = 'Este equipo no se puede parar desde aquí.'
@@ -96,6 +103,11 @@ function requireAbsolute(path: string): string {
 export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
   const { store, manager, accounts, history, config, configWatcher, servers, procs } = deps
   const liveIn = (repo: string) => manager.liveAgents((r) => samePath(r.projectPath, repo))
+  const network = (): HostNetworkApi => {
+    const net = deps.network?.() ?? null
+    if (!net) throw new Error(NETWORK_UNAVAILABLE_MESSAGE)
+    return net
+  }
 
   const requireSpace = (spaceId: string): Space => {
     const space = store.getSpace(spaceId)
@@ -325,6 +337,11 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     [HOST_INVOKE.serverOpen]: (serverId) => servers.openTarget(serverId),
     [HOST_INVOKE.procBuffer]: (procId) => procs.getBuffer(procId),
 
+    // Dispositivos emparejados y Tailscale de esta máquina (ámbito `full`).
+    [HOST_INVOKE.devicesList]: () => network().listDevices(),
+    [HOST_INVOKE.devicesRevoke]: (deviceId) => network().revokeDevice(deviceId),
+    [HOST_INVOKE.tailscaleStatus]: () => network().tailscaleStatus(),
+
     // Ámbito `local`: solo el visor de esta máquina (la carpeta de su diálogo nativo y «Parar este equipo»).
     [HOST_LOCAL_INVOKE.spacesAddPath]: (path) => addSpacePath(requireAbsolute(path)),
     [HOST_LOCAL_INVOKE.projectAddPath]: (spaceId, path) => addProjectPath(spaceId, requireAbsolute(path)),
@@ -335,7 +352,13 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
       // La respuesta sale antes: `dispatch` y el servidor la escriben en microtareas, que van antes que `setImmediate`.
       setImmediate(() => requestStop(stopOptions))
     },
-    [HOST_LOCAL_INVOKE.hostStatus]: () => deps.hostStatus()
+    [HOST_LOCAL_INVOKE.hostStatus]: () => deps.hostStatus(),
+    // Escucha por Tailscale y códigos de emparejamiento: nunca por la red.
+    [HOST_LOCAL_INVOKE.listenGet]: () => network().listenInfo(),
+    [HOST_LOCAL_INVOKE.listenSet]: (patch) => network().setListen(patch),
+    [HOST_LOCAL_INVOKE.pairCreate]: () => network().createPairCode(),
+    [HOST_LOCAL_INVOKE.pairCancel]: () => network().cancelPairCode(),
+    [HOST_LOCAL_INVOKE.pairActive]: () => network().activePairCode()
   }
 
   const send: HostSendHandlers = {

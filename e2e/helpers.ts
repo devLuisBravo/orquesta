@@ -1,4 +1,5 @@
-// Utilidades comunes de los tests e2e: perfil temporal, repo git real y lanzamiento de la app.
+// Utilidades comunes de los tests e2e: perfil temporal, repo git real, lanzamiento de la app y parada de su
+// anfitrión (que sobrevive a la ventana).
 import { _electron as electron } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
@@ -7,6 +8,10 @@ import { existsSync, mkdirSync, readFileSync, rmSync, mkdtempSync, realpathSync,
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
+import treeKill from 'tree-kill'
+import { HOST_LOCAL_INVOKE } from '@shared/ipc'
+import { MachineConnection } from '../src/main/client/machineConnection'
+import { pidAlive, readHostLock, readLocalToken } from '../src/main/host/hostLock'
 
 const require = createRequire(__filename)
 /** Electron de `node_modules` (el mismo que lanza la app en los e2e y, con `ELECTRON_RUN_AS_NODE`, el anfitrión). */
@@ -16,12 +21,73 @@ const FAKE_CLAUDE_DIR = join(__dirname, 'fixtures', 'fake-claude')
 
 /** Todos los temporales creados (un test puede crear más de un perfil). */
 const created: string[] = []
+/** Carpetas de datos de esos perfiles: cada una puede tener su anfitrión vivo. */
+const profiles: string[] = []
 
-/** Borra los temporales; llamar después de cerrar la app (en Windows pueden seguir bloqueados un momento). */
+/**
+ * Borra los temporales; llamar después de cerrar la app y parar su anfitrión (`stopHosts`); en Windows pueden
+ * seguir bloqueados un momento.
+ */
 export function cleanupEnvs(): void {
+  profiles.splice(0)
   for (const dir of created.splice(0)) {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((done) => setTimeout(done, ms))
+}
+
+/** Espera a que el proceso salga. true si salió a tiempo. */
+export async function waitForPidExit(pid: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (pidAlive(pid)) {
+    if (Date.now() >= deadline) return false
+    await sleep(100)
+  }
+  return true
+}
+
+function killTree(pid: number): Promise<void> {
+  return new Promise((done) => treeKill(pid, 'SIGKILL', () => done()))
+}
+
+/**
+ * Para el anfitrión de un perfil como «Parar este equipo»: lee `host.lock`, se conecta con el token local y manda
+ * `host:stop` (agentes «de la última vez», servidores parados). Espera a que salga su proceso y, si no sale, termina
+ * su árbol (`taskkill /T /F`). Sin anfitrión vivo no hace nada.
+ */
+export async function stopHost(userData: string): Promise<void> {
+  const lock = await readHostLock(userData)
+  if (!lock || !pidAlive(lock.pid)) return
+  const token = await readLocalToken(userData)
+  let asked = false
+  if (token) {
+    const connection = new MachineConnection({
+      endpoint: lock.endpoint,
+      token,
+      client: { kind: 'desktop', version: 'e2e' }
+    })
+    connection.start()
+    try {
+      const ready = await Promise.race([connection.ready().then(() => true), sleep(10_000).then(() => false)])
+      if (ready) asked = (await connection.invoke(HOST_LOCAL_INVOKE.hostStop, [])).ok
+    } catch {
+      // Sin conexión: se termina abajo.
+    } finally {
+      await connection.close()
+    }
+  }
+  // Su parada tiene un tope de 30 s.
+  if (await waitForPidExit(lock.pid, asked ? 40_000 : 0)) return
+  await killTree(lock.pid)
+  await waitForPidExit(lock.pid, 5000)
+}
+
+/** Para los anfitriones de todos los perfiles creados (después de cerrar la app; antes de `cleanupEnvs`). */
+export async function stopHosts(): Promise<void> {
+  await Promise.all(profiles.map((dir) => stopHost(dir)))
 }
 
 export interface SeedAgent {
@@ -53,6 +119,7 @@ export function createEnv(agents: SeedAgent[] = []): Env {
   const spaceDir = join(base, 'space-e2e')
   const repoDir = join(spaceDir, 'repo-e2e')
   const userData = join(base, 'userdata')
+  profiles.push(userData)
   mkdirSync(repoDir, { recursive: true })
   mkdirSync(userData, { recursive: true })
   const git = (...args: string[]): void => {
@@ -135,7 +202,8 @@ export async function launch(env: Env, extraEnv: Record<string, string> = {}): P
   await app.evaluate(({ Notification, shell, dialog }) => {
     Notification.prototype.show = () => {}
     shell.openExternal = async () => {}
-    // «Sí» a la confirmación de cierre.
+    // El primer botón en los diálogos: «Entendido» en el aviso de cerrar con agentes vivos y «Parar este equipo» en
+    // su confirmación.
     dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as typeof dialog.showMessageBox
   })
   const page = await app.firstWindow()
@@ -143,7 +211,7 @@ export async function launch(env: Env, extraEnv: Record<string, string> = {}): P
   return { app, page }
 }
 
-/** Cierra la app (la confirmación de salir está sustituida). */
+/** Cierra la app: solo la ventana (el anfitrión y sus agentes siguen; para pararlos, `stopHost`). */
 export async function close(app: ElectronApplication): Promise<void> {
   await app.close().catch(() => {})
 }

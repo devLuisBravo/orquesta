@@ -393,11 +393,135 @@ export interface HostStatus {
   liveWork: HostLiveWork
 }
 
+/** Conexión del visor con el anfitrión de su máquina (evento del visor `machineStatus`). */
+export interface MachineStatusEvent {
+  /** false: sin conexión; el visor reintenta (y relanza el anfitrión si hace falta). */
+  online: boolean
+}
+
 /**
  * Lo que guarda la interfaz mientras haya una sola máquina: el `HostInfo` de su anfitrión con la versión de
  * Orquesta del visor. Con varias máquinas, cada una traerá el suyo.
  */
 export type AppInfo = HostInfo
+
+// ── Máquinas: escucha por Tailscale, emparejamiento y dispositivos (lado del anfitrión) ──────────────────
+
+/** Puerto por defecto de la escucha por Tailscale (`listen.port` de `host.json`). */
+export const DEFAULT_LISTEN_PORT = 47100
+
+/** `listen` de `host.json`: si este equipo acepta conexiones de otros por Tailscale y en qué puerto. */
+export interface ListenConfig {
+  enabled: boolean
+  /** 0 = un puerto libre cualquiera (pruebas). */
+  port: number
+}
+
+/** Cambio parcial de la escucha (canal de ámbito `local` `listen:set`). */
+export type ListenPatch = Partial<ListenConfig>
+
+/**
+ * Estado de la escucha por Tailscale. Mientras está activada se mira Tailscale cada 30 s: si cambian sus IPs se
+ * vuelve a escuchar en las nuevas, y si se para (o no se puede) se deja de escuchar hasta que vuelva.
+ * - `off`: apagada en `host.json`.
+ * - `no-tailscale`: Tailscale no está instalado.
+ * - `needs-login`: sin sesión (`login`), pendiente de aprobar este equipo (`machine-auth`) o parado (`stopped`).
+ * - `listening`: escuchando en esas IPs de Tailscale de este equipo y en ese puerto.
+ * - `error`: no se pudo (Tailscale no responde, sin IP, puerto ocupado…), con el motivo en español.
+ */
+export type ListenState =
+  | { kind: 'off' }
+  | { kind: 'no-tailscale' }
+  | { kind: 'needs-login'; reason: 'login' | 'machine-auth' | 'stopped' }
+  | { kind: 'listening'; addresses: string[]; port: number }
+  | { kind: 'error'; message: string }
+
+/** Canales `listen:get`/`listen:set` y evento `listen:changed`. */
+export interface ListenInfo {
+  config: ListenConfig
+  state: ListenState
+}
+
+/** Código de emparejamiento activo. Solo por canales de ámbito `local`: nunca va en un evento ni en un log. */
+export interface PairCodeInfo {
+  /** Para mostrarlo: `7KD-9QX`. */
+  display: string
+  /** ms desde 1970 (reloj del anfitrión). */
+  expiresAt: number
+}
+
+/** Por qué cambió el código activo: creado, usado o anulado (por el usuario, por otro nuevo, por fallos o caducado). */
+export type PairCodeChangeReason = 'created' | 'used' | 'user' | 'replaced' | 'exhausted' | 'expired'
+
+/** Evento `pair:changed`: cambió el código activo (sin el código). */
+export interface PairChangedEvent {
+  active: boolean
+  expiresAt: number | null
+  reason: PairCodeChangeReason
+}
+
+/** Ámbitos que puede tener un dispositivo emparejado (nunca `local`). Escritorio = `full`. */
+export const REMOTE_SCOPES = ['full', 'respond', 'view'] as const
+export type RemoteScope = (typeof REMOTE_SCOPES)[number]
+
+/** Nodo y usuario de Tailscale de un dispositivo (de `tailscale whois <ip>` al emparejar). */
+export interface TailscaleIdentity {
+  node: string
+  login: string
+}
+
+/** Un dispositivo emparejado con este anfitrión (`devices:list`), sin nada de su token. */
+export interface PairedDevice {
+  id: string
+  name: string
+  kind: 'desktop' | 'web'
+  scope: RemoteScope
+  /** ISO: cuándo se emitió su token vigente. */
+  createdAt: string
+  /** ISO: última conexión aceptada (al emparejar, la misma que `createdAt`). */
+  lastSeenAt: string
+  tailscale: TailscaleIdentity | null
+}
+
+/** Un nodo de la tailnet en `tailscale status --json`. */
+export interface TailscaleNode {
+  hostName: string
+  /** Sin el punto final. */
+  dnsName: string
+  tailscaleIPs: string[]
+  os: string
+  online: boolean
+}
+
+export interface TailscalePeer extends TailscaleNode {
+  id: string
+  userLogin: string
+}
+
+export type TailscaleBackendState =
+  | 'Running'
+  | 'NeedsLogin'
+  | 'NeedsMachineAuth'
+  | 'Stopped'
+  | 'Starting'
+  | 'NoState'
+  | (string & {})
+
+export interface TailscaleStatus {
+  backendState: TailscaleBackendState
+  self: TailscaleNode | null
+  peers: TailscalePeer[]
+  magicDnsSuffix: string
+  tailnetName: string
+}
+
+/** Tailscale de una máquina, listo para la interfaz (canal `tailscale:status`). */
+export type TailscaleResult =
+  | { kind: 'not-installed' }
+  | { kind: 'error'; message: string }
+  | { kind: 'needs-login'; machineAuth: boolean }
+  | { kind: 'stopped' }
+  | { kind: 'running'; status: TailscaleStatus }
 
 export interface Space {
   id: string
@@ -731,6 +855,12 @@ export interface AgentDataEvent {
   id: string
   data: string
   seq: number
+  /**
+   * Lo pone el main del visor cuando el anfitrión manda el buffer entero sin que nadie lo pidiera (se reinició, o
+   * ese id tiene un buffer nuevo): `data` es todo el buffer. Hay que limpiar la terminal, escribirlo y quedarse
+   * con este `seq` aunque sea menor que el anterior.
+   */
+  reset?: boolean
 }
 
 /** Buffer de repetición. `seq` es el del último trozo incluido: el renderer descarta eventos con seq <= este. */

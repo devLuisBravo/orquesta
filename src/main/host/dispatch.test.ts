@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND, INVOKE } from '@shared/ipc'
-import type { HostDispatchChannel, HostSendChannel } from '@shared/ipc'
+import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND, INVOKE } from '@shared/ipc'
+import type { HostDispatchChannel, HostEventChannel, HostSendChannel } from '@shared/ipc'
 import { createDispatcher, errorMessage, SCOPE_DENIED_MESSAGE, UNKNOWN_CHANNEL_MESSAGE } from './dispatch'
 import type { HostHandlers, HostInvokeHandlers, HostSendHandlers } from './dispatch'
-import { HOST_SCOPES, INVOKE_SCOPES, scopeAllows, SEND_SCOPES } from './scope'
+import { EVENT_SCOPES, eventScope, HOST_SCOPES, INVOKE_SCOPES, scopeAllows, SEND_SCOPES, strictestScope } from './scope'
 
 const SPACE_ID = 'aaaaaaaa-2222-4333-8444-555555555555'
 const AGENT_ID = 'bbbbbbbb-2222-4333-8444-555555555555'
@@ -90,6 +90,29 @@ describe('dispatch', () => {
     expect(handler).toHaveBeenCalledWith(ABS_PATH)
   })
 
+  it('escucha, códigos y dispositivos: ámbitos y argumentos', async () => {
+    const { dispatch, invokeMocks: invoke } = setup()
+    for (const channel of [HOST_LOCAL_INVOKE.listenGet, HOST_LOCAL_INVOKE.pairCreate, HOST_LOCAL_INVOKE.pairActive]) {
+      expect(await dispatch(channel, [], 'full')).toEqual({ ok: false, error: SCOPE_DENIED_MESSAGE })
+      expect(await dispatch(channel, [], 'local')).toMatchObject({ ok: true })
+    }
+    expect(await dispatch(HOST_LOCAL_INVOKE.listenSet, [{ enabled: true, port: 0 }], 'local')).toMatchObject({ ok: true })
+    expect(await dispatch(HOST_LOCAL_INVOKE.listenSet, [{}], 'local')).toMatchObject({ ok: true })
+    for (const patch of [{ port: 65536 }, { port: -1 }, { port: 1.5 }, { enabled: 'sí' }, { enabled: true, host: '0.0.0.0' }]) {
+      expect(await dispatch(HOST_LOCAL_INVOKE.listenSet, [patch], 'local')).toMatchObject({ ok: false })
+    }
+    expect(invoke[HOST_LOCAL_INVOKE.listenSet]).toHaveBeenCalledTimes(2)
+
+    expect(await dispatch(HOST_INVOKE.devicesList, [], 'full')).toMatchObject({ ok: true })
+    expect(await dispatch(HOST_INVOKE.devicesList, [], 'respond')).toEqual({ ok: false, error: SCOPE_DENIED_MESSAGE })
+    expect(await dispatch(HOST_INVOKE.tailscaleStatus, [], 'full')).toMatchObject({ ok: true })
+    expect(await dispatch(HOST_INVOKE.devicesRevoke, ['3f9c2a8e-1b7d-4c55-9e0a-2d6f4b8c1e77'], 'full')).toMatchObject({ ok: true })
+    for (const id of ['', '../devices', 'a'.repeat(65), 'con espacio']) {
+      expect(await dispatch(HOST_INVOKE.devicesRevoke, [id], 'full')).toMatchObject({ ok: false })
+    }
+    expect(invoke[HOST_INVOKE.devicesRevoke]).toHaveBeenCalledOnce()
+  })
+
   it('`local` incluye a `full`; `respond` y `view` aún no llegan a ningún canal', async () => {
     const { dispatch } = setup()
     expect(await dispatch(HOST_INVOKE.agentsList, [], 'full')).toMatchObject({ ok: true })
@@ -168,6 +191,27 @@ describe('ámbitos', () => {
     for (const c of Object.values(HOST_LOCAL_INVOKE)) expect(INVOKE_SCOPES[c]).toBe('local')
     for (const c of Object.values(HOST_INVOKE)) expect(INVOKE_SCOPES[c]).toBe('full')
     for (const c of Object.values(HOST_SEND)) expect(SEND_SCOPES[c]).toBe('full')
+  })
+
+  it('cada evento tiene su ámbito: la escucha y los códigos, solo el visor local; las terminales, `full`', () => {
+    expect(Object.keys(EVENT_SCOPES).sort()).toEqual(Object.values(HOST_EVENT).sort())
+    expect(eventScope(HOST_EVENT.listenChanged)).toBe('local')
+    expect(eventScope(HOST_EVENT.pairChanged)).toBe('local')
+    expect(eventScope(HOST_EVENT.devicesChanged)).toBe('full')
+    expect(eventScope(HOST_EVENT.agentData)).toBe('full')
+    expect(eventScope(HOST_EVENT.procData)).toBe('full')
+    expect(eventScope(HOST_EVENT.configChanged)).toBe('full')
+    expect(eventScope(HOST_EVENT.agentUpdate)).toBe('view')
+    expect(eventScope(HOST_EVENT.agentAlert)).toBe('view')
+    expect(eventScope(HOST_EVENT.rateLimits)).toBe('view')
+    // Uno que no está en la tabla (p. ej. de una versión más nueva): solo al visor local.
+    expect(eventScope('evento:nuevo' as HostEventChannel)).toBe('local')
+  })
+
+  it('strictestScope: el más exigente de los dos', () => {
+    expect(strictestScope('view', 'full')).toBe('full')
+    expect(strictestScope('local', 'respond')).toBe('local')
+    expect(strictestScope('respond', 'view')).toBe('respond')
   })
 })
 

@@ -1,17 +1,27 @@
-// Servidor del protocolo de máquinas (`@shared/protocol`) sobre `node:net`. Hoy escucha solo en el endpoint local
-// (pipe con nombre en Windows); más adelante también por TCP en las IPs de Tailscale, con el mismo código.
+// Servidor del protocolo de máquinas (`@shared/protocol`) sobre `node:net`, con dos tipos de escucha y el mismo
+// código para todo lo demás:
+// - Local: el endpoint de esta carpeta de datos (pipe con nombre en Windows, socket unix en macOS y Linux). `hello`
+//   solo acepta el token local (ámbito `local`).
+// - TCP por Tailscale (`listenTcp`): una escucha por cada IP de Tailscale de esta máquina, nunca `0.0.0.0` ni una
+//   IP de LAN (se comprueba aquí otra vez). Solo se aceptan orígenes de Tailscale, loopback o las propias IPs; el
+//   resto se corta sin responder. `hello` solo acepta tokens de dispositivo (`RemoteAccess`), nunca el local, y el
+//   ámbito es el del dispositivo. Un token malo va al registro de seguridad. `pair` (emparejar con un código) solo
+//   aquí: si vale, `paired` con el token nuevo y cierre. Los marcos grandes van comprimidos.
 //
 // - Saludo: `hello` con token (comparado en tiempo constante) → ámbito de la conexión → `welcome`; si no vale o el
 //   protocolo no es compatible, `fail` y cierre. Antes de `welcome` no se atiende nada más.
 // - `inv` → `dispatch(canal, args, ámbito)` → `res` con el mismo id; `send` → `send` del anfitrión.
-// - Eventos: los de terminal (`agent:data`, `proc:data`) solo a quien está suscrito a ese stream; los demás, a
-//   todas las conexiones. Se codifican una vez y el mismo marco va a todas.
+// - Eventos: cada uno solo a las conexiones con su ámbito (`EVENT_SCOPES`). Los de terminal (`agent:data`,
+//   `proc:data`), además, solo a quien está suscrito a ese stream. Se codifican una vez (comprimido o no) y el mismo
+//   marco va a todas.
 // - `sub`: primero lo que falta desde `afterSeq` (`buf`) y después los eventos en vivo. Todo es síncrono en este
 //   proceso, así que entre la foto y el registro no se cuela nada: sin huecos ni duplicados. Si un evento no sigue
 //   al último `seq` mandado (el agente volvió a empezar), se manda `resync` en vez de un hueco.
 // - Contrapresión: si la cola de escritura de un visor pasa de 4 MB, se le cortan los streams y se le manda
 //   `resync` (volverá a suscribirse con su último `seq`). Los demás eventos siguen; con 64 MB, se le cierra.
 // - `ping` cada 15 s; sin noticias del visor en 30 s, se le cierra. El fallo de una conexión no toca a las demás.
+// - Revocar (o volver a emparejar) un dispositivo corta al momento sus conexiones con `fail auth`.
+// - Nada de tokens ni códigos en logs, errores ni eventos.
 
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:net'
@@ -24,6 +34,7 @@ import type {
   HelloMessage,
   HostMessage,
   InvokeMessage,
+  PairMessage,
   StreamKind,
   StreamRef,
   SubscribeMessage
@@ -38,8 +49,9 @@ import { ensureHostIdentity, ensureLocalToken, markHostLockStopping, removeHostL
 import type { HostIdentity, HostLock } from './hostLock'
 import { listenExclusive, localEndpoint } from './localEndpoint'
 import { invokeIdOf, parseClientMessage } from './protocolSchemas'
-import { INVOKE_SCOPES, scopeAllows } from './scope'
+import { eventScope, INVOKE_SCOPES, scopeAllows, strictestScope } from './scope'
 import type { HostScope } from './scope'
+import { isAllowedBindAddress, normalizeIp } from './tailscale'
 
 /** Lo que el servidor usa del anfitrión (`createHost`). */
 export interface HostServerTarget {
@@ -72,6 +84,11 @@ export const DEFAULT_HOST_SERVER_TIMINGS: HostServerTimings = {
   closeGraceMs: 1000
 }
 
+/** Conexiones TCP sin saludo aceptado a la vez, como mucho (lo que pase, se corta al llegar). */
+export const MAX_PENDING_TCP_CONNECTIONS = 32
+/** Como mucho una línea por minuto en el log por orígenes rechazados (con la cuenta de los que no se anotaron). */
+const ORIGIN_REJECT_LOG_MS = 60_000
+
 /** Lo que dice `welcome` de esta máquina. */
 export interface HostDescription {
   platform: Platform
@@ -79,17 +96,50 @@ export interface HostDescription {
   claudeVersion: string | null
 }
 
+/** Resultado de un intento de emparejar por TCP. */
+export type PairOutcome =
+  | { ok: true; token: string; deviceId: string }
+  | { ok: false; code: Extract<FailCode, 'pair' | 'rate'>; message: string }
+
+/** Un dispositivo autenticado por su token. */
+export interface DeviceAuth {
+  deviceId: string
+  scope: HostScope
+}
+
+/** Dispositivos emparejados y códigos: lo que necesita la escucha TCP (lo da `network.ts`). */
+export interface RemoteAccess {
+  /** El dispositivo de ese token y su ámbito, o null. Nunca acepta el token local. */
+  authenticateDevice(token: string): DeviceAuth | null
+  /** Conexión aceptada de ese dispositivo (`lastSeenAt`). */
+  deviceSeen(deviceId: string): void
+  /** Token malo desde ese origen (al registro de seguridad). */
+  authRejected(origin: string): void
+  /** Intento de emparejar desde ese origen. No lanza. */
+  pair(origin: string, message: PairMessage): Promise<PairOutcome>
+  /** Avisa al revocar un dispositivo o sustituir su token. Devuelve la baja. */
+  onDeviceRevoked(listener: (deviceId: string, reason: 'revoked' | 'replaced') => void): () => void
+}
+
+/** Dónde escucha por TCP. */
+export interface TcpBinding {
+  addresses: string[]
+  port: number
+}
+
 export interface HostServerOptions {
   host: HostServerTarget
   identity: HostIdentity
-  /** Ámbito que da un token, o null si no vale. */
+  /** Ámbito que da un token por el endpoint local, o null si no vale. */
   authenticate(token: string): HostScope | null
   /** Sistema y versiones para `welcome` (se pide en cada saludo; `claude` puede haberse instalado después). */
   describe(): Promise<HostDescription>
   /** Compilación que se dice en `welcome`. Omitida = la de este build (`buildInfo.ts`). */
   buildId?: string
-  /** Comprimir los marcos grandes (solo TCP). */
+  /** Comprimir los marcos grandes en el endpoint local (por TCP siempre se comprime). */
   compress?: boolean
+  /** Dispositivos y códigos para la escucha TCP (también con `setRemote`). */
+  remote?: RemoteAccess
   timings?: Partial<HostServerTimings>
   now?: () => number
   /** Cambió el número de visores con saludo aceptado. */
@@ -98,9 +148,13 @@ export interface HostServerOptions {
 
 export const HELLO_MISSING_MESSAGE = 'La conexión tiene que empezar con el saludo.'
 export const BAD_TOKEN_MESSAGE = 'Token no válido.'
-export const PAIR_UNAVAILABLE_MESSAGE = 'Emparejar con un código aún no está disponible en este equipo.'
+export const PAIR_UNAVAILABLE_MESSAGE = 'Emparejar con un código solo se puede por Tailscale.'
+export const PAIR_INVALID_MESSAGE = 'Petición de emparejamiento no válida.'
+export const DEVICE_REVOKED_MESSAGE = 'Este dispositivo ya no tiene acceso a este equipo.'
+export const DEVICE_REPLACED_MESSAGE = 'Este dispositivo se ha vuelto a emparejar: hay que conectar con el token nuevo.'
 export const INVALID_MESSAGE = 'Mensaje no válido.'
 export const RESPONSE_TOO_LARGE_MESSAGE = 'La respuesta es demasiado grande para mandarla.'
+export const TCP_NOT_READY_MESSAGE = 'La escucha por Tailscale no está preparada en este anfitrión.'
 
 export function incompatibleMessage(viewerProtocol: number): string {
   return (
@@ -126,12 +180,28 @@ interface StreamState extends StreamRef {
   seq: number
 }
 
+/** Una escucha TCP (una por IP). */
+interface TcpListener {
+  address: string
+  server: Server
+}
+
+type Transport = 'local' | 'tcp'
+
 interface Connection {
   socket: Socket
+  transport: Transport
+  /** IP de quien se conecta (solo TCP; normalizada). */
+  origin: string | null
+  /** Escucha TCP por la que llegó (para cortarla si esa IP desaparece). */
+  listener: TcpListener | null
+  /** Dispositivo autenticado (solo TCP), para cortarlo si se revoca. */
+  deviceId: string | null
+  compress: boolean
   decoder: FrameDecoder
   /** null hasta `welcome`. */
   scope: HostScope | null
-  /** Llegó `hello` y se está preparando `welcome`. */
+  /** Llegó `hello` (o `pair`) y se está preparando la respuesta. */
   greeting: boolean
   closed: boolean
   lastSeen: number
@@ -144,18 +214,61 @@ const STREAM_EVENTS: Partial<Record<HostEventChannel, StreamKind>> = {
   [HOST_EVENT.procData]: 'proc'
 }
 
-/** Ámbito necesario para seguir una terminal: el mismo que para pedir su buffer. */
+/** Ámbito necesario para seguir una terminal: el más exigente entre el de su evento y el de pedir su buffer. */
 const STREAM_SCOPES: Record<StreamKind, HostScope> = {
-  agent: INVOKE_SCOPES[HOST_INVOKE.agentBuffer],
-  proc: INVOKE_SCOPES[HOST_INVOKE.procBuffer]
+  agent: strictestScope(eventScope(HOST_EVENT.agentData), INVOKE_SCOPES[HOST_INVOKE.agentBuffer]),
+  proc: strictestScope(eventScope(HOST_EVENT.procData), INVOKE_SCOPES[HOST_INVOKE.procBuffer])
 }
 
-/** Versiones de un saludo, aunque el resto no tenga la forma de este protocolo (para decir «incompatible»). */
-function helloVersions(raw: unknown): { protocol: number; minProtocol: number } | null {
+/** Versiones de un saludo o emparejamiento, aunque el resto no tenga la forma de este protocolo («incompatible»). */
+function greetingVersions(raw: unknown): { protocol: number; minProtocol: number } | null {
   if (typeof raw !== 'object' || raw === null) return null
   const { t, protocol, minProtocol } = raw as Record<string, unknown>
-  if (t !== 'hello' || typeof protocol !== 'number') return null
+  if ((t !== 'hello' && t !== 'pair') || typeof protocol !== 'number') return null
   return { protocol, minProtocol: typeof minProtocol === 'number' ? minProtocol : protocol }
+}
+
+/**
+ * El origen (normalizado) de una conexión TCP si se acepta: de Tailscale, loopback o una de las IPs en las que se
+ * escucha. Null: se corta sin responder.
+ */
+export function acceptedTcpOrigin(remoteAddress: unknown, ownAddresses: readonly string[]): string | null {
+  const origin = normalizeIp(remoteAddress)?.address ?? null
+  if (!origin) return null
+  return isAllowedBindAddress(origin) || ownAddresses.includes(origin) ? origin : null
+}
+
+function isPairAttempt(raw: unknown): boolean {
+  return typeof raw === 'object' && raw !== null && (raw as { t?: unknown }).t === 'pair'
+}
+
+/** IPv4 primero (para `host.lock`), sin repetidas y normalizadas. */
+function sortAddresses(addresses: readonly string[]): string[] {
+  const seen = new Map<string, 4 | 6>()
+  for (const address of addresses) {
+    const ip = normalizeIp(address)
+    if (ip) seen.set(ip.address, ip.family)
+  }
+  return [...seen].sort((a, b) => a[1] - b[1]).map(([address]) => address)
+}
+
+function listenOn(server: Server, address: string, port: number): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    const onError = (error: Error): void => reject(error)
+    server.once('error', onError)
+    server.listen({ host: address, port, exclusive: true }, () => {
+      server.off('error', onError)
+      const bound = server.address()
+      resolve(typeof bound === 'object' && bound !== null ? bound.port : port)
+    })
+  })
+}
+
+function closeServer(server: Server): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (!server.listening) return resolve()
+    server.close(() => resolve())
+  })
 }
 
 export class HostServer {
@@ -167,11 +280,18 @@ export class HostServer {
   private pingTimer: NodeJS.Timeout | null = null
   private viewers = 0
   private closing: Promise<void> | null = null
+  private remote: RemoteAccess | null = null
+  private remoteUnsubscribe: (() => void) | null = null
+  private tcp: { port: number; listeners: TcpListener[] } | null = null
+  /** Cambios de la escucha TCP, de uno en uno. */
+  private tcpQueue: Promise<unknown> = Promise.resolve()
+  private originRejects = { lastLogAt: 0, unlogged: 0 }
 
   constructor(private readonly options: HostServerOptions) {
     this.timings = { ...DEFAULT_HOST_SERVER_TIMINGS, ...options.timings }
     this.now = options.now ?? Date.now
-    this.server = createServer((socket) => this.accept(socket))
+    this.server = createServer((socket) => this.accept(socket, 'local', null))
+    if (options.remote) this.setRemote(options.remote)
   }
 
   /** Visores conectados con el saludo aceptado. */
@@ -179,39 +299,174 @@ export class HostServer {
     return this.viewers
   }
 
+  /** Dónde escucha por TCP ahora (null: no escucha). */
+  get tcpBinding(): TcpBinding | null {
+    return this.tcp ? { addresses: this.tcp.listeners.map((l) => l.address), port: this.tcp.port } : null
+  }
+
   /** Escucha en el endpoint. Rechaza con `EADDRINUSE` si ya hay otro anfitrión en él. */
   async listen(endpoint: string): Promise<void> {
     await listenExclusive(this.server, endpoint)
     // El error de escuchar ya lo recibe quien llama; a partir de aquí, solo se anota.
     this.server.on('error', (error) => console.error('[host] Error del servidor:', error))
+    this.startCommon()
+  }
+
+  /** Dispositivos y códigos para la escucha TCP. Una sola vez. */
+  setRemote(remote: RemoteAccess): void {
+    if (this.remote) throw new Error('El acceso remoto ya está configurado.')
+    this.remote = remote
+    this.remoteUnsubscribe = remote.onDeviceRevoked((deviceId, reason) =>
+      this.dropDevice(deviceId, reason === 'replaced' ? DEVICE_REPLACED_MESSAGE : DEVICE_REVOKED_MESSAGE)
+    )
+  }
+
+  /**
+   * Escucha por TCP en esas IPs (de Tailscale o loopback; cualquier otra se rechaza) y ese puerto (0 = uno libre,
+   * el mismo para todas; si ya escuchaba, se mantiene el suyo). Si ya escuchaba, solo cambia lo que hace falta:
+   * las IPs que ya no están se cierran (con sus conexiones) y las nuevas se abren; con otro puerto, todo de nuevo.
+   * Si una IP falla, no queda nada escuchando y lanza (con el `code` de Node: `EADDRINUSE`…).
+   */
+  listenTcp(addresses: readonly string[], port: number): Promise<TcpBinding> {
+    const run = this.tcpQueue.then(() => this.applyTcp(addresses, port))
+    this.tcpQueue = run.catch(() => undefined)
+    return run
+  }
+
+  /** Deja de escuchar por TCP y corta las conexiones que llegaron por ahí. */
+  closeTcp(): Promise<void> {
+    const run = this.tcpQueue.then(() => this.closeTcpNow())
+    this.tcpQueue = run.catch(() => undefined)
+    return run
+  }
+
+  /** Corta las conexiones de un dispositivo (revocado o con otro token), avisándole del motivo. */
+  dropDevice(deviceId: string, message = DEVICE_REVOKED_MESSAGE): void {
+    for (const conn of [...this.connections]) {
+      if (conn.deviceId === deviceId) this.fail(conn, 'auth', message)
+    }
+  }
+
+  /** Deja de escuchar (también por TCP) y cierra todas las conexiones. Idempotente. */
+  close(): Promise<void> {
+    this.closing ??= (async () => {
+      this.unsubscribe?.()
+      this.unsubscribe = null
+      this.remoteUnsubscribe?.()
+      this.remoteUnsubscribe = null
+      if (this.pingTimer) clearInterval(this.pingTimer)
+      this.pingTimer = null
+      for (const conn of [...this.connections]) this.destroy(conn)
+      await this.closeTcp().catch(() => undefined)
+      await closeServer(this.server)
+    })()
+    return this.closing
+  }
+
+  private startCommon(): void {
+    if (this.unsubscribe) return
     this.unsubscribe = this.options.host.onEmit((channel, payload) => this.publish(channel, payload))
     this.pingTimer = setInterval(() => this.heartbeat(), this.timings.pingIntervalMs)
     this.pingTimer.unref()
   }
 
-  /** Deja de escuchar y cierra todas las conexiones. Idempotente. */
-  close(): Promise<void> {
-    this.closing ??= new Promise<void>((resolve) => {
-      this.unsubscribe?.()
-      this.unsubscribe = null
-      if (this.pingTimer) clearInterval(this.pingTimer)
-      this.pingTimer = null
-      for (const conn of [...this.connections]) this.destroy(conn)
-      if (!this.server.listening) return resolve()
-      this.server.close(() => resolve())
-    })
-    return this.closing
+  // ── Escucha TCP ─────────────────────────────────────────────────────────────────────────────────────────
+
+  private async applyTcp(requested: readonly string[], port: number): Promise<TcpBinding> {
+    if (this.closing) throw new Error('El servidor se está cerrando.')
+    if (!this.remote) throw new Error(TCP_NOT_READY_MESSAGE)
+    if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Puerto no válido.')
+    const addresses = sortAddresses(requested)
+    if (addresses.length === 0) throw new Error('No hay ninguna IP de Tailscale en la que escuchar.')
+    // Nunca `0.0.0.0`, `::` ni una IP de LAN: aunque quien llama ya filtra, aquí se vuelve a mirar.
+    const forbidden = addresses.find((address) => !isAllowedBindAddress(address))
+    if (forbidden) throw new Error(`No se escucha en ${forbidden}: no es una IP de Tailscale.`)
+
+    if (this.tcp && port !== 0 && port !== this.tcp.port) await this.closeTcpNow()
+    const current = this.tcp ?? { port, listeners: [] }
+    this.tcp = current
+    for (const listener of [...current.listeners]) {
+      if (!addresses.includes(listener.address)) await this.closeListener(listener)
+    }
+    try {
+      for (const address of addresses) {
+        if (current.listeners.some((l) => l.address === address)) continue
+        const listener: TcpListener = { address, server: createServer() }
+        listener.server.on('connection', (socket) => this.acceptTcp(socket, listener))
+        // El de antes (si ya escuchaba) o el pedido; con 0, el que dé la primera IP vale para las demás.
+        const bound = await listenOn(listener.server, address, current.port)
+        listener.server.on('error', (error) => console.error(`[host] Error de la escucha en ${address}:`, error))
+        current.port = bound
+        current.listeners.push(listener)
+      }
+    } catch (error) {
+      await this.closeTcpNow()
+      throw error
+    }
+    this.startCommon()
+    return { addresses: current.listeners.map((l) => l.address), port: current.port }
+  }
+
+  private async closeTcpNow(): Promise<void> {
+    const tcp = this.tcp
+    this.tcp = null
+    if (!tcp) return
+    await Promise.all(tcp.listeners.map((listener) => this.closeListener(listener, tcp)))
+  }
+
+  /** Cierra una escucha y corta las conexiones que llegaron por ella. */
+  private async closeListener(listener: TcpListener, tcp = this.tcp): Promise<void> {
+    if (tcp) tcp.listeners = tcp.listeners.filter((l) => l !== listener)
+    for (const conn of [...this.connections]) if (conn.listener === listener) this.destroy(conn)
+    await closeServer(listener.server)
+  }
+
+  private acceptTcp(socket: Socket, listener: TcpListener): void {
+    const own = this.tcp?.listeners.map((l) => l.address) ?? []
+    const origin = acceptedTcpOrigin(socket.remoteAddress, own)
+    if (!origin) {
+      this.rejectOrigin(normalizeIp(socket.remoteAddress)?.address ?? null)
+      socket.destroy()
+      return
+    }
+    let pending = 0
+    for (const conn of this.connections) if (conn.transport === 'tcp' && !conn.scope && !conn.closed) pending++
+    if (pending >= MAX_PENDING_TCP_CONNECTIONS) {
+      socket.destroy()
+      return
+    }
+    this.accept(socket, 'tcp', listener, origin)
+  }
+
+  /** Origen fuera de Tailscale: se corta sin responder y se anota (como mucho una línea por minuto). */
+  private rejectOrigin(origin: string | null): void {
+    const now = this.now()
+    if (now - this.originRejects.lastLogAt < ORIGIN_REJECT_LOG_MS) {
+      this.originRejects.unlogged++
+      return
+    }
+    const more = this.originRejects.unlogged
+    this.originRejects = { lastLogAt: now, unlogged: 0 }
+    console.warn(
+      `[host] Conexión por TCP rechazada: el origen ${origin ?? 'desconocido'} no es de Tailscale` +
+        (more > 0 ? ` (y ${more} más desde la última vez).` : '.')
+    )
   }
 
   // ── Conexiones ──────────────────────────────────────────────────────────────────────────────────────────
 
-  private accept(socket: Socket): void {
+  private accept(socket: Socket, transport: Transport, listener: TcpListener | null, origin: string | null = null): void {
     if (this.closing) {
       socket.destroy()
       return
     }
     const conn: Connection = {
       socket,
+      transport,
+      origin,
+      listener,
+      deviceId: null,
+      compress: transport === 'tcp' || this.options.compress === true,
       decoder: new FrameDecoder({ maxBytes: CLIENT_FRAME_MAX_BYTES }),
       scope: null,
       greeting: false,
@@ -279,27 +534,48 @@ export class HostServer {
 
   private greet(conn: Connection, raw: unknown): void {
     this.clearHelloTimer(conn)
-    const versions = helloVersions(raw)
+    const versions = greetingVersions(raw)
     if (versions && (versions.minProtocol > PROTOCOL || versions.protocol < MIN_PROTOCOL)) {
       this.fail(conn, 'incompatible', incompatibleMessage(versions.protocol))
       return
     }
     const message = parseClientMessage(raw)
-    if (message?.t === 'pair') {
-      this.fail(conn, 'pair', PAIR_UNAVAILABLE_MESSAGE)
+    if (isPairAttempt(raw)) {
+      const remote = this.remote
+      if (conn.transport !== 'tcp' || !remote || conn.origin === null) {
+        this.fail(conn, 'pair', PAIR_UNAVAILABLE_MESSAGE)
+        return
+      }
+      if (message?.t !== 'pair') {
+        this.fail(conn, 'pair', PAIR_INVALID_MESSAGE)
+        return
+      }
+      conn.greeting = true
+      void this.pair(conn, remote, conn.origin, message)
       return
     }
     if (message?.t !== 'hello') {
       this.fail(conn, 'auth', HELLO_MISSING_MESSAGE)
       return
     }
-    const scope = this.options.authenticate(message.token)
+    const scope = conn.transport === 'tcp' ? this.authenticateDevice(conn, message.token) : this.options.authenticate(message.token)
     if (!scope) {
       this.fail(conn, 'auth', BAD_TOKEN_MESSAGE)
       return
     }
     conn.greeting = true
     void this.welcome(conn, scope, message)
+  }
+
+  /** Por TCP: solo tokens de dispositivo, nunca `local`. Un token malo va al registro de seguridad. */
+  private authenticateDevice(conn: Connection, token: string): HostScope | null {
+    const device = this.remote?.authenticateDevice(token) ?? null
+    if (!device || device.scope === 'local') {
+      if (conn.origin !== null) this.remote?.authRejected(conn.origin)
+      return null
+    }
+    conn.deviceId = device.deviceId
+    return device.scope
   }
 
   private async welcome(conn: Connection, scope: HostScope, hello: HelloMessage): Promise<void> {
@@ -310,10 +586,12 @@ export class HostServer {
       console.error('[host] No se pudo describir la máquina para el saludo:', error)
       description = { platform: platformName(process.platform), hostVersion: '', claudeVersion: null }
     }
+    // Revocado mientras tanto: `dropDevice` ya la cerró.
     if (conn.closed) return
     conn.greeting = false
     conn.scope = scope
     conn.lastSeen = this.now()
+    if (conn.deviceId !== null) this.remote?.deviceSeen(conn.deviceId)
     this.write(conn, {
       t: 'welcome',
       protocol: Math.min(PROTOCOL, hello.protocol),
@@ -328,6 +606,23 @@ export class HostServer {
       caps: []
     })
     this.countViewers()
+  }
+
+  /** `pair` por TCP: si el código vale, `paired` con el token (una sola vez) y cierre; si no, `fail`. */
+  private async pair(conn: Connection, remote: RemoteAccess, origin: string, message: PairMessage): Promise<void> {
+    let outcome: PairOutcome
+    try {
+      outcome = await remote.pair(origin, message)
+    } catch (error) {
+      console.error('[host] Error al emparejar:', error instanceof Error ? error.message : error)
+      outcome = { ok: false, code: 'pair', message: PAIR_INVALID_MESSAGE }
+    }
+    if (conn.closed) return
+    if (!outcome.ok) {
+      this.fail(conn, outcome.code, outcome.message)
+      return
+    }
+    this.finish(conn, { t: 'paired', token: outcome.token, machineId: this.options.identity.machineId, deviceId: outcome.deviceId })
   }
 
   private async invoke(conn: Connection, scope: HostScope, message: InvokeMessage): Promise<void> {
@@ -374,10 +669,11 @@ export class HostServer {
       this.publishStream(kind, channel, payload as AgentDataEvent)
       return
     }
-    let frame: Buffer | null = null
+    const required = eventScope(channel)
+    const frames = new FrameCache(() => ({ t: 'ev', ch: channel, p: payload }), (m, c) => this.encode(m, c))
     for (const conn of this.connections) {
-      if (!conn.scope || conn.closed) continue
-      frame ??= this.encode({ t: 'ev', ch: channel, p: payload })
+      if (!conn.scope || conn.closed || !scopeAllows(conn.scope, required)) continue
+      const frame = frames.get(conn.compress)
       if (!frame) return
       this.writeFrame(conn, frame)
     }
@@ -385,10 +681,10 @@ export class HostServer {
 
   private publishStream(kind: StreamKind, channel: HostEventChannel, event: AgentDataEvent): void {
     const key = streamKey({ kind, id: event.id })
-    let frame: Buffer | null = null
+    const frames = new FrameCache(() => ({ t: 'ev', ch: channel, p: event }), (m, c) => this.encode(m, c))
     for (const conn of this.connections) {
       const stream = conn.streams.get(key)
-      if (!stream || conn.closed) continue
+      if (!stream || conn.closed || !conn.scope || !scopeAllows(conn.scope, STREAM_SCOPES[kind])) continue
       if (event.seq !== stream.seq + 1) {
         // No sigue a lo mandado (p. ej. el agente se quitó y se reanudó, y su `seq` volvió a empezar).
         conn.streams.delete(key)
@@ -399,7 +695,7 @@ export class HostServer {
         this.cutStreams(conn)
         continue
       }
-      frame ??= this.encode({ t: 'ev', ch: channel, p: event })
+      const frame = frames.get(conn.compress)
       if (!frame) return
       if (this.writeFrame(conn, frame)) stream.seq = event.seq
     }
@@ -427,9 +723,9 @@ export class HostServer {
 
   // ── Escritura y cierre ──────────────────────────────────────────────────────────────────────────────────
 
-  private encode(message: HostMessage): Buffer | null {
+  private encode(message: HostMessage, compress: boolean): Buffer | null {
     try {
-      return encodeFrame(message, { maxBytes: HOST_FRAME_MAX_BYTES, compress: this.options.compress === true })
+      return encodeFrame(message, { maxBytes: HOST_FRAME_MAX_BYTES, compress })
     } catch (error) {
       console.error(`[host] No se pudo mandar un mensaje ${message.t}:`, error instanceof Error ? error.message : error)
       return null
@@ -438,7 +734,7 @@ export class HostServer {
 
   private write(conn: Connection, message: HostMessage): boolean {
     if (conn.closed) return false
-    const frame = this.encode(message)
+    const frame = this.encode(message, conn.compress)
     return frame !== null && this.writeFrame(conn, frame)
   }
 
@@ -455,8 +751,13 @@ export class HostServer {
 
   /** `fail` y cierre ordenado (el visor lo lee antes del fin); si no cierra él, se corta. */
   private fail(conn: Connection, code: FailCode, message: string): void {
+    this.finish(conn, { t: 'fail', code, message })
+  }
+
+  /** Último mensaje y cierre ordenado; si el visor no cierra, se corta. */
+  private finish(conn: Connection, message: HostMessage): void {
     if (conn.closed) return
-    this.write(conn, { t: 'fail', code, message })
+    this.write(conn, message)
     this.markClosed(conn)
     conn.socket.end()
     setTimeout(() => conn.socket.destroy(), this.timings.closeGraceMs).unref()
@@ -498,6 +799,22 @@ export class HostServer {
   }
 }
 
+/** Un mensaje codificado como mucho dos veces (sin comprimir y comprimido), y solo si alguien lo necesita. */
+class FrameCache {
+  private readonly frames: [Buffer | null | undefined, Buffer | null | undefined] = [undefined, undefined]
+
+  constructor(
+    private readonly message: () => HostMessage,
+    private readonly encode: (message: HostMessage, compress: boolean) => Buffer | null
+  ) {}
+
+  get(compress: boolean): Buffer | null {
+    const i = compress ? 1 : 0
+    if (this.frames[i] === undefined) this.frames[i] = this.encode(this.message(), compress)
+    return this.frames[i] ?? null
+  }
+}
+
 // ── Servidor local (visor de esta máquina) ──────────────────────────────────────────────────────────────────
 
 export interface LocalHostServerOptions {
@@ -522,6 +839,8 @@ export interface LocalHostServer {
   endpoint: string
   identity: HostIdentity
   lock: HostLock
+  /** Apunta en `host.lock` dónde escucha por TCP (o null). Después de `close()`, ya no cambia nada. */
+  setTcp(tcp: HostLock['tcp']): Promise<void>
   /**
    * Marca el lock `stopping` (si sigue siendo suyo), deja de escuchar y cierra las conexiones. El lock se queda:
    * un visor que llegue ahora espera a que se borre (`releaseLock`) en vez de lanzar otro anfitrión.
@@ -571,16 +890,32 @@ export async function startLocalHostServer(options: LocalHostServerOptions): Pro
     await server.close()
     throw error
   }
+  // Las escrituras del lock, de una en una: un `tcp` que llegue tarde no puede borrar la marca de «parando».
+  let lockWrites: Promise<void> = Promise.resolve()
+  let stopping = false
+  const queueLockWrite = (write: () => Promise<void>): Promise<void> => {
+    const run = lockWrites.then(write)
+    lockWrites = run.catch(() => undefined)
+    return run
+  }
   return {
     server,
     endpoint,
     identity,
     lock,
+    setTcp: (tcp) =>
+      queueLockWrite(async () => {
+        if (stopping) return
+        if (lock.tcp?.addr === tcp?.addr && lock.tcp?.port === tcp?.port) return
+        lock.tcp = tcp ? { addr: tcp.addr, port: tcp.port } : null
+        await writeHostLock(options.userDataDir, lock)
+      }),
     close: async () => {
       // Primero la marca: entre dejar de escuchar y borrar el lock, un visor no debe tomarlo por viejo.
-      await markHostLockStopping(options.userDataDir, lock.pid).catch((error: unknown) =>
-        console.error('[host] No se pudo marcar host.lock como «parando»:', error)
-      )
+      await queueLockWrite(async () => {
+        stopping = true
+        await markHostLockStopping(options.userDataDir, lock.pid)
+      }).catch((error: unknown) => console.error('[host] No se pudo marcar host.lock como «parando»:', error))
       await server.close()
     },
     releaseLock: () => removeHostLock(options.userDataDir, lock.pid)

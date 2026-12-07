@@ -26,6 +26,12 @@ function onData(event: ProcDataEvent): void {
     entry.queue.push(event)
     return
   }
+  if (event.reset) {
+    // El buffer entero (servidor reiniciado o anfitrión nuevo): sustituye las líneas.
+    entry.seq = event.seq
+    useTails.setState({ [event.id]: appendLog(EMPTY_TAIL, event.data) })
+    return
+  }
   if (event.seq <= entry.seq) return
   entry.seq = event.seq
   apply(event.id, event.data)
@@ -53,7 +59,9 @@ function track(id: string): void {
     .finally(() => {
       const queued = entry.queue
       entry.queue = []
-      for (const event of queued) onData(event)
+      // Un buffer entero (`reset`) más viejo que el inicial ya está dentro de él.
+      const seq = entry.seq ?? -1
+      for (const event of queued) if (!event.reset || event.seq >= seq) onData(event)
     })
 }
 

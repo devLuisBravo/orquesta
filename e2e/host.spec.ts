@@ -1,22 +1,29 @@
 // Anfitrión sin ventana: `out/main/host.js` con Electron en modo Node (`ELECTRON_RUN_AS_NODE=1`), lanzado con
-// `ensureHost` como lo hará la ventana, y un visor que le habla por el pipe local con `MachineConnection`.
+// `ensureHost` como lo hará la ventana, y un visor que le habla por el pipe local con `MachineConnection`. La escucha
+// por Tailscale, con la CLI falsa (`ORQUESTA_TAILSCALE_CLI`) dando 127.0.0.1 como IP de Tailscale.
 import { expect, test } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { connect as connectSocket } from 'node:net'
 import { join } from 'node:path'
 import treeKill from 'tree-kill'
 import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
+import { PROTOCOL } from '@shared/protocol'
+import type { HostMessage, PairedMessage } from '@shared/protocol'
 import type { AgentDataEvent, AgentInfo, HostStatus } from '@shared/types'
 import { ensureHost } from '../src/main/client/hostLauncher'
 import type { EnsuredHost } from '../src/main/client/hostLauncher'
 import { MachineConnection } from '../src/main/client/machineConnection'
 import { HOST_CONFIG_FILE, HOST_LOCK_FILE, pidAlive, readHostLock, readLocalToken } from '../src/main/host/hostLock'
 import type { HostLock } from '../src/main/host/hostLock'
+import { CLIENT_FRAME_MAX_BYTES, encodeFrame, FrameDecoder, HOST_FRAME_MAX_BYTES } from '../src/main/net/framing'
 import { appEnv, claudeInputs, claudeLaunches, cleanupEnvs, createEnv, electronPath, ROOT } from './helpers'
 import type { Env } from './helpers'
 
 const HOST_SCRIPT = join(ROOT, 'out', 'main', 'host.js')
+const FAKE_TAILSCALE = join(ROOT, 'e2e', 'fixtures', 'fake-tailscale', 'fake-tailscale.mjs')
 const APP_VERSION = (JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string }).version
 
 let env: Env
@@ -363,4 +370,118 @@ test('sin visores pero con un agente vivo, el anfitrión sigue', async () => {
   expect((await again.invoke(HOST_LOCAL_INVOKE.hostStop, [])).ok).toBe(true)
   expect(await exited).toBe(0)
   if (agent.runtime.pid) await expect.poll(() => pidAlive(agent.runtime.pid as number), { timeout: 10_000 }).toBe(false)
+})
+
+/** Lo que hará otro equipo con un código: `pair` por TCP y, si vale, `paired` con su token (y el anfitrión cierra). */
+function pairOverTcp(
+  port: number,
+  fields: { code: string; deviceId: string; deviceName: string; kind: 'desktop' | 'web' }
+): Promise<PairedMessage> {
+  return new Promise((resolve, reject) => {
+    const socket = connectSocket({ host: '127.0.0.1', port })
+    const decoder = new FrameDecoder({ maxBytes: HOST_FRAME_MAX_BYTES })
+    socket.once('connect', () =>
+      socket.write(
+        encodeFrame({ t: 'pair', protocol: PROTOCOL, minProtocol: PROTOCOL, ...fields }, { maxBytes: CLIENT_FRAME_MAX_BYTES })
+      )
+    )
+    socket.on('data', (chunk: Buffer) =>
+      decoder.push(chunk, (raw) => {
+        const message = raw as HostMessage
+        if (message.t === 'paired') resolve(message)
+        else if (message.t === 'fail') reject(new Error(`${message.code}: ${message.message}`))
+      })
+    )
+    socket.on('error', reject)
+    socket.on('close', () => reject(new Error('El anfitrión cerró sin responder al emparejamiento.')))
+  })
+}
+
+test('escucha por Tailscale: emparejar con un código, conectar por TCP, listar spaces y revocar', async () => {
+  const stateFile = join(env.base, 'fake-tailscale.json')
+  writeFileSync(
+    stateFile,
+    JSON.stringify({
+      status: {
+        BackendState: 'Running',
+        TailscaleIPs: ['127.0.0.1'],
+        MagicDNSSuffix: 'fake.ts.net',
+        Self: { HostName: 'fake-host', DNSName: 'fake-host.fake.ts.net.', OS: 'windows', TailscaleIPs: ['127.0.0.1'], Online: true }
+      },
+      whois: {
+        '*': {
+          Node: { Name: 'portatil.fake.ts.net.', ComputedName: 'portatil', Hostinfo: { Hostname: 'portatil', OS: 'windows' } },
+          UserProfile: { LoginName: 'ana@example.com', DisplayName: 'Ana' }
+        }
+      }
+    })
+  )
+  const { lock } = await ensure({ ORQUESTA_TAILSCALE_CLI: FAKE_TAILSCALE, ORQUESTA_FAKE_TAILSCALE_STATE: stateFile })
+  const host = children[0]
+  expect(lock.tcp).toBeNull()
+  const local = await connect(lock)
+  await local.ready()
+  // Apagada por defecto.
+  expect(await local.invoke(HOST_LOCAL_INVOKE.listenGet, [])).toEqual({
+    ok: true,
+    value: { config: { enabled: false, port: 47100 }, state: { kind: 'off' } }
+  })
+
+  // 1. Activarla (puerto libre) por el pipe local. 2. `listen:get` da la dirección, y `host.lock` también.
+  const set = await local.invoke(HOST_LOCAL_INVOKE.listenSet, [{ enabled: true, port: 0 }])
+  if (!set.ok) throw new Error(set.error)
+  expect(set.value.state).toMatchObject({ kind: 'listening', addresses: ['127.0.0.1'] })
+  const got = await local.invoke(HOST_LOCAL_INVOKE.listenGet, [])
+  if (!got.ok || got.value.state.kind !== 'listening') throw new Error('No escucha por Tailscale')
+  const { port } = got.value.state
+  expect(port).toBeGreaterThan(0)
+  expect((await readHostLock(env.userData))?.tcp).toEqual({ addr: '127.0.0.1', port })
+  const tailscale = await local.invoke(HOST_INVOKE.tailscaleStatus, [])
+  expect(tailscale.ok && tailscale.value.kind).toBe('running')
+
+  // 3. Un código. 4. El otro equipo se empareja por TCP, conecta con su token y lista los spaces.
+  const code = await local.invoke(HOST_LOCAL_INVOKE.pairCreate, [])
+  if (!code.ok) throw new Error(code.error)
+  const deviceId = randomUUID()
+  const paired = await pairOverTcp(port, { code: code.value.display, deviceId, deviceName: 'Portátil e2e', kind: 'desktop' })
+  expect(paired).toMatchObject({ t: 'paired', machineId: lock.machineId, deviceId })
+  expect(await local.invoke(HOST_LOCAL_INVOKE.pairActive, [])).toEqual({ ok: true, value: null })
+
+  const remote = new MachineConnection({
+    endpoint: { host: '127.0.0.1', port },
+    token: paired.token,
+    client: { kind: 'desktop', version: 'e2e' }
+  })
+  connections.push(remote)
+  remote.start()
+  const welcome = await remote.ready()
+  expect(welcome).toMatchObject({ scope: 'full', machineId: lock.machineId })
+  const spaces = await remote.invoke(HOST_INVOKE.spacesList, [])
+  expect(spaces.ok && spaces.value.spaces.map((s) => s.path)).toEqual([env.spaceDir])
+  // Lo de esta máquina (rutas, escucha, códigos) no se puede por TCP.
+  expect((await remote.invoke(HOST_LOCAL_INVOKE.listenGet, [])).ok).toBe(false)
+  const devices = await local.invoke(HOST_INVOKE.devicesList, [])
+  expect(devices.ok && devices.value).toEqual([
+    expect.objectContaining({ id: deviceId, name: 'Portátil e2e', kind: 'desktop', scope: 'full', tailscale: { node: 'portatil', login: 'ana@example.com' } })
+  ])
+
+  // 5. Revocarlo lo corta al momento.
+  expect(await local.invoke(HOST_INVOKE.devicesRevoke, [deviceId])).toEqual({ ok: true, value: [] })
+  await expect.poll(() => remote.status, { timeout: 10_000 }).toBe('auth-failed')
+  expect(remote.lastFailure).toEqual({ code: 'auth', message: 'Este dispositivo ya no tiene acceso a este equipo.' })
+
+  // Parar: sale con 0 y sin dejar nada; ni el token ni el código en los registros.
+  const exited = exitCodeOf(host)
+  expect((await local.invoke(HOST_LOCAL_INVOKE.hostStop, [])).ok).toBe(true)
+  expect(await exited).toBe(0)
+  expect(pidAlive(lock.pid)).toBe(false)
+  expect(existsSync(join(env.userData, HOST_LOCK_FILE))).toBe(false)
+  const audit = readFileSync(join(env.userData, 'logs', 'audit.log'), 'utf8')
+  expect(audit).toContain('"event":"paired"')
+  expect(audit).toContain('"event":"device-revoked"')
+  expect(hostLog()).toMatch(/Escuchando por Tailscale en 127\.0\.0\.1, puerto \d+\./)
+  for (const secret of [paired.token, code.value.display, code.value.display.replace('-', '')]) {
+    expect(audit).not.toContain(secret)
+    expect(hostLog()).not.toContain(secret)
+  }
 })

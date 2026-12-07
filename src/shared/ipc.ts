@@ -3,8 +3,8 @@
 //
 // Cada canal es de un solo lado (lo comprueba `ipc.test.ts`):
 // - ANFITRIÓN (`HOST_*`): lo que vive en cada máquina: spaces, repos, agentes, cuentas, servidores, config,
-//   hooks y los ajustes de cómo nacen sus agentes. Hoy corre en el mismo main que la ventana; después será un
-//   proceso aparte por máquina y la ventana le hablará por un pipe local o por Tailscale.
+//   hooks y los ajustes de cómo nacen sus agentes. Corre en un proceso aparte por máquina (`out/main/host.js`) y
+//   el main de la ventana le habla por un pipe local (más adelante, también por Tailscale).
 // - VISOR (`CLIENT_*`): la ventana y su instalación: portapapeles, enlaces, insignia, actualizador, diálogos
 //   nativos y preferencias de sonido y tema. Se queda siempre en el main de la ventana.
 // `INVOKE`, `SEND` y `EVENT` son la unión de los dos lados (lo que usa hoy el preload).
@@ -48,6 +48,12 @@ import type {
   HostStatus,
   HostStopOptions,
   LaunchRequest,
+  ListenInfo,
+  ListenPatch,
+  MachineStatusEvent,
+  PairChangedEvent,
+  PairCodeInfo,
+  PairedDevice,
   ProcBufferSnapshot,
   ProcDataEvent,
   Project,
@@ -59,6 +65,7 @@ import type {
   Space,
   SpacesState,
   SubagentPeek,
+  TailscaleResult,
   UpdateCheckResult,
   UpdateOpenKind,
   UpdateProgress,
@@ -170,12 +177,23 @@ export const HOST_INVOKE = {
   /** Fija (o quita, con null) la cuenta de un space. Solo afecta a los agentes nuevos. */
   accountSetSpace: 'account:set-space',
   /** Fija (o quita, con null) la cuenta de un repo. Solo afecta a los agentes nuevos. */
-  accountSetRepo: 'account:set-repo'
+  accountSetRepo: 'account:set-repo',
+  /** Dispositivos emparejados con esta máquina (sin nada de sus tokens). */
+  devicesList: 'devices:list',
+  /** Quita un dispositivo: su token deja de valer y sus conexiones vivas se cortan. Devuelve la lista nueva. */
+  devicesRevoke: 'devices:revoke',
+  /**
+   * Tailscale de esta máquina (instalado, sesión, IPs y pares). Ámbito `full`: un visor remoto con `full` ya puede
+   * ejecutar lo que quiera aquí (los agentes lanzan comandos), así que verlo no le da nada nuevo, y le sirve para
+   * mostrar el estado de esa máquina. El renderer local lo usa para la bienvenida y «Este equipo».
+   */
+  tailscaleStatus: 'tailscale:status'
 } as const
 
 /**
  * Canales del anfitrión de ámbito `local`: solo los usa el main del visor de su misma máquina (rutas elegidas en
- * un diálogo nativo y parar el anfitrión). No están en `INVOKE`: el preload no los expone y el adaptador IPC no los
+ * un diálogo nativo, parar el anfitrión, la escucha por Tailscale y los códigos de emparejamiento). Por TCP nunca
+ * se llega a `local`. No están en `INVOKE`: el preload no los expone y el adaptador IPC no los
  * registra, así que el renderer no puede llamarlos.
  */
 export const HOST_LOCAL_INVOKE = {
@@ -193,7 +211,19 @@ export const HOST_LOCAL_INVOKE = {
    * Estado del proceso del anfitrión: pid, versión y compilación, desde cuándo, visores y trabajo vivo. Para
    * confirmar «Parar este equipo» y para ver si el anfitrión es de otra compilación que el visor.
    */
-  hostStatus: 'host:status'
+  hostStatus: 'host:status',
+  // Escucha por Tailscale y códigos de emparejamiento: nunca por la red (un visor remoto no puede abrir la puerta
+  // a otros ni ver el código).
+  /** Configuración (`host.json`) y estado de la escucha por Tailscale. */
+  listenGet: 'listen:get',
+  /** Activa o desactiva la escucha (o cambia el puerto) y devuelve el estado tras intentarlo. */
+  listenSet: 'listen:set',
+  /** Código de emparejamiento nuevo (5 min, un uso); anula el anterior. */
+  pairCreate: 'pair:create',
+  /** Anula el código activo. false si no había ninguno. */
+  pairCancel: 'pair:cancel',
+  /** El código activo (para volver a mostrarlo); null si no hay o caducó. */
+  pairActive: 'pair:active'
 } as const
 
 /** Canales del visor con respuesta: los atiende siempre el main de la ventana. */
@@ -228,7 +258,12 @@ export const CLIENT_INVOKE = {
   /** Abre la descarga o la página de la última comprobación; la URL la pone main. */
   updatesOpen: 'updates:open',
   /** Descarga la versión nueva, cierra la app, la descomprime encima y la vuelve a abrir. Solo si `canInstall`. */
-  updatesInstall: 'updates:install'
+  updatesInstall: 'updates:install',
+  /**
+   * «Parar este equipo»: si hay agentes o servidores en marcha, main lo confirma con un diálogo nativo; después
+   * para el anfitrión de esta máquina (`host:stop`) y cierra la app. false si se cancela.
+   */
+  machineStop: 'machine:stop'
 } as const
 
 /** Canales renderer → main con respuesta: unión de los dos lados. */
@@ -264,7 +299,13 @@ export const HOST_EVENT = {
   setupUpdate: 'setup:update',
   configChanged: 'config:changed',
   /** Cambió algo de las cuentas: alta, baja, nombre, sesión, límites, global o fijadas. */
-  accountsChanged: 'accounts:changed'
+  accountsChanged: 'accounts:changed',
+  /** Cambió la configuración o el estado de la escucha por Tailscale (solo al visor local). */
+  listenChanged: 'listen:changed',
+  /** Cambió el código de emparejamiento: creado, usado o anulado. Sin el código (solo al visor local). */
+  pairChanged: 'pair:changed',
+  /** Se emparejó o se quitó un dispositivo: la lista nueva (sin `lastSeenAt` al momento: eso no avisa). */
+  devicesChanged: 'devices:changed'
 } as const
 
 /** Eventos del visor: los emite el main de la ventana. */
@@ -273,7 +314,9 @@ export const CLIENT_EVENT = {
   focusAgent: 'agent:focus',
   /** Hay una versión nueva (como mucho una vez por versión y por arranque). */
   updateAvailable: 'update:available',
-  updateProgress: 'update:progress'
+  updateProgress: 'update:progress',
+  /** Se perdió (o volvió) la conexión con el anfitrión de esta máquina. */
+  machineStatus: 'machine:status'
 } as const
 
 /** Canales main → renderer: unión de los dos lados. */
@@ -359,6 +402,9 @@ export interface HostInvokeContract {
   [HOST_INVOKE.accountSetDefault]: { args: [accountId: string]; result: AccountsState }
   [HOST_INVOKE.accountSetSpace]: { args: [spaceId: string, accountId: string | null]; result: AccountsState }
   [HOST_INVOKE.accountSetRepo]: { args: [projectPath: string, accountId: string | null]; result: AccountsState }
+  [HOST_INVOKE.devicesList]: { args: []; result: PairedDevice[] }
+  [HOST_INVOKE.devicesRevoke]: { args: [deviceId: string]; result: PairedDevice[] }
+  [HOST_INVOKE.tailscaleStatus]: { args: []; result: TailscaleResult }
 }
 
 /** Argumentos y resultado de cada canal del anfitrión de ámbito `local`. */
@@ -367,6 +413,11 @@ export interface HostLocalInvokeContract {
   [HOST_LOCAL_INVOKE.projectAddPath]: { args: [spaceId: string, path: string]; result: ProjectAddResult }
   [HOST_LOCAL_INVOKE.hostStop]: { args: [options?: HostStopOptions]; result: void }
   [HOST_LOCAL_INVOKE.hostStatus]: { args: []; result: HostStatus }
+  [HOST_LOCAL_INVOKE.listenGet]: { args: []; result: ListenInfo }
+  [HOST_LOCAL_INVOKE.listenSet]: { args: [patch: ListenPatch]; result: ListenInfo }
+  [HOST_LOCAL_INVOKE.pairCreate]: { args: []; result: PairCodeInfo }
+  [HOST_LOCAL_INVOKE.pairCancel]: { args: []; result: boolean }
+  [HOST_LOCAL_INVOKE.pairActive]: { args: []; result: PairCodeInfo | null }
 }
 
 /** Argumentos y resultado de todo lo que despacha el anfitrión con respuesta. */
@@ -386,6 +437,7 @@ export interface ClientInvokeContract {
   [CLIENT_INVOKE.updatesCheck]: { args: []; result: UpdateCheckResult }
   [CLIENT_INVOKE.updatesOpen]: { args: [kind: UpdateOpenKind]; result: void }
   [CLIENT_INVOKE.updatesInstall]: { args: []; result: void }
+  [CLIENT_INVOKE.machineStop]: { args: []; result: boolean }
 }
 
 /** Argumentos y resultado de cada canal invoke (los dos lados). */
@@ -411,12 +463,16 @@ export interface HostEventContract {
   [HOST_EVENT.setupUpdate]: SetupTaskInfo
   [HOST_EVENT.configChanged]: ConfigChangedEvent
   [HOST_EVENT.accountsChanged]: AccountsState
+  [HOST_EVENT.listenChanged]: ListenInfo
+  [HOST_EVENT.pairChanged]: PairChangedEvent
+  [HOST_EVENT.devicesChanged]: PairedDevice[]
 }
 
 export interface ClientEventContract {
   [CLIENT_EVENT.focusAgent]: string
   [CLIENT_EVENT.updateAvailable]: UpdateCheckResult
   [CLIENT_EVENT.updateProgress]: UpdateProgress
+  [CLIENT_EVENT.machineStatus]: MachineStatusEvent
 }
 
 export type EventContract = HostEventContract & ClientEventContract
@@ -433,6 +489,10 @@ export interface OrquestaApi {
     /** Versión y sistema del visor. */
     info(): Promise<ClientInfo>
     setBadge(count: number, pngDataUrl: string | null): Promise<void>
+    /** «Parar este equipo» (main confirma si hay trabajo vivo y luego cierra la app). false si se cancela. */
+    stopMachine(): Promise<boolean>
+    /** Conexión con el anfitrión de esta máquina (se pierde si se cae o se reinicia). */
+    onMachineStatus(listener: (event: MachineStatusEvent) => void): () => void
   }
   /** La máquina de esta ventana (su anfitrión). */
   host: {

@@ -23,7 +23,10 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
+import { DEVICE_ID_PATTERN } from '@shared/protocol'
 import type { ClientKind } from '@shared/protocol'
+import { REMOTE_SCOPES } from '@shared/types'
+import type { PairedDevice, RemoteScope, TailscaleIdentity } from '@shared/types'
 import { writeFileAtomic } from '../store/appStore'
 import type { AuditSink } from './audit'
 import { normalizeOrigin } from './pairing'
@@ -31,40 +34,19 @@ import { normalizeOrigin } from './pairing'
 export const DEVICES_FILE = 'devices.json'
 export const DEVICES_BAD_SUFFIX = '.bad'
 export const DEVICES_VERSION = 1
-/** Ámbitos que puede tener un dispositivo remoto (nunca `local`). */
-export const REMOTE_SCOPES = ['full', 'respond', 'view'] as const
-export type RemoteScope = (typeof REMOTE_SCOPES)[number]
+/** Ámbitos que puede tener un dispositivo remoto (nunca `local`). Van en el contrato (`devices:list`). */
+export { REMOTE_SCOPES }
+export type { PairedDevice, RemoteScope, TailscaleIdentity }
 export const DEVICE_TOKEN_BYTES = 32
 /** Como mucho una escritura de `lastSeenAt` por dispositivo en este tiempo. */
 export const LAST_SEEN_WRITE_INTERVAL_MS = 60_000
 const SAVE_DELAY_MS = 2000
 export const DEVICE_NAME_MAX = 100
 const TAILSCALE_FIELD_MAX = 200
-/** El `deviceId` del visor (un UUID en la práctica). */
-const DEVICE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 const TOKEN_HASH_PATTERN = /^[0-9a-f]{64}$/
 /** Un token mide 43 caracteres; algo mucho más largo no se molesta en hashearlo. */
 const MAX_TOKEN_LENGTH = 256
 const DEFAULT_DEVICE_NAME = 'Dispositivo sin nombre'
-
-/** Nodo y usuario de Tailscale del dispositivo (de `tailscale whois <ip>` al emparejar). */
-export interface TailscaleIdentity {
-  node: string
-  login: string
-}
-
-/** Un dispositivo emparejado, sin su hash: lo que puede ver la interfaz. */
-export interface PairedDevice {
-  id: string
-  name: string
-  kind: ClientKind
-  scope: RemoteScope
-  /** ISO: cuándo se emitió su token vigente. */
-  createdAt: string
-  /** ISO: última conexión aceptada (al emparejar, la misma que `createdAt`). */
-  lastSeenAt: string
-  tailscale: TailscaleIdentity | null
-}
 
 export interface PairRequest {
   /** El `deviceId` del visor (mensaje `pair`). */

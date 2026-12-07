@@ -8,6 +8,7 @@ import {
   findTailscaleCli,
   isAllowedBindAddress,
   isLoopback,
+  isNodeScript,
   isTailscaleAddress,
   listenAddresses,
   normalizeIp,
@@ -200,6 +201,24 @@ describe('createTailscale (execFile falso)', () => {
     expect(await ts.whois('--help')).toBeNull()
     expect(calls).toHaveLength(1)
   })
+
+  it('CLI fija (pruebas): sin buscarla; si es un script, con Node y ELECTRON_RUN_AS_NODE', async () => {
+    expect(isNodeScript('C:\\x\\fake-tailscale.mjs')).toBe(true)
+    expect(isNodeScript('/x/fake.cjs')).toBe(true)
+    expect(isNodeScript('C:\\Program Files\\Tailscale\\tailscale.exe')).toBe(false)
+    const calls: Array<{ file: string; args: string[]; env?: NodeJS.ProcessEnv }> = []
+    const execFile: ExecFileFn = async (file, args, o) => {
+      calls.push({ file, args, env: o.env })
+      return { stdout: JSON.stringify({ BackendState: 'Stopped' }), stderr: '' }
+    }
+    const script = createTailscale({ execFile, exists: () => false, cliPath: '/e2e/fake.mjs', nodePath: '/node', env: { A: '1' } })
+    expect(script.findCli()).toBe('/e2e/fake.mjs')
+    expect(await script.status()).toEqual({ kind: 'stopped' })
+    expect(calls[0]).toEqual({ file: '/node', args: ['/e2e/fake.mjs', 'status', '--json'], env: { A: '1', ELECTRON_RUN_AS_NODE: '1' } })
+    const exe = createTailscale({ execFile, exists: () => false, cliPath: '/opt/tailscale', env: { A: '1' } })
+    await exe.status()
+    expect(calls[1]).toEqual({ file: '/opt/tailscale', args: ['status', '--json'], env: { A: '1' } })
+  })
 })
 
 describe('con el tailscale falso de verdad', () => {
@@ -268,6 +287,13 @@ describe('con el tailscale falso de verdad', () => {
 
   it('whois por defecto', async () => {
     expect((await client().whois('127.0.0.1'))?.userLogin).toBe('fake@example.com')
+  })
+
+  it('con `cliPath` al .mjs y el execFile de verdad (lo que hace ORQUESTA_TAILSCALE_CLI)', async () => {
+    const f = writeState({ status: { BackendState: 'Running', Self: { TailscaleIPs: ['127.0.0.1'] } } })
+    const ts = createTailscale({ cliPath: script, env: { ...process.env, ORQUESTA_FAKE_TAILSCALE_STATE: f }, timeoutMs: 15000 })
+    const r = await ts.status()
+    expect(r.kind === 'running' && listenAddresses(r.status)).toEqual(['127.0.0.1'])
   })
 
   it('NeedsLogin desde el archivo', async () => {

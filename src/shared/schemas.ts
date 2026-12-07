@@ -27,6 +27,7 @@ import {
   type InvokeContract,
   type SendContract
 } from './ipc'
+import { DEVICE_ID_PATTERN } from './protocol'
 import {
   ACCOUNT_NAME_MAX,
   ACCOUNT_PROVIDERS,
@@ -48,6 +49,7 @@ import {
   type HostSettings,
   type HostStopOptions,
   type LaunchRequest,
+  type ListenPatch,
   SETUP_TASKS,
   UPDATE_OPEN_KINDS,
   type Space
@@ -228,6 +230,14 @@ export const HostSettingsPatchSchema: z.ZodType<Partial<HostSettings>> = z.objec
 
 /** Opciones de «Parar este equipo» (`host:stop`). */
 export const HostStopOptionsSchema: z.ZodType<HostStopOptions> = z.object({ forUpdate: z.boolean().optional() }).strict()
+
+/** Escucha por Tailscale (`listen:set`): puerto 0 = uno libre cualquiera (pruebas). */
+export const ListenPatchSchema: z.ZodType<ListenPatch> = z
+  .object({ enabled: z.boolean().optional(), port: z.int().min(0).max(65535).optional() })
+  .strict()
+
+/** `deviceId` de un dispositivo emparejado (el que mandó su visor en `pair`). */
+export const DeviceIdSchema = z.string().regex(DEVICE_ID_PATTERN, 'Identificador de dispositivo no válido')
 
 // ── Fase 3: servidores de desarrollo ──
 
@@ -547,7 +557,10 @@ export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.accountSetDefault]: z.tuple([IdSchema]),
   [HOST_INVOKE.accountSetSpace]: z.tuple([IdSchema, IdSchema.nullable()]),
   // La ruta se comprueba en main contra los repos de los spaces (`findRegisteredRepo`), como en el resto.
-  [HOST_INVOKE.accountSetRepo]: z.tuple([PathSchema, IdSchema.nullable()])
+  [HOST_INVOKE.accountSetRepo]: z.tuple([PathSchema, IdSchema.nullable()]),
+  [HOST_INVOKE.devicesList]: z.tuple([]),
+  [HOST_INVOKE.devicesRevoke]: z.tuple([DeviceIdSchema]),
+  [HOST_INVOKE.tailscaleStatus]: z.tuple([])
 }
 
 /** Canales de ámbito `local` (visor de esta máquina): las rutas salen de su diálogo nativo (ya absolutas). */
@@ -556,7 +569,12 @@ export const hostLocalInvokeArgSchemas: DispatchArgSchemas<HostLocalInvokeChanne
   [HOST_LOCAL_INVOKE.projectAddPath]: z.tuple([IdSchema, PathSchema]),
   // Sin argumentos sigue valiendo. Por el protocolo va en JSON: `[undefined]` llega como `[null]` y no vale.
   [HOST_LOCAL_INVOKE.hostStop]: z.tuple([HostStopOptionsSchema.optional()]),
-  [HOST_LOCAL_INVOKE.hostStatus]: z.tuple([])
+  [HOST_LOCAL_INVOKE.hostStatus]: z.tuple([]),
+  [HOST_LOCAL_INVOKE.listenGet]: z.tuple([]),
+  [HOST_LOCAL_INVOKE.listenSet]: z.tuple([ListenPatchSchema]),
+  [HOST_LOCAL_INVOKE.pairCreate]: z.tuple([]),
+  [HOST_LOCAL_INVOKE.pairCancel]: z.tuple([]),
+  [HOST_LOCAL_INVOKE.pairActive]: z.tuple([])
 }
 
 /** Todo lo que despacha el anfitrión con respuesta (lo del renderer y lo de ámbito `local`). */
@@ -578,7 +596,8 @@ export const clientInvokeArgSchemas: ArgSchemas<ClientInvokeChannel> = {
   [CLIENT_INVOKE.setBadge]: z.tuple([z.int().min(0).max(999), BadgeImageSchema.nullable()]),
   [CLIENT_INVOKE.updatesCheck]: z.tuple([]),
   [CLIENT_INVOKE.updatesOpen]: z.tuple([z.enum(UPDATE_OPEN_KINDS)]),
-  [CLIENT_INVOKE.updatesInstall]: z.tuple([])
+  [CLIENT_INVOKE.updatesInstall]: z.tuple([]),
+  [CLIENT_INVOKE.machineStop]: z.tuple([])
 }
 
 /** Validación de los argumentos de cada canal invoke (los dos lados). */

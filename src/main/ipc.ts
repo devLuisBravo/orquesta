@@ -1,6 +1,9 @@
-// Adaptador IPC de la ventana. Solo se atiende a nuestra ventana. Los canales del visor se resuelven aquí
-// (validados con zod); los del anfitrión pasan tal cual a `host.dispatch`/`host.send` con ámbito `local`, que
-// valida canal, ámbito y argumentos.
+// Adaptador IPC de la ventana. Solo se atiende a nuestra ventana.
+// - Canales del visor (`CLIENT_INVOKE`): se resuelven aquí, en el main de la ventana (validados con zod).
+// - Canales del anfitrión (`HOST_INVOKE`, `HOST_SEND`): van al anfitrión de esta máquina por la conexión local
+//   (`client/localHost.ts`, ámbito `local`), que los valida en el otro lado. Los de ámbito `local`
+//   (`HOST_LOCAL_INVOKE`) no se registran: solo los llama este main, tras un diálogo nativo o para parar el anfitrión.
+// El renderer nunca manda rutas ni ve el token local.
 
 import { resolve } from 'node:path'
 import { clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron'
@@ -16,13 +19,13 @@ import type {
 } from '@shared/ipc'
 import { clientInvokeArgSchemas } from '@shared/schemas'
 import type { ClientInfo, ClientPrefs } from '@shared/types'
-import type { Host } from './host/createHost'
+import type { LocalHost } from './client/localHost'
 import { errorMessage } from './host/dispatch'
 import { nativeThemeSource } from './store/appStore'
 import type { UpdateChecker } from './updates/updateChecker'
 import type { UpdateInstaller } from './updates/updateInstaller'
 
-/** Dónde guarda el visor sus preferencias (hoy en `orquesta.json`; luego en `client.json`). */
+/** Dónde guarda el visor sus preferencias (`client.json`, ver `client/clientStore.ts`). */
 export interface ClientPrefsStore {
   getClientPrefs(): ClientPrefs
   setClientPrefs(patch: Partial<ClientPrefs>): ClientPrefs
@@ -38,10 +41,9 @@ export interface ClientIpcDeps {
   updates: Pick<UpdateChecker, 'check' | 'open'>
   /** «Actualizar ahora» (ZIP portátil de Windows). */
   installer: Pick<UpdateInstaller, 'install'>
+  /** «Parar este equipo»: confirma si hay trabajo vivo, para el anfitrión y cierra la app. false si se cancela. */
+  stopMachine(): Promise<boolean>
 }
-
-/** El anfitrión de esta máquina (hoy en este mismo proceso). */
-export type LocalHost = Pick<Host, 'dispatch' | 'send'>
 
 export interface IpcDeps extends ClientIpcDeps {
   host: LocalHost
@@ -78,32 +80,32 @@ function handleClient<C extends ClientInvokeChannel>(
   })
 }
 
-/** Llama al anfitrión local con ámbito `local` y devuelve el valor (o lanza con su mensaje). */
+/** Llama al anfitrión de esta máquina y devuelve el valor (o lanza con su mensaje). */
 async function callHost<C extends HostDispatchChannel>(
   host: LocalHost,
   channel: C,
   args: HostDispatchContract[C]['args']
 ): Promise<HostDispatchContract[C]['result']> {
-  const result = await host.dispatch(channel, args, 'local')
+  const result = await host.dispatch(channel, args)
   if (!result.ok) throw new HostCallError(result.error)
   return result.value
 }
 
 /**
  * Canales del anfitrión que usa el renderer: solo `HOST_INVOKE` y `HOST_SEND`. Los de `HOST_LOCAL_INVOKE` no se
- * registran: solo los llama este main, tras un diálogo nativo.
+ * registran: solo los llama este main.
  */
 export function registerHostIpc(getWindow: () => BrowserWindow | null, host: LocalHost): void {
   for (const channel of Object.values(HOST_INVOKE)) {
     ipcMain.handle(channel, async (event, ...raw: unknown[]): Promise<IpcResult<unknown>> => {
       if (!isFromOurWindow(event, getWindow)) return { ok: false, error: 'Origen no permitido' }
-      return host.dispatch(channel, raw, 'local')
+      return host.dispatch(channel, raw)
     })
   }
   for (const channel of Object.values(HOST_SEND)) {
     ipcMain.on(channel, (event, ...raw: unknown[]) => {
       if (!isFromOurWindow(event, getWindow)) return
-      host.send(channel, raw, 'local')
+      host.send(channel, raw)
     })
   }
 }
@@ -171,9 +173,11 @@ export function registerClientIpc(deps: ClientIpcDeps, host: LocalHost): void {
   handleClient(INVOKE.updatesOpen, getWindow, (kind) => deps.updates.open(kind))
   // Solo se descarga el ZIP de la última comprobación (github.com/.../releases/download/) y se descomprime.
   handleClient(INVOKE.updatesInstall, getWindow, () => deps.installer.install())
+
+  handleClient(INVOKE.machineStop, getWindow, () => deps.stopMachine())
 }
 
-/** Los dos lados en el mismo proceso (hasta que el anfitrión corra aparte). */
+/** Los canales de la ventana: los del anfitrión (por la conexión local) y los del visor. */
 export function registerIpc(deps: IpcDeps): void {
   registerHostIpc(deps.getWindow, deps.host)
   registerClientIpc(deps, deps.host)

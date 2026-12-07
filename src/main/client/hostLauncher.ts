@@ -12,10 +12,16 @@
 // se espera a que salga o borre el lock (tope `stopWaitMs`, 35 s, por encima de los 30 s de su parada) y solo
 // entonces se lanza otro. Si mientras tanto aparece uno escuchando (lo lanzó otro visor), vale ese.
 //
+// En Windows se lanza con `Start-Process` de PowerShell (`spawnWithoutHandles`): `spawn` de Node hace heredar al
+// hijo todos los handles heredables del visor, y si a la ventana la lanzó otro proceso con su salida en pipes
+// (Playwright, una terminal que la captura, CI), el anfitrión los tendría abiertos mientras viva y ese proceso no
+// vería terminar nunca a la ventana.
+//
 // No usa Electron (todo llega por dependencias, para probarlo sin procesos reales).
 
 import { spawn as nodeSpawn } from 'node:child_process'
 import type { SpawnOptions } from 'node:child_process'
+import { win32 } from 'node:path'
 import { checkHostLock as realCheckHostLock } from '../host/hostLock'
 import type { HostLock, HostLockState } from '../host/hostLock'
 import { hostLogPaths } from '../host/hostLog'
@@ -77,9 +83,64 @@ export class HostLaunchError extends Error {
   }
 }
 
+/** Un argumento en la línea de órdenes de Windows (las reglas de `CommandLineToArgvW` y del CRT). */
+export function quoteWindowsArg(arg: string): string {
+  if (arg !== '' && !/[\s"]/.test(arg)) return arg
+  // Las barras antes de una comilla (o del final) se doblan; la comilla se escapa.
+  return `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`
+}
+
+/** Script de PowerShell que lanza `command args` sin heredar handles y sin ventana. */
+export function startProcessScript(command: string, args: readonly string[]): string {
+  const literal = (value: string): string => `'${value.replace(/'/g, "''")}'`
+  const commandLine = args.map(quoteWindowsArg).join(' ')
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    // Si Orquesta se abrió desde PowerShell 7, su PSModulePath llega hasta aquí y Windows PowerShell podría cargar
+    // el Microsoft.PowerShell.Management de PS7 (como pasó con Expand-Archive en update.ps1): se carga el propio,
+    // con una ruta literal (sin Join-Path, que es de ese mismo módulo).
+    `try { Import-Module "$PSHOME\\Modules\\Microsoft.PowerShell.Management\\Microsoft.PowerShell.Management.psd1" -Force } catch {}`,
+    `Start-Process -FilePath ${literal(command)}${commandLine ? ` -ArgumentList ${literal(commandLine)}` : ''} -WindowStyle Hidden`
+  ].join('\n')
+}
+
+export interface SpawnWithoutHandlesDeps {
+  spawn(command: string, args: readonly string[], options: SpawnOptions): LaunchedChild
+  /** `%SystemRoot%` (para la ruta de `powershell.exe`). */
+  systemRoot: string
+}
+
+/**
+ * Lanza `command args` (Windows) con `Start-Process`, que usa ShellExecute y no hereda handles. El entorno es el de
+ * `options.env` (el de PowerShell pasa al proceso que lanza); `detached` y `stdio` no aplican. Cuesta lo que tarda
+ * PowerShell en arrancar (~0,5 s), solo cuando hay que lanzar el anfitrión. El proceso devuelto es PowerShell: sale
+ * con 0 en cuanto el anfitrión está lanzado (para `ensureHost`, como un anfitrión que se encontró otro escuchando:
+ * sigue esperando al lock; si el anfitrión cae al arrancar, lo dice el tope de espera con la ruta de su log) y con
+ * otro código si no lo pudo lanzar.
+ */
+export function spawnWithoutHandles(
+  command: string,
+  args: readonly string[],
+  options: SpawnOptions,
+  deps: SpawnWithoutHandlesDeps = {
+    spawn: (c, a, o) => nodeSpawn(c, [...a], o),
+    systemRoot: process.env['SystemRoot'] ?? 'C:\\Windows'
+  }
+): LaunchedChild {
+  const script = startProcessScript(command, args)
+  const powershell = win32.join(deps.systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const encoded = Buffer.from(script, 'utf16le').toString('base64')
+  return deps.spawn(
+    powershell,
+    ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+    { env: options.env, windowsHide: true, stdio: 'ignore' }
+  )
+}
+
 const defaultDeps: HostLauncherDeps = {
   checkHostLock: (userDataDir) => realCheckHostLock(userDataDir),
-  spawn: (command, args, options) => nodeSpawn(command, [...args], options),
+  spawn: (command, args, options) =>
+    process.platform === 'win32' ? spawnWithoutHandles(command, args, options) : nodeSpawn(command, [...args], options),
   now: () => Date.now(),
   sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
   env: process.env

@@ -1,16 +1,47 @@
-// Cáscara del visor: ventana, tema, notificaciones e insignia, diálogos, actualizador y ciclo de vida. Todo lo de
-// esta máquina (spaces, agentes, cuentas, servidores, config, hooks) es del anfitrión (`host/createHost.ts`),
-// que hoy corre en este mismo proceso: sus eventos van a la ventana y sus canales llegan por `ipc.ts`.
+// Cáscara del visor: ventana, tema, notificaciones e insignia, diálogos, actualizador, ciclo de vida y la conexión
+// con el anfitrión de esta máquina. Todo lo de la máquina (spaces, agentes, cuentas, servidores, config, hooks) es
+// del anfitrión, que corre en su propio proceso (`out/main/host.js`) y sobrevive a la ventana.
+//
+// - Arranque: preferencias del visor (`client.json`) → `ensureHost` (lo lanza si no está) → conexión local con el
+//   token local → `welcome` y comprobación de versión (`client/localMachine.ts`) → solo entonces la ventana. Si el
+//   anfitrión no arranca: diálogo con el error y la ruta de `logs/host.log`, y se sale.
+// - Canales del anfitrión por la conexión (`ipc.ts` + `client/localHost.ts`), terminales por suscripción
+//   (`client/terminalBridge.ts`), sus eventos a la ventana tal cual y los avisos también a las notificaciones del
+//   sistema (`client/agentDirectory.ts`). El sonido lo pone el renderer con las preferencias del visor.
+// - Conexión caída: franja «Sin conexión…» (`machineStatus`), se relanza el anfitrión si hace falta y, al volver,
+//   se recarga el renderer.
+// - Cerrar la ventana cierra solo el visor (decisión 3): el anfitrión y sus agentes siguen. La primera vez con
+//   trabajo vivo, un aviso. «Parar este equipo» y «Actualizar ahora» paran el anfitrión a propósito.
 
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, nativeTheme, session, shell } from 'electron'
-import { CLIENT_EVENT, HOST_EVENT } from '@shared/ipc'
+import type { MessageBoxOptions } from 'electron'
+import treeKill from 'tree-kill'
+import { CLIENT_EVENT, HOST_EVENT, HOST_INVOKE } from '@shared/ipc'
 import type { EventContract, HostEventChannel, HostEventContract } from '@shared/ipc'
-import type { Platform } from '@shared/types'
-import { createHost } from './host/createHost'
+import type { AgentAlert, AgentInfo, Platform } from '@shared/types'
+import { BUILD_ID } from './buildInfo'
+import { AgentDirectory } from './client/agentDirectory'
+import { ClientStore } from './client/clientStore'
+import { ensureHost, HostLaunchError } from './client/hostLauncher'
+import { createLocalHost } from './client/localHost'
+import { HostRestartDeclinedError, LocalMachine, liveWorkCount } from './client/localMachine'
+import type { RestartChoice, RestartPrompt } from './client/localMachine'
+import { MachineConnection } from './client/machineConnection'
+import { TerminalBridge } from './client/terminalBridge'
+import {
+  BACKGROUND_NOTICE_BUTTONS,
+  backgroundNoticeText,
+  restartPromptText,
+  STOP_MACHINE_BUTTONS,
+  stopMachineText
+} from './client/viewerTexts'
+import { pidAlive, readHostLock, readLocalToken } from './host/hostLock'
+import { hostLogPaths } from './host/hostLog'
+import { localEndpoint } from './host/localEndpoint'
 import { registerIpc } from './ipc'
 import { appUserModelId, Notifier } from './notify'
 import { ensureStartMenuShortcut } from './startMenu'
@@ -19,17 +50,37 @@ import { parseReleasesRepo, UpdateChecker } from './updates/updateChecker'
 import { UpdateInstaller } from './updates/updateInstaller'
 import type { DownloadResponse } from './updates/updateInstaller'
 
+/** Lo que se espera a `host:status` al cerrar la ventana antes de cerrarla sin aviso. */
+const CLOSE_STATUS_TIMEOUT_MS = 3000
+
 let mainWindow: BrowserWindow | null = null
+/** La app se está cerrando a propósito (parar, actualizar, salir): la ventana se cierra sin aviso. */
 let quitting = false
 let flushed = false
+/** Conexión con el anfitrión (para la franja de un renderer que se recarga sin ella). */
+let hostOnline = true
+let clientStore: ClientStore | null = null
+
+const userDataDir = app.getPath('userData')
 
 function platformName(): Platform {
   const p = process.platform
   return p === 'win32' || p === 'darwin' || p === 'linux' ? p : 'other'
 }
 
+function liveWindow(): BrowserWindow | null {
+  return mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+}
+
 function send<C extends keyof EventContract>(channel: C, payload: EventContract[C]): void {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload)
+  liveWindow()?.webContents.send(channel, payload)
+}
+
+/** Diálogo nativo sobre la ventana (o suelto, si aún no hay). */
+async function messageBox(options: MessageBoxOptions): Promise<number> {
+  const win = liveWindow()
+  const { response } = win ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
+  return response
 }
 
 const notifier = new Notifier({
@@ -37,33 +88,127 @@ const notifier = new Notifier({
   focusAgent: (agentId) => send(CLIENT_EVENT.focusAgent, agentId)
 })
 
-/**
- * Eventos del anfitrión: van a la ventana y, los avisos, también a las notificaciones del sistema. El sonido lo
- * pone el renderer con las preferencias del visor.
- */
-function onHostEvent<C extends HostEventChannel>(channel: C, payload: HostEventContract[C]): void {
-  send(channel, payload as EventContract[C])
-  if (channel !== HOST_EVENT.agentAlert) return
-  const alert = payload as HostEventContract[typeof HOST_EVENT.agentAlert]
+// ── Conexión con el anfitrión de esta máquina ──────────────────────────────────────────────────────────────
+
+const connection = new MachineConnection({
+  // El del lock (lo escribe el anfitrión al escuchar); si aún no hay, el de esta carpeta de datos.
+  endpoint: async () => (await readHostLock(userDataDir))?.endpoint ?? localEndpoint(userDataDir),
+  token: async () => {
+    const token = await readLocalToken(userDataDir)
+    if (!token) throw new Error('Aún no está el token local del anfitrión.')
+    return token
+  },
+  client: { kind: 'desktop', version: app.getVersion() }
+})
+
+const terminals = new TerminalBridge({ connection, emit: (channel, payload) => send(channel, payload) })
+const localHost = createLocalHost(connection, terminals)
+
+const agents = new AgentDirectory({
+  listAgents: async () => {
+    const result = await connection.invoke(HOST_INVOKE.agentsList, [])
+    return result.ok ? result.value : null
+  }
+})
+
+async function notifyAlert(alert: AgentAlert): Promise<void> {
   try {
-    const info = host.agentInfo(alert.agentId)
+    const info = await agents.resolve(alert.agentId)
     if (info) notifier.alert(info, alert.kind)
   } catch (error) {
     console.error('[notify] No se pudo mostrar el aviso:', error)
   }
 }
 
-// El anfitrión de esta máquina, en este mismo proceso.
-const host = createHost({
-  userDataDir: app.getPath('userData'),
-  appVersion: app.getVersion(),
-  platform: process.platform,
-  runtime: 'electron-node',
-  execPath: process.execPath,
-  emit: onHostEvent,
-  // Para retener un `PermissionRequest` hace falta la ventana abierta (y que la app no se esté cerrando).
-  canHoldRequests: () => !quitting && !!mainWindow && !mainWindow.isDestroyed()
+/** Eventos del anfitrión: a la ventana tal cual; los avisos, también a las notificaciones del sistema. */
+connection.onEvent((channel: HostEventChannel, payload: unknown) => {
+  send(channel, payload as HostEventContract[HostEventChannel])
+  if (channel === HOST_EVENT.agentUpdate) agents.update(payload as AgentInfo)
+  else if (channel === HOST_EVENT.agentAlert) void notifyAlert(payload as AgentAlert)
+  else if (channel === HOST_EVENT.serverRemoved && typeof payload === 'string') terminals.release('proc', payload)
 })
+
+// Tras cada `welcome`, la lista de agentes para el texto de las notificaciones.
+connection.onStatus((status) => {
+  if (status === 'online') void agents.seed()
+})
+
+async function askRestart(prompt: RestartPrompt): Promise<RestartChoice> {
+  const text = restartPromptText(prompt)
+  const response = await messageBox({
+    type: 'warning',
+    title: text.title,
+    message: text.message,
+    detail: text.detail,
+    buttons: text.buttons,
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true
+  })
+  return text.choices[response] ?? text.choices[1] ?? 'later'
+}
+
+const machine = new LocalMachine({
+  connection,
+  buildId: BUILD_ID,
+  ensureHost: () => ensureHost({ userDataDir, execPath: process.execPath, hostScript: join(__dirname, 'host.js') }),
+  readLock: () => readHostLock(userDataDir),
+  pidAlive,
+  killTree: (pid) =>
+    new Promise<void>((resolve, reject) => treeKill(pid, 'SIGKILL', (error) => (error ? reject(error) : resolve()))),
+  askRestart,
+  onLinkChange: (online) => {
+    hostOnline = online
+    send(CLIENT_EVENT.machineStatus, { online })
+  },
+  // Lo más robusto para dejar el estado limpio: la interfaz vuelve a cargarlo todo del anfitrión.
+  onReconnected: () => liveWindow()?.webContents.reload(),
+  onQuitRequested: () => {
+    quitting = true
+    app.quit()
+  }
+})
+
+// ── Parar este equipo ──────────────────────────────────────────────────────────────────────────────────────
+
+let stoppingMachine = false
+
+/**
+ * «Parar este equipo»: con `confirm` y trabajo vivo, lo confirma; después `host:stop` (agentes «de la última vez»,
+ * servidores parados) y se cierra la app. false si se cancela.
+ */
+async function stopMachine(confirm: boolean): Promise<boolean> {
+  if (stoppingMachine) return false
+  const status = await machine.hostStatus()
+  if (!status) throw new Error('No se pudo hablar con el anfitrión de este equipo.')
+  if (confirm && liveWorkCount(status.liveWork) > 0) {
+    const text = stopMachineText(status.liveWork)
+    const response = await messageBox({
+      type: 'warning',
+      title: text.title,
+      message: text.message,
+      detail: text.detail,
+      buttons: [...STOP_MACHINE_BUTTONS],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true
+    })
+    if (response !== 0) return false
+  }
+  stoppingMachine = true
+  try {
+    await machine.stopHost()
+  } catch (error) {
+    stoppingMachine = false
+    throw error
+  }
+  quitting = true
+  // Después de responder al renderer; `will-quit` cierra la conexión.
+  setTimeout(() => app.quit(), 50)
+  return true
+}
+
+// ── Actualizador ───────────────────────────────────────────────────────────────────────────────────────────
 
 /** `orquesta.releasesRepo` del package.json de la app (va en el asar). null = sin aviso de versiones. */
 function readReleasesRepo(): string | null {
@@ -80,7 +225,7 @@ const updates = new UpdateChecker({
   currentVersion: app.getVersion(),
   platform: process.platform,
   fetch: (url, init) => fetch(url, init),
-  isAutoEnabled: () => host.clientPrefs.getClientPrefs().checkUpdates,
+  isAutoEnabled: () => clientStore?.getClientPrefs().checkUpdates ?? false,
   emitAvailable: (result) => send(CLIENT_EVENT.updateAvailable, result),
   openExternal: (url) => shell.openExternal(url),
   canInstall: (update) => installer.canInstall(update)
@@ -93,6 +238,7 @@ const installer: UpdateInstaller = new UpdateInstaller({
   exists: existsSync,
   argv: process.argv,
   pid: process.pid,
+  hostPid: async () => (await machine.hostStatus())?.pid ?? (await readHostLock(userDataDir))?.pid ?? null,
   tmpDir: tmpdir(),
   systemRoot: process.env['SystemRoot'] ?? 'C:\\Windows',
   lastCheck: () => updates.lastResult,
@@ -103,22 +249,20 @@ const installer: UpdateInstaller = new UpdateInstaller({
   },
   emitProgress: (progress) => send(CLIENT_EVENT.updateProgress, progress),
   spawn: (file, args, options) => spawn(file, args, options),
-  // El cierre de siempre (agentes con `endedWithApp`, servidores parados), sin el diálogo de confirmación.
-  quit: () => {
+  // El anfitrión para con `forUpdate` (los agentes vivos se reanudan solos con el nuevo) y se espera a que salga:
+  // tiene abiertos `Orquesta.exe`, `app.asar` y `pty.node`. Si no sale, se termina su árbol de procesos.
+  quit: async () => {
     quitting = true
-    host
-      .closeAll()
-      .catch((error) => console.error('[updates] Error al cerrar antes de actualizar:', error))
-      .finally(() => app.quit())
+    try {
+      await machine.stopHost({ forUpdate: true, waitForExit: true })
+    } catch (error) {
+      console.error('[updates] Error al parar el anfitrión antes de actualizar:', error)
+    }
+    app.quit()
   }
 })
 
-function liveWorkMessage(agents: number, serverCount: number): string {
-  const a = agents === 1 ? '1 agente' : `${agents} agentes`
-  const s = serverCount === 1 ? '1 servidor' : `${serverCount} servidores`
-  if (agents > 0 && serverCount > 0) return `Hay ${a} y ${s} en marcha.`
-  return `Hay ${agents > 0 ? a : s} en marcha.`
-}
+// ── Ventana ────────────────────────────────────────────────────────────────────────────────────────────────
 
 function hardenSessions(): void {
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
@@ -132,29 +276,53 @@ app.on('web-contents-created', (_event, contents) => {
   contents.on('will-attach-webview', (event) => event.preventDefault())
 })
 
-async function confirmAndCloseAgents(win: BrowserWindow): Promise<boolean> {
-  const { agents: live, servers: liveServers } = host.liveWork()
-  const { response } = await dialog.showMessageBox(win, {
-    type: 'warning',
-    title: 'Salir de Orquesta',
-    message: liveWorkMessage(live, liveServers),
-    detail:
-      'Si sales, se cerrará todo: primero se intenta una salida limpia y, si no responden, se terminan. Los worktrees se conservan.',
-    buttons: [live > 0 ? 'Cerrar agentes y salir' : 'Parar servidores y salir', 'Cancelar'],
-    defaultId: 1,
-    cancelId: 1,
-    noLink: true
-  })
-  if (response !== 0) return false
-  await host.closeAll()
-  return true
-}
-
 /** Icono propio: en Windows el .exe empaquetado es el electron.exe oficial (ver build/afterPack.cjs). */
 function appIconPath(): string | null {
   const file = process.platform === 'win32' ? 'icon.ico' : 'icon.png'
   const path = app.isPackaged ? join(process.resourcesPath, file) : join(app.getAppPath(), 'build', file)
   return existsSync(path) ? path : null
+}
+
+/** `host:status` con tope: un anfitrión que no contesta no deja la ventana sin cerrar. */
+async function hostStatusWithin(ms: number): Promise<Awaited<ReturnType<LocalMachine['hostStatus']>>> {
+  let timer: NodeJS.Timeout | null = null
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms)
+  })
+  try {
+    return await Promise.race([machine.hostStatus(), timeout])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+/**
+ * Antes de cerrar la ventana por primera vez con agentes o servidores en marcha: «Tus agentes siguen trabajando en
+ * segundo plano», con «Entendido» y «Parar este equipo». Se apunta en `client.json` y no vuelve a salir.
+ * Devuelve true si la ventana se puede cerrar ya (false: «Parar este equipo» ya está cerrando la app).
+ */
+async function backgroundNotice(): Promise<boolean> {
+  const status = await hostStatusWithin(CLOSE_STATUS_TIMEOUT_MS)
+  if (!status || liveWorkCount(status.liveWork) === 0 || !clientStore) return true
+  clientStore.markBackgroundNoticeShown()
+  const text = backgroundNoticeText(status.liveWork)
+  const response = await messageBox({
+    type: 'info',
+    title: text.title,
+    message: text.message,
+    detail: text.detail,
+    buttons: [...BACKGROUND_NOTICE_BUTTONS],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true
+  })
+  if (response !== 1) return true
+  try {
+    return !(await stopMachine(false))
+  } catch (error) {
+    console.error('[app] No se pudo parar este equipo:', error)
+    return true
+  }
 }
 
 function createWindow(): void {
@@ -184,29 +352,35 @@ function createWindow(): void {
   notifier.attach(win)
 
   win.once('ready-to-show', () => win.show())
+  // Un renderer que carga (o se recarga) sin conexión también tiene que ver la franja.
+  win.webContents.on('did-finish-load', () => {
+    if (!hostOnline) send(CLIENT_EVENT.machineStatus, { online: false })
+  })
 
-  let confirming = false
+  // Cerrar la ventana cierra solo el visor: el anfitrión y sus agentes siguen.
+  let closeChecked = false
+  let checking = false
   win.on('close', (event) => {
-    if (quitting || !host.hasLiveWork()) return
+    if (quitting || closeChecked || !machine.online || clientStore?.getMarks().backgroundNoticeShown !== false) return
     event.preventDefault()
-    if (confirming) return
-    confirming = true
-    confirmAndCloseAgents(win)
-      .then((proceed) => {
-        if (!proceed) return
-        quitting = true
-        app.quit()
+    if (checking) return
+    checking = true
+    backgroundNotice()
+      .then((canClose) => {
+        if (!canClose) return
+        closeChecked = true
+        if (!win.isDestroyed()) win.close()
       })
-      .catch((error) => console.error('[app] Error al cerrar los agentes:', error))
+      .catch((error) => console.error('[app] Error al cerrar la ventana:', error))
       .finally(() => {
-        confirming = false
+        checking = false
       })
   })
 
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
-    // Sin ventana nadie puede responder en la app: lo retenido vuelve a la terminal.
-    host.releaseHeldRequests()
+    // TODO(macOS): sin ventana la app sigue abierta y conectada, así que el anfitrión sigue reteniendo los permisos
+    // hasta que caduquen; habría que soltar la conexión aquí y volver a conectar en `activate`.
   })
 
   if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
@@ -214,6 +388,19 @@ function createWindow(): void {
   } else {
     void win.loadFile(join(__dirname, '../renderer/index.html'))
   }
+}
+
+/** El anfitrión no arrancó (o no contesta): error, ruta del log y fuera. */
+function failStartup(error: unknown): void {
+  const logPath = error instanceof HostLaunchError ? error.logPath : hostLogPaths(userDataDir).file
+  const message = error instanceof Error ? error.message : String(error)
+  console.error('[app] No se pudo arrancar el anfitrión:', error)
+  dialog.showErrorBox(
+    'No se pudo arrancar Orquesta',
+    `El anfitrión de este equipo (el proceso que lleva los agentes) no arrancó.\n\n${message}\n\nRegistro: ${logPath}`
+  )
+  quitting = true
+  app.quit()
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -245,17 +432,39 @@ if (!app.requestSingleInstanceLock()) {
     } catch (error) {
       console.warn('[app] No se pudo crear el acceso del menú Inicio:', error)
     }
-    // Carga `orquesta.json` (también las preferencias del visor) y arranca cuentas, sondeo de `/usage` y hooks.
-    await host.start()
-    nativeTheme.themeSource = nativeThemeSource(host.clientPrefs.getClientPrefs().theme)
+
+    let store: ClientStore
+    try {
+      // Preferencias del visor (la primera vez, copiadas de `orquesta.json` sin tocarlo).
+      store = await ClientStore.open(userDataDir)
+    } catch (error) {
+      failStartup(error)
+      return
+    }
+    clientStore = store
+    nativeTheme.themeSource = nativeThemeSource(store.getClientPrefs().theme)
+
+    try {
+      await machine.start()
+    } catch (error) {
+      if (error instanceof HostRestartDeclinedError) {
+        quitting = true
+        app.quit()
+        return
+      }
+      failStartup(error)
+      return
+    }
+
     registerIpc({
       getWindow: () => mainWindow,
-      host,
+      host: localHost,
       setBadge: (count, pngDataUrl) => notifier.setBadge(count, pngDataUrl),
       updates,
       installer,
       clientInfo: { platform: platformName(), appVersion: app.getVersion() },
-      prefs: host.clientPrefs
+      prefs: store,
+      stopMachine: () => stopMachine(true)
     })
     createWindow()
     updates.start()
@@ -271,17 +480,14 @@ if (!app.requestSingleInstanceLock()) {
   app.on('will-quit', (event) => {
     if (flushed) return
     event.preventDefault()
+    quitting = true
     updates.stop()
-    // Cierre ordenado del anfitrión: si se sale sin pasar por la confirmación de la ventana, tampoco quedan
-    // agentes ni servidores vivos. No lanza (registra sus errores).
-    host
-      .shutdown()
-      .catch((error) => console.error('[app] Error al cerrar el anfitrión:', error))
-      .finally(() => {
-        flushed = true
-        // Diferido: si flush() ya estaba resuelto, este callback corre mientras Electron aún procesa
-        // el preventDefault de will-quit, y un app.quit() en ese momento se ignora (la app se queda colgada).
-        setImmediate(() => app.quit())
-      })
+    // Solo se cierra la conexión: el anfitrión sigue (y, sin visores, suelta lo retenido y vuelve a la terminal).
+    void Promise.allSettled([machine.close(), clientStore?.flush()]).finally(() => {
+      flushed = true
+      // Diferido: si todo ya estaba resuelto, este callback corre mientras Electron aún procesa el preventDefault
+      // de will-quit, y un app.quit() en ese momento se ignora (la app se queda colgada).
+      setImmediate(() => app.quit())
+    })
   })
 }

@@ -4,9 +4,12 @@
 //
 // Conversación:
 // 1. El visor saluda (`hello`, con el token) o se empareja (`pair`). El anfitrión responde `welcome` o `fail` y
-//    cierra. Antes de `welcome` no se atiende nada más.
+//    cierra. Antes de `welcome` no se atiende nada más. Emparejar solo se puede por TCP (Tailscale): si el código
+//    vale, el anfitrión responde `paired` con el token del dispositivo (una sola vez) y cierra; el visor vuelve a
+//    conectar con `hello` y ese token. Por TCP, `hello` solo acepta tokens de dispositivo, nunca el del visor local.
 // 2. Canales del contrato `HOST_*` de `ipc.ts`: `inv` → `res` con el mismo `id` (lo elige el visor), `send` sin
-//    respuesta y `ev` para los eventos, que van a todas las conexiones.
+//    respuesta y `ev` para los eventos, que van a todas las conexiones con el ámbito que pide cada uno
+//    (`EVENT_SCOPES` en `src/main/host/scope.ts`).
 // 3. Terminales (agentes y procesos auxiliares) solo bajo demanda: `sub` con el último `seq` visto → `buf` con lo
 //    que falta y después sus `ev` (`agent:data` / `proc:data`) en vivo, sin huecos ni duplicados. `resync` = el
 //    anfitrión cortó ese stream (cliente lento o `seq` fuera de orden): hay que volver a suscribirse.
@@ -56,12 +59,23 @@ export interface HelloMessage {
   token: string
 }
 
-/** Emparejamiento con un código (Tailscale; aún sin implementar: el anfitrión responde `fail` con `pair`). */
+/** Máximo de caracteres de `PairMessage.code` (el código tiene 6; se admiten espacios y guiones). */
+export const PAIR_CODE_INPUT_MAX = 16
+/** Máximo de caracteres de `PairMessage.deviceName`. */
+export const DEVICE_NAME_INPUT_MAX = 80
+/** `deviceId` del visor (un UUID en la práctica): letras, números, `_` y `-`, hasta 64. */
+export const DEVICE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+
+/**
+ * Emparejamiento con un código, solo por TCP (Tailscale): por el endpoint local el anfitrión responde `fail` con
+ * `pair`. Si el código no vale, `fail` con `pair` (o `rate`, con demasiados intentos desde ese origen).
+ */
 export interface PairMessage {
   t: 'pair'
   protocol: number
   minProtocol: number
   code: string
+  /** Identidad estable del visor (`client.json`): volver a emparejar con el mismo id sustituye su token. */
   deviceId: string
   deviceName: string
   kind: ClientKind
@@ -136,6 +150,18 @@ export interface WelcomeMessage {
   caps: string[]
 }
 
+/**
+ * Respuesta a un `pair` correcto: el token de este dispositivo, que no se vuelve a mandar (el anfitrión solo guarda
+ * su hash). Después, el anfitrión cierra.
+ */
+export interface PairedMessage {
+  t: 'paired'
+  token: string
+  /** Máquina con la que se ha emparejado (el visor lo comprueba al reconectar). */
+  machineId: string
+  deviceId: string
+}
+
 export type FailCode = 'auth' | 'incompatible' | 'rate' | 'pair'
 
 export interface FailMessage {
@@ -175,6 +201,7 @@ export interface ResyncMessage extends StreamRef {
 
 export type HostMessage =
   | WelcomeMessage
+  | PairedMessage
   | FailMessage
   | ResultMessage
   | EventMessage

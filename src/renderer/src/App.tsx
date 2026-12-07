@@ -13,7 +13,9 @@ import {
 } from '@renderer/state/store'
 import { connectCenterMode, connectShortcuts, connectTheme } from '@renderer/state/connect'
 import { connectUpdates } from '@renderer/state/updateStore'
+import { connectMachineStatus } from '@renderer/state/machineStore'
 import { errorMessage } from '@renderer/lib/api'
+import { HostOfflineBanner } from '@renderer/components/HostOfflineBanner'
 import { TopBar } from '@renderer/components/layout/TopBar'
 import { LeftSidebar } from '@renderer/components/layout/LeftSidebar'
 import { CenterView } from '@renderer/components/layout/CenterView'
@@ -50,7 +52,8 @@ export default function App(): React.JSX.Element {
         connectShortcuts,
         connectCenterMode,
         connectUpdates,
-        connectVoice
+        connectVoice,
+        connectMachineStatus
       ]) {
         disconnects.push(connect())
       }
@@ -65,6 +68,7 @@ export default function App(): React.JSX.Element {
 
   return (
     <div className="flex h-full flex-col">
+      <HostOfflineBanner />
       <TopBar />
       {initialized && !welcome && <ClaudeBanners />}
       {initialized && !welcome && <LastSessionBanner />}

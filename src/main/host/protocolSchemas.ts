@@ -3,6 +3,7 @@
 // Los campos desconocidos se ignoran (cambios aditivos entre versiones).
 
 import { z } from 'zod'
+import { DEVICE_ID_PATTERN, DEVICE_NAME_INPUT_MAX, PAIR_CODE_INPUT_MAX } from '@shared/protocol'
 import type { ClientMessage } from '@shared/protocol'
 
 const ProtocolVersionSchema = z.number().int().min(0).max(1_000_000)
@@ -26,9 +27,9 @@ const ClientMessageSchema = z.discriminatedUnion('t', [
     t: z.literal('pair'),
     protocol: ProtocolVersionSchema,
     minProtocol: ProtocolVersionSchema,
-    code: z.string().max(64),
-    deviceId: z.string().max(200),
-    deviceName: z.string().max(200),
+    code: z.string().min(1).max(PAIR_CODE_INPUT_MAX),
+    deviceId: z.string().regex(DEVICE_ID_PATTERN),
+    deviceName: z.string().max(DEVICE_NAME_INPUT_MAX),
     kind: ClientKindSchema
   }),
   z.object({ t: z.literal('inv'), id: SeqSchema, ch: ChannelSchema, args: ArgsSchema }),

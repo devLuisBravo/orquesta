@@ -18,6 +18,7 @@ import { createHostProcess, IDLE_SHUTDOWN_MS, idleShutdownMsFromEnv, parseHostAr
 import type { HostProcess, HostProcessDeps, HostProcessOptions } from './hostProcess'
 import { startLocalHostServer } from './hostServer'
 import type { LocalHostServer, LocalHostServerOptions } from './hostServer'
+import type { HostNetwork, HostNetworkOptions } from './network'
 import { createTestHost, launchAgent } from './testing'
 import type { TestHost } from './testing'
 
@@ -328,6 +329,54 @@ describe('createHostProcess (con dobles)', () => {
     await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1))
   })
 
+  /** Red de prueba: anota lo que se le pide. */
+  function fakeNetwork(listenEnabled = false): HostNetwork {
+    return {
+      listenEnabled,
+      start: vi.fn(() => {
+        calls.push('network.start')
+      }),
+      stopListening: vi.fn(async () => {
+        calls.push('network.stopListening')
+      }),
+      close: vi.fn(async () => {
+        calls.push('network.close')
+      })
+    } as unknown as HostNetwork
+  }
+
+  it('red: se abre con el endpoint ya suyo y antes de `start()`, escucha después; al parar, deja de escuchar lo primero y se cierra tras guardar', async () => {
+    const network = fakeNetwork()
+    let networkOptions: HostNetworkOptions | null = null
+    const openNetwork = vi.fn(async (options: HostNetworkOptions) => {
+      calls.push('openNetwork')
+      networkOptions = options
+      return network
+    })
+    const { proc, options } = await ready({ openNetwork }, { tailscaleCli: 'C:\\e2e\\fake-tailscale.mjs' })
+    expect(calls).toEqual(['createHost', 'listen', 'openNetwork', 'start', 'network.start'])
+    expect(networkOptions).toMatchObject({ userDataDir: DATA_DIR, tailscaleCli: 'C:\\e2e\\fake-tailscale.mjs' })
+    // Los canales de la red (`listen:*`, `pair:*`, `devices:*`) la encuentran.
+    expect(options.network?.()).toBe(network)
+
+    calls = []
+    await proc.stop(0, 'SIGINT')
+    expect(calls).toEqual(['network.stopListening', 'close', 'shutdown', 'network.close', 'release', 'exit'])
+  })
+
+  it('red: si no se puede abrir, sigue sin ella (sus canales dirán que no está disponible)', async () => {
+    const openNetwork = vi.fn(async () => {
+      throw new Error('disco lleno')
+    })
+    const { options } = await ready({ openNetwork })
+    expect(calls).toEqual(['createHost', 'listen', 'start'])
+    expect(options.network?.()).toBeNull()
+    expect(console.error).toHaveBeenCalledWith(
+      '[host] No se pudo preparar la conexión con otros equipos; sigue sin ella:',
+      expect.any(Error)
+    )
+  })
+
   describe('apagado por inactividad', () => {
     const IDLE = 60_000
     const BUSY_MESSAGE = '[host] Sin visores, pero con agentes o servidores en marcha: sigue.'
@@ -396,6 +445,16 @@ describe('createHostProcess (con dobles)', () => {
       await vi.advanceTimersByTimeAsync(IDLE)
       expect(idleStopped()).toBe(true)
       expect(await exited.promise).toBe(0)
+    })
+
+    it('con la escucha por Tailscale activada no se apaga solo (otros equipos tienen que poder entrar)', async () => {
+      await idleReady({ openNetwork: async () => fakeNetwork(true) })
+      await vi.advanceTimersByTimeAsync(IDLE * 5)
+      expect(idleStopped()).toBe(false)
+      expect(exit).not.toHaveBeenCalled()
+      expect(
+        vi.mocked(console.info).mock.calls.filter(([m]) => m === '[host] Sin visores, pero con la escucha por Tailscale activada: sigue.')
+      ).toHaveLength(1)
     })
 
     it('con arranque con el sistema no se apaga solo', async () => {

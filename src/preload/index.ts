@@ -1,6 +1,7 @@
 // Preload con sandbox: solo electron y las constantes de @shared/ipc (nada de zod ni de Node).
-// Hoy los canales del anfitrión y los del visor van por el mismo IPC; cuando el anfitrión corra aparte, los
-// del anfitrión irán envueltos (`host:invoke`, `host:send`, `host:event`) y este objeto se armará igual.
+// Los canales del anfitrión y los del visor van por el mismo IPC al main de la ventana, que pasa los del
+// anfitrión al de esta máquina por su conexión local. Con varias máquinas irán envueltos (`host:invoke`,
+// `host:send`, `host:event`) y este objeto se armará igual.
 
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
@@ -34,7 +35,9 @@ function subscribe<C extends keyof EventContract>(
 const api: OrquestaApi = {
   app: {
     info: () => invoke(INVOKE.appInfo),
-    setBadge: (count, pngDataUrl) => invoke(INVOKE.setBadge, count, pngDataUrl)
+    setBadge: (count, pngDataUrl) => invoke(INVOKE.setBadge, count, pngDataUrl),
+    stopMachine: () => invoke(INVOKE.machineStop),
+    onMachineStatus: (listener) => subscribe(EVENT.machineStatus, listener)
   },
   host: {
     info: () => invoke(INVOKE.hostInfo)

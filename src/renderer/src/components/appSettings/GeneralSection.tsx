@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { errorMessage, getApi } from '@renderer/lib/api'
 import { useStore } from '@renderer/state/store'
 import { useUpdateStore } from '@renderer/state/updateStore'
 import { isInstalling, updateStatusText } from '@renderer/lib/updateInstall'
@@ -103,12 +105,45 @@ function VoiceLanguageCard(): React.JSX.Element {
   )
 }
 
+/** «Parar este equipo»: cierra los agentes y servidores de esta máquina (siguen al cerrar la ventana) y sale. */
+function MachineCard(): React.JSX.Element {
+  const [stopping, setStopping] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function stop(): Promise<void> {
+    setStopping(true)
+    setError(null)
+    try {
+      // Si se para, la app se cierra; si se cancela la confirmación, vuelve false.
+      if (!(await getApi().app.stopMachine())) setStopping(false)
+    } catch (err) {
+      setError(errorMessage(err))
+      setStopping(false)
+    }
+  }
+
+  return (
+    <Card title="Este equipo">
+      <SettingRow
+        title="Parar este equipo"
+        help="Cerrar la ventana no para los agentes: siguen en segundo plano. Esto cierra los agentes y servidores de este equipo (quedan «de la última vez» para reanudarlos) y sale de Orquesta."
+      >
+        <button type="button" className={smallButton} disabled={stopping} onClick={() => void stop()}>
+          {stopping ? 'Parando…' : 'Parar este equipo'}
+        </button>
+      </SettingRow>
+      {error && <span className="text-[11px] text-danger select-text">No se pudo parar: {error}</span>}
+    </Card>
+  )
+}
+
 export function GeneralSection(): React.JSX.Element {
   return (
-    <SectionFrame title="General" subtitle="Versiones, actualizaciones e idioma del dictado.">
+    <SectionFrame title="General" subtitle="Versiones, actualizaciones, idioma del dictado y este equipo.">
       <VersionsCard />
       <UpdatesCard />
       <VoiceLanguageCard />
+      <MachineCard />
     </SectionFrame>
   )
 }

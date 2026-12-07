@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, win32 } from 'node:path'
@@ -90,14 +90,16 @@ describe('script de actualización', () => {
 
   it('genera el script con rutas con espacios y los mismos argumentos', () => {
     const script = buildUpdateScript({
-      pid: 4321,
+      pids: [4321, 8765],
       zipPath: 'C:\\Users\\Ana María\\AppData\\Local\\Temp\\orquesta-update-1.2.0\\update.zip',
       installDir: INSTALL,
       exePath: EXE,
       args: ['--user-data-dir=C:\\Mis datos', "it's", 'di "hola"'],
       workDir: 'C:\\Users\\Ana María\\AppData\\Local\\Temp\\orquesta-update-1.2.0'
     })
-    expect(script).toContain('$OrquestaPid = 4321')
+    // La ventana y su anfitrión: los dos tienen que haber salido.
+    expect(script).toContain('$OrquestaPids = @(4321, 8765)')
+    expect(script).toContain('foreach ($id in $OrquestaPids)')
     expect(script).toContain("$ZipPath = 'C:\\Users\\Ana María\\AppData\\Local\\Temp\\orquesta-update-1.2.0\\update.zip'")
     expect(script).toContain(`$InstallDir = '${INSTALL}'`)
     expect(script).toContain(`$ExePath = '${EXE}'`)
@@ -111,7 +113,10 @@ describe('script de actualización', () => {
     expect(script).toContain('Start-Process -FilePath $ExePath -ArgumentList $ArgLine -WorkingDirectory $InstallDir')
     expect(script).toContain('Remove-Item -LiteralPath $WorkDir -Recurse -Force')
     expect(script).toContain("$LogPath = Join-Path $WorkDir 'update.log'")
-    expect(() => buildUpdateScript({ pid: 0, zipPath: 'a', installDir: 'b', exePath: 'c', args: [], workDir: 'd' })).toThrow()
+    const base = { zipPath: 'a', installDir: 'b', exePath: 'c', args: [], workDir: 'd' }
+    expect(() => buildUpdateScript({ ...base, pids: [0] })).toThrow()
+    expect(() => buildUpdateScript({ ...base, pids: [12, -1] })).toThrow()
+    expect(() => buildUpdateScript({ ...base, pids: [] })).toThrow()
   })
 })
 
@@ -218,6 +223,7 @@ describe('UpdateInstaller', () => {
       ...LOC,
       argv: [EXE, '--user-data-dir=C:\\Mis datos'],
       pid: 999,
+      hostPid: async () => 1234,
       tmpDir: 'C:\\Temp',
       systemRoot: 'C:\\Windows',
       lastCheck: () => last,
@@ -252,7 +258,7 @@ describe('UpdateInstaller', () => {
     const scriptPath = join(workDir, 'update.ps1')
     const script = files.get(scriptPath) ?? ''
     expect(script.startsWith('\uFEFF')).toBe(true)
-    expect(script).toContain('$OrquestaPid = 999')
+    expect(script).toContain('$OrquestaPids = @(999, 1234)')
     expect(script).toContain(`$ArgLine = '"--user-data-dir=C:\\Mis datos"'`)
     const ps = win32.join('C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     expect(spawn).toHaveBeenCalledWith(
@@ -264,6 +270,29 @@ describe('UpdateInstaller', () => {
     expect(quit).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(200)
     expect(quit).toHaveBeenCalledTimes(1)
+  })
+
+  it('sin pid del anfitrión (o si falla al pedirlo), el script solo espera a la ventana', async () => {
+    for (const hostPid of [async () => null, async () => Promise.reject(new Error('sin conexión'))]) {
+      const { installer, files } = makeInstaller({ hostPid })
+      await installer.install()
+      const script = files.get(join('C:\\Temp', 'orquesta-update-1.2.0', 'update.ps1')) ?? ''
+      expect(script).toContain('$OrquestaPids = @(999)')
+    }
+  })
+
+  it('el cierre puede ser asíncrono y sus errores no se escapan', async () => {
+    vi.useFakeTimers()
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const quit = vi.fn(async () => {
+      throw new Error('anfitrión colgado')
+    })
+    const { installer } = makeInstaller({ quit })
+    await installer.install()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(quit).toHaveBeenCalledTimes(1)
+    expect(errors).toHaveBeenCalled()
+    errors.mockRestore()
   })
 
   it('si falla la descarga: progreso error, no lanza nada, no cierra y se puede reintentar', async () => {
@@ -334,13 +363,17 @@ ${run.stderr}`
 
   const powershell = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 
-  it('espera al PID, descomprime encima y vuelve a abrir con los mismos argumentos', async () => {
+  it('espera a los PID (la ventana y el anfitrión), descomprime encima y vuelve a abrir con los mismos argumentos', async () => {
     const installDir = join(root, 'Mi App')
     const workDir = join(root, 'temp dir')
     const srcDir = join(root, 'src')
     await Promise.all([fs.mkdir(installDir), fs.mkdir(workDir), fs.mkdir(srcDir)])
     const exePath = join(installDir, 'Orquesta.exe')
     await fs.copyFile(join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'cmd.exe'), exePath)
+    // El «anfitrión»: el mismo `Orquesta.exe` (la copia de cmd.exe) vivo unos 3 s más.
+    const host = spawn(exePath, ['/c', 'ping', '-n', '4', '127.0.0.1'], { cwd: root, stdio: 'ignore', windowsHide: true })
+    expect(host.pid).toBeGreaterThan(0)
+    const hostExited = new Promise<void>((resolve) => host.once('exit', () => resolve()))
     await fs.writeFile(join(installDir, 'viejo.txt'), 'viejo', 'utf8')
     await fs.writeFile(join(srcDir, 'nuevo.txt'), 'nuevo', 'utf8')
     const zipPath = join(workDir, 'update.zip')
@@ -359,7 +392,7 @@ ${run.stderr}`
 
     // En vez de Orquesta, la copia de cmd.exe: con estos argumentos copia viejo.txt a un marcador con espacios.
     const script = buildUpdateScript({
-      pid: dead.pid as number,
+      pids: [dead.pid as number, host.pid as number],
       zipPath,
       installDir,
       exePath,
@@ -368,12 +401,23 @@ ${run.stderr}`
     })
     const scriptPath = join(workDir, 'update.ps1')
     await fs.writeFile(scriptPath, `\uFEFF${script}`, 'utf8')
+    const started = Date.now()
     const run = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], {
       cwd: tmpdir(),
       windowsHide: true,
       encoding: 'utf8'
     })
     expect(run.status, diagnostics(workDir, run)).toBe(0)
+    // No descomprimi\u00F3 hasta que sali\u00F3 el \u00ABanfitri\u00F3n\u00BB (unos 3 s).
+    expect(Date.now() - started).toBeGreaterThanOrEqual(2000)
+    let hostAlive = true
+    try {
+      process.kill(host.pid as number, 0)
+    } catch {
+      hostAlive = false
+    }
+    expect(hostAlive).toBe(false)
+    await hostExited
 
     expect(existsSync(join(installDir, 'nuevo.txt')), diagnostics(workDir, run)).toBe(true)
     expect(await fs.readFile(join(installDir, 'nuevo.txt'), 'utf8')).toBe('nuevo')

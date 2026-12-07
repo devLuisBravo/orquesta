@@ -6,7 +6,10 @@
 // de este grafo puede importar `electron` (con `ELECTRON_RUN_AS_NODE`, `require('electron')` da una ruta).
 //
 // - El orden de arranque y la parada están en `hostProcess.ts`; aquí solo se conecta con `process`.
-// - Log en `<userData>/logs/host.log` (`hostLog.ts`): toda la consola va ahí.
+// - Log en `<userData>/logs/host.log` (`hostLog.ts`): toda la consola va ahí. El registro de seguridad de la red
+//   (emparejar, revocar, tokens rechazados) va aparte, a `logs/audit.log` (`network.ts`).
+// - Variables de entorno solo de pruebas, que se leen y se quitan (no las heredan los agentes):
+//   `ORQUESTA_HOST_IDLE_MS` y `ORQUESTA_TAILSCALE_CLI` (la CLI de Tailscale falsa; un `.mjs` se ejecuta en modo Node).
 // - Parada ordenada con `SIGINT`, `SIGTERM`, `SIGBREAK` y `SIGHUP`, con el canal `host:stop` («Parar este equipo»
 //   o, con `forUpdate`, para actualizar), sola sin visores ni trabajo (`ORQUESTA_HOST_IDLE_MS`, 10 min por defecto)
 //   y, con código 1, ante un error no capturado. En Windows, `process.kill(pid)` es `TerminateProcess`: mata sin
@@ -20,6 +23,8 @@ import { createHost } from './createHost'
 import { HostLog } from './hostLog'
 import { createHostProcess, HOST_USAGE, IDLE_SHUTDOWN_ENV, idleShutdownMsFromEnv, parseHostArgs } from './hostProcess'
 import { startLocalHostServer } from './hostServer'
+import { HostNetwork } from './network'
+import { TAILSCALE_CLI_ENV } from './tailscale'
 
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'] as const
 
@@ -44,6 +49,9 @@ async function main(): Promise<void> {
   delete process.env['ELECTRON_RUN_AS_NODE']
   const idleShutdownMs = idleShutdownMsFromEnv(process.env[IDLE_SHUTDOWN_ENV])
   delete process.env[IDLE_SHUTDOWN_ENV]
+  // Solo pruebas: la CLI de Tailscale falsa. Tampoco la heredan los agentes.
+  const tailscaleCli = process.env[TAILSCALE_CLI_ENV]?.trim() || undefined
+  delete process.env[TAILSCALE_CLI_ENV]
 
   let log: HostLog | null = null
   try {
@@ -60,10 +68,18 @@ async function main(): Promise<void> {
   )
 
   const hostProcess = createHostProcess(
-    { userDataDir: args.userDataDir, appVersion: readAppVersion(), runtime, execPath: process.execPath, idleShutdownMs },
+    {
+      userDataDir: args.userDataDir,
+      appVersion: readAppVersion(),
+      runtime,
+      execPath: process.execPath,
+      idleShutdownMs,
+      tailscaleCli
+    },
     {
       createHost,
       startLocalHostServer,
+      openNetwork: (options) => HostNetwork.open(options),
       // El arranque con el sistema llega en el paso 8 (`host/autostart/`): hasta entonces, nunca.
       isAutostartEnabled: () => false,
       // Quedan timers y handles (PTYs, vigilancia, sondeos): la salida tiene que ser explícita.

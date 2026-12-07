@@ -1,14 +1,15 @@
-// Ámbitos de las conexiones con el anfitrión y el ámbito mínimo de cada canal.
+// Ámbitos de las conexiones con el anfitrión y el ámbito mínimo de cada canal y de cada evento.
 //
 // De más a menos permisos (cada uno incluye a los siguientes):
-// - `local`: el visor de esta misma máquina. Todo lo de `full` y lo que solo tiene sentido en local: rutas
-//   elegidas en un diálogo nativo y parar el anfitrión (más adelante, emparejar y escuchar).
-// - `full`: un visor de escritorio. Todo lo de la interfaz.
-// - `respond` y `view`: reservados para la web móvil (responder y mirar). Hoy ningún canal baja a ellos; al
-//   añadirla se reparten aquí, canal a canal.
+// - `local`: el visor de esta misma máquina (pipe local con el token local). Todo lo de `full` y lo que solo tiene
+//   sentido en local: rutas elegidas en un diálogo nativo, parar el anfitrión, la escucha por Tailscale y los
+//   códigos de emparejamiento. Por TCP nunca se llega a `local`.
+// - `full`: un visor de escritorio (los dispositivos emparejados de escritorio). Todo lo de la interfaz.
+// - `respond` y `view`: reservados para la web móvil (responder y mirar). Hoy ningún canal baja a ellos y ningún
+//   dispositivo los tiene; al añadirla se reparten los canales aquí, uno a uno. Los eventos ya están repartidos.
 
-import { HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
-import type { HostDispatchChannel, HostSendChannel } from '@shared/ipc'
+import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
+import type { HostDispatchChannel, HostEventChannel, HostSendChannel } from '@shared/ipc'
 
 export const HOST_SCOPES = ['local', 'full', 'respond', 'view'] as const
 export type HostScope = (typeof HOST_SCOPES)[number]
@@ -18,6 +19,11 @@ const RANK: Record<HostScope, number> = { view: 0, respond: 1, full: 2, local: 3
 /** ¿Una conexión con `scope` puede usar un canal que pide `required`? */
 export function scopeAllows(scope: HostScope, required: HostScope): boolean {
   return RANK[scope] >= RANK[required]
+}
+
+/** El más exigente de los dos. */
+export function strictestScope(a: HostScope, b: HostScope): HostScope {
+  return RANK[a] >= RANK[b] ? a : b
 }
 
 function every<K extends string>(channels: Record<string, K>, scope: HostScope): Record<K, HostScope> {
@@ -36,3 +42,31 @@ export const INVOKE_SCOPES: Record<HostDispatchChannel, HostScope> = {
 
 /** Ámbito mínimo de cada canal sin respuesta. */
 export const SEND_SCOPES: Record<HostSendChannel, HostScope> = every(HOST_SEND, 'full')
+
+/**
+ * Ámbito mínimo para recibir cada evento (canal a canal: uno nuevo sin clasificar no compila). El criterio para la
+ * web móvil: `view` ve el estado de los agentes y cuándo le necesitan (incluido lo que piden, para `respond`) y los
+ * límites; lo que puede llevar datos de la máquina o de las cuentas (terminales, servidores, tareas de instalación
+ * o de login, config de los repos, cuentas, dispositivos) pide `full`; la escucha y los códigos, `local`.
+ * Las terminales, además, solo llegan a quien se suscribe, con el ámbito más exigente entre este y el de su buffer.
+ */
+export const EVENT_SCOPES: Record<HostEventChannel, HostScope> = {
+  [HOST_EVENT.agentData]: 'full',
+  [HOST_EVENT.agentUpdate]: 'view',
+  [HOST_EVENT.agentAlert]: 'view',
+  [HOST_EVENT.rateLimits]: 'view',
+  [HOST_EVENT.procData]: 'full',
+  [HOST_EVENT.serverUpdate]: 'full',
+  [HOST_EVENT.serverRemoved]: 'full',
+  [HOST_EVENT.setupUpdate]: 'full',
+  [HOST_EVENT.configChanged]: 'full',
+  [HOST_EVENT.accountsChanged]: 'full',
+  [HOST_EVENT.listenChanged]: 'local',
+  [HOST_EVENT.pairChanged]: 'local',
+  [HOST_EVENT.devicesChanged]: 'full'
+}
+
+/** Ámbito de un evento; uno desconocido, el más exigente. */
+export function eventScope(channel: string): HostScope {
+  return Object.hasOwn(EVENT_SCOPES, channel) ? EVENT_SCOPES[channel as HostEventChannel] : 'local'
+}

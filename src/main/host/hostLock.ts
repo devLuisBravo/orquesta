@@ -6,7 +6,10 @@
 //   reutilizado tras caerse), es un lock viejo.
 // - `local-client.token`: 32 bytes aleatorios en hex. Lo presenta el visor local en `hello` y da ámbito `local`.
 //   Hace falta aunque el pipe sea local (su DACL por defecto deja leer a todos los usuarios).
-// - `host.json`: identidad de la máquina (`machineId`, nombre) y, más adelante, la escucha por Tailscale (apagada).
+// - `host.json`: identidad de la máquina (`machineId`, nombre) y la escucha por Tailscale
+//   (`listen: { enabled, port }`, apagada al crearlo; puerto 47100 si no dice otro). Al cambiarla se conservan las
+//   demás claves, también las desconocidas.
+// - `tcp` de `host.lock`: dónde escucha por Tailscale ahora (la primera IP y el puerto), o null.
 //
 // El exclusivo de verdad es el bind del endpoint (`localEndpoint.ts`): el lock solo informa.
 
@@ -16,6 +19,8 @@ import { connect } from 'node:net'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { DEFAULT_LISTEN_PORT } from '@shared/types'
+import type { ListenConfig, ListenPatch } from '@shared/types'
 import { writeFileAtomic } from '../store/appStore'
 
 export const HOST_LOCK_FILE = 'host.lock'
@@ -235,4 +240,56 @@ export async function ensureHostIdentity(userDataDir: string, systemName: string
   }
   await writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`)
   return { machineId: next.machineId, name: next.name }
+}
+
+// ── Escucha por Tailscale (`listen` de `host.json`) ─────────────────────────────────────────────────────────
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isPort(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 65535
+}
+
+/** `listen` tal como esté: solo `enabled: true` la activa; un puerto que falta o no vale es el de por defecto. */
+export function parseListenConfig(value: unknown): ListenConfig {
+  const listen = isRecord(value) ? value : {}
+  return { enabled: listen['enabled'] === true, port: isPort(listen['port']) ? listen['port'] : DEFAULT_LISTEN_PORT }
+}
+
+/** Contenido de `host.json` como objeto: vacío si falta y null si no se entiende. */
+async function readHostConfig(userDataDir: string): Promise<Record<string, unknown> | null> {
+  const text = await readTextIfExists(join(userDataDir, HOST_CONFIG_FILE))
+  if (text === null) return {}
+  try {
+    // Sin la marca de orden de bytes (U+FEFF) que dejan algunos editores de Windows.
+    const parsed: unknown = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text)
+    return isRecord(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+/** La escucha de `host.json`; si falta o no se entiende, apagada. */
+export async function readListenConfig(userDataDir: string): Promise<ListenConfig> {
+  return parseListenConfig((await readHostConfig(userDataDir))?.['listen'])
+}
+
+/**
+ * Cambia la escucha en `host.json` (atómico). Solo cambia lo pedido: el resto de `host.json` y de `listen`, también
+ * lo desconocido, se queda como estaba. Un puerto que no se toca no se escribe (sin él vale el de por defecto).
+ */
+export async function updateListenConfig(userDataDir: string, patch: ListenPatch): Promise<ListenConfig> {
+  if (patch.port !== undefined && !isPort(patch.port)) throw new Error('Puerto no válido.')
+  const data = await readHostConfig(userDataDir)
+  // Roto: no se pisa (perdería la identidad de la máquina); lo rehace `ensureHostIdentity` al arrancar.
+  if (data === null) throw new Error(`${HOST_CONFIG_FILE} no se entiende; no se cambia la escucha.`)
+  const listen: Record<string, unknown> = { ...(isRecord(data['listen']) ? data['listen'] : {}) }
+  if (patch.enabled !== undefined) listen['enabled'] = patch.enabled
+  else if (typeof listen['enabled'] !== 'boolean') listen['enabled'] = false
+  if (patch.port !== undefined) listen['port'] = patch.port
+  await fs.mkdir(userDataDir, { recursive: true })
+  await writeFileAtomic(join(userDataDir, HOST_CONFIG_FILE), `${JSON.stringify({ ...data, listen }, null, 2)}\n`)
+  return parseListenConfig(listen)
 }

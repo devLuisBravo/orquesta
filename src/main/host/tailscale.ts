@@ -16,6 +16,13 @@ import { execFile as nodeExecFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { BlockList, isIP } from 'node:net'
 import { posix } from 'node:path'
+import type {
+  TailscaleBackendState,
+  TailscaleNode,
+  TailscalePeer,
+  TailscaleResult,
+  TailscaleStatus
+} from '@shared/types'
 
 // ---------- Direcciones ----------
 
@@ -77,29 +84,9 @@ export function isAllowedBindAddress(ip: unknown): boolean {
 
 // ---------- Tipos ----------
 
-export interface TailscaleNode {
-  hostName: string
-  /** Sin el punto final. */
-  dnsName: string
-  tailscaleIPs: string[]
-  os: string
-  online: boolean
-}
-
-export interface TailscalePeer extends TailscaleNode {
-  id: string
-  userLogin: string
-}
-
-export type BackendState = 'Running' | 'NeedsLogin' | 'NeedsMachineAuth' | 'Stopped' | 'Starting' | 'NoState' | (string & {})
-
-export interface TailscaleStatus {
-  backendState: BackendState
-  self: TailscaleNode | null
-  peers: TailscalePeer[]
-  magicDnsSuffix: string
-  tailnetName: string
-}
+// Los de `status` van en el contrato (`tailscale:status`): viven en `@shared/types`.
+export type { TailscaleNode, TailscalePeer, TailscaleResult, TailscaleStatus }
+export type BackendState = TailscaleBackendState
 
 export interface TailscaleWhois {
   nodeName: string
@@ -109,13 +96,6 @@ export interface TailscaleWhois {
   userLogin: string
   userDisplayName: string
 }
-
-export type TailscaleResult =
-  | { kind: 'not-installed' }
-  | { kind: 'error'; message: string }
-  | { kind: 'needs-login'; machineAuth: boolean }
-  | { kind: 'stopped' }
-  | { kind: 'running'; status: TailscaleStatus }
 
 // ---------- Parser tolerante ----------
 
@@ -256,6 +236,13 @@ const defaultExecFile: ExecFileFn = (file, args, options) =>
     })
   })
 
+/**
+ * Solo pruebas: ruta fija de la CLI de Tailscale. La lee `host/main.ts` y la quita del entorno (los agentes no la
+ * heredan). `execFile` sin shell no puede lanzar el `tailscale.cmd` falso en Windows: con un script (`.mjs`, `.cjs`,
+ * `.js`), se ejecuta con el propio ejecutable del anfitrión en modo Node.
+ */
+export const TAILSCALE_CLI_ENV = 'ORQUESTA_TAILSCALE_CLI'
+
 export interface TailscaleOptions {
   execFile?: ExecFileFn
   exists?: (path: string) => boolean
@@ -263,6 +250,18 @@ export interface TailscaleOptions {
   platform?: NodeJS.Platform
   /** Tiempo máximo de cada llamada a la CLI. Por defecto 5 s. */
   timeoutMs?: number
+  /** Solo pruebas (`ORQUESTA_TAILSCALE_CLI`): esta CLI en vez de buscarla. */
+  cliPath?: string
+  /**
+   * Con qué se ejecuta una CLI que es un script. Por defecto, `process.execPath` (Node, o Electron con
+   * `ELECTRON_RUN_AS_NODE=1`, que se pone siempre para el script).
+   */
+  nodePath?: string
+}
+
+/** ¿Es la CLI un script de Node (solo la de pruebas)? */
+export function isNodeScript(cli: string): boolean {
+  return /\.(mjs|cjs|js)$/i.test(cli)
 }
 
 export interface TailscaleClient {
@@ -287,10 +286,16 @@ export function createTailscale(opts: TailscaleOptions = {}): TailscaleClient {
   const execFile = opts.execFile ?? defaultExecFile
   const timeout = opts.timeoutMs ?? 5000
   const findCli = (): string | null =>
-    findTailscaleCli({ env: opts.env, platform: opts.platform, exists: opts.exists })
+    opts.cliPath ?? findTailscaleCli({ env: opts.env, platform: opts.platform, exists: opts.exists })
 
   const run = async (cli: string, args: string[]): Promise<unknown> => {
-    const { stdout } = await execFile(cli, args, { timeout, windowsHide: true, maxBuffer: MAX_BUFFER, env: opts.env })
+    const script = isNodeScript(cli)
+    const { stdout } = await execFile(script ? (opts.nodePath ?? process.execPath) : cli, script ? [cli, ...args] : args, {
+      timeout,
+      windowsHide: true,
+      maxBuffer: MAX_BUFFER,
+      env: script ? { ...(opts.env ?? process.env), ELECTRON_RUN_AS_NODE: '1' } : opts.env
+    })
     const text = stdout.trim()
     const start = text.indexOf('{')
     return JSON.parse(start > 0 ? text.slice(start) : text)

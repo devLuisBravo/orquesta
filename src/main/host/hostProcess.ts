@@ -2,24 +2,28 @@
 // arranque, parada ordenada y apagado por inactividad. Aquí no se escuchan señales ni se sale del proceso: crear
 // el anfitrión, escuchar y salir llegan por dependencias, para poder probarlo.
 //
-// Arranque: `createHost` → servidor local (pipe; escribe `host.lock`) → `host.start()` (carga `orquesta.json` y
-// reanuda los agentes que seguían vivos al parar para actualizar).
-// - Si el pipe ya es de otro anfitrión con la misma carpeta (`EADDRINUSE`), se sale con 0 sin `start()`: serían dos
-//   escritores de `orquesta.json`.
+// Arranque: `createHost` → servidor local (pipe; escribe `host.lock`) → red (registro de seguridad, dispositivos,
+// códigos y Tailscale: `network.ts`) → `host.start()` (carga `orquesta.json` y reanuda los agentes que seguían vivos
+// al parar para actualizar) → escucha por Tailscale, si `host.json` la tiene activada.
+// - Si el pipe ya es de otro anfitrión con la misma carpeta (`EADDRINUSE`), se sale con 0 sin `start()` ni abrir la
+//   red: serían dos escritores de `orquesta.json` y de `devices.json`.
+// - Si la red no se puede abrir, el anfitrión sigue sin ella (sus canales responden que no está disponible).
 // - Los `inv` que lleguen antes de que `start()` termine esperan a que termine (también el `welcome`, que pide
 //   `hostInfo`): nada se atiende con el anfitrión sin cargar.
 // - Las peticiones de permiso solo se retienen con algún visor conectado; al irse el último, vuelven a la terminal.
 //
 // Parada (una sola, idempotente):
-// 1. Lock marcado «parando», sin escuchar y sin conexiones: un visor que llegue ahora espera (`ensureHost`).
+// 1. Sin escucha por Tailscale; lock marcado «parando», sin escuchar y sin conexiones: un visor que llegue ahora
+//    espera (`ensureHost`).
 // 2. `host.shutdown()`: agentes «de la última vez» (o apuntados para reanudarlos, si se para para actualizar),
-//    servidores y tareas cerrados, `orquesta.json` guardado.
+//    servidores y tareas cerrados, `orquesta.json` guardado. Después, `devices.json` y el registro de seguridad.
 // 3. Fuera el lock (si sigue siendo suyo): ahora sí puede arrancar otro anfitrión.
 // 4. Salir con el código más alto pedido.
 //
 // Apagado por inactividad (decisión 3): sin visores durante `idleShutdownMs` (10 min), sin agentes ni servidores
-// en marcha y sin arranque con el sistema, parada ordenada con 0. Con trabajo vivo, se vuelve a mirar pasado otro
-// tanto. Un visor que conecta lo cancela.
+// en marcha, sin arranque con el sistema y sin la escucha por Tailscale activada (otros equipos esperan poder
+// entrar), parada ordenada con 0. Con trabajo vivo, se vuelve a mirar pasado otro tanto. Un visor que conecta lo
+// cancela.
 
 import { posix, win32 } from 'node:path'
 import type { HostStopOptions } from '@shared/types'
@@ -27,6 +31,7 @@ import { BUILD_ID } from '../buildInfo'
 import type { Host, HostOptions, HostRuntime } from './createHost'
 import type { HostDispatch } from './dispatch'
 import type { LocalHostServer, LocalHostServerOptions } from './hostServer'
+import type { HostNetwork, HostNetworkOptions } from './network'
 
 // ── Argumentos ──────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -98,11 +103,18 @@ export interface HostProcessOptions {
   idleShutdownMs?: number
   /** Compilación (lock, `welcome` y `host:status`). Omitida = la de este build. */
   buildId?: string
+  /** Solo pruebas (`ORQUESTA_TAILSCALE_CLI`): la CLI de Tailscale. */
+  tailscaleCli?: string
 }
 
 export interface HostProcessDeps {
   createHost(options: HostOptions): Host
   startLocalHostServer(options: LocalHostServerOptions): Promise<LocalHostServer>
+  /**
+   * Abre la red (registro de seguridad, dispositivos, códigos, Tailscale y escucha TCP sobre el servidor local).
+   * Omitida: sin red (los tests de este archivo y los canales responden que no está disponible).
+   */
+  openNetwork?(options: HostNetworkOptions): Promise<HostNetwork>
   /** Vacía el log y termina el proceso con ese código. */
   exit(code: number): void | Promise<void>
   /**
@@ -148,6 +160,9 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
   let exitCode = 0
   let forUpdate = false
   let listening: Promise<LocalHostServer> | null = null
+  /** La red, una vez abierta (null si no hay o no se pudo abrir). */
+  let network: HostNetwork | null = null
+  let networkOpening: Promise<HostNetwork | null> | null = null
   let starting: Promise<void> | null = null
   let stopping: Promise<void> | null = null
   let idleTimer: NodeJS.Timeout | null = null
@@ -190,6 +205,13 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
       armIdleTimer()
       return
     }
+    // Con la escucha por Tailscale activada, otros equipos tienen que poder entrar: tampoco.
+    if (network?.listenEnabled) {
+      if (!idleBusyLogged) console.info('[host] Sin visores, pero con la escucha por Tailscale activada: sigue.')
+      idleBusyLogged = true
+      armIdleTimer()
+      return
+    }
     if (host?.hasLiveWork()) {
       if (!idleBusyLogged) console.info('[host] Sin visores, pero con agentes o servidores en marcha: sigue.')
       idleBusyLogged = true
@@ -212,7 +234,8 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
       processStatus: { startedAt, viewers: () => viewers },
       canHoldRequests: () => viewers > 0,
       requestStop: (stopOptions) =>
-        void stop(0, stopOptions.forUpdate ? 'host:stop para actualizar' : 'host:stop', stopOptions)
+        void stop(0, stopOptions.forUpdate ? 'host:stop para actualizar' : 'host:stop', stopOptions),
+      network: () => network
     })
     host = created
     // Lo mismo que el anfitrión, pero sus canales con respuesta esperan a que esté cargado.
@@ -247,6 +270,23 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
       `[host] Escuchando en ${local.endpoint} (pid ${local.lock.pid}, versión ${options.appVersion}, compilación ${buildId}).`
     )
 
+    // Con el endpoint ya suyo (si no, otro anfitrión tendría `devices.json` y el registro de seguridad).
+    const openNetwork = deps.openNetwork
+    if (openNetwork) {
+      networkOpening = openNetwork({
+        userDataDir: options.userDataDir,
+        emit: (channel, payload) => created.emit(channel, payload),
+        server: local.server,
+        setLockTcp: (tcp) => local.setTcp(tcp),
+        tailscaleCli: options.tailscaleCli
+      }).catch((error: unknown) => {
+        console.error('[host] No se pudo preparar la conexión con otros equipos; sigue sin ella:', error)
+        return null
+      })
+      network = await networkOpening
+      if (stopping) return
+    }
+
     starting = created.start()
     try {
       await starting
@@ -257,6 +297,8 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
     }
     markStarted()
     if (stopping) return
+    // En el mismo turno que `markStarted`: un `listen:get` que esperaba ya ve la escucha en marcha (va en su cola).
+    network?.start()
     console.info('[host] Listo.')
     // Lanzado por un visor que no llegó a conectar (o a mano): también se apaga solo.
     armIdleTimer()
@@ -275,8 +317,15 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
       void deps.exit(Math.max(exitCode, 1))
     }, stopTimeoutMs)
     stopping = (async () => {
-      // 1. Nadie más entra: lock «parando» y conexiones cortadas. Un visor que llegue ahora espera a que salga.
+      // 1. Nadie más entra: sin escucha por Tailscale, lock «parando» y conexiones cortadas. Un visor que llegue
+      //    ahora espera a que salga.
       const local = await listening?.catch(() => null)
+      const net = (await networkOpening) ?? null
+      try {
+        await net?.stopListening()
+      } catch (error) {
+        console.error('[host] Error al dejar de escuchar por Tailscale:', error)
+      }
       try {
         await local?.close()
       } catch (error) {
@@ -290,6 +339,12 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
         } catch (error) {
           console.error('[host] Error al cerrar el anfitrión:', error)
         }
+      }
+      // Dispositivos (última conexión) y registro de seguridad al disco.
+      try {
+        await net?.close()
+      } catch (error) {
+        console.error('[host] Error al cerrar la red:', error)
       }
       // 3. Todo guardado: fuera el lock. Desde aquí, otro anfitrión puede cargar `orquesta.json`.
       try {

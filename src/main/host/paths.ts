@@ -12,6 +12,10 @@
 // - `host.json` (identidad de la máquina), `host.lock` (quién escucha ahora) y `local-client.token` (token del visor
 //   local): `hostLock.ts`. En macOS y Linux, también el socket `host.sock` (`localEndpoint.ts`).
 // - `logs/host.log` (y su respaldo `host.1.log`): la consola del anfitrión cuando corre aparte (`hostLog.ts`).
+// - `devices.json` (0600): dispositivos emparejados, con el sha256 de su token, nunca el token (`devices.ts`). Si no
+//   se entiende, se copia a `devices.json.bad` y se sigue sin dispositivos.
+// - `logs/audit.log` (y `audit.1.log`): registro de seguridad de la red: códigos creados y anulados, intentos de
+//   emparejar, emparejados, revocados y tokens rechazados por TCP, sin secretos (`audit.ts`).
 
 import { isAbsolute, join } from 'node:path'
 import { STORE_FILE } from '../store/appStore'

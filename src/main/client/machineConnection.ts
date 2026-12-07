@@ -60,9 +60,15 @@ export const DEFAULT_MACHINE_CONNECTION_TIMINGS: MachineConnectionTimings = {
 
 type Provider<T> = T | (() => T | Promise<T>)
 
+/** Anfitrión remoto por TCP (Tailscale): IP o nombre MagicDNS y puerto. */
+export interface TcpEndpoint {
+  host: string
+  port: number
+}
+
 export interface MachineConnectionOptions {
-  /** Endpoint local (pipe o socket unix). Se resuelve en cada intento. */
-  endpoint: Provider<string>
+  /** Endpoint local (pipe o socket unix) o remoto por TCP. Se resuelve en cada intento. */
+  endpoint: Provider<string | TcpEndpoint>
   /** Token del saludo. Se resuelve en cada intento (el anfitrión puede haberlo creado entretanto). */
   token: Provider<string>
   client: { kind: ClientKind; version: string }
@@ -248,7 +254,7 @@ export class MachineConnection {
 
   private async connectOnce(): Promise<void> {
     this.setStatus('connecting')
-    let endpoint: string
+    let endpoint: string | TcpEndpoint
     let token: string
     try {
       endpoint = await resolveProvider(this.options.endpoint)
@@ -261,7 +267,7 @@ export class MachineConnection {
     }
     if (this.state !== 'connecting') return
 
-    const socket = connect({ path: endpoint })
+    const socket = typeof endpoint === 'string' ? connect({ path: endpoint }) : connect({ host: endpoint.host, port: endpoint.port })
     this.socket = socket
     const decoder = new FrameDecoder({ maxBytes: HOST_FRAME_MAX_BYTES })
     // Conectar y saludar tienen un tope juntos: sin `welcome` a tiempo, se corta y se reintenta.
