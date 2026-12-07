@@ -35,7 +35,7 @@ const ClientMessageSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('send'), ch: ChannelSchema, args: ArgsSchema }),
   z.object({
     t: z.literal('sub'),
-    streams: z.array(StreamRefSchema.extend({ afterSeq: SeqSchema.optional() })).max(MAX_STREAMS_PER_MESSAGE)
+    streams: z.array(StreamRefSchema.extend({ afterSeq: SeqSchema.optional(), epoch: z.string().max(64).optional() })).max(MAX_STREAMS_PER_MESSAGE)
   }),
   z.object({ t: z.literal('unsub'), streams: z.array(StreamRefSchema).max(MAX_STREAMS_PER_MESSAGE) }),
   z.object({ t: z.literal('ping') }),

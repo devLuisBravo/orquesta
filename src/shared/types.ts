@@ -721,9 +721,11 @@ export type ProcBufferSnapshot = AgentBufferSnapshot
 export interface BufferDelta {
   data: string
   seq: number
+  /** Identifica el buffer del que sale `seq`: si cambia, el `seq` anterior ya no vale (id recreado o anfitrión reiniciado). */
+  epoch: string
   /**
    * true: `data` es el buffer entero y no la continuación (no se pidió `afterSeq`, o lo que faltaba ya salió del
-   * buffer o el `seq` volvió atrás). Hay que limpiar la terminal antes de escribirlo.
+   * buffer o el `seq` volvió atrás o el `epoch` no es el del buffer). Hay que limpiar la terminal antes de escribirlo.
    */
   reset: boolean
 }

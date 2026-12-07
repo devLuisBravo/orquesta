@@ -296,7 +296,7 @@ describe('hostServer: terminales', () => {
     const c = await raw(server)
     await c.hello(await token())
     c.send({ t: 'sub', streams: [{ kind: 'agent', id, afterSeq: 1 }] })
-    expect(await c.next('buf')).toEqual({ t: 'buf', kind: 'agent', id, data: 'dos tres ', seq: 3, reset: false })
+    expect(await c.next('buf')).toEqual({ t: 'buf', kind: 'agent', id, data: 'dos tres ', seq: 3, epoch: expect.any(String), reset: false })
 
     const fresh = await raw(server)
     await fresh.hello(await token())
@@ -326,6 +326,26 @@ describe('hostServer: terminales', () => {
     await output(pty, id, 'ocho')
     await vi.waitFor(() => expect(streamOf(fresh, id).at(-1)).toMatchObject({ seq: 8 }))
     expect(streamOf(c, id).at(-1)).toMatchObject({ seq: 7 })
+  })
+
+  it('sub con el epoch de otro buffer: el buffer entero con reset, aunque el afterSeq cuadre', async () => {
+    const server = await start()
+    const { id, pty } = await launch()
+    await output(pty, id, 'uno ')
+    await output(pty, id, 'dos ')
+    const probe = await raw(server)
+    await probe.hello(await token())
+    probe.send({ t: 'sub', streams: [{ kind: 'agent', id }] })
+    const { epoch } = await probe.next('buf')
+    expect(epoch).toEqual(expect.any(String))
+
+    const c = await raw(server)
+    await c.hello(await token())
+    c.send({ t: 'sub', streams: [{ kind: 'agent', id, afterSeq: 1, epoch }] })
+    expect(await c.next('buf')).toMatchObject({ data: 'dos ', seq: 2, epoch, reset: false })
+    c.send({ t: 'sub', streams: [{ kind: 'agent', id, afterSeq: 1, epoch: 'de-otro-buffer' }] })
+    await vi.waitFor(() => expect(c.of('buf')).toHaveLength(2))
+    expect(c.of('buf')[1]).toMatchObject({ data: 'uno dos ', seq: 2, epoch, reset: true })
   })
 
   it('sub con un afterSeq más viejo que el buffer: el buffer entero con reset', async () => {

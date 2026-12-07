@@ -111,12 +111,17 @@ describe('ProcRunner', () => {
       vi.advanceTimersByTime(10)
     }
     expect(procs.getBuffer(ID)).toEqual({ data: 'aabbbbcccc', seq: 3 })
-    expect(procs.getBuffer(ID, 1)).toEqual({ data: 'bbbbcccc', seq: 3, reset: false })
-    expect(procs.getBuffer(ID, 0)).toEqual({ data: 'aabbbbcccc', seq: 3, reset: true })
+    expect(procs.getBuffer(ID, 1)).toEqual({ data: 'bbbbcccc', seq: 3, epoch: expect.any(String), reset: false })
+    expect(procs.getBuffer(ID, 0)).toEqual({ data: 'aabbbbcccc', seq: 3, epoch: expect.any(String), reset: true })
     pty.emit('dd')
-    expect(procs.getBuffer(ID, 3)).toEqual({ data: 'dd', seq: 4, reset: false })
-    expect(procs.getBuffer('otro-id', 0)).toEqual({ data: '', seq: 0, reset: false })
-    expect(procs.getBuffer('otro-id', 5)).toEqual({ data: '', seq: 0, reset: true })
+    expect(procs.getBuffer(ID, 3)).toEqual({ data: 'dd', seq: 4, epoch: expect.any(String), reset: false })
+    // Con el epoch del buffer, delta; con el de otro, todo con reset.
+    const { epoch } = procs.getBuffer(ID, 3)
+    expect(procs.getBuffer(ID, 3, epoch)).toEqual({ data: 'dd', seq: 4, epoch, reset: false })
+    expect(procs.getBuffer(ID, 3, 'otro')).toEqual({ data: 'bbbbccccdd', seq: 4, epoch, reset: true })
+    expect(procs.getBuffer(ID, undefined)).toMatchObject({ seq: 4, epoch, reset: true })
+    expect(procs.getBuffer('otro-id', 0)).toEqual({ data: '', seq: 0, epoch: '', reset: false })
+    expect(procs.getBuffer('otro-id', 5)).toEqual({ data: '', seq: 0, epoch: '', reset: true })
   })
 
   it('waitExit, kill y abandon', async () => {

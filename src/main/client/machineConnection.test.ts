@@ -11,6 +11,7 @@ import { readLocalToken } from '../host/hostLock'
 import { BAD_TOKEN_MESSAGE, HostServer, localTokenAuthenticator, startLocalHostServer } from '../host/hostServer'
 import type { HostServerTarget, HostServerTimings, LocalHostServer } from '../host/hostServer'
 import { localEndpoint } from '../host/localEndpoint'
+import { ReplayBuffer } from '../pty/replayBuffer'
 import { agentOutput, createTestHost, launchAgent } from '../host/testing'
 import type { TestHost } from '../host/testing'
 import { CONNECTION_LOST_MESSAGE, MachineConnection, OFFLINE_MESSAGE, REQUEST_TOO_LARGE_MESSAGE } from './machineConnection'
@@ -58,7 +59,7 @@ function fakeTarget() {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    streamBuffer: () => ({ data: '', seq: 0, reset: true })
+    streamBuffer: () => ({ data: '', seq: 0, epoch: 'e', reset: true })
   }
   return { target, calls }
 }
@@ -117,6 +118,79 @@ describe('MachineConnection', () => {
     c.reconnectNow()
     await c.ready()
     expect(server.viewerCount).toBe(1)
+  })
+
+  it('al reconectar vuelve a suscribirse con afterSeq y epoch; un buffer nuevo con el mismo id da reset, no un delta', async () => {
+    const endpoint = localEndpoint(join(base, 'epoch'))
+    // El anfitrión de mentira tiene un buffer por id, como un agente que se quita y se reanuda con el mismo id.
+    let buffer = new ReplayBuffer(1000, 'primero')
+    const asked: { afterSeq?: number; epoch?: string }[] = []
+    const { target } = fakeTarget()
+    target.streamBuffer = (_kind, _id, afterSeq, epoch) => {
+      asked.push({ afterSeq, epoch })
+      return afterSeq === undefined ? { ...buffer.snapshot(), reset: true } : buffer.since(afterSeq, epoch)
+    }
+    const emit = (data: string): void => {
+      const seq = buffer.append(data)
+      listeners.forEach((l) => l(HOST_EVENT.agentData, { id: 'a1', data, seq }))
+    }
+    const listeners = new Set<HostEmit>()
+    target.onEmit = (l) => {
+      listeners.add(l)
+      return () => listeners.delete(l)
+    }
+    emit('uno ')
+    emit('dos ')
+    const first = await fakeServer(endpoint, target)
+
+    const c = connection({ endpoint, token: TOKEN })
+    let screen = ''
+    c.onBuffer((b) => {
+      screen = (b.reset ? '' : screen) + b.data
+    })
+    c.onEvent((_ch, p) => {
+      screen += (p as AgentDataEvent).data
+    })
+    const ref = { kind: 'agent', id: 'a1' } as const
+    c.subscribe(ref)
+    c.start()
+    await vi.waitFor(() => expect(screen).toBe('uno dos '))
+    expect(c.lastSeq(ref)).toBe(2)
+    expect(c.lastEpoch(ref)).toBe('primero')
+    emit('tres ')
+    await vi.waitFor(() => expect(c.lastSeq(ref)).toBe(3))
+
+    // Se cae la conexión y, mientras tanto, el agente se quita y se reanuda con el mismo id: buffer nuevo que ya
+    // pasó el afterSeq viejo (3).
+    await first.close()
+    await vi.waitFor(() => expect(c.status).not.toBe('online'))
+    buffer = new ReplayBuffer(1000, 'segundo')
+    for (const part of ['A ', 'B ', 'C ', 'D ', 'E ']) buffer.append(part)
+    await fakeServer(endpoint, target)
+    await vi.waitFor(() => expect(c.status).toBe('online'))
+    await vi.waitFor(() => expect(screen).toBe('A B C D E '))
+    expect(asked.at(-1)).toEqual({ afterSeq: 3, epoch: 'primero' })
+    expect(c.lastEpoch(ref)).toBe('segundo')
+    expect(c.lastSeq(ref)).toBe(5)
+  })
+
+  it('subscribe con afterSeq y sin epoch se manda sin epoch (el anfitrión se fía del seq) y el primer buf trae el epoch', async () => {
+    const endpoint = localEndpoint(join(base, 'sinepoch'))
+    const asked: { afterSeq?: number; epoch?: string }[] = []
+    const { target } = fakeTarget()
+    target.streamBuffer = (_kind, _id, afterSeq, epoch) => {
+      asked.push({ afterSeq, epoch })
+      return { data: 'x', seq: 7, epoch: 'e7', reset: false }
+    }
+    await fakeServer(endpoint, target)
+    const c = connection({ endpoint, token: TOKEN })
+    const ref = { kind: 'proc', id: 'p1' } as const
+    c.subscribe(ref, 4)
+    expect(c.lastEpoch(ref)).toBeNull()
+    c.start()
+    await vi.waitFor(() => expect(c.lastEpoch(ref)).toBe('e7'))
+    expect(asked).toEqual([{ afterSeq: 4, epoch: undefined }])
+    expect(c.lastSeq(ref)).toBe(7)
   })
 
   it('una petición en vuelo falla si se cae la conexión; luego reconecta sola', async () => {
@@ -190,7 +264,7 @@ describe('MachineConnection', () => {
     c.subscribe({ kind: 'agent', id })
     c.start()
     await vi.waitFor(() => expect(screen).toBe('hola '))
-    expect(buffers).toEqual([{ t: 'buf', kind: 'agent', id, data: 'hola ', seq: 1, reset: true }])
+    expect(buffers).toEqual([{ t: 'buf', kind: 'agent', id, data: 'hola ', seq: 1, epoch: expect.any(String), reset: true }])
     await agentOutput(th, pty, id, 'mundo')
     await vi.waitFor(() => expect(c.lastSeq({ kind: 'agent', id })).toBe(2))
 
@@ -203,7 +277,7 @@ describe('MachineConnection', () => {
     server = await start()
     await vi.waitFor(() => expect(c.status).toBe('online'))
     await vi.waitFor(() => expect(screen).toBe('hola mundo mientras y pendiente'))
-    expect(buffers[1]).toEqual({ t: 'buf', kind: 'agent', id, data: ' mientras y pendiente', seq: 4, reset: false })
+    expect(buffers[1]).toEqual({ t: 'buf', kind: 'agent', id, data: ' mientras y pendiente', seq: 4, epoch: buffers[0]?.epoch, reset: false })
 
     await agentOutput(th, pty, id, ' y después')
     await vi.waitFor(() => expect(screen).toBe('hola mundo mientras y pendiente y después'))

@@ -4,8 +4,9 @@
 // - Conecta, saluda (`hello` con el token) y queda `online` al recibir `welcome`.
 // - `invoke` con promesas e ids; sin conexión, o si se cae con la petición en vuelo, responde con error (no se
 //   reintenta: puede no ser idempotente). `send` sin respuesta (sin conexión, se pierde).
-// - `subscribe(stream, afterSeq)`: recuerda el último `seq` visto de cada terminal y, al reconectar o tras un
-//   `resync`, vuelve a suscribirse desde ahí.
+// - `subscribe(stream, afterSeq, epoch)`: recuerda el último `seq` visto de cada terminal y el `epoch` de su buffer
+//   (el del último `buf`) y, al reconectar o tras un `resync`, vuelve a suscribirse desde ahí mandando los dos: si el
+//   anfitrión tiene otro buffer con ese id (agente reanudado, reinicio), contesta con el buffer entero y `reset`.
 // - Si se cae, reconecta con espera exponencial (con algo de azar). Con `fail` de token o de versión, para: hace
 //   falta otro token u otra versión (`reconnectNow` lo vuelve a intentar).
 // - Sin noticias del anfitrión (manda `ping` cada 15 s) durante `idleTimeoutMs`, da la conexión por muerta.
@@ -75,6 +76,8 @@ export const REQUEST_TOO_LARGE_MESSAGE = 'Los datos son demasiado grandes para m
 /** Terminal suscrita: el último `seq` visto (null = nada todavía: el buffer entero). */
 interface Subscription extends StreamRef {
   lastSeq: number | null
+  /** `epoch` del buffer de `lastSeq` (el del último `buf`); null si no se sabe. */
+  epoch: string | null
 }
 
 const STREAM_EVENT_KIND: Partial<Record<string, StreamKind>> = {
@@ -197,10 +200,17 @@ export class MachineConnection {
 
   /**
    * Sigue una terminal: llega un `buf` con lo que falta desde `afterSeq` (o todo) y después sus eventos en vivo.
-   * Se mantiene al reconectar, desde el último `seq` visto.
+   * Se mantiene al reconectar, desde el último `seq` visto y con el `epoch` de su buffer.
+   * Un `afterSeq` sin `epoch` no se puede comprobar: se manda tal cual (el anfitrión se fía del `seq`, como antes)
+   * hasta que llegue el primer `buf`, que trae el `epoch` y lo deja guardado para las reconexiones.
    */
-  subscribe(stream: StreamRef, afterSeq?: number): void {
-    const sub: Subscription = { kind: stream.kind, id: stream.id, lastSeq: afterSeq ?? null }
+  subscribe(stream: StreamRef, afterSeq?: number, epoch?: string): void {
+    const sub: Subscription = {
+      kind: stream.kind,
+      id: stream.id,
+      lastSeq: afterSeq ?? null,
+      epoch: afterSeq === undefined ? null : (epoch ?? null)
+    }
     this.subs.set(streamKey(stream), sub)
     if (this.state === 'online') this.write({ t: 'sub', streams: [this.subscription(sub)] })
   }
@@ -213,6 +223,11 @@ export class MachineConnection {
   /** Último `seq` visto de una terminal suscrita (null si ninguno o no está suscrita). */
   lastSeq(stream: StreamRef): number | null {
     return this.subs.get(streamKey(stream))?.lastSeq ?? null
+  }
+
+  /** `epoch` del buffer del que viene el último `seq` visto (null si no se sabe o no está suscrita). */
+  lastEpoch(stream: StreamRef): string | null {
+    return this.subs.get(streamKey(stream))?.epoch ?? null
   }
 
   /** Eventos del anfitrión (los de terminal, solo de las suscritas). */
@@ -371,13 +386,16 @@ export class MachineConnection {
   }
 
   private onBufferMessage(raw: Record<string, unknown>): void {
-    const { kind, id, data, seq, reset } = raw
+    const { kind, id, data, seq, reset, epoch } = raw
     if (kind !== 'agent' && kind !== 'proc') return
     if (typeof id !== 'string' || typeof data !== 'string' || typeof seq !== 'number') return
     const sub = this.subs.get(streamKey({ kind, id }))
     if (!sub) return
     sub.lastSeq = seq
-    this.notify(this.bufferListeners, { t: 'buf', kind, id, data, seq, reset: reset === true })
+    // Un `epoch` vacío (stream que no existe) no sirve para comprobar nada: se guarda como desconocido.
+    const bufferEpoch = typeof epoch === 'string' ? epoch : ''
+    sub.epoch = bufferEpoch === '' ? null : bufferEpoch
+    this.notify(this.bufferListeners, { t: 'buf', kind, id, data, seq, epoch: bufferEpoch, reset: reset === true })
   }
 
   private onResync(raw: Record<string, unknown>): void {
@@ -390,7 +408,10 @@ export class MachineConnection {
   // ── Utilidades ──────────────────────────────────────────────────────────────────────────────────────────
 
   private subscription(sub: Subscription): StreamSubscription {
-    return sub.lastSeq === null ? { kind: sub.kind, id: sub.id } : { kind: sub.kind, id: sub.id, afterSeq: sub.lastSeq }
+    if (sub.lastSeq === null) return { kind: sub.kind, id: sub.id }
+    const stream: StreamSubscription = { kind: sub.kind, id: sub.id, afterSeq: sub.lastSeq }
+    if (sub.epoch !== null) stream.epoch = sub.epoch
+    return stream
   }
 
   private write(message: ClientMessage): boolean {

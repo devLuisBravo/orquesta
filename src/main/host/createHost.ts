@@ -123,10 +123,10 @@ export interface Host {
   onEmit(listener: HostEmit): () => void
   /**
    * Buffer de repetición de una terminal (agente o proceso auxiliar) para una suscripción: lo que va después de
-   * `afterSeq`, o el buffer entero con `reset`. Antes emite lo pendiente (su `seq` queda dentro de lo devuelto).
-   * Un agente que no está en la sesión da un buffer vacío.
+   * `afterSeq`, o el buffer entero con `reset` (también si `epoch` no es el del buffer). Antes emite lo pendiente
+   * (su `seq` queda dentro de lo devuelto). Un agente que no está en la sesión da un buffer vacío (`epoch` vacío).
    */
-  streamBuffer(kind: StreamKind, id: string, afterSeq?: number): BufferDelta
+  streamBuffer(kind: StreamKind, id: string, afterSeq?: number, epoch?: string): BufferDelta
   /** Carga `orquesta.json` y arranca lo que trabaja solo (cuentas, sondeo de `/usage`, hooks). */
   start(): Promise<void>
   /**
@@ -543,12 +543,10 @@ export function createHost(options: HostOptions): Host {
     }
   }
 
-  function streamBuffer(kind: StreamKind, id: string, afterSeq?: number): BufferDelta {
-    if (kind === 'proc') {
-      return afterSeq === undefined ? { ...procs.getBuffer(id), reset: true } : procs.getBuffer(id, afterSeq)
-    }
-    if (!manager.has(id)) return { data: '', seq: 0, reset: afterSeq !== 0 }
-    return afterSeq === undefined ? { ...manager.getBuffer(id), reset: true } : manager.getBuffer(id, afterSeq)
+  function streamBuffer(kind: StreamKind, id: string, afterSeq?: number, epoch?: string): BufferDelta {
+    if (kind === 'proc') return procs.getBuffer(id, afterSeq, epoch)
+    if (!manager.has(id)) return { data: '', seq: 0, epoch: '', reset: afterSeq !== 0 }
+    return manager.getBuffer(id, afterSeq, epoch)
   }
 
   return {

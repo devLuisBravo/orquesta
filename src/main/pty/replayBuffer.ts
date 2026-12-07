@@ -2,7 +2,12 @@
 // en trozos con su `seq`. Cada trozo es una salida agrupada (un evento `*Data`), así que los `seq` de los trozos son
 // consecutivos y el último es el `seq` actual. Sirve para pintar la terminal al abrirla (`snapshot`) y para que un
 // visor que se reconecta reciba solo lo que le falta (`since`).
+//
+// Cada buffer tiene un `epoch` aleatorio: el mismo id de agente o proceso puede tener después un buffer nuevo (se
+// quitó y se reanudó, o el anfitrión se reinició) con el `seq` otra vez desde 1. Sin el `epoch`, un `afterSeq` viejo
+// podría caer dentro del `seq` del buffer nuevo y pasar por continuación lo que no lo es.
 
+import { randomUUID } from 'node:crypto'
 import type { AgentBufferSnapshot, BufferDelta } from '@shared/types'
 
 interface Chunk {
@@ -17,7 +22,15 @@ export class ReplayBuffer {
   private headTrimmed = false
   private lastSeq = 0
 
-  constructor(private readonly maxChars: number) {}
+  /** Identifica este buffer (no su contenido): cambia si el id se vuelve a crear. Inyectable para los tests. */
+  readonly epoch: string
+
+  constructor(
+    private readonly maxChars: number,
+    epoch: string = randomUUID()
+  ) {
+    this.epoch = epoch
+  }
 
   /** `seq` del último trozo (0 si no hay salida). */
   get seq(): number {
@@ -54,17 +67,20 @@ export class ReplayBuffer {
   }
 
   /** Todo el buffer. */
-  snapshot(): AgentBufferSnapshot {
-    return { data: this.chunks.map((c) => c.data).join(''), seq: this.lastSeq }
+  snapshot(): AgentBufferSnapshot & { epoch: string } {
+    return { data: this.chunks.map((c) => c.data).join(''), seq: this.lastSeq, epoch: this.epoch }
   }
 
   /**
    * Lo que va después de `afterSeq`. Si ya no está entero en el buffer (es más viejo que lo que queda) o
    * `afterSeq` no cuadra (mayor que el `seq` actual: el `seq` volvió atrás), el buffer entero con `reset`.
+   * Si llega un `epoch` y no es el de este buffer, el `afterSeq` es de otro buffer: también el entero con `reset`.
+   * Sin `epoch` no se puede comprobar y se confía en el `seq`.
    */
-  since(afterSeq: number): BufferDelta {
+  since(afterSeq: number, epoch?: string): BufferDelta {
+    if (epoch !== undefined && epoch !== this.epoch) return this.full()
     if (!Number.isSafeInteger(afterSeq) || afterSeq < 0 || afterSeq > this.lastSeq) return this.full()
-    if (afterSeq === this.lastSeq) return { data: '', seq: this.lastSeq, reset: false }
+    if (afterSeq === this.lastSeq) return { data: '', seq: this.lastSeq, epoch: this.epoch, reset: false }
     const first = this.chunks[0]
     if (!first) return this.full()
     const next = afterSeq + 1
@@ -74,7 +90,7 @@ export class ReplayBuffer {
       .slice(next - first.seq)
       .map((c) => c.data)
       .join('')
-    return { data, seq: this.lastSeq, reset: false }
+    return { data, seq: this.lastSeq, epoch: this.epoch, reset: false }
   }
 
   private full(): BufferDelta {

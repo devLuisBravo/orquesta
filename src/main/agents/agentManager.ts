@@ -578,14 +578,20 @@ export class AgentManager {
 
   /**
    * Buffer de repetición. Antes se emite lo pendiente, para que `seq` cubra todo lo devuelto.
-   * Con `afterSeq`, solo lo que va después (o el buffer entero con `reset` si eso ya no está entero).
+   * Con la forma de un solo argumento, lo de siempre (`data` y `seq`, para el renderer). Con dos o tres, un
+   * `BufferDelta` para las suscripciones: solo lo que va después de `afterSeq`, o el buffer entero con `reset` si
+   * `afterSeq` es undefined, ya no está entero o el `epoch` (si llega) no es el de este buffer.
    */
   getBuffer(id: string): AgentBufferSnapshot
-  getBuffer(id: string, afterSeq: number): BufferDelta
-  getBuffer(id: string, afterSeq?: number): AgentBufferSnapshot | BufferDelta {
+  getBuffer(id: string, afterSeq: number | undefined, epoch?: string): BufferDelta
+  getBuffer(id: string, afterSeq?: number, epoch?: string): AgentBufferSnapshot | BufferDelta {
     const e = this.require(id)
     this.flush(e)
-    return afterSeq === undefined ? e.buffer.snapshot() : e.buffer.since(afterSeq)
+    if (arguments.length <= 1) {
+      const { data, seq } = e.buffer.snapshot()
+      return { data, seq }
+    }
+    return afterSeq === undefined ? { ...e.buffer.snapshot(), reset: true } : e.buffer.since(afterSeq, epoch)
   }
 
   /** Quita de la sesión un agente ya terminado. El registro persistido se conserva. */

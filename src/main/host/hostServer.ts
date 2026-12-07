@@ -45,7 +45,7 @@ export interface HostServerTarget {
   dispatch: HostDispatch
   send: HostSendDispatch
   onEmit(listener: HostEmit): () => void
-  streamBuffer(kind: StreamKind, id: string, afterSeq?: number): BufferDelta
+  streamBuffer(kind: StreamKind, id: string, afterSeq?: number, epoch?: string): BufferDelta
 }
 
 export interface HostServerTimings {
@@ -352,7 +352,7 @@ export class HostServer {
       conn.streams.delete(key)
       let delta: BufferDelta
       try {
-        delta = this.options.host.streamBuffer(stream.kind, stream.id, stream.afterSeq)
+        delta = this.options.host.streamBuffer(stream.kind, stream.id, stream.afterSeq, stream.epoch)
       } catch (error) {
         console.error(`[host] No se pudo leer el buffer de ${key}:`, error)
         continue

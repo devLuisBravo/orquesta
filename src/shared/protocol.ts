@@ -10,6 +10,9 @@
 // 3. Terminales (agentes y procesos auxiliares) solo bajo demanda: `sub` con el último `seq` visto → `buf` con lo
 //    que falta y después sus `ev` (`agent:data` / `proc:data`) en vivo, sin huecos ni duplicados. `resync` = el
 //    anfitrión cortó ese stream (cliente lento o `seq` fuera de orden): hay que volver a suscribirse.
+//    Cada buffer de terminal tiene un `epoch` (lo manda `buf`). El mismo id puede tener después un buffer nuevo con
+//    el `seq` otra vez desde 1 (agente quitado y reanudado, anfitrión reiniciado), así que el visor devuelve en `sub`
+//    el `epoch` junto al `afterSeq`; si no coincide, el anfitrión manda el buffer entero con `reset`.
 // 4. `ping`/`pong` en los dos sentidos; el anfitrión manda `ping` cada 15 s y corta a los 30 s sin noticias.
 //
 // Cambios futuros: solo aditivos (los campos desconocidos se ignoran) o subiendo `PROTOCOL`, con `caps` para lo
@@ -39,6 +42,8 @@ export interface StreamRef {
 export interface StreamSubscription extends StreamRef {
   /** Último `seq` que ya tiene el visor; sin él, el buffer entero. */
   afterSeq?: number
+  /** `epoch` del buffer del que viene `afterSeq` (el último `buf` recibido); si no coincide, `reset`. */
+  epoch?: string
 }
 
 // ── Visor → anfitrión ────────────────────────────────────────────────────────────────────────────────────
@@ -152,6 +157,8 @@ export interface BufferMessage extends StreamRef {
   data: string
   /** Último `seq` incluido: los `ev` de ese stream siguen desde `seq + 1`. */
   seq: number
+  /** Identifica este buffer: el visor lo devuelve en `sub` junto al `afterSeq`. Vacío si el stream no existe. */
+  epoch: string
   /** true: `data` es el buffer entero; hay que limpiar la terminal antes de escribirlo. */
   reset: boolean
 }
