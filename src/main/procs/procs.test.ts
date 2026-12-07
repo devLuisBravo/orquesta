@@ -102,6 +102,23 @@ describe('ProcRunner', () => {
     expect(procs.getBuffer('otro-id')).toEqual({ data: '', seq: 0 })
   })
 
+  it('getBuffer con afterSeq: solo lo que falta, o todo con reset si ya no está', () => {
+    const { procs, ptys } = runner(10)
+    procs.start(ID, SPAWN, { onExit: () => undefined })
+    const pty = ptys[0] as FakePty
+    for (const part of ['aaaa', 'bbbb', 'cccc']) {
+      pty.emit(part)
+      vi.advanceTimersByTime(10)
+    }
+    expect(procs.getBuffer(ID)).toEqual({ data: 'aabbbbcccc', seq: 3 })
+    expect(procs.getBuffer(ID, 1)).toEqual({ data: 'bbbbcccc', seq: 3, reset: false })
+    expect(procs.getBuffer(ID, 0)).toEqual({ data: 'aabbbbcccc', seq: 3, reset: true })
+    pty.emit('dd')
+    expect(procs.getBuffer(ID, 3)).toEqual({ data: 'dd', seq: 4, reset: false })
+    expect(procs.getBuffer('otro-id', 0)).toEqual({ data: '', seq: 0, reset: false })
+    expect(procs.getBuffer('otro-id', 5)).toEqual({ data: '', seq: 0, reset: true })
+  })
+
   it('waitExit, kill y abandon', async () => {
     const { procs, ptys } = runner()
     const exits: (number | null)[] = []

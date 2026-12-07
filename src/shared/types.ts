@@ -714,6 +714,20 @@ export interface AgentBufferSnapshot {
 export type ProcDataEvent = AgentDataEvent
 export type ProcBufferSnapshot = AgentBufferSnapshot
 
+/**
+ * Lo que le falta a una terminal que ya vio hasta `afterSeq` (suscripciones del protocolo de máquinas).
+ * `seq` es el del último trozo incluido, como en `AgentBufferSnapshot`.
+ */
+export interface BufferDelta {
+  data: string
+  seq: number
+  /**
+   * true: `data` es el buffer entero y no la continuación (no se pidió `afterSeq`, o lo que faltaba ya salió del
+   * buffer o el `seq` volvió atrás). Hay que limpiar la terminal antes de escribirlo.
+   */
+  reset: boolean
+}
+
 // ── Fase 3: servidor de desarrollo ──────────────────────────────────────────────────────────────
 
 /** Configuración de un servidor de un proyecto. Se guarda en `orquesta.json` (nunca en el repo). */

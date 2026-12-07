@@ -15,6 +15,7 @@ import type {
   AgentRequestResponse,
   AgentRuntimeState,
   AgentWorktree,
+  BufferDelta,
   EffortLevel,
   PermissionMode,
   SubagentPeek,
@@ -24,6 +25,7 @@ import { worktreeBranch } from '@shared/slug'
 import type { Env } from '../env/shellEnv'
 import { extractSummary, MAX_BACKGROUND_TASKS, MAX_TASK_DESCRIPTION, truncate } from '../hooks/payload'
 import type { PtyFactory, PtyProcess } from '../pty/ptyFactory'
+import { ReplayBuffer } from '../pty/replayBuffer'
 import { samePath } from '../spaces/scanRepos'
 import { INITIAL_ACTIVITY, MAIN_ORIGIN, nextActivity, nextWorkSpan, sameWaiting } from './activity'
 import type { ActivityResult, ActivityState, HookEventName } from './activity'
@@ -184,9 +186,8 @@ interface AgentEntry {
   record: AgentRecord
   runtime: AgentRuntimeState
   pty: PtyProcess | null
-  chunks: string[]
-  bufferChars: number
-  seq: number
+  /** Salida ya emitida (con su `seq`), para repintar la terminal o completar la de un visor que vuelve. */
+  buffer: ReplayBuffer
   pending: string
   batchTimer: NodeJS.Timeout | null
   closedByUs: boolean
@@ -393,9 +394,7 @@ export class AgentManager {
       this.stopSubagentEmit(previous)
       this.stopMissingCheck(previous)
       previous.requests.releaseAll()
-      entry.chunks = previous.chunks
-      entry.bufferChars = previous.bufferChars
-      entry.seq = previous.seq
+      entry.buffer = previous.buffer
       // Lector de tokens y reparto de 5 h desde cero: se recalculan del transcript con los hooks nuevos.
       this.deps.onRemoved?.(record.id)
     }
@@ -461,9 +460,7 @@ export class AgentManager {
         request: null
       },
       pty: null,
-      chunks: [],
-      bufferChars: 0,
-      seq: 0,
+      buffer: new ReplayBuffer(this.opts.bufferMaxChars),
       pending: '',
       batchTimer: null,
       closedByUs: false,
@@ -579,11 +576,16 @@ export class AgentManager {
     }
   }
 
-  /** Buffer de repetición. Antes se emite lo pendiente, para que `seq` cubra todo lo devuelto. */
-  getBuffer(id: string): AgentBufferSnapshot {
+  /**
+   * Buffer de repetición. Antes se emite lo pendiente, para que `seq` cubra todo lo devuelto.
+   * Con `afterSeq`, solo lo que va después (o el buffer entero con `reset` si eso ya no está entero).
+   */
+  getBuffer(id: string): AgentBufferSnapshot
+  getBuffer(id: string, afterSeq: number): BufferDelta
+  getBuffer(id: string, afterSeq?: number): AgentBufferSnapshot | BufferDelta {
     const e = this.require(id)
     this.flush(e)
-    return { data: e.chunks.join(''), seq: e.seq }
+    return afterSeq === undefined ? e.buffer.snapshot() : e.buffer.since(afterSeq)
   }
 
   /** Quita de la sesión un agente ya terminado. El registro persistido se conserva. */
@@ -1023,31 +1025,8 @@ export class AgentManager {
     if (e.pending === '') return
     const data = e.pending
     e.pending = ''
-    e.seq += 1
-    this.appendBuffer(e, data)
-    this.deps.emitData({ id: e.record.id, data, seq: e.seq })
-  }
-
-  private appendBuffer(e: AgentEntry, data: string): void {
-    const max = this.opts.bufferMaxChars
-    if (data.length >= max) {
-      e.chunks = [data.slice(data.length - max)]
-      e.bufferChars = max
-      return
-    }
-    e.chunks.push(data)
-    e.bufferChars += data.length
-    while (e.bufferChars > max && e.chunks.length > 0) {
-      const first = e.chunks[0] as string
-      const excess = e.bufferChars - max
-      if (first.length <= excess) {
-        e.chunks.shift()
-        e.bufferChars -= first.length
-      } else {
-        e.chunks[0] = first.slice(excess)
-        e.bufferChars -= excess
-      }
-    }
+    const seq = e.buffer.append(data)
+    this.deps.emitData({ id: e.record.id, data, seq })
   }
 
   private onExit(e: AgentEntry, exitCode: number | null): void {

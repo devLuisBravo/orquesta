@@ -1,57 +1,14 @@
-import { mkdirSync, mkdtempSync, promises as fs, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, promises as fs, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
-import type { HostEventChannel, HostEventContract } from '@shared/ipc'
 import type { AgentDataEvent, AgentInfo } from '@shared/types'
-import { cleanEnv } from '../env/shellEnv'
 import { SESSION_SETTINGS_FILE } from '../hooks/sessionSettings'
-import type { PtyExitEvent, PtyProcess, PtySpawnOptions } from '../pty/ptyFactory'
-import { createHost } from './createHost'
 import type { Host, HostOptions } from './createHost'
 import { SCOPE_DENIED_MESSAGE } from './dispatch'
-
-/** PTY falso: sale al segundo Ctrl+C (la salida limpia de AgentManager). */
-class FakePty implements PtyProcess {
-  readonly pid = 4242
-  written: string[] = []
-  private dataListeners: ((d: string) => void)[] = []
-  private exitListeners: ((e: PtyExitEvent) => void)[] = []
-  private ctrlC = 0
-
-  constructor(readonly options: PtySpawnOptions) {}
-
-  onData(l: (d: string) => void) {
-    this.dataListeners.push(l)
-    return { dispose: () => undefined }
-  }
-  onExit(l: (e: PtyExitEvent) => void) {
-    this.exitListeners.push(l)
-    return { dispose: () => undefined }
-  }
-  write(data: string): void {
-    this.written.push(data)
-    if (data === '\x03' && ++this.ctrlC >= 2) this.exit(0)
-  }
-  resize(): void {}
-  kill(): void {
-    this.exit(1)
-  }
-  emit(data: string): void {
-    for (const l of this.dataListeners) l(data)
-  }
-  exit(exitCode: number): void {
-    for (const l of this.exitListeners) l({ exitCode })
-  }
-}
-
-const FAKE_CLAUDE = process.platform === 'win32' ? 'C:\\fake\\claude.exe' : '/fake/claude'
-
-interface Emitted {
-  channel: HostEventChannel
-  payload: unknown
-}
+import { agentOutput, createTestHost, FAKE_CLAUDE, launchAgent } from './testing'
+import type { FakePty } from './testing'
 
 let base: string
 let host: Host | null
@@ -67,44 +24,9 @@ afterEach(async () => {
 })
 
 function setup(overrides: Partial<HostOptions> = {}) {
-  const userData = join(base, 'userdata')
-  const spaceDir = join(base, 'space')
-  mkdirSync(spaceDir, { recursive: true })
-  const ptys: FakePty[] = []
-  const events: Emitted[] = []
-  // Sin variables CLAUDE* del usuario: la cuenta 1 vive en la carpeta temporal.
-  const env = Object.fromEntries(Object.entries(cleanEnv(process.env)).filter(([k]) => !/^CLAUDE/i.test(k)))
-  const created = createHost({
-    userDataDir: userData,
-    appVersion: '9.9.9',
-    runtime: 'node',
-    execPath: join(base, 'node-del-anfitrion'),
-    emit: (channel, payload) => events.push({ channel, payload }),
-    canHoldRequests: () => true,
-    system: {
-      ptyFactory: (options) => {
-        const pty = new FakePty(options)
-        ptys.push(pty)
-        return pty
-      },
-      resolveEnv: async () => env,
-      findClaude: async () => FAKE_CLAUDE,
-      claudeVersion: async () => '2.1.200 (Claude Code)',
-      claudeAuthStatus: async () => ({ loggedIn: true, method: 'claude.ai', email: 'host@example.com', plan: 'max', orgName: null }),
-      claudeAuthLogout: async () => undefined,
-      probeUsage: async () => null,
-      agentProcessOps: null,
-      serverProcessOps: null,
-      treeKill: async () => undefined,
-      homeDir: base,
-      processEnv: { CLAUDE_CONFIG_DIR: join(base, 'claude-config') }
-    },
-    ...overrides
-  })
-  host = created
-  const of = <C extends HostEventChannel>(channel: C): HostEventContract[C][] =>
-    events.filter((e) => e.channel === channel).map((e) => e.payload as HostEventContract[C])
-  return { host: created, userData, spaceDir, ptys, events, of }
+  const created = createTestHost(base, overrides)
+  host = created.host
+  return created
 }
 
 /** Valor de un `IpcResult` correcto (falla el test con el mensaje si no lo es). */
@@ -207,6 +129,37 @@ describe('createHost', () => {
     }
     expect(saved.agents.find((a) => a.id === agent.record.id)?.endedWithApp).toBe(true)
     await expect(fetch(`http://127.0.0.1:${port}/status`, { method: 'POST' })).rejects.toThrow()
+  })
+
+  it('onEmit añade oyentes (uno que falla no corta a los demás) y streamBuffer da lo que falta de una terminal', async () => {
+    const th = setup()
+    await th.host.start()
+    const extra: string[] = []
+    const failing = vi.fn(() => {
+      throw new Error('oyente roto')
+    })
+    const offFailing = th.host.onEmit(failing)
+    const offExtra = th.host.onEmit((channel) => extra.push(channel))
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { id, pty } = await launchAgent(th)
+    await agentOutput(th, pty, id, 'uno ')
+    await agentOutput(th, pty, id, 'dos')
+    expect(failing).toHaveBeenCalled()
+    expect(extra).toContain(HOST_EVENT.agentData)
+    expect(extra.filter((c) => c === HOST_EVENT.agentData)).toHaveLength(th.of(HOST_EVENT.agentData).length)
+
+    pty.emit(' tres')
+    expect(th.host.streamBuffer('agent', id, 1)).toEqual({ data: 'dos tres', seq: 3, reset: false })
+    expect(th.host.streamBuffer('agent', id)).toEqual({ data: 'uno dos tres', seq: 3, reset: true })
+    expect(th.host.streamBuffer('agent', 'cccccccc-2222-4333-8444-555555555555', 0)).toEqual({ data: '', seq: 0, reset: false })
+    expect(th.host.streamBuffer('proc', 'cccccccc-2222-4333-8444-555555555555')).toEqual({ data: '', seq: 0, reset: true })
+
+    offFailing()
+    logged.mockRestore()
+    offExtra()
+    const before = extra.length
+    await agentOutput(th, pty, id, ' cuatro')
+    expect(extra).toHaveLength(before)
   })
 
   it('un canal desconocido o con datos no válidos no llega a ningún servicio', async () => {

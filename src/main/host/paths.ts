@@ -9,6 +9,8 @@
 // - `claude-session-settings.json`, `statusline.cjs` y su envoltorio: lo que se pasa a cada agente con
 //   `--settings` (`writeSessionFiles`).
 // - `usage-probe/`: carpeta vacía donde corre `claude -p /usage`.
+// - `host.json` (identidad de la máquina), `host.lock` (quién escucha ahora) y `local-client.token` (token del visor
+//   local): `hostLock.ts`. En macOS y Linux, también el socket `host.sock` (`localEndpoint.ts`).
 
 import { isAbsolute, join } from 'node:path'
 import { STORE_FILE } from '../store/appStore'

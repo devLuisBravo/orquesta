@@ -308,10 +308,13 @@ function isRetryableFsError(error: unknown): boolean {
   return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES'
 }
 
-/** Escribe en un temporal y lo renombra encima. En Windows reintenta si el antivirus o un indexador bloquean el archivo. */
-export async function writeFileAtomic(file: string, content: string): Promise<void> {
+/**
+ * Escribe en un temporal y lo renombra encima. En Windows reintenta si el antivirus o un indexador bloquean el archivo.
+ * `mode`: permisos del archivo nuevo (p. ej. 0o600 para un token; en Windows no se aplica).
+ */
+export async function writeFileAtomic(file: string, content: string, options: { mode?: number } = {}): Promise<void> {
   const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  await fs.writeFile(tmp, content, 'utf8')
+  await fs.writeFile(tmp, content, { encoding: 'utf8', ...(options.mode !== undefined ? { mode: options.mode } : {}) })
   for (let attempt = 0; ; attempt++) {
     try {
       await fs.rename(tmp, file)

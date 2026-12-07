@@ -1,0 +1,177 @@
+// Protocolo entre un visor y un anfitrión (máquinas). El mismo en local (pipe con nombre en Windows, socket unix en
+// macOS y Linux) y en remoto (TCP sobre Tailscale): marcos de 4 bytes de longitud más JSON UTF-8
+// (`src/main/net/framing.ts`). Solo tipos y constantes: sin dependencias en ejecución.
+//
+// Conversación:
+// 1. El visor saluda (`hello`, con el token) o se empareja (`pair`). El anfitrión responde `welcome` o `fail` y
+//    cierra. Antes de `welcome` no se atiende nada más.
+// 2. Canales del contrato `HOST_*` de `ipc.ts`: `inv` → `res` con el mismo `id` (lo elige el visor), `send` sin
+//    respuesta y `ev` para los eventos, que van a todas las conexiones.
+// 3. Terminales (agentes y procesos auxiliares) solo bajo demanda: `sub` con el último `seq` visto → `buf` con lo
+//    que falta y después sus `ev` (`agent:data` / `proc:data`) en vivo, sin huecos ni duplicados. `resync` = el
+//    anfitrión cortó ese stream (cliente lento o `seq` fuera de orden): hay que volver a suscribirse.
+// 4. `ping`/`pong` en los dos sentidos; el anfitrión manda `ping` cada 15 s y corta a los 30 s sin noticias.
+//
+// Cambios futuros: solo aditivos (los campos desconocidos se ignoran) o subiendo `PROTOCOL`, con `caps` para lo
+// opcional.
+
+import type { Platform } from './types'
+
+/** Versión del protocolo que habla esta versión de Orquesta. */
+export const PROTOCOL = 1
+/** Versión más antigua con la que todavía se entiende. */
+export const MIN_PROTOCOL = 1
+
+/** Quién se conecta: la ventana de escritorio o (más adelante) la web móvil. */
+export type ClientKind = 'desktop' | 'web'
+
+/** Qué puede hacer una conexión, de más a menos: ver `src/main/host/scope.ts`. */
+export type ConnectionScope = 'local' | 'full' | 'respond' | 'view'
+
+/** Terminales que se pueden seguir. */
+export type StreamKind = 'agent' | 'proc'
+
+export interface StreamRef {
+  kind: StreamKind
+  id: string
+}
+
+export interface StreamSubscription extends StreamRef {
+  /** Último `seq` que ya tiene el visor; sin él, el buffer entero. */
+  afterSeq?: number
+}
+
+// ── Visor → anfitrión ────────────────────────────────────────────────────────────────────────────────────
+
+export interface HelloMessage {
+  t: 'hello'
+  protocol: number
+  minProtocol: number
+  client: { kind: ClientKind; version: string }
+  token: string
+}
+
+/** Emparejamiento con un código (Tailscale; aún sin implementar: el anfitrión responde `fail` con `pair`). */
+export interface PairMessage {
+  t: 'pair'
+  protocol: number
+  minProtocol: number
+  code: string
+  deviceId: string
+  deviceName: string
+  kind: ClientKind
+}
+
+export interface InvokeMessage {
+  t: 'inv'
+  /** Lo elige el visor (entero ≥ 0, único entre sus peticiones pendientes); vuelve igual en `res`. */
+  id: number
+  ch: string
+  args: unknown[]
+}
+
+export interface SendMessage {
+  t: 'send'
+  ch: string
+  args: unknown[]
+}
+
+export interface SubscribeMessage {
+  t: 'sub'
+  streams: StreamSubscription[]
+}
+
+export interface UnsubscribeMessage {
+  t: 'unsub'
+  streams: StreamRef[]
+}
+
+export interface PingMessage {
+  t: 'ping'
+}
+
+export interface PongMessage {
+  t: 'pong'
+}
+
+export type ClientMessage =
+  | HelloMessage
+  | PairMessage
+  | InvokeMessage
+  | SendMessage
+  | SubscribeMessage
+  | UnsubscribeMessage
+  | PingMessage
+  | PongMessage
+
+// ── Anfitrión → visor ────────────────────────────────────────────────────────────────────────────────────
+
+export interface WelcomeMessage {
+  t: 'welcome'
+  /** Versión del protocolo de esta conexión: la menor entre la del visor y la del anfitrión. */
+  protocol: number
+  machineId: string
+  /** Nombre de la máquina (`host.json`; al crearlo, el del sistema). */
+  machineName: string
+  platform: Platform
+  /** Versión de Orquesta del anfitrión. */
+  hostVersion: string
+  /** `claude --version` en el anfitrión; null si no está instalado. */
+  claudeVersion: string | null
+  /** Reloj del anfitrión (ms desde 1970), para corregir el desfase al mostrar horas. */
+  now: number
+  /** Ámbito de esta conexión. */
+  scope: ConnectionScope
+  /** Capacidades opcionales (aditivas). Hoy, ninguna. */
+  caps: string[]
+}
+
+export type FailCode = 'auth' | 'incompatible' | 'rate' | 'pair'
+
+export interface FailMessage {
+  t: 'fail'
+  code: FailCode
+  /** En español, para mostrarlo. */
+  message: string
+}
+
+export type ResultMessage =
+  | { t: 'res'; id: number; ok: true; value: unknown }
+  | { t: 'res'; id: number; ok: false; error: string }
+
+export interface EventMessage {
+  t: 'ev'
+  /** Canal de `HOST_EVENT`. */
+  ch: string
+  p: unknown
+}
+
+/** Respuesta a `sub` para un stream: lo que falta desde su `afterSeq` (o todo, con `reset`). */
+export interface BufferMessage extends StreamRef {
+  t: 'buf'
+  data: string
+  /** Último `seq` incluido: los `ev` de ese stream siguen desde `seq + 1`. */
+  seq: number
+  /** true: `data` es el buffer entero; hay que limpiar la terminal antes de escribirlo. */
+  reset: boolean
+}
+
+/** El anfitrión dejó de mandar ese stream (cliente lento o `seq` fuera de orden): volver a suscribirse. */
+export interface ResyncMessage extends StreamRef {
+  t: 'resync'
+}
+
+export type HostMessage =
+  | WelcomeMessage
+  | FailMessage
+  | ResultMessage
+  | EventMessage
+  | BufferMessage
+  | ResyncMessage
+  | PingMessage
+  | PongMessage
+
+/** Clave de un stream (`agent:<id>` / `proc:<id>`). */
+export function streamKey(stream: StreamRef): string {
+  return `${stream.kind}:${stream.id}`
+}

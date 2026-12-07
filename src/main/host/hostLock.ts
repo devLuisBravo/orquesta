@@ -1,0 +1,213 @@
+// Archivos del anfitrión en su carpeta de datos para que el visor de la misma máquina lo encuentre y le hable:
+// - `host.lock`: quién escucha ahora (pid, versión, protocolo, máquina y endpoint). Se escribe (atómico) después de
+//   escuchar y se borra al salir limpio. Si el pid ya no existe o el endpoint no conecta, es un lock viejo.
+// - `local-client.token`: 32 bytes aleatorios en hex. Lo presenta el visor local en `hello` y da ámbito `local`.
+//   Hace falta aunque el pipe sea local (su DACL por defecto deja leer a todos los usuarios).
+// - `host.json`: identidad de la máquina (`machineId`, nombre) y, más adelante, la escucha por Tailscale (apagada).
+//
+// El exclusivo de verdad es el bind del endpoint (`localEndpoint.ts`): el lock solo informa.
+
+import { randomBytes, randomUUID } from 'node:crypto'
+import { promises as fs } from 'node:fs'
+import { connect } from 'node:net'
+import { hostname } from 'node:os'
+import { join } from 'node:path'
+import { z } from 'zod'
+import { writeFileAtomic } from '../store/appStore'
+
+export const HOST_LOCK_FILE = 'host.lock'
+export const LOCAL_TOKEN_FILE = 'local-client.token'
+export const HOST_CONFIG_FILE = 'host.json'
+
+const TOKEN_PATTERN = /^[0-9a-f]{64}$/
+/** Tiempo para comprobar que el endpoint de un lock contesta. */
+export const ENDPOINT_PROBE_TIMEOUT_MS = 1000
+
+const HostLockSchema = z.object({
+  pid: z.number().int().positive(),
+  version: z.string(),
+  protocol: z.number().int().min(0),
+  machineId: z.string().min(1),
+  endpoint: z.string().min(1),
+  tcp: z.object({ addr: z.string(), port: z.number().int().min(0).max(65535) }).nullable(),
+  startedAt: z.string()
+})
+
+export type HostLock = z.infer<typeof HostLockSchema>
+
+export interface HostIdentity {
+  machineId: string
+  /** Nombre visible de la máquina (al crearlo, el del sistema). */
+  name: string
+}
+
+export async function writeHostLock(userDataDir: string, lock: HostLock): Promise<void> {
+  await writeFileAtomic(join(userDataDir, HOST_LOCK_FILE), `${JSON.stringify(lock, null, 2)}\n`)
+}
+
+/** El lock tal cual está en disco; null si no hay o no se entiende. */
+export async function readHostLock(userDataDir: string): Promise<HostLock | null> {
+  try {
+    const parsed = HostLockSchema.safeParse(JSON.parse(await fs.readFile(join(userDataDir, HOST_LOCK_FILE), 'utf8')))
+    return parsed.success ? parsed.data : null
+  } catch {
+    return null
+  }
+}
+
+/** Borra el lock al salir limpio, solo si sigue siendo de ese pid (otro anfitrión puede haberlo escrito después). */
+export async function removeHostLock(userDataDir: string, pid: number = process.pid): Promise<void> {
+  const lock = await readHostLock(userDataDir)
+  if (lock && lock.pid !== pid) return
+  await fs.rm(join(userDataDir, HOST_LOCK_FILE), { force: true })
+}
+
+/** ¿Existe ese proceso? (`EPERM` = existe pero es de otro usuario). */
+export function pidAlive(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/** ¿Acepta conexiones ese endpoint (pipe, socket unix)? Conecta y cierra sin decir nada. */
+export function endpointAnswers(endpoint: string, timeoutMs = ENDPOINT_PROBE_TIMEOUT_MS): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    const socket = connect({ path: endpoint })
+    const done = (ok: boolean): void => {
+      clearTimeout(timer)
+      socket.removeAllListeners()
+      socket.on('error', () => undefined)
+      socket.destroy()
+      resolve(ok)
+    }
+    const timer = setTimeout(() => done(false), timeoutMs)
+    socket.once('connect', () => done(true))
+    socket.once('error', () => done(false))
+  })
+}
+
+export type HostLockState =
+  | { state: 'none' }
+  /** `pid`: el proceso ya no existe; `endpoint`: existe (o se reutilizó el pid) pero no contesta. */
+  | { state: 'stale'; lock: HostLock; reason: 'pid' | 'endpoint' }
+  | { state: 'live'; lock: HostLock }
+
+export interface LockCheckDeps {
+  pidAlive(pid: number): boolean
+  endpointAnswers(endpoint: string): Promise<boolean>
+}
+
+/** Lee el lock y comprueba si de verdad hay un anfitrión detrás (para el visor). */
+export async function checkHostLock(
+  userDataDir: string,
+  deps: LockCheckDeps = { pidAlive, endpointAnswers: (endpoint) => endpointAnswers(endpoint) }
+): Promise<HostLockState> {
+  const lock = await readHostLock(userDataDir)
+  if (!lock) return { state: 'none' }
+  if (!deps.pidAlive(lock.pid)) return { state: 'stale', lock, reason: 'pid' }
+  if (!(await deps.endpointAnswers(lock.endpoint))) return { state: 'stale', lock, reason: 'endpoint' }
+  return { state: 'live', lock }
+}
+
+/** Texto del archivo; null si no existe. */
+async function readTextIfExists(file: string): Promise<string | null> {
+  try {
+    return await fs.readFile(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+/**
+ * Crea el archivo solo si no existe, entero o nada: se escribe un temporal y se enlaza con su nombre (falla con
+ * `EEXIST` si otro llegó antes). Devuelve false si ya existía. Si el sistema de archivos no admite enlaces, escribe
+ * atómico sin más.
+ */
+async function createIfMissing(file: string, content: string, mode?: number): Promise<boolean> {
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${randomBytes(3).toString('hex')}`
+  await fs.writeFile(tmp, content, { encoding: 'utf8', ...(mode !== undefined ? { mode } : {}) })
+  try {
+    await fs.link(tmp, file)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
+    await writeFileAtomic(file, content, mode !== undefined ? { mode } : {})
+    return true
+  } finally {
+    await fs.rm(tmp, { force: true }).catch(() => undefined)
+  }
+}
+
+/** Token del visor local; null si no hay o no es válido. */
+export async function readLocalToken(userDataDir: string): Promise<string | null> {
+  try {
+    const text = (await fs.readFile(join(userDataDir, LOCAL_TOKEN_FILE), 'utf8')).trim()
+    return TOKEN_PATTERN.test(text) ? text : null
+  } catch {
+    return null
+  }
+}
+
+/** Token del visor local; lo crea (0600) si falta o no vale. */
+export async function ensureLocalToken(userDataDir: string): Promise<string> {
+  const file = join(userDataDir, LOCAL_TOKEN_FILE)
+  const text = await readTextIfExists(file)
+  if (text !== null && TOKEN_PATTERN.test(text.trim())) return text.trim()
+  const token = randomBytes(32).toString('hex')
+  if (text === null) {
+    await fs.mkdir(userDataDir, { recursive: true })
+    if (await createIfMissing(file, token, 0o600)) return token
+    // Otro anfitrión lo creó a la vez: vale el suyo.
+    return ensureLocalToken(userDataDir)
+  }
+  // Estaba roto: se sustituye.
+  await writeFileAtomic(file, token, { mode: 0o600 })
+  return token
+}
+
+const MachineIdSchema = z.uuid()
+const MACHINE_NAME_MAX = 200
+
+/**
+ * Identidad de la máquina (`host.json`). Si falta, la crea con un `machineId` nuevo, el nombre del sistema y la
+ * escucha por Tailscale apagada. Si le falta algo (o no se entiende), lo completa y conserva el resto de claves.
+ */
+export async function ensureHostIdentity(userDataDir: string, systemName: string = hostname()): Promise<HostIdentity> {
+  const file = join(userDataDir, HOST_CONFIG_FILE)
+  const defaultName = systemName.trim().slice(0, MACHINE_NAME_MAX) || 'Orquesta'
+  const text = await readTextIfExists(file)
+  if (text === null) {
+    const fresh = { machineId: randomUUID(), name: defaultName, listen: { enabled: false } }
+    await fs.mkdir(userDataDir, { recursive: true })
+    if (await createIfMissing(file, `${JSON.stringify(fresh, null, 2)}\n`)) {
+      return { machineId: fresh.machineId, name: fresh.name }
+    }
+    // Otro anfitrión lo creó a la vez: vale el suyo.
+    return ensureHostIdentity(userDataDir, systemName)
+  }
+
+  let data: Record<string, unknown> = {}
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) data = parsed as Record<string, unknown>
+  } catch (error) {
+    console.warn('[host] host.json no válido; se rehace:', error)
+  }
+  const machineId = MachineIdSchema.safeParse(data['machineId']).success ? (data['machineId'] as string) : null
+  const rawName = typeof data['name'] === 'string' ? data['name'].trim().slice(0, MACHINE_NAME_MAX) : ''
+  if (machineId && rawName) return { machineId, name: rawName }
+
+  const next = {
+    ...data,
+    machineId: machineId ?? randomUUID(),
+    name: rawName || defaultName,
+    listen: data['listen'] ?? { enabled: false }
+  }
+  await writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`)
+  return { machineId: next.machineId, name: next.name }
+}

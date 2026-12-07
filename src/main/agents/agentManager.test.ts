@@ -169,6 +169,23 @@ describe('AgentManager', () => {
     expect(data.at(-1)).toEqual({ id: IDS[0], data: 'mundo', seq: 2 })
   })
 
+  it('getBuffer con afterSeq: solo lo que falta (también lo pendiente) o todo con reset si ya no está', () => {
+    const { manager, ptys, data } = setup()
+    manager.launch(PLAN)
+    const pty = ptys[0] as FakePty
+    pty.emit('uno ')
+    vi.advanceTimersByTime(10)
+    pty.emit('dos ')
+    vi.advanceTimersByTime(10)
+    pty.emit('tres')
+    expect(manager.getBuffer(IDS[0] as string, 1)).toEqual({ data: 'dos tres', seq: 3, reset: false })
+    expect(data.at(-1)).toEqual({ id: IDS[0], data: 'tres', seq: 3 })
+    expect(manager.getBuffer(IDS[0] as string, 3)).toEqual({ data: '', seq: 3, reset: false })
+    // Tope de 100: lo de los primeros seq sale del buffer.
+    pty.emit('x'.repeat(150))
+    expect(manager.getBuffer(IDS[0] as string, 2)).toEqual({ data: 'x'.repeat(100), seq: 4, reset: true })
+  })
+
   it('el buffer respeta su tope y conserva lo más reciente', () => {
     const { manager, ptys } = setup()
     manager.launch(PLAN)

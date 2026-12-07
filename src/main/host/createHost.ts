@@ -12,7 +12,8 @@ import { join } from 'node:path'
 import treeKill from 'tree-kill'
 import { HOST_EVENT } from '@shared/ipc'
 import type { HostEventChannel, HostEventContract } from '@shared/ipc'
-import type { AccountsState, AgentInfo, ClaudeAuthStatus, HostInfo, Platform } from '@shared/types'
+import type { StreamKind } from '@shared/protocol'
+import type { AccountsState, AgentInfo, BufferDelta, ClaudeAuthStatus, HostInfo, Platform } from '@shared/types'
 import { inheritedConfigDir } from '../accounts/accountEnv'
 import { AccountService } from '../accounts/accountService'
 import { AgentHistory } from '../agents/agentHistory'
@@ -61,7 +62,7 @@ import type { HostPaths } from './paths'
  */
 export type HostRuntime = 'electron-node' | 'node'
 
-/** Emite un evento del anfitrión a quien lo esté mirando (hoy, la ventana de este proceso). */
+/** Emite un evento del anfitrión a quien lo esté mirando (hoy, la ventana de este proceso; después, el servidor). */
 export type HostEmit = <C extends HostEventChannel>(channel: C, payload: HostEventContract[C]) => void
 
 /** Lo que el anfitrión toma del sistema. Los tests lo sustituyen (PTY falso, sin `claude` real). */
@@ -92,7 +93,8 @@ export interface HostOptions {
   runtime: HostRuntime
   /** Ejecutable que corre el anfitrión (para la status line). Omitido = `process.execPath`. */
   execPath?: string
-  emit: HostEmit
+  /** Primer oyente de los eventos (hoy, la ventana de este proceso). Se pueden añadir más con `onEmit`. */
+  emit?: HostEmit
   /**
    * ¿Hay algún visor que pueda responder a una petición de permiso ahora? Si no, la petición no se retiene y
    * decide la terminal. Hoy: la ventana está abierta y la app no se está cerrando.
@@ -114,6 +116,17 @@ export interface Host {
   dispatch: HostDispatch
   /** Canales sin respuesta (escribir y redimensionar terminales). */
   send: HostSendDispatch
+  /**
+   * Otro oyente de los eventos del anfitrión (p. ej. el servidor del protocolo). Se llama en el mismo orden en que
+   * se emiten, sin esperar; el fallo de uno no afecta a los demás. Devuelve la baja.
+   */
+  onEmit(listener: HostEmit): () => void
+  /**
+   * Buffer de repetición de una terminal (agente o proceso auxiliar) para una suscripción: lo que va después de
+   * `afterSeq`, o el buffer entero con `reset`. Antes emite lo pendiente (su `seq` queda dentro de lo devuelto).
+   * Un agente que no está en la sesión da un buffer vacío.
+   */
+  streamBuffer(kind: StreamKind, id: string, afterSeq?: number): BufferDelta
   /** Carga `orquesta.json` y arranca lo que trabaja solo (cuentas, sondeo de `/usage`, hooks). */
   start(): Promise<void>
   /**
@@ -136,7 +149,7 @@ export interface Host {
   readonly clientPrefs: Pick<AppStore, 'getClientPrefs' | 'setClientPrefs'>
 }
 
-function platformName(p: NodeJS.Platform): Platform {
+export function platformName(p: NodeJS.Platform): Platform {
   return p === 'win32' || p === 'darwin' || p === 'linux' ? p : 'other'
 }
 
@@ -172,7 +185,16 @@ export function createHost(options: HostOptions): Host {
   const execPath = options.execPath ?? process.execPath
   const sys: HostSystem = { ...defaultSystem(platform), ...options.system }
   const paths = hostPaths(options.userDataDir)
-  const emit = options.emit
+  const listeners = new Set<HostEmit>(options.emit ? [options.emit] : [])
+  const emit: HostEmit = (channel, payload) => {
+    for (const listener of [...listeners]) {
+      try {
+        listener(channel, payload)
+      } catch (error) {
+        console.error(`[host] Error al repartir ${channel}:`, error)
+      }
+    }
+  }
   let shuttingDown: Promise<void> | null = null
 
   const store = new AppStore(paths.userDataDir)
@@ -514,10 +536,27 @@ export function createHost(options: HostOptions): Host {
     return shuttingDown
   }
 
+  function onEmit(listener: HostEmit): () => void {
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+    }
+  }
+
+  function streamBuffer(kind: StreamKind, id: string, afterSeq?: number): BufferDelta {
+    if (kind === 'proc') {
+      return afterSeq === undefined ? { ...procs.getBuffer(id), reset: true } : procs.getBuffer(id, afterSeq)
+    }
+    if (!manager.has(id)) return { data: '', seq: 0, reset: afterSeq !== 0 }
+    return afterSeq === undefined ? { ...manager.getBuffer(id), reset: true } : manager.getBuffer(id, afterSeq)
+  }
+
   return {
     paths,
     dispatch,
     send,
+    onEmit,
+    streamBuffer,
     start,
     shutdown,
     hasLiveWork,

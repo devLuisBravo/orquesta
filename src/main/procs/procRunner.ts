@@ -2,8 +2,9 @@
 // con `seq` creciente, buffer de repetición y escritura/redimensión desde su terminal.
 // El buffer y el `seq` de un id se conservan entre arranques (el renderer descarta por `seq`).
 
-import type { ProcBufferSnapshot, ProcDataEvent } from '@shared/types'
+import type { BufferDelta, ProcBufferSnapshot, ProcDataEvent } from '@shared/types'
 import type { PtyFactory, PtyProcess } from '../pty/ptyFactory'
+import { ReplayBuffer } from '../pty/replayBuffer'
 
 export interface ProcRunnerOptions {
   batchMs: number
@@ -37,9 +38,8 @@ export interface ProcHandlers {
 interface ProcEntry {
   pty: PtyProcess | null
   handlers: ProcHandlers | null
-  chunks: string[]
-  bufferChars: number
-  seq: number
+  /** Salida ya emitida (con su `seq`). */
+  buffer: ReplayBuffer
   pending: string
   batchTimer: NodeJS.Timeout | null
   exited: Promise<void>
@@ -62,9 +62,7 @@ export class ProcRunner {
       e = {
         pty: null,
         handlers: null,
-        chunks: [],
-        bufferChars: 0,
-        seq: 0,
+        buffer: new ReplayBuffer(this.opts.bufferMaxChars),
         pending: '',
         batchTimer: null,
         exited: Promise.resolve(),
@@ -106,12 +104,17 @@ export class ProcRunner {
     }
   }
 
-  /** Buffer de repetición (vacío si el id no ha arrancado nunca). Antes se emite lo pendiente. */
-  getBuffer(id: string): ProcBufferSnapshot {
+  /**
+   * Buffer de repetición (vacío si el id no ha arrancado nunca). Antes se emite lo pendiente.
+   * Con `afterSeq`, solo lo que va después (o el buffer entero con `reset` si eso ya no está entero).
+   */
+  getBuffer(id: string): ProcBufferSnapshot
+  getBuffer(id: string, afterSeq: number): BufferDelta
+  getBuffer(id: string, afterSeq?: number): ProcBufferSnapshot | BufferDelta {
     const e = this.procs.get(id)
-    if (!e) return { data: '', seq: 0 }
+    if (!e) return afterSeq === undefined ? { data: '', seq: 0 } : { data: '', seq: 0, reset: afterSeq !== 0 }
     this.flush(id, e)
-    return { data: e.chunks.join(''), seq: e.seq }
+    return afterSeq === undefined ? e.buffer.snapshot() : e.buffer.since(afterSeq)
   }
 
   /** `pty.kill()` si sigue vivo. */
@@ -188,30 +191,7 @@ export class ProcRunner {
     if (e.pending === '') return
     const data = e.pending
     e.pending = ''
-    e.seq += 1
-    this.appendBuffer(e, data)
-    this.deps.emitData({ id, data, seq: e.seq })
-  }
-
-  private appendBuffer(e: ProcEntry, data: string): void {
-    const max = this.opts.bufferMaxChars
-    if (data.length >= max) {
-      e.chunks = [data.slice(data.length - max)]
-      e.bufferChars = max
-      return
-    }
-    e.chunks.push(data)
-    e.bufferChars += data.length
-    while (e.bufferChars > max && e.chunks.length > 0) {
-      const first = e.chunks[0] as string
-      const excess = e.bufferChars - max
-      if (first.length <= excess) {
-        e.chunks.shift()
-        e.bufferChars -= first.length
-      } else {
-        e.chunks[0] = first.slice(excess)
-        e.bufferChars -= excess
-      }
-    }
+    const seq = e.buffer.append(data)
+    this.deps.emitData({ id, data, seq })
   }
 }
