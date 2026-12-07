@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, promises as fs, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -84,7 +85,7 @@ describe('FolderBrowser', () => {
   let now: number
 
   beforeEach(() => {
-    base = realpathSync(mkdtempSync(join(tmpdir(), 'orquesta-fsbrowse-')))
+    base = realpathSync.native(mkdtempSync(join(tmpdir(), 'orquesta-fsbrowse-')))
     home = join(base, 'home')
     data = join(home, 'orquesta-data')
     mkdirSync(join(home, 'dev', 'repo', '.git'), { recursive: true })
@@ -155,6 +156,32 @@ describe('FolderBrowser', () => {
     // Subir: el handle de la carpeta de arriba lleva a la personal.
     expect(dev.parent).not.toBeNull()
     expect(await b.resolve(dev.parent as string)).toBe(home)
+  })
+
+  // En la CI de GitHub la carpeta temporal llega con el nombre corto 8.3 (`C:\Users\RUNNER~1\…`) y `fs.realpath`
+  // devuelve el largo: la carpeta personal tiene que seguir reconociéndose (si no, todo cae dentro de `AppData`).
+  it.runIf(process.platform === 'win32')('Windows: la carpeta personal y las excluidas valen con su nombre corto 8.3', async () => {
+    const long = join(base, 'carpeta personal larga')
+    mkdirSync(join(long, 'proyectos'), { recursive: true })
+    mkdirSync(join(long, 'datos-orquesta'), { recursive: true })
+    // Literal (`windowsVerbatimArguments`): si no, Node escapa las comillas y cmd no entiende la ruta.
+    const short = spawnSync('cmd.exe', ['/d', '/c', `for %I in ("${long}") do @echo %~sI`], {
+      encoding: 'utf8',
+      windowsVerbatimArguments: true
+    }).stdout.trim()
+    // Sin nombres 8.3 en ese disco no hay nada que probar.
+    if (short.toLowerCase() === long.toLowerCase() || !short.includes('~')) return
+    const b = new FolderBrowser({
+      homeDir: short,
+      excluded: () => [join(short, 'datos-orquesta')],
+      now: () => now,
+      listDrives: async () => []
+    })
+    const roots = await b.browse(null)
+    const homeEntry = roots.entries.find((e) => e.kind === 'home')
+    expect(homeEntry?.path).toBe(long)
+    const listing = await b.browse(homeEntry?.handle as string)
+    expect(listing.entries.map((e) => e.name)).toEqual(['proyectos'])
   })
 
   it('un handle resuelve a su ruta real y caduca a los 10 min sin usarse', async () => {

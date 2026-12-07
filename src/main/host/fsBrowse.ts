@@ -11,10 +11,14 @@
 //   `~/Library`), la carpeta de datos de Orquesta y la de cada cuenta de Claude (`excluded()`).
 // - Como mucho `FOLDER_LIST_MAX` subcarpetas por carpeta (`truncated` avisa) y `FOLDER_HANDLES_MAX` handles vivos.
 //
+// - Las rutas de las reglas (carpeta personal y excluidas) se comparan por su ruta real con nombres largos, igual
+//   que las que se listan: en Windows `fs.realpath` cambia un nombre corto 8.3 (`C:\Users\RUNNER~1`) por el largo, y
+//   sin esto la carpeta personal dejaría de reconocerse y todo quedaría dentro de `AppData`.
+//
 // Sin Electron. La plataforma se inyecta para probar las reglas de los dos sistemas desde cualquiera.
 
 import { randomBytes } from 'node:crypto'
-import { promises as fs } from 'node:fs'
+import { promises as fs, realpathSync } from 'node:fs'
 import type { Dirent } from 'node:fs'
 import path from 'node:path'
 import { FOLDER_HANDLE_PATTERN } from '@shared/types'
@@ -162,6 +166,19 @@ export interface FolderBrowserDeps {
   listDrives?(): Promise<string[]>
 }
 
+/**
+ * Ruta real con nombres largos de una carpeta de las reglas (`realpath` nativo, como `fs.promises.realpath`); si no
+ * existe o no se puede leer, tal cual.
+ */
+function canonicalPath(target: string): string {
+  if (target === '') return target
+  try {
+    return realpathSync.native(target)
+  } catch {
+    return target
+  }
+}
+
 /** Por qué no se pudo leer una carpeta, en español. */
 function readError(error: unknown): Error {
   const code = (error as NodeJS.ErrnoException | null)?.code
@@ -217,7 +234,11 @@ export class FolderBrowser {
   }
 
   private rules(): FolderRules {
-    return { platform: this.platform, homeDir: this.deps.homeDir, excluded: this.deps.excluded() }
+    return {
+      platform: this.platform,
+      homeDir: canonicalPath(this.deps.homeDir),
+      excluded: this.deps.excluded().map(canonicalPath)
+    }
   }
 
   /** Las raíces (null) o las subcarpetas de un handle. */
@@ -303,7 +324,8 @@ export class FolderBrowser {
     const rules = this.rules()
     const p = pathApi(this.platform)
     const entries: FolderEntry[] = []
-    const home = this.deps.homeDir
+    // La de las reglas: con nombres largos, como la que devuelve `realpath`.
+    const home = rules.homeDir
     if (home && !isFolderExcluded(home, rules) && (await isDirectory(home))) {
       const real = await this.realFolder(home, rules)
       if (real !== null) {

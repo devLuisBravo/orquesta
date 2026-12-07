@@ -16,7 +16,7 @@ let base: string
 let host: Host | null
 
 beforeEach(() => {
-  base = realpathSync(mkdtempSync(join(tmpdir(), 'orquesta-host-')))
+  base = realpathSync.native(mkdtempSync(join(tmpdir(), 'orquesta-host-')))
   host = null
 })
 
