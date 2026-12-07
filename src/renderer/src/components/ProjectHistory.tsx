@@ -1,7 +1,7 @@
 import type { AgentRecord } from '@shared/types'
 import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '@renderer/state/store'
-import { dormantOf, shortDate } from '@renderer/lib/history'
+import { dormantOf, expiryNotice, isConversationGone, shortDate } from '@renderer/lib/history'
 import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { useNow } from '@renderer/lib/clock'
 import { BranchIcon, MoonIcon, TrashIcon } from './icons'
@@ -26,6 +26,7 @@ function HistoryCard({
 }): React.JSX.Element {
   const where = whereText(record)
   const date = shortDate(record.createdAt, now)
+  const notice = expiryNotice(record.expiry, now)
   return (
     <div className="flex overflow-hidden rounded border border-line opacity-70 hover:opacity-100 focus-within:opacity-100">
       <span className="w-1 shrink-0" style={{ backgroundColor: agentColorVar(agentColor(record)) }} aria-hidden />
@@ -50,6 +51,14 @@ function HistoryCard({
             {date}
           </span>
         </div>
+        {notice && (
+          <div
+            className={`mt-0.5 pl-[18px] text-[11px] ${notice.tone === 'gone' ? 'text-danger' : 'text-status-needs-input'}`}
+            title={notice.title}
+          >
+            {notice.text}
+          </div>
+        )}
         <div className="mt-1 flex justify-end gap-1">{children}</div>
       </div>
     </div>
@@ -72,6 +81,7 @@ export function ProjectHistory({ projectPath }: { projectPath: string }): React.
   const outside = history.filter((r) => !sessionIds.has(r.id))
   const dormant = dormantOf(outside, projectPath, windows)
   if (dormant.length === 0) return null
+  const resumable = dormant.filter((r) => !isConversationGone(r))
 
   return (
     <div className="flex flex-col gap-3 px-2 pb-2">
@@ -82,8 +92,8 @@ export function ProjectHistory({ projectPath }: { projectPath: string }): React.
             <button
               type="button"
               className={smallButton}
-              disabled={resuming.length > 0}
-              onClick={() => void resumeAgents(dormant.map((r) => r.id))}
+              disabled={resuming.length > 0 || resumable.length === 0}
+              onClick={() => void resumeAgents(resumable.map((r) => r.id))}
             >
               Reanudar todos
             </button>
@@ -97,9 +107,13 @@ export function ProjectHistory({ projectPath }: { projectPath: string }): React.
                     <button
                       type="button"
                       className={smallButton}
-                      disabled={busy}
+                      disabled={busy || isConversationGone(record)}
                       onClick={() => void resumeAgent(record.id)}
-                      title="Reanuda la conversación (claude --resume)"
+                      title={
+                        isConversationGone(record)
+                          ? 'La conversación ya no existe: no se puede reanudar'
+                          : 'Reanuda la conversación (claude --resume)'
+                      }
                     >
                       {busy ? 'Reanudando…' : 'Reanudar'}
                     </button>

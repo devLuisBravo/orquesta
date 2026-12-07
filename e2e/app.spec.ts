@@ -166,13 +166,15 @@ test('7. servidor con un clic', async () => {
   await expect.poll(() => alive(pid), { timeout: 20_000 }).toBe(false)
 })
 
-test('8. conversación inexistente al reanudar', async () => {
+test('8. conversación inexistente: avisa y no deja reanudar', async () => {
   seedSleeping({ id: randomUUID(), title: 'Fantasma', currentSessionId: '0badbeef-dead-4eef-8000-deadbeef0000' })
   const page = await start()
   await selectProject(page)
   await expect(page.getByText('Fantasma', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: /Reanudar/ }).first().click()
-  await expect(page.getByText(/conversación|No conversation found/i).first()).toBeVisible({ timeout: 30_000 })
+  // Sin transcript, Claude Code ya la borró (o nunca existió): se avisa y reanudar queda desactivado.
+  await expect(page.getByText('Conversación borrada', { exact: true })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('button', { name: 'Reanudar todos' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Reanudar', exact: true })).toBeDisabled()
 })
 
 test('9. micrófono: clic graba y Esc en la terminal lo devuelve a reposo', async () => {

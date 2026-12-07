@@ -10,6 +10,7 @@ import type { AccountsState, AppInfo, ClaudeAuthStatus } from '@shared/types'
 import { inheritedConfigDir } from './accounts/accountEnv'
 import { AccountService } from './accounts/accountService'
 import { AgentHistory } from './agents/agentHistory'
+import { expiryOf } from './agents/transcriptExpiry'
 import { AgentManager, buildPtyEnv } from './agents/agentManager'
 import { InstructionsFile } from './agents/orchestrator'
 import type { AgentSessionHooks } from './agents/agentManager'
@@ -179,6 +180,7 @@ const history = new AgentHistory({
   getEnv: () => envPromise,
   getAgentAccount: (record) => accounts.agentAccount(record),
   getClaudePath: async () => (await getAppInfo()).claudePath,
+  getExpiry: (record) => expiryOf(record, accounts.configDirOf(record.accountId)),
   getSessionHooks: () => getSessionHooks(),
   pathExists
 })

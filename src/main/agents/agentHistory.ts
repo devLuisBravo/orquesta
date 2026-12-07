@@ -1,7 +1,7 @@
 // Agentes guardados (Fase 5): historial, reanudar y reiniciar, archivar, restaurar y olvidar,
 // y estado y borrado seguro de su worktree. Une el AgentManager (sesión) con el store (registros).
 
-import type { AgentInfo, AgentRecord, WorktreeStatus } from '@shared/types'
+import type { AgentExpiry, AgentInfo, AgentRecord, WorktreeStatus } from '@shared/types'
 import type { Env } from '../env/shellEnv'
 import type { AppStore } from '../store/appStore'
 import type { AgentManager, AgentSessionHooks } from './agentManager'
@@ -18,6 +18,8 @@ export interface AgentHistoryDeps {
    */
   getAgentAccount?(record: AgentRecord): Promise<{ accountId: string; env: Env }>
   getClaudePath(): Promise<string | null>
+  /** Caducidad de la conversación del registro (solo lectura); null si no se sabe. Omitido = sin avisos. */
+  getExpiry?(record: AgentRecord): Promise<AgentExpiry | null>
   /** `--settings` y entorno de los hooks; null si el servidor de hooks no está disponible. */
   getSessionHooks(): Promise<AgentSessionHooks | null>
   pathExists(path: string): Promise<boolean>
@@ -29,6 +31,8 @@ export class AgentHistory {
   private readonly resuming = new Map<string, string | null>()
   /** Rutas de worktrees que se están borrando. */
   private readonly removing = new Set<string>()
+  /** Última caducidad calculada por registro: `list()` la adjunta sin volver a leer disco. */
+  private readonly expiries = new Map<string, AgentExpiry>()
   private readonly now: () => Date
 
   constructor(private readonly deps: AgentHistoryDeps) {
@@ -40,7 +44,26 @@ export class AgentHistory {
     return this.deps.store
       .getAgents()
       .filter((r) => !this.deps.manager.has(r.id))
-      .map((r) => structuredClone(r))
+      .map((r) => {
+        const record = structuredClone(r)
+        const expiry = this.expiries.get(r.id)
+        if (expiry) record.expiry = expiry
+        return record
+      })
+  }
+
+  /** `list()` con la caducidad de cada conversación recalculada (lee la fecha de sus transcripts). */
+  async listWithExpiry(): Promise<AgentRecord[]> {
+    const getExpiry = this.deps.getExpiry
+    if (getExpiry) {
+      const records = this.list()
+      const entries = await Promise.all(
+        records.map(async (r) => [r.id, await getExpiry(r).catch(() => null)] as const)
+      )
+      this.expiries.clear()
+      for (const [id, expiry] of entries) if (expiry) this.expiries.set(id, expiry)
+    }
+    return this.list()
   }
 
   /** `claude --resume` del agente (de otra ejecución o de esta sesión ya cerrado). */

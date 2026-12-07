@@ -369,7 +369,7 @@ export function registerIpc(deps: IpcDeps): void {
   )
 
   const { history } = deps
-  handle(INVOKE.agentsHistory, getWindow, () => history.list())
+  handle(INVOKE.agentsHistory, getWindow, () => history.listWithExpiry())
   handle(INVOKE.agentResume, getWindow, (agentId, cols, rows) => history.resume(agentId, cols, rows))
   handle(INVOKE.agentRestart, getWindow, (agentId, cols, rows) => history.restart(agentId, cols, rows))
   handle(INVOKE.agentArchive, getWindow, (agentId) => history.archive(agentId))

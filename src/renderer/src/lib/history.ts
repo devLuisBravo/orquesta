@@ -1,6 +1,6 @@
 // Agentes dormidos (se pueden reanudar). Los archivados (`archivedAt`, versiones anteriores) no se muestran.
 // Funciones puras sobre el historial de main.
-import type { AgentInfo, AgentRecord } from '@shared/types'
+import type { AgentExpiry, AgentInfo, AgentRecord } from '@shared/types'
 import { samePath } from './paths'
 
 /** Dormidos de un proyecto, del más reciente al más antiguo. */
@@ -28,6 +28,58 @@ export function conversationGone(agent: AgentInfo): boolean {
     agent.runtime.status === 'error' &&
     (agent.runtime.errorMessage ?? '').toLowerCase().includes(CONVERSATION_GONE)
   )
+}
+
+// ── Caducidad de la conversación ──────────────────────────────────────────────────────────────────
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** Se avisa cuando faltan estos días o menos. */
+export const EXPIRY_WARN_DAYS = 7
+
+export interface ExpiryNotice {
+  text: string
+  /** warn: caduca pronto; gone: ya no existe (no se puede reanudar). */
+  tone: 'warn' | 'gone'
+  title: string
+}
+
+/** Días enteros que faltan (redondeado hacia arriba); 0 si falta un día o menos o ya pasó. */
+export function daysUntilExpiry(expiresAt: string, now: number): number | null {
+  const at = Date.parse(expiresAt)
+  if (Number.isNaN(at)) return null
+  const left = at - now
+  return left <= DAY_MS ? 0 : Math.ceil(left / DAY_MS)
+}
+
+/**
+ * Aviso de caducidad de un dormido: «Caduca en 3 días» / «Caduca hoy» desde 7 días antes y, si el transcript
+ * ya no existe, «Conversación borrada». null si no hay nada que avisar.
+ */
+export function expiryNotice(expiry: AgentExpiry | undefined, now: number): ExpiryNotice | null {
+  if (!expiry) return null
+  if (expiry.gone) {
+    return {
+      text: 'Conversación borrada',
+      tone: 'gone',
+      title: 'Claude Code ya no guarda la conversación de este agente: no se puede reanudar.'
+    }
+  }
+  const days = daysUntilExpiry(expiry.expiresAt, now)
+  if (days === null || days > EXPIRY_WARN_DAYS) return null
+  const text = days === 0 ? 'Caduca hoy' : days === 1 ? 'Caduca mañana' : `Caduca en ${days} días`
+  return {
+    text,
+    tone: 'warn',
+    title:
+      'Claude Code borra las conversaciones sin uso pasado cierto tiempo (cleanupPeriodDays). ' +
+      'Reanuda el agente antes para conservarla.'
+  }
+}
+
+/** La conversación ya no existe: reanudar fallaría. */
+export function isConversationGone(record: Pick<AgentRecord, 'expiry'>): boolean {
+  return record.expiry?.gone === true
 }
 
 /** "3 dic, 14:05" (o "3 dic 2025, 14:05" si no es de este año). */

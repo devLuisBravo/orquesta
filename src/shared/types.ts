@@ -479,7 +479,18 @@ export interface AgentRecord {
    * anteriores a las cuentas: entonces es la cuenta 1.
    */
   accountId?: string
+  /**
+   * Solo lo calcula main al devolver el historial (`agentsHistory`): nunca se guarda en `orquesta.json`
+   * (el esquema zod no lo incluye). Falta si no se pudo saber.
+   */
+  expiry?: AgentExpiry
 }
+
+/**
+ * Cuándo borrará Claude Code la conversación de un dormido (`cleanupPeriodDays` desde la última modificación
+ * de su transcript). `gone`: el transcript ya no existe, no se puede reanudar.
+ */
+export type AgentExpiry = { gone: true } | { gone: false; expiresAt: string }
 
 /**
  * Estado del worktree de un agente antes de borrarlo. Nunca se borra sin confirmación explícita,

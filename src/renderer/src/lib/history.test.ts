@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentInfo, AgentRecord } from '@shared/types'
-import { conversationGone, dormantIds, dormantOf, lastSessionAgents } from './history'
+import {
+  conversationGone,
+  daysUntilExpiry,
+  dormantIds,
+  dormantOf,
+  expiryNotice,
+  isConversationGone,
+  lastSessionAgents
+} from './history'
 
 function rec(id: string, extra: Partial<AgentRecord> = {}): AgentRecord {
   return {
@@ -48,5 +56,36 @@ describe('historial', () => {
     } as AgentInfo
     expect(conversationGone(agent)).toBe(true)
     expect(conversationGone({ ...agent, runtime: { ...agent.runtime, status: 'closed' } })).toBe(false)
+  })
+})
+
+describe('caducidad', () => {
+  const NOW = Date.parse('2026-12-01T12:00:00Z')
+  const inDays = (d: number): string => new Date(NOW + d * 86_400_000).toISOString()
+
+  it('daysUntilExpiry: redondea hacia arriba y 0 si falta un día o menos', () => {
+    expect(daysUntilExpiry(inDays(3), NOW)).toBe(3)
+    expect(daysUntilExpiry(inDays(2.2), NOW)).toBe(3)
+    expect(daysUntilExpiry(inDays(1), NOW)).toBe(0)
+    expect(daysUntilExpiry(inDays(-2), NOW)).toBe(0)
+    expect(daysUntilExpiry('nope', NOW)).toBeNull()
+  })
+
+  it('expiryNotice: avisa desde 7 días antes', () => {
+    expect(expiryNotice({ gone: false, expiresAt: inDays(3) }, NOW)).toMatchObject({ text: 'Caduca en 3 días', tone: 'warn' })
+    expect(expiryNotice({ gone: false, expiresAt: inDays(7) }, NOW)?.text).toBe('Caduca en 7 días')
+    expect(expiryNotice({ gone: false, expiresAt: inDays(1.5) }, NOW)?.text).toBe('Caduca en 2 días')
+    expect(expiryNotice({ gone: false, expiresAt: inDays(0.5) }, NOW)?.text).toBe('Caduca hoy')
+    expect(expiryNotice({ gone: false, expiresAt: inDays(-1) }, NOW)?.text).toBe('Caduca hoy')
+    expect(expiryNotice({ gone: false, expiresAt: inDays(7.5) }, NOW)).toBeNull()
+    expect(expiryNotice({ gone: false, expiresAt: inDays(20) }, NOW)).toBeNull()
+    expect(expiryNotice(undefined, NOW)).toBeNull()
+  })
+
+  it('transcript borrado: «Conversación borrada» y no se puede reanudar', () => {
+    expect(expiryNotice({ gone: true }, NOW)).toMatchObject({ text: 'Conversación borrada', tone: 'gone' })
+    expect(isConversationGone(rec('1', { expiry: { gone: true } }))).toBe(true)
+    expect(isConversationGone(rec('1', { expiry: { gone: false, expiresAt: inDays(2) } }))).toBe(false)
+    expect(isConversationGone(rec('1'))).toBe(false)
   })
 })
