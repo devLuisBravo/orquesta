@@ -1,13 +1,21 @@
 import { useState } from 'react'
-import type { SetupTask } from '@shared/types'
+import type { SetupTaskInfo } from '@shared/types'
 import { useStore } from '@renderer/state/store'
+import { globalAccount } from '@renderer/lib/account'
+import { loginTaskKey } from '@renderer/lib/setup'
 
 const bannerButton = 'rounded border border-warn/40 px-2 py-0.5 hover:bg-warn/15 disabled:opacity-50'
 
 /** Botón que lanza una tarea de bienvenida en el centro; si ya está en marcha, muestra su terminal. */
-function SetupButton({ task, label }: { task: SetupTask; label: string }): React.JSX.Element {
-  const info = useStore((s) => s.setupTasks[task])
-  const runSetup = useStore((s) => s.runSetup)
+function SetupButton({
+  info,
+  label,
+  onRun
+}: {
+  info: SetupTaskInfo | undefined
+  label: string
+  onRun(): void
+}): React.JSX.Element {
   const showProc = useStore((s) => s.showProc)
   if (info?.status === 'running') {
     return (
@@ -17,18 +25,26 @@ function SetupButton({ task, label }: { task: SetupTask; label: string }): React
     )
   }
   return (
-    <button type="button" className={bannerButton} onClick={() => void runSetup(task, true)}>
+    <button type="button" className={bannerButton} onClick={onRun}>
       {label}
     </button>
   )
 }
 
-/** Avisos con spaces ya creados: falta `claude` o no hay sesión. Sus terminales se abren en el centro. */
+/**
+ * Avisos con spaces ya creados: falta `claude` o la cuenta global no tiene sesión. Sus terminales se abren
+ * en el centro.
+ */
 export function ClaudeBanners(): React.JSX.Element | null {
   const appInfo = useStore((s) => s.appInfo)
-  const authStatus = useStore((s) => s.authStatus)
+  const global = useStore((s) => globalAccount(s.accounts))
+  const several = useStore((s) => (s.accounts?.accounts.length ?? 0) > 1)
+  const install = useStore((s) => s.setupTasks['install-claude'])
+  const login = useStore((s) => (global ? s.setupTasks[loginTaskKey(global.id)] : undefined))
+  const runSetup = useStore((s) => s.runSetup)
+  const loginAccount = useStore((s) => s.loginAccount)
   const recheckClaude = useStore((s) => s.recheckClaude)
-  const refreshAuth = useStore((s) => s.refreshAuth)
+  const refreshAccounts = useStore((s) => s.refreshAccounts)
   const [checking, setChecking] = useState(false)
 
   async function check(action: () => Promise<void>): Promise<void> {
@@ -45,7 +61,7 @@ export function ClaudeBanners(): React.JSX.Element | null {
         <span className="flex-1">
           No se encontró Claude Code (<code>claude</code>). Sin él no se pueden lanzar agentes.
         </span>
-        <SetupButton task="install-claude" label="Instalar" />
+        <SetupButton info={install} label="Instalar" onRun={() => void runSetup('install-claude', true)} />
         <button type="button" className={bannerButton} disabled={checking} onClick={() => void check(recheckClaude)}>
           {checking ? 'Buscando…' : 'Buscar de nuevo'}
         </button>
@@ -53,12 +69,21 @@ export function ClaudeBanners(): React.JSX.Element | null {
     )
   }
 
-  if (authStatus?.loggedIn === false) {
+  if (global?.auth?.loggedIn === false) {
     return (
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-warn/30 bg-warn/10 px-4 py-2 text-warn">
-        <span className="flex-1">No hay sesión de Claude iniciada. Los agentes no podrán trabajar.</span>
-        <SetupButton task="login" label="Iniciar sesión" />
-        <button type="button" className={bannerButton} disabled={checking} onClick={() => void check(refreshAuth)}>
+        <span className="flex-1">
+          {several
+            ? `La cuenta global («${global.name}») no tiene la sesión iniciada. Los agentes nuevos usarán otra con sesión, si la hay.`
+            : 'No hay sesión de Claude iniciada. Los agentes no podrán trabajar.'}
+        </span>
+        <SetupButton info={login} label="Iniciar sesión" onRun={() => void loginAccount(global.id, true)} />
+        <button
+          type="button"
+          className={bannerButton}
+          disabled={checking}
+          onClick={() => void check(refreshAccounts)}
+        >
           {checking ? 'Comprobando…' : 'Comprobar de nuevo'}
         </button>
       </div>

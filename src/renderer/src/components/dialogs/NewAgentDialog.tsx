@@ -20,6 +20,7 @@ import {
   PERMISSION_LABELS
 } from '@renderer/lib/format'
 import { agentColor } from '@renderer/lib/agentColors'
+import { hasSession, newAgentAccount, planLabel } from '@renderer/lib/account'
 import { BranchIcon, ChevronIcon } from '../icons'
 import { ColorSwatches } from '../AgentColorPicker'
 import { buttonClass, cardClass, inputClass } from '../settings/ui'
@@ -120,6 +121,22 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
   const [saveAsDefault, setSaveAsDefault] = useState(false)
   const [launching, setLaunching] = useState(false)
   const [launchError, setLaunchError] = useState<string | null>(null)
+  // Cuenta (fija desde que se crea): por defecto, la que resuelve la cascada (repo > space > global).
+  const accountsState = useStore((s) => s.accounts)
+  const spaces = useStore((s) => s.spaces)
+  const windows = useStore((s) => s.isWindows())
+  const [pickedAccount, setPickedAccount] = useState<string | null>(null)
+  const resolvedAccount = accountsState
+    ? newAgentAccount(accountsState, {
+        projectPath,
+        spaces,
+        windows,
+        spaceName: (id) => spaces.find((sp) => sp.id === id)?.name ?? null
+      })
+    : null
+  // Con una sola cuenta no hay qué elegir.
+  const showAccount = accountsState !== null && accountsState.accounts.length > 1
+  const accountValue = pickedAccount ?? resolvedAccount?.account.id ?? ''
 
   useEffect(() => {
     let cancelled = false
@@ -170,6 +187,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
         ...(model ? { model } : {}),
         ...(effort ? { effort } : {}),
         ...(permissionMode ? { permissionMode } : {}),
+        ...(showAccount && accountValue ? { accountId: accountValue } : {}),
         ...(size ? { cols: size.cols, rows: size.rows } : {})
       })
       if (saveAsDefault) {
@@ -227,6 +245,42 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
             <span className="text-[11px] text-muted">Color</span>
             <ColorSwatches value={color} onChange={setColor} />
           </div>
+
+          {showAccount && (
+            <div className="flex flex-col gap-1.5">
+              <Field label="Cuenta">
+                <select
+                  className={fieldClass}
+                  value={accountValue}
+                  onChange={(e) => setPickedAccount(e.target.value)}
+                >
+                  {accountValue === '' && (
+                    <option value="" disabled>
+                      Ninguna cuenta con sesión
+                    </option>
+                  )}
+                  {accountsState.accounts.map((account) => {
+                    const plan = planLabel(account.auth?.plan ?? null)
+                    return (
+                      <option key={account.id} value={account.id} disabled={!hasSession(account)}>
+                        ✻ {account.name}
+                        {plan ? ` · plan ${plan}` : ''}
+                        {hasSession(account) ? '' : ' — sin sesión'}
+                      </option>
+                    )
+                  })}
+                </select>
+              </Field>
+              <span className="text-[11px] leading-snug text-dim">
+                {pickedAccount
+                  ? 'Elegida para este agente.'
+                  : resolvedAccount
+                    ? `Preseleccionada: ${resolvedAccount.origin}${resolvedAccount.note ? ` ${resolvedAccount.note}` : ''}.`
+                    : 'Ninguna cuenta tiene la sesión iniciada: inicia sesión en Ajustes → Cuentas.'}{' '}
+                Queda fija: no se cambia después.
+              </span>
+            </div>
+          )}
 
           {inspectError ? (
             <p className="rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-danger">

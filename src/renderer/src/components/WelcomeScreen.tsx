@@ -2,7 +2,8 @@ import { useState } from 'react'
 import type { SetupTaskInfo } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { accountLabel, installCommand } from '@renderer/lib/format'
-import { setupStatusText } from '@renderer/lib/setup'
+import { loginTaskKey, setupStatusText } from '@renderer/lib/setup'
+import { globalAccount } from '@renderer/lib/account'
 import { buttonClass } from './dialogs/Modal'
 import { TerminalView } from './terminal/TerminalView'
 
@@ -51,18 +52,19 @@ function SetupTerminal({ info }: { info: SetupTaskInfo }): React.JSX.Element {
 /** Primera vez (sin spaces): instalar Claude Code, iniciar sesión y elegir la carpeta de proyectos. */
 export function WelcomeScreen(): React.JSX.Element {
   const appInfo = useStore((s) => s.appInfo)
-  const authStatus = useStore((s) => s.authStatus)
-  const setupTasks = useStore((s) => s.setupTasks)
+  // La sesión es la de la cuenta global (en la bienvenida, normalmente la única).
+  const global = useStore((s) => globalAccount(s.accounts))
+  const authStatus = global?.auth ?? null
+  const install = useStore((s) => s.setupTasks['install-claude'])
+  const login = useStore((s) => (global ? s.setupTasks[loginTaskKey(global.id)] : undefined))
   const runSetup = useStore((s) => s.runSetup)
   const recheckClaude = useStore((s) => s.recheckClaude)
-  const refreshAuth = useStore((s) => s.refreshAuth)
+  const refreshAccounts = useStore((s) => s.refreshAccounts)
   const addSpace = useStore((s) => s.addSpace)
   const notice = useStore((s) => s.notice)
   const [checking, setChecking] = useState(false)
 
   const hasClaude = Boolean(appInfo?.claudePath)
-  const install = setupTasks['install-claude']
-  const login = setupTasks.login
   const installing = install?.status === 'running'
   const loggingIn = login?.status === 'running'
 
@@ -134,7 +136,7 @@ export function WelcomeScreen(): React.JSX.Element {
                   >
                     {loggingIn ? 'Iniciando sesión…' : 'Iniciar sesión'}
                   </button>
-                  <button type="button" className={buttonClass.ghost} onClick={() => void refreshAuth()}>
+                  <button type="button" className={buttonClass.ghost} onClick={() => void refreshAccounts()}>
                     Comprobar de nuevo
                   </button>
                 </div>

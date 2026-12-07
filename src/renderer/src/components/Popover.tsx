@@ -11,9 +11,11 @@ interface PopoverProps {
   children: React.ReactNode | ((close: () => void) => React.ReactNode)
   /**
    * `below` (por defecto): debajo del botón, alineado a la derecha.
-   * `left`: a la izquierda del botón, en una capa fija (no lo recorta un contenedor con scroll).
+   * `left` / `right`: a ese lado del botón, en una capa fija (no lo recorta un contenedor con scroll).
    */
-  side?: 'below' | 'left'
+  side?: 'below' | 'left' | 'right'
+  /** Sustituye las clases del contenedor del botón (por defecto `relative`). */
+  rootClassName?: string
   /** Sustituye las clases del botón. */
   triggerClassName?: string
   /** Sustituye ancho y relleno del panel (por defecto `w-72 p-3.5`). */
@@ -35,10 +37,12 @@ export function Popover({
   side = 'below',
   triggerClassName,
   panelClassName = 'w-72 p-3.5',
-  triggerAriaLabel
+  triggerAriaLabel,
+  rootClassName = 'relative'
 }: PopoverProps): React.JSX.Element {
   const [open, setOpen] = useState(false)
-  const [position, setPosition] = useState<{ top: number; right: number } | null>(null)
+  const [position, setPosition] = useState<{ top: number; left?: number; right?: number } | null>(null)
+  const fixed = side !== 'below'
   const rootRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -59,7 +63,7 @@ export function Popover({
     }
     // En la capa fija, un scroll fuera del panel la dejaría descolocada: se cierra.
     const onScroll = (e: Event): void => {
-      if (side === 'left' && !inside(e.target)) setOpen(false)
+      if (side !== 'below' && !inside(e.target)) setOpen(false)
     }
     const onResize = (): void => setOpen(false)
     document.addEventListener('mousedown', onMouseDown)
@@ -75,10 +79,12 @@ export function Popover({
   }, [open, side])
 
   function toggle(): void {
-    if (!open && side === 'left' && buttonRef.current) {
+    if (!open && fixed && buttonRef.current) {
       const rect = buttonRef.current.getBoundingClientRect()
       const top = Math.max(MARGIN, Math.min(rect.top, window.innerHeight - LEFT_PANEL_MAX_HEIGHT - MARGIN))
-      setPosition({ top, right: window.innerWidth - rect.left + MARGIN })
+      setPosition(
+        side === 'left' ? { top, right: window.innerWidth - rect.left + MARGIN } : { top, left: rect.right + MARGIN }
+      )
     }
     setOpen((v) => !v)
   }
@@ -87,7 +93,7 @@ export function Popover({
   const content = typeof children === 'function' ? children(close) : children
 
   const panel =
-    side === 'left' ? (
+    fixed ? (
       position &&
       createPortal(
         <div
@@ -95,7 +101,7 @@ export function Popover({
           role="dialog"
           aria-label={label}
           className={`fixed z-40 flex flex-col overflow-hidden ${PANEL_BASE} ${panelClassName}`}
-          style={{ top: position.top, right: position.right, maxHeight: LEFT_PANEL_MAX_HEIGHT }}
+          style={{ top: position.top, left: position.left, right: position.right, maxHeight: LEFT_PANEL_MAX_HEIGHT }}
         >
           {content}
         </div>,
@@ -113,7 +119,7 @@ export function Popover({
     )
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className={rootClassName}>
       <button
         ref={buttonRef}
         type="button"

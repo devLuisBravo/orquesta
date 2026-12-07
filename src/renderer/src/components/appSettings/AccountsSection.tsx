@@ -1,0 +1,558 @@
+import { useEffect, useRef, useState } from 'react'
+import type { AccountInfo, AccountsState, RateLimitWindow } from '@shared/types'
+import { useStore } from '@renderer/state/store'
+import { errorMessage } from '@renderer/lib/api'
+import { useNow } from '@renderer/lib/clock'
+import {
+  accountSubtitle,
+  accountTooltip,
+  authOverrideText,
+  hasSession,
+  isLoggingIn,
+  planLabel,
+  removeBlockReason,
+  sessionView,
+  validateAccountName,
+  type SessionTone
+} from '@renderer/lib/account'
+import { limitLoad, limitTooltip, limitView, noLimitsTooltip, type LimitLoad } from '@renderer/lib/limits'
+import { LockIcon, PencilIcon, PlusIcon, TrashIcon } from '../icons'
+import { AccountChip, ClaudeLogo } from '../accounts/AccountChip'
+import { buttonClass, Card, iconButton, inputBase, Notice, smallButton } from '../settings/ui'
+import { SectionFrame } from './parts'
+import { AccountWizard, type WizardTarget } from './AccountWizard'
+
+const BAR_COLOR: Record<LimitLoad, string> = { ok: 'bg-accent/60', warm: 'bg-warn', hot: 'bg-danger' }
+const TEXT_COLOR: Record<LimitLoad, string> = { ok: 'text-muted', warm: 'text-warn', hot: 'text-danger' }
+const SESSION_DOT: Record<SessionTone, string> = {
+  on: 'bg-status-done/85',
+  off: 'shadow-[inset_0_0_0_1px_var(--color-muted)]',
+  pending: 'bg-status-working/85',
+  unknown: 'shadow-[inset_0_0_0_1px_var(--color-warn)]'
+}
+const SESSION_TEXT: Record<SessionTone, string> = {
+  on: 'text-status-done',
+  off: 'text-warn',
+  pending: 'text-status-working',
+  unknown: 'text-warn'
+}
+
+/** Columnas de la lista: marca, cuenta, límites y acciones. */
+const ROW_GRID = 'grid grid-cols-[28px_minmax(0,1.15fr)_minmax(0,1fr)_auto] gap-x-4'
+
+/** «5h ▬▬── 42 % ↻ en 2 h 10 min». */
+function LimitLine({
+  label,
+  longLabel,
+  limit,
+  updatedAt,
+  now,
+  noData
+}: {
+  label: string
+  longLabel: string
+  limit: RateLimitWindow | null
+  updatedAt: string | null
+  now: number
+  noData: string
+}): React.JSX.Element {
+  const view = limitView(limit, updatedAt, now)
+  const load = limitLoad(view.percent)
+  const title = limitTooltip(longLabel, view, noData)
+  return (
+    <div
+      role="img"
+      aria-label={title}
+      title={title}
+      className={`grid grid-cols-[18px_minmax(36px,1fr)_34px_86px] items-center gap-2 text-[11px] ${view.stale ? 'opacity-50' : ''}`}
+    >
+      <span className="text-dim">{label}</span>
+      <span className="h-[5px] overflow-hidden rounded-full bg-hover">
+        {view.percent !== null && (
+          <span className={`block h-full rounded-full ${BAR_COLOR[load]}`} style={{ width: `${view.percent}%` }} />
+        )}
+      </span>
+      <span className={`text-right tabular-nums ${TEXT_COLOR[load]}`}>
+        {view.percent === null ? '—' : `${view.percent} %`}
+      </span>
+      <span className="truncate text-dim">{view.countdown ? `↻ en ${view.countdown}` : ''}</span>
+    </div>
+  )
+}
+
+/** Nombre de la cuenta: doble clic (o el lápiz) para renombrarla en el sitio. */
+function NameCell({
+  account,
+  accounts,
+  editing,
+  onEdit,
+  onDone
+}: {
+  account: AccountInfo
+  accounts: AccountInfo[]
+  editing: boolean
+  onEdit(): void
+  onDone(): void
+}): React.JSX.Element {
+  if (editing) return <NameEditor account={account} accounts={accounts} onDone={onDone} />
+  return (
+    <span
+      className="min-w-0 truncate text-[13px] text-fg"
+      title="Doble clic para renombrar"
+      onDoubleClick={onEdit}
+    >
+      {account.name}
+    </span>
+  )
+}
+
+/** Campo de renombrar (se monta al empezar: cada vez con el nombre actual). Enter guarda, Esc cancela. */
+function NameEditor({
+  account,
+  accounts,
+  onDone
+}: {
+  account: AccountInfo
+  accounts: AccountInfo[]
+  onDone(): void
+}): React.JSX.Element {
+  const renameAccount = useStore((s) => s.renameAccount)
+  const [value, setValue] = useState(account.name)
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const done = useRef(false)
+
+  async function commit(): Promise<void> {
+    if (done.current || saving) return
+    if (value.trim() === account.name) {
+      done.current = true
+      onDone()
+      return
+    }
+    const problem = validateAccountName(value, accounts, account.id)
+    if (problem) {
+      setError(problem)
+      return
+    }
+    setSaving(true)
+    try {
+      await renameAccount(account.id, value)
+      done.current = true
+      onDone()
+    } catch (err) {
+      setError(errorMessage(err))
+      setSaving(false)
+    }
+  }
+
+  return (
+    <span className="flex min-w-0 flex-col gap-1">
+      <input
+        autoFocus
+        onFocus={(e) => e.currentTarget.select()}
+        aria-label={`Nuevo nombre de la cuenta «${account.name}»`}
+        className={`${inputBase} w-full max-w-[220px] px-2 py-1 text-[12px] ${error ? 'border-danger/70' : ''}`}
+        value={value}
+        disabled={saving}
+        maxLength={60}
+        spellCheck={false}
+        onChange={(e) => {
+          setValue(e.target.value)
+          setError(null)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            void commit()
+          } else if (e.key === 'Escape') {
+            // Solo cancela el renombrado: el modal sigue abierto.
+            e.preventDefault()
+            e.stopPropagation()
+            done.current = true
+            onDone()
+          }
+        }}
+        onBlur={() => {
+          // Al salir con un nombre no válido, se descarta (el aviso ya se vio al pulsar Enter).
+          if (validateAccountName(value, accounts, account.id) && value.trim() !== account.name) {
+            done.current = true
+            onDone()
+          } else void commit()
+        }}
+      />
+      {error && (
+        <span role="alert" className="text-[11px] text-danger">
+          {error}
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** Acción de la fila: icono con `title`. Deshabilitada con `aria-disabled` para que el `title` explique por qué. */
+function RowAction({
+  label,
+  title,
+  disabled = false,
+  danger = false,
+  onClick,
+  children
+}: {
+  label: string
+  title: string
+  disabled?: boolean
+  danger?: boolean
+  onClick(): void
+  children: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={title}
+      aria-disabled={disabled || undefined}
+      onClick={() => {
+        if (!disabled) onClick()
+      }}
+      className={`${iconButton} ${
+        disabled ? 'cursor-not-allowed opacity-35 hover:bg-transparent hover:text-dim' : danger ? 'hover:text-danger' : ''
+      }`}
+    >
+      {children}
+    </button>
+  )
+}
+
+function AccountRow({
+  account,
+  accounts,
+  claudeFound,
+  highlighted,
+  onLogin,
+  onError
+}: {
+  account: AccountInfo
+  accounts: AccountInfo[]
+  claudeFound: boolean | null
+  highlighted: boolean
+  onLogin(accountId: string): void
+  onError(message: string | null): void
+}): React.JSX.Element {
+  const removeAccount = useStore((s) => s.removeAccount)
+  const logoutAccount = useStore((s) => s.logoutAccount)
+  const askConfirm = useStore((s) => s.askConfirm)
+  const now = useNow()
+  const [editing, setEditing] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const rowRef = useRef<HTMLLIElement>(null)
+
+  const session = sessionView(account)
+  const loggingIn = isLoggingIn(account)
+  const loggedIn = hasSession(account)
+  const blocked = removeBlockReason(account)
+  const updatedAt = account.limits?.updatedAt ?? null
+  const noData = noLimitsTooltip(claudeFound, account.auth === null ? undefined : account.auth.loggedIn)
+
+  useEffect(() => {
+    if (highlighted) rowRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [highlighted])
+
+  async function logout(): Promise<void> {
+    const ok = await askConfirm({
+      title: 'Cerrar sesión',
+      message: `Se cerrará la sesión de «${account.name}» en Claude Code. Los agentes que ya la usan pueden dejar de responder hasta que vuelvas a iniciarla.`,
+      confirmLabel: 'Cerrar sesión',
+      danger: true
+    })
+    if (!ok) return
+    setBusy(true)
+    onError(null)
+    try {
+      await logoutAccount(account.id)
+    } catch (err) {
+      onError(`No se pudo cerrar la sesión de «${account.name}»: ${errorMessage(err)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function remove(): Promise<void> {
+    setBusy(true)
+    onError(null)
+    try {
+      await removeAccount(account.id)
+    } catch (err) {
+      onError(`No se pudo quitar «${account.name}»: ${errorMessage(err)}`)
+      setBusy(false)
+      setConfirming(false)
+    }
+  }
+
+  return (
+    <li ref={rowRef} data-account-row={account.id} aria-label={account.name}>
+      <div
+        className={`${ROW_GRID} items-start px-2 py-3 ${
+          highlighted ? 'bg-accent/7 shadow-[inset_2px_0_0_var(--color-accent)]' : 'hover:bg-hover/45'
+        }`}
+      >
+        <ClaudeLogo size={28} className="mt-px" />
+
+        <div className="flex min-w-0 flex-col gap-1">
+          <NameCell
+            account={account}
+            accounts={accounts}
+            editing={editing}
+            onEdit={() => setEditing(true)}
+            onDone={() => setEditing(false)}
+          />
+          <span
+            className="truncate text-[11px] text-muted"
+            title={account.auth?.loggedIn ? accountTooltip(account.auth) : undefined}
+          >
+            {accountSubtitle(account)}
+          </span>
+          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px]">
+            <span aria-hidden className={`inline-block size-1.5 shrink-0 rounded-full ${SESSION_DOT[session.tone]}`} />
+            <span className={`whitespace-nowrap ${SESSION_TEXT[session.tone]}`}>{session.text}</span>
+            {loggingIn ? (
+              <button type="button" className={`${smallButton} px-1.5 py-0`} onClick={() => onLogin(account.id)}>
+                Ver terminal
+              </button>
+            ) : (
+              (session.tone === 'off' || session.tone === 'unknown') && (
+                <button
+                  type="button"
+                  className={`${smallButton} border-accent/40 px-1.5 py-0 text-accent`}
+                  disabled={claudeFound === false}
+                  onClick={() => onLogin(account.id)}
+                >
+                  Iniciar sesión
+                </button>
+              )
+            )}
+          </span>
+          {session.tone === 'off' && (
+            <span className="text-[11px] text-dim">No se pueden lanzar agentes nuevos con ella.</span>
+          )}
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-1.5 pt-[3px]">
+          {loggedIn ? (
+            <>
+              <LimitLine
+                label="5h"
+                longLabel={`Límite de 5 horas de ${account.name}`}
+                limit={account.limits?.fiveHour ?? null}
+                updatedAt={updatedAt}
+                now={now}
+                noData={noData}
+              />
+              <LimitLine
+                label="7d"
+                longLabel={`Límite de 7 días de ${account.name}`}
+                limit={account.limits?.sevenDay ?? null}
+                updatedAt={updatedAt}
+                now={now}
+                noData={noData}
+              />
+            </>
+          ) : (
+            <span className="text-[11px] text-dim" title={noData}>
+              {account.auth === null ? 'Comprobando…' : 'Sin datos hasta que inicies sesión.'}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-0.5">
+          <RowAction
+            label={`Renombrar «${account.name}»`}
+            title={`Renombrar «${account.name}» (o doble clic en el nombre)`}
+            onClick={() => setEditing(true)}
+          >
+            <PencilIcon className="size-3.5" />
+          </RowAction>
+          <RowAction
+            label={`Cerrar sesión de «${account.name}»`}
+            title={loggedIn ? `Cerrar la sesión de «${account.name}»` : 'No tiene la sesión iniciada'}
+            disabled={!loggedIn || busy}
+            onClick={() => void logout()}
+          >
+            <LockIcon className="size-3.5" />
+          </RowAction>
+          <RowAction
+            label={`Quitar «${account.name}»`}
+            title={blocked ?? `Quitar «${account.name}»`}
+            disabled={blocked !== null || busy}
+            danger
+            onClick={() => setConfirming(true)}
+          >
+            <TrashIcon className="size-3.5" />
+          </RowAction>
+        </div>
+      </div>
+
+      {confirming && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-2.5 bg-danger/7 py-2.5 pr-3 pl-[52px] leading-relaxed text-muted"
+        >
+          <span className="min-w-0 flex-1">
+            ¿Quitar «<span className="text-fg">{account.name}</span>»? Se cierra su sesión y se borra su carpeta de
+            configuración.
+          </span>
+          <button type="button" className={buttonClass.danger} disabled={busy} onClick={() => void remove()}>
+            {busy ? 'Quitando…' : 'Quitar'}
+          </button>
+          <button type="button" className={buttonClass.ghost} disabled={busy} onClick={() => setConfirming(false)}>
+            Cancelar
+          </button>
+        </div>
+      )}
+    </li>
+  )
+}
+
+/** «Para nuevos agentes»: la cuenta global (la última de la cascada). */
+function GlobalAccountCard({ state, onError }: { state: AccountsState; onError(message: string | null): void }): React.JSX.Element {
+  const setGlobalAccount = useStore((s) => s.setGlobalAccount)
+  return (
+    <Card
+      title="Para nuevos agentes"
+      help="La global: la de los agentes nuevos si ni su repo ni su space tienen una propia. Los que ya existen siguen con la suya."
+    >
+      <div role="radiogroup" aria-label="Cuenta global para nuevos agentes" className="flex flex-col gap-0.5">
+        {state.accounts.map((account) => {
+          const checked = account.id === state.defaultAccountId
+          const off = !hasSession(account) && !checked
+          const plan = planLabel(account.auth?.plan ?? null)
+          return (
+            <label
+              key={account.id}
+              className={`flex items-start gap-2.5 rounded-md px-2 py-1.5 ${
+                off ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-hover'
+              }`}
+            >
+              <input
+                type="radio"
+                name="global-account"
+                className="mt-[3px] accent-accent"
+                checked={checked}
+                disabled={off}
+                aria-label={account.name}
+                onChange={() => {
+                  onError(null)
+                  setGlobalAccount(account.id).catch((err: unknown) =>
+                    onError(`No se pudo cambiar la cuenta global: ${errorMessage(err)}`)
+                  )
+                }}
+              />
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="flex min-w-0 items-center gap-2">
+                  <AccountChip name={account.name} />
+                  {plan && <span className="text-[11px] text-dim">plan {plan}</span>}
+                </span>
+                {!hasSession(account) && (
+                  <span className="text-[11px] text-dim">Sin sesión: inicia sesión para poder elegirla.</span>
+                )}
+              </span>
+            </label>
+          )
+        })}
+      </div>
+    </Card>
+  )
+}
+
+/** Ajustes de la app → Cuentas: las cuentas de Claude, su sesión y sus límites, y la cuenta global. */
+export function AccountsSection(): React.JSX.Element {
+  const state = useStore((s) => s.accounts)
+  const claudeFound = useStore((s) => (s.appInfo ? s.appInfo.claudePath !== null : null))
+  const [wizard, setWizard] = useState<WizardTarget | null>(null)
+  const [highlight, setHighlight] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const overrides = state ? authOverrideText(state.authOverrides) : null
+
+  return (
+    <SectionFrame
+      title="Cuentas"
+      subtitle="Cada agente usa una, fija desde que se crea; los límites son de cada cuenta."
+      actions={
+        <button
+          type="button"
+          className={`${buttonClass.primary} flex items-center gap-1.5`}
+          disabled={state === null}
+          onClick={() => setWizard({ kind: 'add' })}
+        >
+          <PlusIcon className="size-3" />
+          Añadir cuenta
+        </button>
+      }
+    >
+      {overrides && <Notice tone="warn">{overrides}</Notice>}
+      {state?.versionWarning && <Notice tone="warn">{state.versionWarning}</Notice>}
+      {error && <Notice tone="error">{error}</Notice>}
+
+      {state === null ? (
+        <span className="text-dim">Cargando las cuentas…</span>
+      ) : (
+        <>
+          <Card
+            title="Tus cuentas"
+            help={`${state.accounts.length} en total. Los límites de 5 h y 7 días son de cada cuenta.`}
+          >
+            <div className="-mx-2 -my-1">
+              <div
+                aria-hidden
+                className={`${ROW_GRID} px-2 pb-1.5 text-[10px] tracking-[0.12em] text-dim uppercase`}
+              >
+                <span />
+                <span>Cuenta</span>
+                <span>Límites</span>
+                <span />
+              </div>
+              <ul aria-label="Tus cuentas" className="divide-y divide-line border-t border-line">
+                {state.accounts.map((account) => (
+                  <AccountRow
+                    key={account.id}
+                    account={account}
+                    accounts={state.accounts}
+                    claudeFound={claudeFound}
+                    highlighted={account.id === highlight}
+                    onLogin={(id) => setWizard({ kind: 'login', accountId: id })}
+                    onError={setError}
+                  />
+                ))}
+              </ul>
+            </div>
+          </Card>
+
+          <GlobalAccountCard state={state} onError={setError} />
+
+          <Notice>
+            <span className="flex items-start gap-2">
+              <LockIcon className="mt-0.5 size-3 shrink-0" />
+              <span>
+                Cada cuenta es una carpeta de configuración propia de <code>claude</code> en este equipo. El inicio de
+                sesión lo hace el propio Claude Code en una terminal (<code>claude auth login</code>).{' '}
+                <span className="text-fg">Orquesta nunca ve ni guarda tus credenciales.</span>
+              </span>
+            </span>
+          </Notice>
+        </>
+      )}
+
+      {wizard && (
+        <AccountWizard
+          target={wizard}
+          onClose={() => setWizard(null)}
+          onDone={(accountId) => {
+            setWizard(null)
+            setHighlight(accountId)
+          }}
+        />
+      )}
+    </SectionFrame>
+  )
+}

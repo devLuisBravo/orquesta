@@ -203,7 +203,8 @@ test('10. ajustes de la app: el engranaje abre el modal y los límites van abajo
   const accounts = page.getByRole('region', { name: 'Cuentas' })
   await expect(accounts.getByText('5 h', { exact: true })).toBeVisible()
   await expect(accounts.getByText('7 d', { exact: true })).toBeVisible()
-  await expect(accounts.getByText('Claude Pro', { exact: true })).toBeVisible()
+  // Una fila por cuenta, con su nombre (la del entorno se llama «Principal»).
+  await expect(accounts.getByText('Principal', { exact: true })).toBeVisible()
   await expect(accounts.getByRole('img')).toHaveCount(2)
 
   const gear = header.getByRole('button', { name: 'Ajustes de la app' })
@@ -251,6 +252,99 @@ test('11. cuentas: el agente nuevo queda en la cuenta principal', async () => {
   expect(data.accounts).toHaveLength(1)
   expect(data.accounts[0]).toMatchObject({ name: 'Principal', provider: 'claude', configDir: null })
 })
+
+test('12. cuentas: añadir «Trabajo» en Ajustes, verla abajo y al crear un agente, y fijarla en un space', async () => {
+  const page = await start()
+  const block = page.getByRole('region', { name: 'Cuentas' })
+  await expect(block.getByText('Principal', { exact: true })).toBeVisible()
+
+  // El título del bloque abre Ajustes de la app → Cuentas.
+  await block.getByRole('button', { name: 'Cuentas', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'Ajustes de la app' })
+  await expect(settings.getByRole('heading', { name: 'Cuentas', exact: true })).toBeVisible()
+  await expect(settings.getByRole('listitem', { name: 'Principal' }).getByText('Sesión iniciada')).toBeVisible()
+
+  // Asistente: el nombre es obligatorio.
+  await settings.getByRole('button', { name: 'Añadir cuenta' }).click()
+  const wizard = page.getByRole('dialog', { name: 'Añadir cuenta' })
+  await wizard.getByRole('button', { name: 'Siguiente' }).click()
+  await expect(wizard.getByRole('alert')).toHaveText('Ponle un nombre, por ejemplo «Trabajo».')
+  await wizard.getByRole('textbox', { name: /Nombre de la cuenta/ }).fill('Trabajo')
+  await wizard.getByRole('button', { name: 'Siguiente' }).click()
+
+  // Inicio de sesión en la terminal: el `claude` falso deja la sesión en la carpeta de la cuenta y termina.
+  await expect(wizard.getByText('Orquesta no ve tu contraseña: el inicio de sesión lo hace Claude Code.')).toBeVisible()
+  await wizard.getByRole('button', { name: 'Iniciar sesión' }).click()
+  await wizard.getByRole('button', { name: 'Continuar' }).click({ timeout: 30_000 })
+  await expect(wizard.getByText('e2e@example.com · plan Pro · sesión iniciada en este equipo')).toBeVisible()
+  await wizard.getByRole('button', { name: 'Listo' }).click()
+  await expect(wizard).toHaveCount(0)
+  const row = settings.getByRole('listitem', { name: 'Trabajo' })
+  await expect(row.getByText('Sesión iniciada')).toBeVisible()
+  // La principal no se puede quitar; «Trabajo» (sin agentes) sí.
+  await expect(settings.getByRole('button', { name: 'Quitar «Principal»' })).toHaveAttribute('aria-disabled', 'true')
+  await expect(row.getByRole('button', { name: 'Quitar «Trabajo»' })).not.toHaveAttribute('aria-disabled', 'true')
+  await page.keyboard.press('Escape')
+  await expect(settings).toHaveCount(0)
+
+  // Abajo a la izquierda, una fila más.
+  await expect(block.getByText('Trabajo', { exact: true })).toBeVisible()
+  await expect(block.getByRole('img')).toHaveCount(4)
+  const trabajo = savedAccounts(env)?.accounts.find((a) => a.name === 'Trabajo')
+  expect(trabajo?.configDir).toBeTruthy()
+
+  // Diálogo de nuevo agente: campo «Cuenta» con las dos.
+  await selectProject(page)
+  await page.getByRole('button', { name: 'Nuevo agente con opciones…' }).last().click()
+  const dialog = page.getByRole('dialog', { name: 'Nuevo agente' })
+  const select = dialog.getByRole('combobox', { name: 'Cuenta', exact: true })
+  await expect(select.locator('option', { hasText: 'Trabajo' })).toHaveCount(1)
+  await expect(select.locator('option', { hasText: 'Principal' })).toHaveCount(1)
+  await expect(dialog.getByText(/Preseleccionada: global\. Queda fija/)).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancelar' }).click()
+
+  // ⋯ del space: «Trabajo» para sus agentes nuevos.
+  await page.getByRole('button', { name: 'space-e2e', exact: true }).hover()
+  await page.getByRole('button', { name: 'Ajustes del space space-e2e' }).click()
+  const pop = page.getByRole('dialog', { name: 'Ajustes del space space-e2e' })
+  await expect(pop.getByRole('radio', { name: 'Heredar la global (Principal)' })).toBeChecked()
+  await pop.getByRole('radio', { name: 'Trabajo' }).click()
+  await expect(pop.getByRole('radio', { name: 'Trabajo' })).toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(pop).toHaveCount(0)
+  await expect.poll(() => savedSpaceAccounts(env), { timeout: 10_000 }).toContain(trabajo!.id)
+
+  // «Nuevo agente» dice con qué cuenta y de dónde sale.
+  const line = page.locator('[data-new-agent-account]').last()
+  await expect(line).toContainText('Trabajo')
+  await expect(line).toContainText('· del space «space-e2e»')
+
+  // Ajustes del repo: hereda la del space.
+  await page.getByRole('tab', { name: 'Ajustes' }).click()
+  const repoSelect = page.getByRole('combobox', { name: 'Cuenta para nuevos agentes' })
+  await expect(repoSelect.locator('option').first()).toHaveText('Heredar del space «space-e2e» (Trabajo)')
+
+  // El agente nuevo queda en «Trabajo» y su tarjeta lo dice.
+  await page.getByRole('tab', { name: 'Agentes' }).click()
+  await page.getByRole('button', { name: 'Nuevo agente', exact: true }).last().click()
+  await expect(page.getByText('Agente 1', { exact: true }).first()).toBeVisible()
+  await expect
+    .poll(() => savedAccounts(env)?.agents.find((a) => a.accountId)?.accountId, { timeout: 10_000 })
+    .toBe(trabajo!.id)
+  await expect(page.locator('[data-agent-card]').getByText('Trabajo', { exact: true })).toBeVisible()
+})
+
+/** `spaceAccounts` de `orquesta.json` (ids de las cuentas). */
+function savedSpaceAccounts(e: Env): string[] {
+  try {
+    const data = JSON.parse(readFileSync(join(e.userData, 'orquesta.json'), 'utf8')) as {
+      spaceAccounts?: Record<string, string>
+    }
+    return Object.values(data.spaceAccounts ?? {})
+  } catch {
+    return []
+  }
+}
 
 /** Cuentas y agentes de `orquesta.json` (se guarda con un pequeño retardo). */
 function savedAccounts(e: Env): {

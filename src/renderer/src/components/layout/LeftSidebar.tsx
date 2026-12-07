@@ -12,6 +12,7 @@ import { NewProjectDialog } from '../dialogs/NewProjectDialog'
 import { StatusDot } from '../StatusDot'
 import { AgentsMiniList } from '../AgentsMiniList'
 import { AccountFooter } from '../AccountFooter'
+import { SpaceMenu } from '../accounts/SpaceMenu'
 
 /** Estado más urgente de un grupo de agentes: naranja > rojo > verde > azul > verde apagado > gris. */
 function groupState(agents: AgentInfo[], seenDone: SeenDone): VisibleState | null {
@@ -189,7 +190,6 @@ export function LeftSidebar(): React.JSX.Element {
   const servers = useStore((s) => s.servers)
   const windows = useStore((s) => s.isWindows())
   const addSpace = useStore((s) => s.addSpace)
-  const removeSpace = useStore((s) => s.removeSpace)
   const setActiveSpace = useStore((s) => s.setActiveSpace)
   const selectProject = useStore((s) => s.selectProject)
   const removeExternalProject = useStore((s) => s.removeExternalProject)
@@ -252,18 +252,10 @@ export function LeftSidebar(): React.JSX.Element {
                     <GroupDot state={summary.state} />
                     <FolderIcon className={`size-3.5 shrink-0 ${active ? 'text-accent' : ''}`} />
                     <span className="truncate">{space.name}</span>
-                    {/* El `pr-8` del botón deja sitio a la X de quitar: no se solapan. */}
+                    {/* El `pr-8` del botón deja sitio al ⋯ del space: no se solapan. */}
                     <NeedsYouBadge count={summary.needYou} className="ml-auto" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void removeSpace(space)}
-                    className="absolute top-1/2 right-2 hidden -translate-y-1/2 rounded p-0.5 text-dim group-hover:block hover:bg-hover hover:text-danger"
-                    title="Quitar space"
-                    aria-label={`Quitar space ${space.name}`}
-                  >
-                    <CloseIcon className="size-3" />
-                  </button>
+                  <SpaceMenu space={space} />
                 </li>
               )
             })}

@@ -1,0 +1,50 @@
+import { useStore } from '@renderer/state/store'
+import { newAgentAccount } from '@renderer/lib/account'
+import { AccountChip } from './AccountChip'
+
+/**
+ * Bajo «Nuevo agente»: con qué cuenta se lanzaría y de dónde sale («con ✻ Trabajo · del space «x»»), con la
+ * misma cascada que main. Con una sola cuenta no se muestra, salvo si no tiene sesión.
+ */
+export function NewAgentAccountLine({
+  projectPath,
+  className = ''
+}: {
+  projectPath: string | null
+  className?: string
+}): React.JSX.Element | null {
+  const accounts = useStore((s) => s.accounts)
+  const spaces = useStore((s) => s.spaces)
+  const windows = useStore((s) => s.isWindows())
+  if (!accounts || !projectPath) return null
+  const resolved = newAgentAccount(accounts, {
+    projectPath,
+    spaces,
+    windows,
+    spaceName: (id) => spaces.find((s) => s.id === id)?.name ?? null
+  })
+  if (!resolved) {
+    // Mientras se comprueban las sesiones (al arrancar) no se avisa.
+    if (accounts.accounts.some((a) => a.auth === null)) return null
+    return (
+      <p className={`truncate text-center text-[11px] text-danger ${className}`} title="Inicia sesión en Ajustes → Cuentas">
+        Ninguna cuenta tiene la sesión iniciada
+      </p>
+    )
+  }
+  if (accounts.accounts.length < 2) return null
+  return (
+    <p
+      className={`flex min-w-0 items-center justify-center gap-1.5 text-[11px] whitespace-nowrap text-dim ${className}`}
+      title={resolved.title}
+      data-new-agent-account={resolved.account.id}
+    >
+      <span className="shrink-0">con</span>
+      <AccountChip name={resolved.account.name} size="xs" />
+      <span className="min-w-0 truncate">
+        · {resolved.origin}
+        {resolved.note ? ` ${resolved.note}` : ''}
+      </span>
+    </p>
+  )
+}

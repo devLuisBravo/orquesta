@@ -1,17 +1,16 @@
 import { create } from 'zustand'
 import {
   DEFAULT_APP_SETTINGS,
+  type AccountsState,
   type AgentColor,
   type AgentInfo,
   type AgentRecord,
   type AppInfo,
   type AppSettings,
-  type ClaudeAuthStatus,
   type DevServerConfigInput,
   type DevServerInfo,
   type LaunchRequest,
   type Project,
-  type RateLimits,
   type SetupTask,
   type SetupTaskInfo,
   type Space,
@@ -56,6 +55,8 @@ import {
   type VoiceState
 } from '@renderer/lib/voice'
 import { setAgentInputListener } from '@renderer/lib/terminalBus'
+import { dropOrphanLogins, setupTaskKey, upsertTask } from '@renderer/lib/setup'
+import { globalAccount } from '@renderer/lib/account'
 import type { ShortcutAction } from '@renderer/lib/shortcuts'
 import type { ResolvedTheme } from '@renderer/lib/theme'
 
@@ -88,10 +89,16 @@ interface OrquestaState {
   initialized: boolean
   /** Aviso global (errores de IPC fuera de un diálogo). */
   notice: string | null
-  /** Sesión de Claude (`claude auth status`); null hasta la primera comprobación. */
-  authStatus: ClaudeAuthStatus | null
-  /** Última tarea de bienvenida de cada tipo (instalar, iniciar sesión). */
-  setupTasks: Partial<Record<SetupTask, SetupTaskInfo>>
+  /**
+   * Cuentas de Claude (cada una con su sesión, sus límites y su inicio de sesión), la global y las fijadas
+   * por space y por repo. null hasta la primera lectura.
+   */
+  accounts: AccountsState | null
+  /**
+   * Última tarea de bienvenida de cada clase: `install-claude` y un inicio de sesión por cuenta
+   * (`login:<id>`, ver `setupTaskKey`): cada cuenta tiene su propia terminal.
+   */
+  setupTasks: Record<string, SetupTaskInfo>
 
   spaces: Space[]
   activeSpaceId: string | null
@@ -162,8 +169,6 @@ interface OrquestaState {
 
   /** Ajustes de la app (sonido y volumen). Hasta cargarlos, los valores por defecto. */
   settings: AppSettings
-  /** Límites de 5 h y 7 d; null hasta la primera lectura. */
-  limits: RateLimits | null
   /** Agente que está grabando por voz (solo uno a la vez); null si ninguno. */
   recordingAgentId: string | null
   /** Epoch ms en que empezó a grabar. */
@@ -173,14 +178,34 @@ interface OrquestaState {
   isWindows(): boolean
   /** Cambio inmediato en la interfaz; se guarda en main con un pequeño retardo (el volumen va a saltos). */
   updateSettings(patch: Partial<AppSettings>): void
-  setLimits(limits: RateLimits): void
   setNotice(notice: string | null): void
 
   recheckClaude(): Promise<void>
-  refreshAuth(): Promise<void>
-  /** Lanza una tarea de bienvenida; con `showInCenter`, su terminal pasa al centro. */
+  /** Estado de cuentas nuevo (de main): también recoge sus inicios de sesión. */
+  setAccounts(accounts: AccountsState): void
+  /** Vuelve a comprobar la sesión de todas las cuentas (`claude auth status` de cada una). */
+  refreshAccounts(): Promise<void>
+  /**
+   * Lanza una tarea de bienvenida; con `showInCenter`, su terminal pasa al centro. `login` es el inicio de
+   * sesión de la cuenta global.
+   */
   runSetup(task: SetupTask, showInCenter: boolean): Promise<void>
+  /**
+   * Inicio de sesión de una cuenta (terminal visible; si ya hay uno en marcha, ese). Con `showInCenter`, su
+   * terminal pasa al centro. Los errores van a `notice` y devuelve null.
+   */
+  loginAccount(accountId: string, showInCenter: boolean): Promise<SetupTaskInfo | null>
   upsertSetupTask(info: SetupTaskInfo): void
+  /** Cambios de cuentas: aplican el estado que devuelve main. Lanzan el error de main (en español). */
+  setGlobalAccount(accountId: string): Promise<void>
+  /** null: el space hereda la global. Solo afecta a los agentes nuevos. */
+  setSpaceAccount(spaceId: string, accountId: string | null): Promise<void>
+  /** null: el repo hereda la de su space o la global. Solo afecta a los agentes nuevos. */
+  setRepoAccount(projectPath: string, accountId: string | null): Promise<void>
+  renameAccount(accountId: string, name: string): Promise<void>
+  /** Cierra su sesión y borra su carpeta (nunca la principal ni una con agentes: main lo impide). */
+  removeAccount(accountId: string): Promise<void>
+  logoutAccount(accountId: string): Promise<void>
 
   addSpace(): Promise<void>
   removeSpace(space: Space): Promise<void>
@@ -538,7 +563,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     appInfo: null,
     initialized: false,
     notice: null,
-    authStatus: null,
+    accounts: null,
     setupTasks: {},
     spaces: [],
     activeSpaceId: null,
@@ -570,7 +595,6 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     quickLaunchingFor: null,
     confirm: null,
     settings: DEFAULT_APP_SETTINGS,
-    limits: null,
     recordingAgentId: null,
     recordingSince: null,
 
@@ -607,8 +631,8 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       // se conocen los agentes, los servidores y los dormidos.
       await Promise.all([
         loadPreferences(),
-        Promise.all([loadServers(), get().loadHistory()]).then(restoreUi),
-        get().refreshAuth()
+        loadAccounts(),
+        Promise.all([loadServers(), get().loadHistory()]).then(restoreUi)
       ])
     },
 
@@ -623,10 +647,6 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       settingsTimer = setTimeout(() => void flushSettings(), 300)
     },
 
-    setLimits(limits) {
-      set({ limits })
-    },
-
     setNotice(notice) {
       set({ notice })
     },
@@ -637,18 +657,32 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       } catch (err) {
         set({ notice: errorMessage(err) })
       }
-      await get().refreshAuth()
+      await get().refreshAccounts()
     },
 
-    async refreshAuth() {
+    setAccounts(accounts) {
+      set((state) => {
+        let tasks = dropOrphanLogins(state.setupTasks, new Set(accounts.accounts.map((a) => a.id)))
+        for (const account of accounts.accounts) if (account.login) tasks = upsertTask(tasks, account.login)
+        return { accounts, setupTasks: tasks }
+      })
+    },
+
+    async refreshAccounts() {
       try {
-        set({ authStatus: await getApi().claude.authStatus() })
-      } catch {
-        set({ authStatus: { loggedIn: null, method: null, email: null, plan: null, orgName: null } })
+        get().setAccounts(await getApi().accounts.refresh())
+      } catch (err) {
+        set({ notice: errorMessage(err) })
       }
     },
 
     async runSetup(task, showInCenter) {
+      if (task === 'login') {
+        const global = globalAccount(get().accounts)
+        if (global) await get().loginAccount(global.id, showInCenter)
+        else set({ notice: 'Aún no se han cargado las cuentas. Inténtalo de nuevo en un momento.' })
+        return
+      }
       try {
         const { cols, rows } = procSize()
         const info = await getApi().setup.run(task, cols, rows)
@@ -659,13 +693,48 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       }
     },
 
+    async loginAccount(accountId, showInCenter) {
+      try {
+        const { cols, rows } = procSize()
+        const info = await getApi().accounts.login(accountId, cols, rows)
+        get().upsertSetupTask(info)
+        if (showInCenter) set({ centerProc: { kind: 'setup', id: info.id } })
+        return info
+      } catch (err) {
+        set({ notice: errorMessage(err) })
+        return null
+      }
+    },
+
     upsertSetupTask(info) {
       set((state) => {
-        const prev = state.setupTasks[info.task]
-        // La respuesta de `run` puede llegar después del aviso de que ya terminó: no se retrocede.
-        if (prev && prev.id === info.id && prev.status === 'exited' && info.status === 'running') return {}
-        return { setupTasks: { ...state.setupTasks, [info.task]: info } }
+        const tasks = upsertTask(state.setupTasks, info)
+        return tasks === state.setupTasks ? {} : { setupTasks: tasks }
       })
+    },
+
+    async setGlobalAccount(accountId) {
+      get().setAccounts(await getApi().accounts.setDefault(accountId))
+    },
+
+    async setSpaceAccount(spaceId, accountId) {
+      get().setAccounts(await getApi().accounts.setSpace(spaceId, accountId))
+    },
+
+    async setRepoAccount(projectPath, accountId) {
+      get().setAccounts(await getApi().accounts.setRepo(projectPath, accountId))
+    },
+
+    async renameAccount(accountId, name) {
+      get().setAccounts(await getApi().accounts.rename(accountId, name.trim()))
+    },
+
+    async removeAccount(accountId) {
+      get().setAccounts(await getApi().accounts.remove(accountId))
+    },
+
+    async logoutAccount(accountId) {
+      get().setAccounts(await getApi().accounts.logout(accountId))
     },
 
     async addSpace() {
@@ -1342,17 +1411,23 @@ export function connectServerUpdates(): () => void {
   }
 }
 
-/** Tareas de bienvenida: al terminar, se vuelve a buscar `claude` o a comprobar la sesión. */
+/**
+ * Tareas de bienvenida: al terminar la instalación, se vuelve a buscar `claude`. Al terminar un inicio de
+ * sesión no hace falta nada: main vuelve a comprobar esa cuenta y manda las cuentas (`connectAccounts`).
+ */
 export function connectSetupUpdates(): () => void {
   return getApi().setup.onUpdate((info) => {
     const store = useStore.getState()
-    const prev = store.setupTasks[info.task]
+    const prev = store.setupTasks[setupTaskKey(info)]
     store.upsertSetupTask(info)
     const justExited = info.status === 'exited' && !(prev?.id === info.id && prev.status === 'exited')
-    if (!justExited) return
-    if (info.task === 'install-claude') void store.recheckClaude()
-    else void store.refreshAuth()
+    if (justExited && info.task === 'install-claude') void store.recheckClaude()
   })
+}
+
+/** Cuentas: cada cambio de main (sesión, límites, agentes, cuenta global o fijadas). */
+export function connectAccounts(): () => void {
+  return getApi().accounts.onChanged((accounts) => useStore.getState().setAccounts(accounts))
 }
 
 let pendingSettings: Partial<AppSettings> = {}
@@ -1371,16 +1446,23 @@ async function flushSettings(): Promise<void> {
   }
 }
 
-/** Ajustes y límites: van aparte para que un fallo aquí no impida abrir los agentes. */
+/** Ajustes: van aparte para que un fallo aquí no impida abrir los agentes. */
 async function loadPreferences(): Promise<void> {
-  const api = getApi()
-  const [settings, limits] = await Promise.allSettled([api.settings.get(), api.limits.get()])
-  if (settings.status === 'fulfilled') {
-    useStore.setState({ settings: { ...settings.value, ...pendingSettings } })
+  try {
+    const settings = await getApi().settings.get()
+    useStore.setState({ settings: { ...settings, ...pendingSettings } })
+  } catch {
+    // Se quedan los valores por defecto.
   }
-  // Si ya llegó una actualización por onUpdate, esa es más reciente.
-  if (limits.status === 'fulfilled' && useStore.getState().limits === null) {
-    useStore.setState({ limits: limits.value })
+}
+
+/** Cuentas (con sus límites). Si ya llegó un cambio por `onChanged`, ese es más reciente. */
+async function loadAccounts(): Promise<void> {
+  try {
+    const accounts = await getApi().accounts.list()
+    if (useStore.getState().accounts === null) useStore.getState().setAccounts(accounts)
+  } catch (err) {
+    useStore.getState().setNotice(`No se pudieron cargar las cuentas: ${errorMessage(err)}`)
   }
 }
 
@@ -1405,10 +1487,6 @@ export function connectAlerts(): () => void {
     const { settings } = useStore.getState()
     if (settings.soundEnabled) playSound(alert.kind, settings.volume)
   })
-}
-
-export function connectLimits(): () => void {
-  return getApi().limits.onUpdate((limits) => useStore.getState().setLimits(limits))
 }
 
 /** Clic en una notificación del sistema: muestra ese agente (cambia de proyecto y de space si hace falta). */

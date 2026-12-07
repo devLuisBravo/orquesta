@@ -7,7 +7,8 @@ import { errorBanner, isAlive } from '@renderer/lib/format'
 import { STATE_STYLE, seenState, stateLabel } from '@renderer/lib/agentState'
 import { SERVER_STYLE, isServerActive } from '@renderer/lib/servers'
 import { useNow } from '@renderer/lib/clock'
-import { SETUP_TASK_LABEL, setupStatusText } from '@renderer/lib/setup'
+import { setupStatusText, setupTaskLabel } from '@renderer/lib/setup'
+import { findAccount } from '@renderer/lib/account'
 import { clampPercent, CONTEXT_TOOLTIP } from '@renderer/lib/metrics'
 import { agentColor, agentColorMix } from '@renderer/lib/agentColors'
 import { paneIndex, paneRects, type CellRect, type Pane } from '@renderer/lib/panes'
@@ -19,6 +20,7 @@ import { NewAgentButton } from '../NewAgentButton'
 import { editAfterFocus, TitleEditor } from '../TitleEditor'
 import { VoiceButton } from '../VoiceButton'
 import { TerminalView } from '../terminal/TerminalView'
+import { NewAgentAccountLine } from '../accounts/NewAgentAccountLine'
 import { SettingsView } from '../settings/SettingsView'
 
 const headerButton = 'rounded px-2 py-0.5 text-muted hover:bg-hover hover:text-fg disabled:opacity-40'
@@ -292,6 +294,7 @@ function ServerPaneHeader({
 
 function SetupHeader({ info }: { info: SetupTaskInfo }): React.JSX.Element {
   const backToAgent = useStore((s) => s.backToAgent)
+  const accountName = useStore((s) => findAccount(s.accounts, info.accountId)?.name ?? null)
   const running = info.status === 'running'
   return (
     <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
@@ -300,7 +303,7 @@ function SetupHeader({ info }: { info: SetupTaskInfo }): React.JSX.Element {
           running ? 'bg-status-working' : 'bg-status-done'
         }`}
       />
-      <span className="truncate text-fg">{SETUP_TASK_LABEL[info.task]}</span>
+      <span className="truncate text-fg">{setupTaskLabel(info, accountName)}</span>
       <span className="shrink-0 text-[11px] text-dim">{setupStatusText(info)}</span>
       <button type="button" className={`ml-auto ${headerButton}`} onClick={backToAgent}>
         Volver a las terminales
@@ -427,7 +430,7 @@ export function CenterView(): React.JSX.Element {
   const terminalEpoch = useStore((s) => s.terminalEpoch)
   const settingsFor = useSettingsStore((s) => s.openFor)
 
-  const setupList = Object.values(setupTasks).filter((t): t is SetupTaskInfo => t !== undefined)
+  const setupList = Object.values(setupTasks)
   const viewedSetup =
     centerProc?.kind === 'setup' ? (setupList.find((t) => t.id === centerProc.id) ?? null) : null
   const showSettings = selectedProjectPath !== null && settingsFor === selectedProjectPath
@@ -529,7 +532,10 @@ export function CenterView(): React.JSX.Element {
             {selectedProjectPath ? (
               <>
                 <span className="text-muted">Este repositorio no tiene agentes abiertos</span>
-                <NewAgentButton projectPath={selectedProjectPath} />
+                <div className="flex flex-col items-center gap-1.5">
+                  <NewAgentButton projectPath={selectedProjectPath} />
+                  <NewAgentAccountLine projectPath={selectedProjectPath} />
+                </div>
               </>
             ) : (
               <span>Elige un repositorio en la columna izquierda.</span>

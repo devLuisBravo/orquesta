@@ -2,12 +2,13 @@
 import type { AppTheme } from '@shared/types'
 import { THEME_LABELS } from './theme'
 
-export const APP_SETTINGS_SECTIONS = ['general', 'agents', 'sound', 'shortcuts'] as const
+export const APP_SETTINGS_SECTIONS = ['general', 'agents', 'accounts', 'sound', 'shortcuts'] as const
 export type AppSettingsSection = (typeof APP_SETTINGS_SECTIONS)[number]
 
 export const APP_SETTINGS_LABELS: Record<AppSettingsSection, string> = {
   general: 'General',
   agents: 'Nuevos agentes',
+  accounts: 'Cuentas',
   sound: 'Sonido y tema',
   shortcuts: 'Atajos'
 }
@@ -21,6 +22,10 @@ export interface AppSettingsSummary {
   agentsDirty: boolean
   soundEnabled: boolean
   theme: AppTheme
+  /** «2 de 3 con sesión» (ver `sessionCountText`). */
+  accounts: string
+  /** Ninguna cuenta tiene la sesión iniciada. */
+  accountsWarn: boolean
 }
 
 export interface SectionSubtitle {
@@ -36,6 +41,8 @@ export function appSettingsSubtitle(section: AppSettingsSection, s: AppSettingsS
     case 'agents':
       if (s.agentsDirty) return { text: 'Cambios sin guardar', tone: 'warn' }
       return { text: s.orchestrate ? 'Con orquestador' : 'Sin orquestador', tone: 'normal' }
+    case 'accounts':
+      return { text: s.accounts, tone: s.accountsWarn ? 'warn' : 'normal' }
     case 'sound':
       return { text: `${s.soundEnabled ? 'Con sonido' : 'Silenciado'} · ${THEME_LABELS[s.theme]}`, tone: 'normal' }
     case 'shortcuts':

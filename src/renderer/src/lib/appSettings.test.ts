@@ -6,7 +6,9 @@ const base: AppSettingsSummary = {
   orchestrate: true,
   agentsDirty: false,
   soundEnabled: false,
-  theme: 'dark'
+  theme: 'dark',
+  accounts: '2 de 3 con sesión',
+  accountsWarn: false
 }
 
 describe('secciones de los ajustes de la app', () => {
@@ -14,6 +16,7 @@ describe('secciones de los ajustes de la app', () => {
     expect(APP_SETTINGS_SECTIONS.map((s) => APP_SETTINGS_LABELS[s])).toEqual([
       'General',
       'Nuevos agentes',
+      'Cuentas',
       'Sonido y tema',
       'Atajos'
     ])
@@ -31,6 +34,14 @@ describe('appSettingsSubtitle', () => {
     expect(appSettingsSubtitle('agents', { ...base, orchestrate: false }).text).toBe('Sin orquestador')
     expect(appSettingsSubtitle('agents', { ...base, agentsDirty: true })).toEqual({
       text: 'Cambios sin guardar',
+      tone: 'warn'
+    })
+  })
+
+  it('Cuentas: cuántas tienen sesión; aviso si ninguna', () => {
+    expect(appSettingsSubtitle('accounts', base)).toEqual({ text: '2 de 3 con sesión', tone: 'normal' })
+    expect(appSettingsSubtitle('accounts', { ...base, accounts: 'Sin sesión', accountsWarn: true })).toEqual({
+      text: 'Sin sesión',
       tone: 'warn'
     })
   })

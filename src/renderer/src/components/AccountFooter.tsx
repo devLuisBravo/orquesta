@@ -1,8 +1,8 @@
 import type { RateLimitWindow } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { useNow } from '@renderer/lib/clock'
-import { accountName, accountTooltip } from '@renderer/lib/account'
-import { limitLoad, limitTooltip, limitView, noLimitsTooltip, type LimitLoad } from '@renderer/lib/limits'
+import { footerRows, type FooterRow } from '@renderer/lib/account'
+import { limitLoad, limitTooltip, limitView, type LimitLoad } from '@renderer/lib/limits'
 
 /** Marca, nombre y las dos columnas de límites (5 h y 7 d). */
 const GRID = 'grid grid-cols-[12px_minmax(0,1fr)_56px_56px] items-center gap-x-1.5'
@@ -46,94 +46,82 @@ function LimitMini({
   )
 }
 
+function AccountRow({ row, now }: { row: FooterRow; now: number }): React.JSX.Element {
+  const updatedAt = row.limits?.updatedAt ?? null
+  const dimmed = row.state !== 'on'
+  return (
+    <li className={`${GRID} h-[22px]`} data-account-id={row.id}>
+      <span className={`text-center text-[11px] leading-none text-claude ${dimmed ? 'opacity-50' : ''}`} aria-hidden>
+        ✻
+      </span>
+      <span className={`min-w-0 truncate ${dimmed ? 'text-dim' : 'text-fg'}`} title={row.title}>
+        {row.name}
+      </span>
+      {row.state === 'on' ? (
+        <>
+          <LimitMini
+            longLabel={`Límite de 5 horas de ${row.name}`}
+            limit={row.limits?.fiveHour ?? null}
+            updatedAt={updatedAt}
+            now={now}
+            noData={row.noData}
+          />
+          <LimitMini
+            longLabel={`Límite de 7 días de ${row.name}`}
+            limit={row.limits?.sevenDay ?? null}
+            updatedAt={updatedAt}
+            now={now}
+            noData={row.noData}
+          />
+        </>
+      ) : (
+        <span className="col-span-2 truncate text-right text-[10px] text-dim" title={row.title}>
+          {row.state === 'off' ? 'sin sesión' : 'comprobando…'}
+        </span>
+      )}
+    </li>
+  )
+}
+
 /**
- * Bloque «Cuentas» al pie de la columna izquierda: la cuenta de Claude Code (hoy una, la de
- * `claude auth status`) con su uso de 5 h y 7 d. Sin sesión, el botón para iniciarla.
+ * Bloque «Cuentas» al pie de la columna izquierda: una fila por cuenta de Claude con su uso de 5 h y 7 d.
+ * Sin botones: las cuentas se añaden y se inician en Ajustes de la app → Cuentas, que abre el título.
+ * Con muchas cuentas, la lista hace scroll (no come los repositorios).
  */
 export function AccountFooter(): React.JSX.Element {
-  const authStatus = useStore((s) => s.authStatus)
-  const claudePath = useStore((s) => s.appInfo?.claudePath ?? null)
+  const accounts = useStore((s) => s.accounts)
   const claudeFound = useStore((s) => (s.appInfo ? s.appInfo.claudePath !== null : null))
-  const limits = useStore((s) => s.limits)
-  const loginTask = useStore((s) => s.setupTasks.login)
-  const runSetup = useStore((s) => s.runSetup)
-  const showProc = useStore((s) => s.showProc)
-  const hasSpaces = useStore((s) => s.spaces.length > 0)
+  const openAppSettings = useStore((s) => s.openAppSettings)
   const now = useNow()
-  const loggingIn = loginTask?.status === 'running'
-
-  const header = (
-    <div className={`${GRID} h-6`}>
-      <span className="section-label col-span-2">Cuentas</span>
-      <span className="text-right text-[10px] text-dim" title="Uso de las últimas 5 horas">
-        5 h
-      </span>
-      <span className="text-right text-[10px] text-dim" title="Uso de los últimos 7 días">
-        7 d
-      </span>
-    </div>
-  )
-
-  if (authStatus?.loggedIn) {
-    const noData = noLimitsTooltip(claudeFound, authStatus.loggedIn)
-    const updatedAt = limits?.updatedAt ?? null
-    return (
-      <section aria-label="Cuentas" className="shrink-0 border-t border-line bg-panel px-3 pt-1.5 pb-2">
-        {header}
-        <div className={`${GRID} h-[22px]`}>
-          <span className="text-center text-[11px] leading-none text-claude" aria-hidden>
-            ✻
-          </span>
-          <span className="min-w-0 truncate text-fg" title={accountTooltip(authStatus)}>
-            {accountName(authStatus)}
-          </span>
-          <LimitMini
-            longLabel="Límite de 5 horas"
-            limit={limits?.fiveHour ?? null}
-            updatedAt={updatedAt}
-            now={now}
-            noData={noData}
-          />
-          <LimitMini
-            longLabel="Límite de 7 días"
-            limit={limits?.sevenDay ?? null}
-            updatedAt={updatedAt}
-            now={now}
-            noData={noData}
-          />
-        </div>
-      </section>
-    )
-  }
-
-  const status =
-    authStatus === null
-      ? 'Comprobando…'
-      : authStatus.loggedIn === false
-        ? 'Sin sesión'
-        : 'No se pudo comprobar la sesión'
+  const rows = footerRows(accounts, claudeFound)
 
   return (
     <section aria-label="Cuentas" className="shrink-0 border-t border-line bg-panel px-3 pt-1.5 pb-2">
-      {header}
-      <div className="flex min-h-[22px] items-center gap-1.5">
-        <span className="w-3 shrink-0 text-center text-[11px] leading-none text-dim" aria-hidden>
-          ✻
+      <div className={`${GRID} h-6`}>
+        <button
+          type="button"
+          className="col-span-2 -ml-1 justify-self-start rounded px-1 py-0.5 text-left hover:bg-hover [&:hover>span]:text-fg!"
+          title="Ajustes de la app → Cuentas"
+          onClick={() => openAppSettings('accounts')}
+        >
+          <span className="section-label">Cuentas</span>
+        </button>
+        <span className="text-right text-[10px] text-dim" title="Uso de las últimas 5 horas">
+          5 h
         </span>
-        <span className="min-w-0 flex-1 truncate text-dim">{status}</span>
-        {claudePath && authStatus !== null && (
-          <button
-            type="button"
-            className="shrink-0 rounded-md border border-line px-2 py-0.5 text-[11px] text-muted hover:bg-hover hover:text-fg"
-            title={loggingIn ? 'Ver terminal de inicio de sesión' : 'Iniciar sesión en Claude Code'}
-            onClick={() =>
-              loggingIn && loginTask ? showProc({ kind: 'setup', id: loginTask.id }) : void runSetup('login', hasSpaces)
-            }
-          >
-            {loggingIn ? 'Ver terminal' : 'Iniciar sesión'}
-          </button>
-        )}
+        <span className="text-right text-[10px] text-dim" title="Uso de los últimos 7 días">
+          7 d
+        </span>
       </div>
+      {accounts === null ? (
+        <p className="flex h-[22px] items-center pl-[18px] text-dim">Cargando…</p>
+      ) : (
+        <ul className="max-h-[132px] overflow-y-auto">
+          {rows.map((row) => (
+            <AccountRow key={row.id} row={row} now={now} />
+          ))}
+        </ul>
+      )}
     </section>
   )
 }

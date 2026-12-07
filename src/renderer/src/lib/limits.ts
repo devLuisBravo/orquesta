@@ -59,7 +59,7 @@ export function limitLoad(percent: number | null): LimitLoad {
  */
 export function noLimitsTooltip(claudeFound: boolean | null, loggedIn: boolean | null | undefined): string {
   if (claudeFound === false) return 'No se encontró Claude Code: sin él no se pueden consultar los límites'
-  if (loggedIn === false) return 'Sin sesión en Claude Code: inicia sesión (abajo a la izquierda) para ver los límites'
+  if (loggedIn === false) return 'Sin sesión en esta cuenta: inicia sesión en Ajustes → Cuentas para ver sus límites'
   if (claudeFound === null || loggedIn === undefined) return 'Consultando los límites…'
   return 'Tu cuenta no informa de límites de 5 h y 7 d (solo las suscripciones Pro, Max y Ultra los tienen) o aún no se han podido consultar'
 }

@@ -1,0 +1,177 @@
+import { useId, useState } from 'react'
+import type { Space } from '@shared/types'
+import { useStore } from '@renderer/state/store'
+import { errorMessage } from '@renderer/lib/api'
+import { hasSession, inheritSpaceLabel, spaceAccountId, spaceExceptions } from '@renderer/lib/account'
+import { DotsIcon, FolderIcon } from '../icons'
+import { Popover } from '../Popover'
+import { AccountChip } from './AccountChip'
+
+export const NEW_AGENTS_ONLY =
+  'Solo afecta a los agentes que crees a partir de ahora; los que ya existen siguen con su cuenta.'
+
+const MENU_ITEM = 'block w-full rounded-md px-2.5 py-1.5 text-left text-muted hover:bg-hover hover:text-danger'
+
+function AccountOption({
+  name,
+  checked,
+  disabled = false,
+  note,
+  onSelect,
+  children
+}: {
+  name: string
+  checked: boolean
+  disabled?: boolean
+  note?: string | null
+  onSelect(): void
+  children: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <label
+      className={`flex min-w-0 items-center gap-2 rounded px-1.5 py-1 ${
+        disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-hover'
+      }`}
+    >
+      <input
+        type="radio"
+        name={name}
+        className="shrink-0 accent-accent"
+        checked={checked}
+        disabled={disabled}
+        onChange={onSelect}
+      />
+      <span className="flex min-w-0 flex-1 items-center gap-1.5 leading-snug">{children}</span>
+      {note && <span className="shrink-0 text-[10px] text-dim">{note}</span>}
+    </label>
+  )
+}
+
+/** Contenido del ⋯ de un space: cuenta por defecto de sus agentes nuevos y quitar el space. */
+function SpaceMenuBody({ space, close }: { space: Space; close(): void }): React.JSX.Element {
+  const accounts = useStore((s) => s.accounts)
+  const spaces = useStore((s) => s.spaces)
+  const windows = useStore((s) => s.isWindows())
+  const setSpaceAccount = useStore((s) => s.setSpaceAccount)
+  const removeSpace = useStore((s) => s.removeSpace)
+  const openAppSettings = useStore((s) => s.openAppSettings)
+  const [error, setError] = useState<string | null>(null)
+  const labelId = useId()
+
+  const current = accounts ? spaceAccountId(accounts, space.id) : null
+  const exceptions = accounts ? spaceExceptions(accounts, space.id, spaces, windows) : []
+
+  function pick(accountId: string | null): void {
+    setError(null)
+    setSpaceAccount(space.id, accountId).catch((err: unknown) => setError(errorMessage(err)))
+  }
+
+  return (
+    <div className="flex min-h-0 flex-col overflow-y-auto">
+      <div className="flex min-w-0 items-center gap-1.5 border-b border-line px-3 py-2.5 text-[12px]">
+        <FolderIcon className="size-3.5 shrink-0 text-accent" />
+        <span className="truncate text-fg" title={space.path}>
+          {space.name}
+        </span>
+        <span className="ml-auto shrink-0 text-[11px] text-dim">Este equipo</span>
+      </div>
+
+      <div className="flex flex-col gap-2 px-3 py-2.5">
+        {accounts === null ? (
+          <span className="text-dim">Cargando las cuentas…</span>
+        ) : accounts.accounts.length < 2 && current === null ? (
+          <p className="text-[11px] leading-snug text-dim">
+            Con una sola cuenta de Claude, todos los agentes usan esa. Para trabajar con otra, añádela en{' '}
+            <button
+              type="button"
+              className="text-accent hover:underline"
+              onClick={() => {
+                close()
+                openAppSettings('accounts')
+              }}
+            >
+              Ajustes → Cuentas
+            </button>
+            .
+          </p>
+        ) : (
+          <>
+            <span id={labelId} className="text-[11px] text-muted">
+              Cuenta por defecto para nuevos agentes de este space
+            </span>
+            <div
+              role="radiogroup"
+              aria-labelledby={labelId}
+              className="flex flex-col gap-px rounded-md border border-line bg-bg p-1"
+            >
+              <AccountOption name={`space-account-${space.id}`} checked={current === null} onSelect={() => pick(null)}>
+                <span className="text-fg">{inheritSpaceLabel(accounts)}</span>
+              </AccountOption>
+              {accounts.accounts.map((account) => {
+                const off = !hasSession(account)
+                return (
+                  <AccountOption
+                    key={account.id}
+                    name={`space-account-${space.id}`}
+                    checked={current === account.id}
+                    disabled={off && current !== account.id}
+                    note={off ? 'sin sesión' : null}
+                    onSelect={() => pick(account.id)}
+                  >
+                    <AccountChip name={account.name} />
+                  </AccountOption>
+                )
+              })}
+            </div>
+            {exceptions.length > 0 && (
+              <p className="text-[11px] leading-snug text-dim">
+                Con cuenta propia (no heredan la del space): {exceptions.join(', ')}. Se cambia en los Ajustes de cada
+                repositorio.
+              </p>
+            )}
+            <p className="text-[11px] leading-snug text-dim">{NEW_AGENTS_ONLY}</p>
+          </>
+        )}
+        {error && (
+          <p role="alert" className="text-[11px] text-danger">
+            {error}
+          </p>
+        )}
+      </div>
+
+      <div className="border-t border-line p-1.5">
+        <button
+          type="button"
+          className={MENU_ITEM}
+          onClick={() => {
+            close()
+            void removeSpace(space)
+          }}
+        >
+          Quitar space de Orquesta…
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * ⋯ de la cabecera de un space (columna izquierda): aparece al pasar el ratón o con el foco y abre, a la
+ * derecha, la cuenta por defecto para sus agentes nuevos y «Quitar space».
+ */
+export function SpaceMenu({ space }: { space: Space }): React.JSX.Element {
+  return (
+    <Popover
+      label={`Ajustes del space ${space.name}`}
+      triggerTitle={`Ajustes del space «${space.name}»`}
+      triggerAriaLabel={`Ajustes del space ${space.name}`}
+      side="right"
+      rootClassName="absolute top-1/2 right-1.5 -translate-y-1/2"
+      triggerClassName="hidden size-5 items-center justify-center rounded text-dim group-focus-within:flex group-hover:flex hover:bg-hover hover:text-fg aria-expanded:flex aria-expanded:bg-hover aria-expanded:text-fg"
+      panelClassName="w-72"
+      trigger={<DotsIcon className="size-3" />}
+    >
+      {(close) => <SpaceMenuBody space={space} close={close} />}
+    </Popover>
+  )
+}

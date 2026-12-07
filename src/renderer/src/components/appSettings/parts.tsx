@@ -5,21 +5,25 @@ import { SectionHeader } from '../settings/ui'
 export const rowSelect =
   'w-56 min-w-0 rounded-md border border-line bg-bg px-2 py-1 text-fg hover:border-[color-mix(in_srgb,var(--color-accent)_25%,var(--color-line))] focus:border-accent/70 focus:outline-none'
 
-/** Cabecera de la sección, contenido con scroll y, si lo hay, un pie fijo (Guardar). */
+/** Cabecera de la sección (con acciones a la derecha, si las hay), contenido con scroll y, si lo hay, un pie fijo (Guardar). */
 export function SectionFrame({
   title,
   subtitle,
+  actions,
   footer,
   children
 }: {
   title: string
   subtitle: string
+  actions?: React.ReactNode
   footer?: React.ReactNode
   children: React.ReactNode
 }): React.JSX.Element {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <SectionHeader title={title} subtitle={subtitle} />
+      <SectionHeader title={title} subtitle={subtitle}>
+        {actions}
+      </SectionHeader>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="flex max-w-2xl flex-col gap-5">{children}</div>
       </div>

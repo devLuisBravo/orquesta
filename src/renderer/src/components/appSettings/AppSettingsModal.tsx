@@ -9,6 +9,8 @@ import {
 import { CloseIcon } from '../icons'
 import { useDialogFocus } from '../dialogs/useDialogFocus'
 import { iconButton, navItemClass } from '../settings/ui'
+import { sessionCountText } from '@renderer/lib/account'
+import { AccountsSection } from './AccountsSection'
 import { AgentDefaultsSection } from './AgentDefaultsSection'
 import { GeneralSection } from './GeneralSection'
 import { ShortcutsSection } from './ShortcutsSection'
@@ -105,7 +107,9 @@ function SectionNav({
   const orchestrate = useStore((s) => s.settings.agentDefaults.orchestrate)
   const soundEnabled = useStore((s) => s.settings.soundEnabled)
   const theme = useStore((s) => s.settings.theme)
-  const summary = { appVersion, orchestrate, agentsDirty: draft.dirty, soundEnabled, theme }
+  const accounts = useStore((s) => sessionCountText(s.accounts))
+  const accountsWarn = useStore((s) => s.accounts !== null && !s.accounts.accounts.some((a) => a.auth?.loggedIn === true))
+  const summary = { appVersion, orchestrate, agentsDirty: draft.dirty, soundEnabled, theme, accounts, accountsWarn }
 
   return (
     <nav
@@ -143,6 +147,8 @@ function SectionBody({ section, draft }: { section: AppSettingsSection; draft: A
       return <GeneralSection />
     case 'agents':
       return <AgentDefaultsSection draft={draft} />
+    case 'accounts':
+      return <AccountsSection />
     case 'sound':
       return <SoundThemeSection />
     case 'shortcuts':

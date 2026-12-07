@@ -4,7 +4,7 @@ import {
   connectAlerts,
   connectBadge,
   connectFocusRequests,
-  connectLimits,
+  connectAccounts,
   connectServerUpdates,
   connectSetupUpdates,
   connectUiMemory,
@@ -39,7 +39,7 @@ export default function App(): React.JSX.Element {
       // Primero las suscripciones, luego la carga inicial: así no se pierde ninguna actualización.
       for (const connect of [
         connectAgentUpdates,
-        connectLimits,
+        connectAccounts,
         connectAlerts,
         connectFocusRequests,
         connectBadge,

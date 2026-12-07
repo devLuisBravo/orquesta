@@ -12,6 +12,9 @@ import { AgentCard } from '../AgentCard'
 import { ProjectHistory } from '../ProjectHistory'
 import { ServerPanel } from '../ServerPanel'
 import { SettingsSectionList } from '../settings/SettingsSectionList'
+import { RepoAccountPicker } from '../accounts/RepoAccountPicker'
+import { NewAgentAccountLine } from '../accounts/NewAgentAccountLine'
+import { agentAccount, accountChipTitle } from '@renderer/lib/account'
 
 const TABS: { id: RightTab; label: string; Icon: typeof GearIcon }[] = [
   { id: 'agents', label: 'Agentes', Icon: RobotIcon },
@@ -40,8 +43,11 @@ const AgentCardItem = memo(function AgentCardItem({
   const setAgentColor = useStore((s) => s.setAgentColor)
   const renameAgent = useStore((s) => s.renameAgent)
   const requestDelete = useStore((s) => s.requestDelete)
+  const accounts = useStore((s) => s.accounts)
   const now = useNow()
   if (!agent) return null
+  // El chip de la cuenta solo aporta con más de una cuenta.
+  const account = accounts && accounts.accounts.length > 1 ? agentAccount(accounts, agent.record) : null
   return (
     <AgentCard
       agent={agent}
@@ -54,6 +60,7 @@ const AgentCardItem = memo(function AgentCardItem({
       onRename={(title) => void renameAgent(agentId, title)}
       onRequestDelete={() => requestDelete(agentId)}
       onDelete={conversationGone(agent) ? () => requestDelete(agentId) : undefined}
+      account={account ? { name: account.name, title: accountChipTitle(account) } : null}
     />
   )
 })
@@ -130,7 +137,10 @@ export function RightPanel(): React.JSX.Element {
           ))}
         {tab === 'settings' &&
           (selectedProjectPath ? (
-            <SettingsSectionList key={selectedProjectPath} projectPath={selectedProjectPath} />
+            <>
+              <RepoAccountPicker key={`account:${selectedProjectPath}`} projectPath={selectedProjectPath} />
+              <SettingsSectionList key={selectedProjectPath} projectPath={selectedProjectPath} />
+            </>
           ) : (
             <PickProject />
           ))}
@@ -157,6 +167,7 @@ export function RightPanel(): React.JSX.Element {
 
       <div className="shrink-0 border-t border-line p-3">
         <NewAgentButton projectPath={selectedProjectPath} wide />
+        <NewAgentAccountLine projectPath={selectedProjectPath} className="mt-1.5" />
       </div>
     </aside>
   )

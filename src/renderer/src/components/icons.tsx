@@ -161,6 +161,24 @@ export function TrashIcon({ className }: IconProps): React.JSX.Element {
   )
 }
 
+/** Candado: sesión y credenciales (cerrar sesión, «Orquesta no las ve»). */
+export function LockIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M4 7.5h8v6H4zM5.5 7.5V5.5a2.5 2.5 0 0 1 5 0v2" />
+    </svg>
+  )
+}
+
+/** Marca de comprobación: hecho. */
+export function CheckIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M3.5 8.5l3 3 6-7" />
+    </svg>
+  )
+}
+
 export function MicIcon({ className }: IconProps): React.JSX.Element {
   return (
     <svg {...base} className={className}>

@@ -22,6 +22,7 @@ import { EffortBars } from './EffortBars'
 import { editAfterFocus, TitleEditor } from './TitleEditor'
 import { VoiceButton } from './VoiceButton'
 import { SummaryPopover } from './SummaryPopover'
+import { AccountChip } from './accounts/AccountChip'
 
 interface AgentCardProps {
   agent: AgentInfo
@@ -40,6 +41,8 @@ interface AgentCardProps {
   onRequestDelete(): void
   /** Si se pasa, la tarjeta ofrece además la fila «No se puede reanudar · Eliminar» (la conversación ya no existía). */
   onDelete?(): void
+  /** Chip de su cuenta (fija); null o sin él no se muestra (p. ej. con una sola cuenta). */
+  account?: { name: string; title: string } | null
 }
 
 interface MetricRowProps {
@@ -83,7 +86,8 @@ export function AgentCard({
   onColorChange,
   onRename,
   onRequestDelete,
-  onDelete
+  onDelete,
+  account = null
 }: AgentCardProps): React.JSX.Element {
   const { runtime, record } = agent
   const seenSince = useStore((s) => s.seenDone[record.id])
@@ -169,6 +173,7 @@ export function AgentCard({
                 <span className="truncate">{record.branch}</span>
               </span>
             )}
+            {account && <AccountChip name={account.name} size="xs" title={account.title} className="ml-auto" />}
           </span>
 
           {/* 3. Modelo, esfuerzo y tokens. */}
