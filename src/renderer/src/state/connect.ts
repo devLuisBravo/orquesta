@@ -13,7 +13,7 @@ import { useSettingsStore } from './settingsStore'
 export function connectTheme(): () => void {
   const media = window.matchMedia('(prefers-color-scheme: dark)')
   const apply = (): void => {
-    const resolved = resolveTheme(useStore.getState().settings.theme, media.matches)
+    const resolved = resolveTheme(useStore.getState().clientPrefs.theme, media.matches)
     const root = document.documentElement
     root.dataset.theme = resolved
     for (const [color, hex] of Object.entries(agentPalette(resolved))) root.style.setProperty(`--agent-${color}`, hex)
@@ -23,7 +23,7 @@ export function connectTheme(): () => void {
   apply()
   media.addEventListener('change', apply)
   const unsubscribe = useStore.subscribe((state, prev) => {
-    if (state.settings.theme !== prev.settings.theme) apply()
+    if (state.clientPrefs.theme !== prev.clientPrefs.theme) apply()
   })
   return () => {
     media.removeEventListener('change', apply)

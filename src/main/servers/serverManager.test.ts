@@ -66,7 +66,6 @@ function setup(overrides: Partial<ServerManagerDeps> = {}, factory?: PtyFactory)
   const ptys: FakePty[] = []
   const updates: DevServerInfo[] = []
   const removed: string[] = []
-  const opened: string[] = []
   const killed: number[] = []
   const procs = new ProcRunner({
     ptyFactory:
@@ -90,9 +89,6 @@ function setup(overrides: Partial<ServerManagerDeps> = {}, factory?: PtyFactory)
     getEnv: async () => env,
     emitUpdate: (i) => updates.push(i),
     emitRemoved: (id) => removed.push(id),
-    openExternal: async (url) => {
-      opened.push(url)
-    },
     processOps: null,
     treeKill: async (pid) => {
       killed.push(pid)
@@ -102,7 +98,7 @@ function setup(overrides: Partial<ServerManagerDeps> = {}, factory?: PtyFactory)
     ...overrides
   }
   const manager = new ServerManager(deps)
-  return { manager, procs, ptys, updates, removed, opened, killed, getServers: () => servers }
+  return { manager, procs, ptys, updates, removed, killed, getServers: () => servers }
 }
 
 const input = (over: Partial<DevServerConfigInput> = {}): DevServerConfigInput => ({
@@ -199,6 +195,7 @@ describe('ServerManager', () => {
     const result = await t.manager.start(config.id, false, 100, 30)
     expect(result.started && result.info.runtime).toMatchObject({ status: 'starting', pid: 5150, port: null, url: null })
     const pty = t.ptys[0] as FakePty
+    expect(() => t.manager.openTarget(config.id)).toThrow('Este servidor aún no tiene puerto.')
     expect(pty.options.cwd).toBe(join(repo, 'web'))
     expect(pty.options.env).toMatchObject({ FOO: 'bar', TERM: 'xterm-256color' })
     if (process.platform === 'win32') expect(pty.options.args).toBe('/d /s /c "pnpm dev"')
@@ -210,8 +207,7 @@ describe('ServerManager', () => {
     listening = true
     await vi.advanceTimersByTimeAsync(1000)
     expect(t.manager.get(config.id).runtime.status).toBe('up')
-    await t.manager.open(config.id)
-    expect(t.opened).toEqual(['http://localhost:5173'])
+    expect(t.manager.openTarget(config.id)).toEqual({ port: 5173, url: 'http://localhost:5173' })
 
     pty.emit('Error: algo falló\r\n\r\n')
     pty.exit(1)
@@ -241,7 +237,8 @@ describe('ServerManager', () => {
     expect(stubborn.killed).toBe(1)
     expect(info.runtime.status).toBe('stopped')
     expect(t.procs.isRunning(config.id)).toBe(false)
-    await expect(t.manager.open(config.id)).resolves.toBeUndefined()
+    // Parado, se abre el puerto configurado.
+    expect(t.manager.openTarget(config.id)).toEqual({ port: 3000, url: 'http://localhost:3000' })
   })
 
   it('restart = parar + levantar con force; liveCount y stopAll', async () => {
@@ -363,7 +360,6 @@ describe.runIf(process.platform === 'win32')('integración real en Windows (node
       getEnv: async () => buildPtyEnv(env),
       emitUpdate: () => undefined,
       emitRemoved: () => undefined,
-      openExternal: async () => undefined,
       processOps: windowsProcessOps,
       treeKill: (pid) => new Promise<void>((resolve, reject) => treeKill(pid, (e) => (e ? reject(e) : resolve()))),
       options: { pollMs: 200 }

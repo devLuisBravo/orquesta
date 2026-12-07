@@ -104,9 +104,9 @@ function SectionNav({
   onSelect(section: AppSettingsSection): void
 }): React.JSX.Element {
   const appVersion = useStore((s) => s.appInfo?.appVersion ?? null)
-  const orchestrate = useStore((s) => s.settings.agentDefaults.orchestrate)
-  const soundEnabled = useStore((s) => s.settings.soundEnabled)
-  const theme = useStore((s) => s.settings.theme)
+  const orchestrate = useStore((s) => s.hostSettings.agentDefaults.orchestrate)
+  const soundEnabled = useStore((s) => s.clientPrefs.soundEnabled)
+  const theme = useStore((s) => s.clientPrefs.theme)
   const accounts = useStore((s) => sessionCountText(s.accounts))
   const accountsWarn = useStore((s) => s.accounts !== null && !s.accounts.accounts.some((a) => a.auth?.loggedIn === true))
   const summary = { appVersion, orchestrate, agentsDirty: draft.dirty, soundEnabled, theme, accounts, accountsWarn }

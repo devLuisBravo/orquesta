@@ -9,6 +9,7 @@ import type {
   DevServerConfig,
   DevServerConfigInput,
   DevServerInfo,
+  DevServerOpenTarget,
   DevServerRuntime,
   DevServerStartResult,
   DevServerSuggestion
@@ -53,7 +54,6 @@ export interface ServerManagerDeps {
   getEnv(): Promise<Env>
   emitUpdate(info: DevServerInfo): void
   emitRemoved(serverId: string): void
-  openExternal(url: string): Promise<void>
   /** Foto del árbol y kill de huérfanos (Windows: CIM; macOS/Linux: `ps`). */
   processOps: ProcessTreeOps | null
   /** `tree-kill` (en Windows, `taskkill /T /F`). */
@@ -251,12 +251,15 @@ export class ServerManager {
     return result.started ? result.info : this.get(id)
   }
 
-  /** Abre `http://localhost:<puerto>`; la URL se construye aquí. */
-  async open(id: string): Promise<void> {
+  /**
+   * Qué abrir para verlo: `http://localhost:<puerto>`, construida aquí. No abre nada: lo hace el visor, que
+   * en otra máquina cambiará `localhost` por el nombre de esta.
+   */
+  openTarget(id: string): DevServerOpenTarget {
     const config = this.requireConfig(id)
     const port = this.entries.get(id)?.runtime.port ?? config.port
     if (!port) throw new Error('Este servidor aún no tiene puerto.')
-    await this.deps.openExternal(localUrl(port))
+    return { port, url: localUrl(port) }
   }
 
   /** Al cerrar la app: para todos en paralelo, con un tope total. */

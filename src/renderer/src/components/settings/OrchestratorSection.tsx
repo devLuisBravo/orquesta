@@ -21,7 +21,7 @@ export function OrchestratorSection({
   const [mine, setMine] = useState<{ template: AgentTemplate; nonce: number } | null>(null)
 
   function fillWithMine(): void {
-    const template = personalOrchestratorTemplate(useStore.getState().settings.agentDefaults)
+    const template = personalOrchestratorTemplate(useStore.getState().hostSettings.agentDefaults)
     setMine((prev) => ({ template, nonce: (prev?.nonce ?? 0) + 1 }))
     setCreating(true)
   }

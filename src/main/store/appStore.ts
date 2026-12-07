@@ -10,8 +10,9 @@ import {
   AccountRecordSchema,
   AgentDefaultsSchema,
   AgentRecordSchema,
-  AppSettingsSchema,
+  ClientPrefsSchema,
   DevServerConfigSchema,
+  HostSettingsSchema,
   IdSchema,
   JsonValueSchema,
   PathSchema,
@@ -21,14 +22,15 @@ import type {
   AccountRecord,
   AgentDefaults,
   AgentRecord,
-  AppSettings,
+  ClientPrefs,
   DevServerConfig,
+  HostSettings,
   RateLimitWindow,
   RateLimits,
   Space,
   SpacesState
 } from '@shared/types'
-import { DEFAULT_AGENT_DEFAULTS, DEFAULT_APP_SETTINGS, PRIMARY_ACCOUNT_NAME } from '@shared/types'
+import { DEFAULT_AGENT_DEFAULTS, DEFAULT_CLIENT_PREFS, DEFAULT_HOST_SETTINGS, PRIMARY_ACCOUNT_NAME } from '@shared/types'
 import { samePath } from '../spaces/scanRepos'
 
 export const STORE_FILE = 'orquesta.json'
@@ -60,8 +62,15 @@ const StoreFileSchema = z.object({
 
 type NormalizedKeys = 'settings' | 'servers' | 'disabledHooks' | 'rateLimits' | 'accounts' | 'defaultAccountId' | 'spaceAccounts' | 'repoAccounts'
 
+/**
+ * `settings` de `orquesta.json`: las preferencias del visor y los ajustes del anfitrión en un solo objeto plano
+ * (el formato de siempre). Hacia fuera son dos cosas (`getClientPrefs`, `getHostSettings`) y cada una solo
+ * escribe sus claves.
+ */
+export type StoredSettings = ClientPrefs & HostSettings
+
 export type StoreData = Omit<z.infer<typeof StoreFileSchema>, NormalizedKeys> & {
-  settings: AppSettings
+  settings: StoredSettings
   servers: DevServerConfig[]
   disabledHooks: DisabledHook[]
   /** Últimos límites por cuenta (id de cuenta → límites). */
@@ -87,7 +96,7 @@ export function emptyStoreData(): StoreData {
     spaces: [],
     activeSpaceId: null,
     agents: [],
-    settings: { ...DEFAULT_APP_SETTINGS },
+    settings: { ...DEFAULT_CLIENT_PREFS, ...DEFAULT_HOST_SETTINGS },
     servers: [],
     disabledHooks: [],
     rateLimits: {},
@@ -248,20 +257,48 @@ export function normalizeAgentDefaults(raw: unknown): AgentDefaults {
   return defaults
 }
 
-/** Ajustes guardados sobre los valores por defecto; lo que no valga se queda con el valor por defecto. */
-export function normalizeSettings(raw: unknown): AppSettings {
-  const settings: AppSettings = { ...DEFAULT_APP_SETTINGS, agentDefaults: { ...DEFAULT_AGENT_DEFAULTS } }
-  if (typeof raw !== 'object' || raw === null) return settings
-  const src = raw as Record<string, unknown>
-  for (const key of Object.keys(DEFAULT_APP_SETTINGS) as (keyof AppSettings)[]) {
-    if (key === 'agentDefaults') {
-      settings.agentDefaults = normalizeAgentDefaults(src[key])
-      continue
-    }
-    const candidate = { ...settings, [key]: src[key] }
-    if (AppSettingsSchema.safeParse(candidate).success) Object.assign(settings, { [key]: src[key] })
+function asRecord(raw: unknown): Record<string, unknown> {
+  return typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
+}
+
+/**
+ * `base` con las claves `keys` de `src` que validan con `schema` (una a una). Las claves que no son de este
+ * lado se ignoran: así el visor y el anfitrión leen cada uno lo suyo del mismo `settings`.
+ */
+function pickValid<T extends object>(
+  src: Record<string, unknown>,
+  base: T,
+  schema: z.ZodType<T>,
+  keys: readonly (keyof T & string)[]
+): T {
+  const out = { ...base }
+  for (const key of keys) {
+    if (schema.safeParse({ ...out, [key]: src[key] }).success) Object.assign(out, { [key]: src[key] })
   }
-  return settings
+  return out
+}
+
+/** Preferencias del visor guardadas en `settings`; lo que no valga se queda con el valor por defecto. */
+export function normalizeClientPrefs(raw: unknown): ClientPrefs {
+  const keys = Object.keys(DEFAULT_CLIENT_PREFS) as (keyof ClientPrefs)[]
+  return pickValid(asRecord(raw), DEFAULT_CLIENT_PREFS, ClientPrefsSchema, keys)
+}
+
+/** Ajustes del anfitrión guardados en `settings`; lo que no valga se queda con el valor por defecto. */
+export function normalizeHostSettings(raw: unknown): HostSettings {
+  const src = asRecord(raw)
+  // `agentDefaults` va campo a campo: uno raro no se lleva por delante los demás.
+  const base: HostSettings = { ...DEFAULT_HOST_SETTINGS, agentDefaults: normalizeAgentDefaults(src['agentDefaults']) }
+  const keys = (Object.keys(DEFAULT_HOST_SETTINGS) as (keyof HostSettings)[]).filter((k) => k !== 'agentDefaults')
+  return pickValid(src, base, HostSettingsSchema, keys)
+}
+
+/**
+ * El `settings` de `orquesta.json` con los dos lados normalizados. Un archivo antiguo puede traer más claves
+ * (p. ej. `showCost`): se ignoran al cargar.
+ */
+export function normalizeSettings(raw: unknown): StoredSettings {
+  return { ...normalizeClientPrefs(raw), ...normalizeHostSettings(raw) }
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -573,19 +610,32 @@ export class AppStore {
     this.scheduleSave()
   }
 
-  getSettings(): AppSettings {
-    return { ...this.data.settings }
+  /** Preferencias del visor (hasta que pasen a `client.json`, se guardan aquí). */
+  getClientPrefs(): ClientPrefs {
+    const { soundEnabled, volume, theme, checkUpdates } = this.data.settings
+    return { soundEnabled, volume, theme, checkUpdates }
+  }
+
+  /** Cambio parcial (ya validado); devuelve las preferencias completas. */
+  setClientPrefs(patch: Partial<ClientPrefs>): ClientPrefs {
+    const next = ClientPrefsSchema.parse(withPatch(this.getClientPrefs(), patch))
+    this.data.settings = { ...this.data.settings, ...next }
+    this.scheduleSave()
+    return this.getClientPrefs()
+  }
+
+  /** Ajustes del anfitrión: cómo nacen los agentes de esta máquina y el idioma del dictado. */
+  getHostSettings(): HostSettings {
+    const { agentDefaults, voiceLanguage } = this.data.settings
+    return { agentDefaults, voiceLanguage }
   }
 
   /** Cambio parcial (ya validado); devuelve los ajustes completos. */
-  setSettings(patch: Partial<AppSettings>): AppSettings {
-    const next = { ...this.data.settings }
-    for (const [k, v] of Object.entries(patch)) {
-      if (v !== undefined) Object.assign(next, { [k]: v })
-    }
-    this.data.settings = AppSettingsSchema.parse(next)
+  setHostSettings(patch: Partial<HostSettings>): HostSettings {
+    const next = HostSettingsSchema.parse(withPatch(this.getHostSettings(), patch))
+    this.data.settings = { ...this.data.settings, ...next }
     this.scheduleSave()
-    return this.getSettings()
+    return this.getHostSettings()
   }
 
   scheduleSave(): void {
@@ -617,7 +667,16 @@ export class AppStore {
   }
 }
 
+/** `base` con las claves definidas de `patch` (las `undefined` no borran nada). */
+function withPatch<T extends object>(base: T, patch: Partial<T>): T {
+  const next = { ...base }
+  for (const [k, v] of Object.entries(patch)) {
+    if (v !== undefined) Object.assign(next, { [k]: v })
+  }
+  return next
+}
+
 /** El tema intermedio (`dim`) es oscuro para Windows y los diálogos nativos. */
-export function nativeThemeSource(theme: AppSettings['theme']): 'dark' | 'light' | 'system' {
+export function nativeThemeSource(theme: ClientPrefs['theme']): 'dark' | 'light' | 'system' {
   return theme === 'dim' ? 'dark' : theme
 }

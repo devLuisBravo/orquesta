@@ -4,10 +4,26 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DisabledHook } from '@shared/config'
 import type { AccountRecord, AgentRecord, DevServerConfig, RateLimits, Space } from '@shared/types'
-import { DEFAULT_AGENT_DEFAULTS, DEFAULT_APP_SETTINGS } from '@shared/types'
-import { AppStore, normalizeAccounts, normalizeSettings, STORE_FILE, writeFileAtomic } from './appStore'
+import { DEFAULT_AGENT_DEFAULTS, DEFAULT_CLIENT_PREFS, DEFAULT_HOST_SETTINGS } from '@shared/types'
+import {
+  AppStore,
+  normalizeAccounts,
+  normalizeClientPrefs,
+  normalizeHostSettings,
+  normalizeSettings,
+  STORE_FILE,
+  writeFileAtomic,
+  type StoredSettings
+} from './appStore'
 
 let dir = ''
+
+/** Los dos lados juntos, como se guardan en `settings` de `orquesta.json`. */
+const DEFAULT_SETTINGS: StoredSettings = { ...DEFAULT_CLIENT_PREFS, ...DEFAULT_HOST_SETTINGS }
+
+function settingsOf(s: AppStore): StoredSettings {
+  return { ...s.getClientPrefs(), ...s.getHostSettings() }
+}
 
 const space: Space = {
   id: '11111111-2222-4333-8444-555555555555',
@@ -177,14 +193,14 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
     await s.load()
     expect(s.getSpacesState().spaces).toEqual([space])
     expect(s.getAgents()[0]?.currentSessionId).toBeUndefined()
-    expect(s.getSettings()).toEqual(DEFAULT_APP_SETTINGS)
+    expect(settingsOf(s)).toEqual(DEFAULT_SETTINGS)
     expect((await fs.readdir(dir)).some((f) => f.includes('.corrupt-'))).toBe(false)
   })
 
   it('settings y currentSessionId: ida y vuelta', async () => {
     const a = new AppStore(dir)
     await a.load()
-    expect(a.setSettings({ volume: 0.2, soundEnabled: false })).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark', checkUpdates: true, agentDefaults: DEFAULT_AGENT_DEFAULTS, voiceLanguage: 'spanish' })
+    expect(a.setClientPrefs({ volume: 0.2, soundEnabled: false })).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark', checkUpdates: true })
     a.upsertAgent({
       ...agent('aaaaaaaa-2222-4333-8444-555555555555', 'closed'),
       currentSessionId: 'bbbbbbbb-2222-4333-8444-555555555555'
@@ -192,7 +208,7 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
     await a.flush()
     const b = new AppStore(dir)
     await b.load()
-    expect(b.getSettings()).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark', checkUpdates: true, agentDefaults: DEFAULT_AGENT_DEFAULTS, voiceLanguage: 'spanish' })
+    expect(settingsOf(b)).toEqual({ soundEnabled: false, volume: 0.2, theme: 'dark', checkUpdates: true, agentDefaults: DEFAULT_AGENT_DEFAULTS, voiceLanguage: 'spanish' })
     expect(b.getAgents()[0]?.currentSessionId).toBe('bbbbbbbb-2222-4333-8444-555555555555')
   })
 
@@ -202,7 +218,7 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
     const s = new AppStore(dir)
     await s.load()
     // `showCost` (Fase 2) y claves desconocidas se ignoran; el volumen inválido vuelve al valor por defecto.
-    expect(s.getSettings()).toEqual({ ...DEFAULT_APP_SETTINGS, soundEnabled: false })
+    expect(settingsOf(s)).toEqual({ ...DEFAULT_SETTINGS, soundEnabled: false })
     expect((await fs.readdir(dir)).some((f) => f.includes('.corrupt-'))).toBe(false)
   })
 
@@ -226,11 +242,12 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
     expect(normalizeSettings({ agentDefaults: { summary: 'sí' } }).agentDefaults.summary).toBe(true)
   })
 
-  it('setSettings rechaza valores fuera de rango', async () => {
+  it('setClientPrefs y setHostSettings rechazan valores fuera de rango', async () => {
     const s = new AppStore(dir)
     await s.load()
-    expect(() => s.setSettings({ volume: 2 })).toThrow()
-    expect(s.getSettings()).toEqual(DEFAULT_APP_SETTINGS)
+    expect(() => s.setClientPrefs({ volume: 2 })).toThrow()
+    expect(() => s.setHostSettings({ voiceLanguage: '"; rm -rf' })).toThrow()
+    expect(settingsOf(s)).toEqual(DEFAULT_SETTINGS)
   })
 
   it('servers: opcional, se descartan uno a uno los no válidos y hacen ida y vuelta', async () => {
@@ -307,7 +324,7 @@ describe('AppStore: predeterminados de agentes (1.0.3)', () => {
     await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(old), 'utf8')
     const s = new AppStore(dir)
     await s.load()
-    expect(s.getSettings()).toEqual({ soundEnabled: false, volume: 0.3, theme: 'light', checkUpdates: true, agentDefaults: DEFAULT_AGENT_DEFAULTS, voiceLanguage: 'spanish' })
+    expect(settingsOf(s)).toEqual({ soundEnabled: false, volume: 0.3, theme: 'light', checkUpdates: true, agentDefaults: DEFAULT_AGENT_DEFAULTS, voiceLanguage: 'spanish' })
     expect(s.getAllRateLimits()).toEqual({})
   })
 
@@ -324,6 +341,52 @@ describe('AppStore: predeterminados de agentes (1.0.3)', () => {
       subagentModel: 'haiku'
     })
     expect(normalizeSettings({ agentDefaults: 'raro' }).agentDefaults).toEqual(DEFAULT_AGENT_DEFAULTS)
+  })
+})
+
+describe('AppStore: preferencias del visor y ajustes del anfitrión', () => {
+  const OLD_SETTINGS_KEYS = ['soundEnabled', 'volume', 'theme', 'checkUpdates', 'agentDefaults', 'voiceLanguage']
+
+  it('la división no pierde ni repite claves de los ajustes de antes', () => {
+    const client = Object.keys(DEFAULT_CLIENT_PREFS)
+    const host = Object.keys(DEFAULT_HOST_SETTINGS)
+    expect(client.filter((k) => host.includes(k))).toEqual([])
+    expect([...client, ...host].sort()).toEqual([...OLD_SETTINGS_KEYS].sort())
+    expect(Object.keys(normalizeClientPrefs({})).sort()).toEqual([...client].sort())
+    expect(Object.keys(normalizeHostSettings({})).sort()).toEqual([...host].sort())
+  })
+
+  it('cada lado lee solo lo suyo del mismo `settings`', () => {
+    const raw = { soundEnabled: false, theme: 'light', voiceLanguage: 'english', agentDefaults: { model: 'sonnet' }, showCost: true }
+    expect(normalizeClientPrefs(raw)).toEqual({ ...DEFAULT_CLIENT_PREFS, soundEnabled: false, theme: 'light' })
+    expect(normalizeHostSettings(raw)).toEqual({
+      voiceLanguage: 'english',
+      agentDefaults: { ...DEFAULT_AGENT_DEFAULTS, model: 'sonnet' }
+    })
+  })
+
+  it('un orquesta.json de antes carga igual y se guarda en el mismo `settings` plano', async () => {
+    const settings = {
+      soundEnabled: false,
+      volume: 0.4,
+      theme: 'dim',
+      checkUpdates: false,
+      agentDefaults: { ...DEFAULT_AGENT_DEFAULTS, model: 'sonnet', summary: false },
+      voiceLanguage: null
+    }
+    const old = { version: 1, spaces: [], activeSpaceId: null, agents: [], settings }
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(old), 'utf8')
+    const s = new AppStore(dir)
+    await s.load()
+    expect(s.getClientPrefs()).toEqual({ soundEnabled: false, volume: 0.4, theme: 'dim', checkUpdates: false })
+    expect(s.getHostSettings()).toEqual({ agentDefaults: settings.agentDefaults, voiceLanguage: null })
+
+    // Cambiar un lado no toca el otro, y el archivo sigue con todas las claves juntas.
+    s.setHostSettings({ voiceLanguage: 'english' })
+    s.setClientPrefs({ volume: 0.9 })
+    await s.flush()
+    const saved = JSON.parse(await fs.readFile(join(dir, STORE_FILE), 'utf8')) as { settings: StoredSettings }
+    expect(saved.settings).toEqual({ ...settings, volume: 0.9, voiceLanguage: 'english' })
   })
 })
 

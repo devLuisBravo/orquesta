@@ -6,9 +6,9 @@ import { Card, smallButton } from '../settings/ui'
 import { SectionFrame, SettingRow } from './parts'
 
 function SoundCard(): React.JSX.Element {
-  const soundEnabled = useStore((s) => s.settings.soundEnabled)
-  const volume = useStore((s) => s.settings.volume)
-  const updateSettings = useStore((s) => s.updateSettings)
+  const soundEnabled = useStore((s) => s.clientPrefs.soundEnabled)
+  const volume = useStore((s) => s.clientPrefs.volume)
+  const updateClientPrefs = useStore((s) => s.updateClientPrefs)
   const volumePercent = Math.round(volume * 100)
 
   return (
@@ -21,7 +21,7 @@ function SoundCard(): React.JSX.Element {
           type="checkbox"
           aria-label="Avisar con sonido"
           checked={soundEnabled}
-          onChange={(e) => updateSettings({ soundEnabled: e.target.checked })}
+          onChange={(e) => updateClientPrefs({ soundEnabled: e.target.checked })}
         />
       </SettingRow>
       <SettingRow title="Volumen" disabled={!soundEnabled}>
@@ -34,7 +34,7 @@ function SoundCard(): React.JSX.Element {
           step={5}
           value={volumePercent}
           disabled={!soundEnabled}
-          onChange={(e) => updateSettings({ volume: Number(e.target.value) / 100 })}
+          onChange={(e) => updateClientPrefs({ volume: Number(e.target.value) / 100 })}
         />
         <span className="w-9 text-right text-[11px] text-dim tabular-nums">{volumePercent}%</span>
         <button
@@ -51,8 +51,8 @@ function SoundCard(): React.JSX.Element {
 }
 
 function ThemeCard(): React.JSX.Element {
-  const theme = useStore((s) => s.settings.theme)
-  const updateSettings = useStore((s) => s.updateSettings)
+  const theme = useStore((s) => s.clientPrefs.theme)
+  const updateClientPrefs = useStore((s) => s.updateClientPrefs)
   return (
     <Card
       title="Tema"
@@ -73,7 +73,7 @@ function ThemeCard(): React.JSX.Element {
             type="button"
             role="radio"
             aria-checked={theme === option}
-            onClick={() => updateSettings({ theme: option })}
+            onClick={() => updateClientPrefs({ theme: option })}
             className={`rounded px-3 py-1 text-[11px] ${
               theme === option
                 ? 'bg-accent/15 text-accent shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-accent)_35%,transparent)]'

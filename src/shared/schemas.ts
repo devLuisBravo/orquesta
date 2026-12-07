@@ -12,7 +12,16 @@ import {
   type JsonValue,
   type McpServerConfig
 } from './config'
-import { INVOKE, SEND, type InvokeContract, type SendContract } from './ipc'
+import {
+  CLIENT_INVOKE,
+  HOST_INVOKE,
+  HOST_SEND,
+  type ClientInvokeChannel,
+  type HostInvokeChannel,
+  type InvokeChannel,
+  type InvokeContract,
+  type SendContract
+} from './ipc'
 import {
   ACCOUNT_NAME_MAX,
   ACCOUNT_PROVIDERS,
@@ -28,9 +37,10 @@ import {
   type AgentRecord,
   type AgentRequestResponse,
   type AgentWorktree,
-  type AppSettings,
+  type ClientPrefs,
   type DevServerConfig,
   type DevServerConfigInput,
+  type HostSettings,
   type LaunchRequest,
   SETUP_TASKS,
   UPDATE_OPEN_KINDS,
@@ -184,26 +194,31 @@ export const AgentDefaultsSchema: z.ZodType<AgentDefaults> = z.object({
   summary: z.boolean()
 })
 
-export const AppSettingsSchema: z.ZodType<AppSettings> = z.object({
+const VoiceLanguageSchema = z.string().regex(/^[A-Za-z][A-Za-z -]{1,39}$/).nullable()
+
+const clientPrefsShape = {
   soundEnabled: z.boolean(),
   volume: z.number().min(0).max(1),
   theme: z.enum(APP_THEMES),
-  checkUpdates: z.boolean(),
-  agentDefaults: AgentDefaultsSchema,
-  voiceLanguage: z.string().regex(/^[A-Za-z][A-Za-z -]{1,39}$/).nullable()
-})
+  checkUpdates: z.boolean()
+}
 
-/** Cambio parcial de ajustes: solo claves conocidas. `agentDefaults` va completo. */
-export const AppSettingsPatchSchema: z.ZodType<Partial<AppSettings>> = z
-  .object({
-    soundEnabled: z.boolean().optional(),
-    volume: z.number().min(0).max(1).optional(),
-    theme: z.enum(APP_THEMES).optional(),
-    checkUpdates: z.boolean().optional(),
-    agentDefaults: AgentDefaultsSchema.optional(),
-    voiceLanguage: z.string().regex(/^[A-Za-z][A-Za-z -]{1,39}$/).nullable().optional()
-  })
-  .strict()
+const hostSettingsShape = {
+  agentDefaults: AgentDefaultsSchema,
+  voiceLanguage: VoiceLanguageSchema
+}
+
+/** Preferencias del visor. */
+export const ClientPrefsSchema: z.ZodType<ClientPrefs> = z.object(clientPrefsShape)
+
+/** Cambio parcial de las preferencias del visor: solo sus claves (una del anfitrión se rechaza). */
+export const ClientPrefsPatchSchema: z.ZodType<Partial<ClientPrefs>> = z.object(clientPrefsShape).partial().strict()
+
+/** Ajustes del anfitrión. */
+export const HostSettingsSchema: z.ZodType<HostSettings> = z.object(hostSettingsShape)
+
+/** Cambio parcial de los ajustes del anfitrión: solo sus claves. `agentDefaults` va completo. */
+export const HostSettingsPatchSchema: z.ZodType<Partial<HostSettings>> = z.object(hostSettingsShape).partial().strict()
 
 // ── Fase 3: servidores de desarrollo ──
 
@@ -434,8 +449,8 @@ const BaseHashesSchema = z
   .record(z.string().min(1).max(1024), z.string().regex(/^[0-9a-f]{64}$/).nullable())
   .refine((r) => Object.keys(r).length <= 10, 'Demasiados archivos')
 
-type InvokeArgSchemas = {
-  [C in keyof InvokeContract]: z.ZodType<InvokeContract[C]['args']>
+type ArgSchemas<K extends keyof InvokeContract> = {
+  [C in K]: z.ZodType<InvokeContract[C]['args']>
 }
 
 /** Texto para Claude al rechazar un permiso o pedir cambios en un plan. Admite saltos de línea. */
@@ -458,87 +473,97 @@ export const AgentRequestResponseSchema: z.ZodType<AgentRequestResponse> = z.dis
     .strict()
 ])
 
-/** Validación de los argumentos de cada canal invoke (como tupla). */
-export const invokeArgSchemas: InvokeArgSchemas = {
-  [INVOKE.appInfo]: z.tuple([]),
-  [INVOKE.spacesList]: z.tuple([]),
-  [INVOKE.spacesAdd]: z.tuple([]),
-  [INVOKE.spacesRemove]: z.tuple([IdSchema]),
-  [INVOKE.spacesSetActive]: z.tuple([IdSchema]),
-  [INVOKE.spacesScan]: z.tuple([IdSchema]),
-  [INVOKE.projectInspect]: z.tuple([PathSchema]),
+/** Validación de los argumentos de cada canal invoke del anfitrión (como tupla). */
+export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
+  [HOST_INVOKE.hostInfo]: z.tuple([]),
+  [HOST_INVOKE.spacesList]: z.tuple([]),
+  [HOST_INVOKE.spacesRemove]: z.tuple([IdSchema]),
+  [HOST_INVOKE.spacesSetActive]: z.tuple([IdSchema]),
+  [HOST_INVOKE.spacesScan]: z.tuple([IdSchema]),
+  [HOST_INVOKE.projectInspect]: z.tuple([PathSchema]),
   // El nombre se valida en el handler (`parseProjectName`) para dar el motivo exacto.
-  [INVOKE.projectCreate]: z.tuple([IdSchema, z.string().max(1000)]),
-  [INVOKE.projectAddExisting]: z.tuple([IdSchema]),
-  [INVOKE.projectInitPending]: z.tuple([IdSchema]),
+  [HOST_INVOKE.projectCreate]: z.tuple([IdSchema, z.string().max(1000)]),
+  [HOST_INVOKE.projectInitPending]: z.tuple([IdSchema]),
   // La ruta solo se compara con `extraProjects` para quitarla; nunca añade nada.
-  [INVOKE.projectRemoveExternal]: z.tuple([IdSchema, PathSchema]),
-  [INVOKE.agentsList]: z.tuple([]),
-  [INVOKE.agentLaunch]: z.tuple([LaunchRequestSchema]),
-  [INVOKE.agentClose]: z.tuple([IdSchema]),
-  [INVOKE.agentDismiss]: z.tuple([IdSchema]),
-  [INVOKE.agentBuffer]: z.tuple([IdSchema]),
-  [INVOKE.clipboardRead]: z.tuple([]),
-  [INVOKE.clipboardWrite]: z.tuple([z.string().max(10_000_000)]),
-  [INVOKE.openExternal]: z.tuple([UrlSchema]),
-  [INVOKE.settingsGet]: z.tuple([]),
-  [INVOKE.settingsSet]: z.tuple([AppSettingsPatchSchema]),
-  [INVOKE.rateLimitsGet]: z.tuple([]),
-  [INVOKE.setBadge]: z.tuple([z.int().min(0).max(999), BadgeImageSchema.nullable()]),
-  [INVOKE.claudeRecheck]: z.tuple([]),
-  [INVOKE.claudeAuthStatus]: z.tuple([]),
-  [INVOKE.setupRun]: z.tuple([z.enum(SETUP_TASKS), TermSizeSchema, TermSizeSchema]),
+  [HOST_INVOKE.projectRemoveExternal]: z.tuple([IdSchema, PathSchema]),
+  [HOST_INVOKE.agentsList]: z.tuple([]),
+  [HOST_INVOKE.agentLaunch]: z.tuple([LaunchRequestSchema]),
+  [HOST_INVOKE.agentClose]: z.tuple([IdSchema]),
+  [HOST_INVOKE.agentDismiss]: z.tuple([IdSchema]),
+  [HOST_INVOKE.agentBuffer]: z.tuple([IdSchema]),
+  [HOST_INVOKE.hostSettingsGet]: z.tuple([]),
+  [HOST_INVOKE.hostSettingsSet]: z.tuple([HostSettingsPatchSchema]),
+  [HOST_INVOKE.rateLimitsGet]: z.tuple([]),
+  [HOST_INVOKE.claudeRecheck]: z.tuple([]),
+  [HOST_INVOKE.claudeAuthStatus]: z.tuple([]),
+  [HOST_INVOKE.setupRun]: z.tuple([z.enum(SETUP_TASKS), TermSizeSchema, TermSizeSchema]),
   // El `agent_id` de un subagente no es un UUID ("a1142872bce5dad34"): solo [A-Za-z0-9_-].
-  [INVOKE.agentSubagentPeek]: z.tuple([IdSchema, SubagentIdSchema]),
-  [INVOKE.serversList]: z.tuple([]),
-  [INVOKE.serverSave]: z.tuple([DevServerConfigInputSchema]),
-  [INVOKE.serverDelete]: z.tuple([IdSchema]),
-  [INVOKE.serverDetect]: z.tuple([PathSchema]),
-  [INVOKE.serverStart]: z.tuple([IdSchema, z.boolean(), TermSizeSchema, TermSizeSchema]),
-  [INVOKE.serverStop]: z.tuple([IdSchema]),
-  [INVOKE.serverRestart]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
-  [INVOKE.serverOpen]: z.tuple([IdSchema]),
-  [INVOKE.procBuffer]: z.tuple([IdSchema]),
-  [INVOKE.agentSetColor]: z.tuple([IdSchema, z.enum(AGENT_COLORS)]),
-  [INVOKE.agentRename]: z.tuple([IdSchema, TitleSchema]),
-  [INVOKE.agentRespondRequest]: z.tuple([IdSchema, IdSchema, AgentRequestResponseSchema]),
-  [INVOKE.agentsHistory]: z.tuple([]),
-  [INVOKE.agentResume]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
-  [INVOKE.agentRestart]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
-  [INVOKE.agentArchive]: z.tuple([IdSchema]),
-  [INVOKE.agentRestore]: z.tuple([IdSchema]),
-  [INVOKE.agentForget]: z.tuple([IdSchema]),
-  [INVOKE.worktreeStatus]: z.tuple([IdSchema]),
-  [INVOKE.worktreeRemove]: z.tuple([IdSchema, z.boolean()]),
-  [INVOKE.configOverview]: z.tuple([PathSchema]),
-  [INVOKE.configRead]: z.tuple([PathSchema, ConfigFileRefSchema]),
-  [INVOKE.configPreview]: z.tuple([PathSchema, ConfigEditSchema]),
-  [INVOKE.configApply]: z.tuple([PathSchema, ConfigEditSchema, BaseHashesSchema]),
-  [INVOKE.configWatch]: z.tuple([PathSchema.nullable()]),
-  [INVOKE.updatesCheck]: z.tuple([]),
-  [INVOKE.updatesOpen]: z.tuple([z.enum(UPDATE_OPEN_KINDS)]),
-  [INVOKE.updatesInstall]: z.tuple([]),
-  [INVOKE.accountsList]: z.tuple([]),
-  [INVOKE.accountsRefresh]: z.tuple([]),
-  [INVOKE.accountCreate]: z.tuple([AccountNameSchema, TermSizeSchema, TermSizeSchema]),
-  [INVOKE.accountRename]: z.tuple([IdSchema, AccountNameSchema]),
-  [INVOKE.accountRemove]: z.tuple([IdSchema]),
-  [INVOKE.accountLogin]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
-  [INVOKE.accountLogout]: z.tuple([IdSchema]),
-  [INVOKE.accountSetDefault]: z.tuple([IdSchema]),
-  [INVOKE.accountSetSpace]: z.tuple([IdSchema, IdSchema.nullable()]),
+  [HOST_INVOKE.agentSubagentPeek]: z.tuple([IdSchema, SubagentIdSchema]),
+  [HOST_INVOKE.serversList]: z.tuple([]),
+  [HOST_INVOKE.serverSave]: z.tuple([DevServerConfigInputSchema]),
+  [HOST_INVOKE.serverDelete]: z.tuple([IdSchema]),
+  [HOST_INVOKE.serverDetect]: z.tuple([PathSchema]),
+  [HOST_INVOKE.serverStart]: z.tuple([IdSchema, z.boolean(), TermSizeSchema, TermSizeSchema]),
+  [HOST_INVOKE.serverStop]: z.tuple([IdSchema]),
+  [HOST_INVOKE.serverRestart]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
+  [HOST_INVOKE.serverOpen]: z.tuple([IdSchema]),
+  [HOST_INVOKE.procBuffer]: z.tuple([IdSchema]),
+  [HOST_INVOKE.agentSetColor]: z.tuple([IdSchema, z.enum(AGENT_COLORS)]),
+  [HOST_INVOKE.agentRename]: z.tuple([IdSchema, TitleSchema]),
+  [HOST_INVOKE.agentRespondRequest]: z.tuple([IdSchema, IdSchema, AgentRequestResponseSchema]),
+  [HOST_INVOKE.agentsHistory]: z.tuple([]),
+  [HOST_INVOKE.agentResume]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
+  [HOST_INVOKE.agentRestart]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
+  [HOST_INVOKE.agentArchive]: z.tuple([IdSchema]),
+  [HOST_INVOKE.agentRestore]: z.tuple([IdSchema]),
+  [HOST_INVOKE.agentForget]: z.tuple([IdSchema]),
+  [HOST_INVOKE.worktreeStatus]: z.tuple([IdSchema]),
+  [HOST_INVOKE.worktreeRemove]: z.tuple([IdSchema, z.boolean()]),
+  [HOST_INVOKE.configOverview]: z.tuple([PathSchema]),
+  [HOST_INVOKE.configRead]: z.tuple([PathSchema, ConfigFileRefSchema]),
+  [HOST_INVOKE.configPreview]: z.tuple([PathSchema, ConfigEditSchema]),
+  [HOST_INVOKE.configApply]: z.tuple([PathSchema, ConfigEditSchema, BaseHashesSchema]),
+  [HOST_INVOKE.configWatch]: z.tuple([PathSchema.nullable()]),
+  [HOST_INVOKE.accountsList]: z.tuple([]),
+  [HOST_INVOKE.accountsRefresh]: z.tuple([]),
+  [HOST_INVOKE.accountCreate]: z.tuple([AccountNameSchema, TermSizeSchema, TermSizeSchema]),
+  [HOST_INVOKE.accountRename]: z.tuple([IdSchema, AccountNameSchema]),
+  [HOST_INVOKE.accountRemove]: z.tuple([IdSchema]),
+  [HOST_INVOKE.accountLogin]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
+  [HOST_INVOKE.accountLogout]: z.tuple([IdSchema]),
+  [HOST_INVOKE.accountSetDefault]: z.tuple([IdSchema]),
+  [HOST_INVOKE.accountSetSpace]: z.tuple([IdSchema, IdSchema.nullable()]),
   // La ruta se comprueba en main contra los repos de los spaces (`findRegisteredRepo`), como en el resto.
-  [INVOKE.accountSetRepo]: z.tuple([PathSchema, IdSchema.nullable()])
+  [HOST_INVOKE.accountSetRepo]: z.tuple([PathSchema, IdSchema.nullable()])
 }
+
+/** Validación de los argumentos de cada canal invoke del visor (como tupla). */
+export const clientInvokeArgSchemas: ArgSchemas<ClientInvokeChannel> = {
+  [CLIENT_INVOKE.appInfo]: z.tuple([]),
+  [CLIENT_INVOKE.spacesAdd]: z.tuple([]),
+  [CLIENT_INVOKE.projectAddExisting]: z.tuple([IdSchema]),
+  [CLIENT_INVOKE.clipboardRead]: z.tuple([]),
+  [CLIENT_INVOKE.clipboardWrite]: z.tuple([z.string().max(10_000_000)]),
+  [CLIENT_INVOKE.openExternal]: z.tuple([UrlSchema]),
+  [CLIENT_INVOKE.clientPrefsGet]: z.tuple([]),
+  [CLIENT_INVOKE.clientPrefsSet]: z.tuple([ClientPrefsPatchSchema]),
+  [CLIENT_INVOKE.setBadge]: z.tuple([z.int().min(0).max(999), BadgeImageSchema.nullable()]),
+  [CLIENT_INVOKE.updatesCheck]: z.tuple([]),
+  [CLIENT_INVOKE.updatesOpen]: z.tuple([z.enum(UPDATE_OPEN_KINDS)]),
+  [CLIENT_INVOKE.updatesInstall]: z.tuple([])
+}
+
+/** Validación de los argumentos de cada canal invoke (los dos lados). */
+export const invokeArgSchemas: ArgSchemas<InvokeChannel> = { ...hostInvokeArgSchemas, ...clientInvokeArgSchemas }
 
 type SendArgSchemas = {
   [C in keyof SendContract]: z.ZodType<SendContract[C]>
 }
 
-/** Validación de los argumentos de cada canal send. */
+/** Validación de los argumentos de cada canal send (todos del anfitrión). */
 export const sendArgSchemas: SendArgSchemas = {
-  [SEND.agentWrite]: z.tuple([IdSchema, z.string().max(1_000_000)]),
-  [SEND.agentResize]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
-  [SEND.procWrite]: z.tuple([IdSchema, z.string().max(1_000_000)]),
-  [SEND.procResize]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema])
+  [HOST_SEND.agentWrite]: z.tuple([IdSchema, z.string().max(1_000_000)]),
+  [HOST_SEND.agentResize]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
+  [HOST_SEND.procWrite]: z.tuple([IdSchema, z.string().max(1_000_000)]),
+  [HOST_SEND.procResize]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema])
 }

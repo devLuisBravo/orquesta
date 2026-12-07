@@ -87,7 +87,7 @@ function KindOption({
 export function NewAgentDialog({ projectPath }: { projectPath: string }): React.JSX.Element {
   const closeNewAgent = useStore((s) => s.closeNewAgent)
   const launchAgent = useStore((s) => s.launchAgent)
-  const updateSettings = useStore((s) => s.updateSettings)
+  const updateHostSettings = useStore((s) => s.updateHostSettings)
   const project = useStore((s) => s.projects.find((p) => p.path === projectPath))
   const projectName = project?.name ?? baseName(projectPath)
 
@@ -100,7 +100,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
     return agentsOfProject(state.agents, projectPath, state.isWindows()).map((a) => a.record)
   })
   // Predeterminados de la app al abrir (Ajustes de la app → Nuevos agentes).
-  const [prefs] = useState(() => useStore.getState().settings.agentDefaults)
+  const [prefs] = useState(() => useStore.getState().hostSettings.agentDefaults)
   // Colores de los agentes vivos de los demás proyectos, fijados al abrir para que el color aleatorio no cambie.
   const [usedElsewhere] = useState(() => {
     const state = useStore.getState()
@@ -191,8 +191,8 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
         ...(size ? { cols: size.cols, rows: size.rows } : {})
       })
       if (saveAsDefault) {
-        const current = useStore.getState().settings.agentDefaults
-        updateSettings({
+        const current = useStore.getState().hostSettings.agentDefaults
+        updateHostSettings({
           agentDefaults: {
             ...current,
             model: model || null,

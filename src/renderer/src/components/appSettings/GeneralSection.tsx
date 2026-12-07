@@ -28,8 +28,8 @@ function VersionsCard(): React.JSX.Element {
 }
 
 function UpdatesCard(): React.JSX.Element {
-  const checkUpdates = useStore((s) => s.settings.checkUpdates)
-  const updateSettings = useStore((s) => s.updateSettings)
+  const checkUpdates = useStore((s) => s.clientPrefs.checkUpdates)
+  const updateClientPrefs = useStore((s) => s.updateClientPrefs)
   const result = useUpdateStore((s) => s.result)
   const checking = useUpdateStore((s) => s.checking)
   const check = useUpdateStore((s) => s.check)
@@ -44,7 +44,7 @@ function UpdatesCard(): React.JSX.Element {
           type="checkbox"
           aria-label="Buscar actualizaciones al arrancar"
           checked={checkUpdates}
-          onChange={(e) => updateSettings({ checkUpdates: e.target.checked })}
+          onChange={(e) => updateClientPrefs({ checkUpdates: e.target.checked })}
         />
       </SettingRow>
       <SettingRow
@@ -73,8 +73,8 @@ function UpdatesCard(): React.JSX.Element {
 }
 
 function VoiceLanguageCard(): React.JSX.Element {
-  const voiceLanguage = useStore((s) => s.settings.voiceLanguage)
-  const updateSettings = useStore((s) => s.updateSettings)
+  const voiceLanguage = useStore((s) => s.hostSettings.voiceLanguage)
+  const updateHostSettings = useStore((s) => s.updateHostSettings)
   const value = voiceLanguageValue(voiceLanguage)
   const known = VOICE_LANGUAGE_OPTIONS.some((o) => o.value === value)
 
@@ -89,7 +89,7 @@ function VoiceLanguageCard(): React.JSX.Element {
           aria-label="Idioma del dictado"
           className={rowSelect}
           value={value}
-          onChange={(e) => updateSettings({ voiceLanguage: voiceLanguageFromValue(e.target.value) })}
+          onChange={(e) => updateHostSettings({ voiceLanguage: voiceLanguageFromValue(e.target.value) })}
         >
           {VOICE_LANGUAGE_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>

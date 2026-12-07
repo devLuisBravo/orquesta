@@ -152,7 +152,11 @@ export const DEFAULT_AGENT_DEFAULTS: AgentDefaults = {
   summary: true
 }
 
-export interface AppSettings {
+/**
+ * Preferencias del visor (la ventana de esta instalación): valen igual para todas las máquinas que vea.
+ * Hoy se guardan en `orquesta.json` junto a los ajustes del anfitrión; pasarán a `client.json`.
+ */
+export interface ClientPrefs {
   soundEnabled: boolean
   /** 0–1 */
   volume: number
@@ -160,6 +164,10 @@ export interface AppSettings {
   theme: AppTheme
   /** Buscar versiones nuevas en GitHub Releases al arrancar y cada 6 h. */
   checkUpdates: boolean
+}
+
+/** Ajustes del anfitrión (cada máquina los suyos): cómo nacen sus agentes. */
+export interface HostSettings {
   /** Cómo nacen los agentes nuevos (orquestador global). */
   agentDefaults: AgentDefaults
   /**
@@ -169,12 +177,14 @@ export interface AppSettings {
   voiceLanguage: string | null
 }
 
-/** Un `orquesta.json` antiguo puede traer más claves (p. ej. `showCost`): se ignoran al cargar. */
-export const DEFAULT_APP_SETTINGS: AppSettings = {
+export const DEFAULT_CLIENT_PREFS: ClientPrefs = {
   soundEnabled: true,
   volume: 0.6,
   theme: 'dark',
-  checkUpdates: true,
+  checkUpdates: true
+}
+
+export const DEFAULT_HOST_SETTINGS: HostSettings = {
   agentDefaults: DEFAULT_AGENT_DEFAULTS,
   voiceLanguage: 'spanish'
 }
@@ -332,14 +342,33 @@ export interface AccountCreateResult {
 export const WORKTREE_NO_COMMITS_MESSAGE =
   'Este repo aún no tiene commits; Claude Code no puede crear un worktree. Haz un primer commit.'
 
-export interface AppInfo {
-  platform: 'win32' | 'darwin' | 'linux' | 'other'
+export type Platform = 'win32' | 'darwin' | 'linux' | 'other'
+
+/** Lo que el visor sabe de su propia instalación (canal del visor `appInfo`). */
+export interface ClientInfo {
+  /** Sistema del visor (atajos de teclado). */
+  platform: Platform
+  /** Versión de esta instalación de Orquesta. */
+  appVersion: string
+}
+
+/** Lo que el anfitrión cuenta de su máquina (canal del anfitrión `hostInfo`). */
+export interface HostInfo {
+  /** Sistema del anfitrión: decide cómo se comparan sus rutas. */
+  platform: Platform
+  /** Versión de Orquesta del anfitrión. */
   appVersion: string
   /** Ruta resuelta de `claude` (.exe/.cmd en Windows) o null si no se encontró. */
   claudePath: string | null
   /** Salida de `claude --version`, p. ej. "2.1.335 (Claude Code)". */
   claudeVersion: string | null
 }
+
+/**
+ * Lo que guarda la interfaz mientras haya una sola máquina: el `HostInfo` de su anfitrión con la versión de
+ * Orquesta del visor. Con varias máquinas, cada una traerá el suyo.
+ */
+export type AppInfo = HostInfo
 
 export interface Space {
   id: string
@@ -375,7 +404,7 @@ export interface Project {
 export const PROJECT_NAME_MAX = 100
 
 /**
- * Resultado de «Añadir carpeta existente». Si no es un repo, main guarda la ruta y devuelve un
+ * Resultado de «Añadir carpeta existente». Si no es un repo, el anfitrión guarda la ruta y devuelve un
  * `token` de un solo uso: el renderer confirma y llama a `projects.initPending(token)` (nunca manda la ruta).
  */
 export type ProjectAddResult =
@@ -726,6 +755,15 @@ export interface DevServerRuntime {
 export interface DevServerInfo {
   config: DevServerConfig
   runtime: DevServerRuntime
+}
+
+/**
+ * Qué abrir para ver un servidor: lo da el anfitrión y lo abre el visor (`openExternal`). `url` es la del
+ * anfitrión (`http://localhost:<port>`); para otra máquina, el visor la rehará con su nombre y `port`.
+ */
+export interface DevServerOpenTarget {
+  port: number
+  url: string
 }
 
 /** Propuesta de la autodetección: nunca se ejecuta sin que el usuario la guarde y la levante. */

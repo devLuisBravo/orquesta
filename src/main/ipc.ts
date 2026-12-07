@@ -7,10 +7,27 @@ import { clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 import { ZodError } from 'zod'
 import { INVOKE, SEND } from '@shared/ipc'
-import type { InvokeContract, IpcResult, SendContract } from '@shared/ipc'
+import type {
+  ClientInvokeChannel,
+  HostInvokeChannel,
+  InvokeChannel,
+  InvokeContract,
+  IpcResult,
+  SendContract
+} from '@shared/ipc'
 import { invokeArgSchemas, sendArgSchemas } from '@shared/schemas'
 import { slugify, uniqueSlug } from '@shared/slug'
-import type { AppInfo, AppSettings, ClaudeAuthStatus, Project, RateLimits, Space } from '@shared/types'
+import type {
+  ClaudeAuthStatus,
+  ClientInfo,
+  ClientPrefs,
+  HostInfo,
+  HostSettings,
+  Project,
+  ProjectAddResult,
+  RateLimits,
+  Space
+} from '@shared/types'
 import { WORKTREE_NO_COMMITS_MESSAGE } from '@shared/types'
 import type { AccountService } from './accounts/accountService'
 import type { AgentHistory } from './agents/agentHistory'
@@ -29,23 +46,23 @@ import { nativeThemeSource } from './store/appStore'
 import type { UpdateChecker } from './updates/updateChecker'
 import type { UpdateInstaller } from './updates/updateInstaller'
 
-export interface IpcDeps {
+/** Lo que necesitan los canales del anfitrión (todo lo de esta máquina). */
+export interface HostIpcDeps {
   getWindow(): BrowserWindow | null
   store: AppStore
   manager: AgentManager
   /** Fase 5: dormidos y archivados, reanudar y worktrees. */
   history: AgentHistory
   getEnv(): Promise<Env>
-  getAppInfo(): Promise<AppInfo>
+  getHostInfo(): Promise<HostInfo>
   /** Cuentas de Claude: entorno por cuenta, cascada, sesión, alta/baja y fijadas por space y repo. */
   accounts: AccountService
   /** `--settings` y entorno de los hooks; null si el servidor de hooks no está disponible. */
   getSessionHooks(): Promise<AgentSessionHooks | null>
   /** Límites de la cuenta global (compatibilidad con la interfaz de una sola cuenta). */
   getRateLimits(): RateLimits
-  setBadge(count: number, pngDataUrl: string | null): void
-  /** Vacía la caché de `getAppInfo()` y vuelve a buscar `claude`. */
-  recheckClaude(): Promise<AppInfo>
+  /** Vacía la caché de `getHostInfo()` y vuelve a buscar `claude`. */
+  recheckClaude(): Promise<HostInfo>
   /** Sesión de la cuenta global (compatibilidad). */
   claudeAuthStatus(): Promise<ClaudeAuthStatus>
   setup: SetupManager
@@ -55,12 +72,42 @@ export interface IpcDeps {
   /** Fase 4: archivos de configuración de Claude Code de los repos. */
   config: ConfigService
   configWatcher: ConfigWatcher
+  /** Tras guardar ajustes (p. ej. para regenerar el settings de sesión si cambia el idioma del dictado). */
+  onHostSettingsChanged?(patch: Partial<HostSettings>, settings: HostSettings): void
+}
+
+/** Dónde guarda el visor sus preferencias (hoy en `orquesta.json`; luego en `client.json`). */
+export interface ClientPrefsStore {
+  getClientPrefs(): ClientPrefs
+  setClientPrefs(patch: Partial<ClientPrefs>): ClientPrefs
+}
+
+/** Lo que necesitan los canales del visor (la ventana y su instalación). */
+export interface ClientIpcDeps {
+  getWindow(): BrowserWindow | null
+  clientInfo: ClientInfo
+  prefs: ClientPrefsStore
+  setBadge(count: number, pngDataUrl: string | null): void
   /** Aviso de versión nueva vía GitHub Releases. */
   updates: Pick<UpdateChecker, 'check' | 'open'>
   /** «Actualizar ahora» (ZIP portátil de Windows). */
   installer: Pick<UpdateInstaller, 'install'>
-  /** Tras guardar ajustes (p. ej. para regenerar el settings de sesión si cambia el idioma del dictado). */
-  onSettingsChanged?(patch: Partial<AppSettings>, settings: AppSettings): void
+}
+
+export type IpcDeps = HostIpcDeps & ClientIpcDeps
+
+/**
+ * Lo que el visor pide a su anfitrión local con una ruta elegida en un diálogo nativo. No son canales del
+ * renderer (que nunca manda rutas): al separar el anfitrión serán canales de ámbito `local` (`spacesAddPath`,
+ * `projectAddPath`) que solo puede usar el visor de su misma máquina.
+ */
+export interface HostLocalOps {
+  /** Carpeta del space, para abrir el diálogo en ella. Lanza si no existe. */
+  spacePath(spaceId: string): string
+  /** Añade (o activa, si ya estaba) el space de esa carpeta. */
+  addSpacePath(path: string): Space
+  /** Añade un repo al space; si no es repo, guarda la ruta y devuelve un token para `projectInitPending`. */
+  addProjectPath(spaceId: string, path: string): Promise<ProjectAddResult>
 }
 
 type InvokeHandler<C extends keyof InvokeContract> = (
@@ -82,7 +129,14 @@ function isFromOurWindow(event: IpcMainInvokeEvent | IpcMainEvent, getWindow: ()
   return event.sender.id === win.webContents.id && event.senderFrame === win.webContents.mainFrame
 }
 
-function handle<C extends keyof InvokeContract>(
+/** Registra un canal invoke. `K` limita el lado que puede registrarlo (anfitrión o visor). */
+type Handle<K extends InvokeChannel> = <C extends K>(
+  channel: C,
+  getWindow: () => BrowserWindow | null,
+  fn: InvokeHandler<C>
+) => void
+
+function handleInvoke<C extends InvokeChannel>(
   channel: C,
   getWindow: () => BrowserWindow | null,
   fn: InvokeHandler<C>
@@ -132,25 +186,17 @@ async function requireRepoSpace(store: AppStore, projectPath: string): Promise<{
   return found
 }
 
-export function registerIpc(deps: IpcDeps): void {
+/** Registra los canales del anfitrión y devuelve sus operaciones de ámbito `local` para el visor. */
+export function registerHostIpc(deps: HostIpcDeps): HostLocalOps {
   const { getWindow, store, manager, accounts } = deps
+  const handle: Handle<HostInvokeChannel> = handleInvoke
   const liveIn = (repo: string) => manager.liveAgents((r) => samePath(r.projectPath, repo))
 
-  handle(INVOKE.appInfo, getWindow, () => deps.getAppInfo())
+  handle(INVOKE.hostInfo, getWindow, () => deps.getHostInfo())
 
   handle(INVOKE.spacesList, getWindow, () => store.getSpacesState())
 
-  handle(INVOKE.spacesAdd, getWindow, async () => {
-    const win = getWindow()
-    const options: Electron.OpenDialogOptions = {
-      title: 'Añadir space',
-      buttonLabel: 'Añadir',
-      properties: ['openDirectory']
-    }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    const picked = result.filePaths[0]
-    if (result.canceled || !picked) return null
-    const path = resolve(picked)
+  const addSpacePath = (path: string): Space => {
     const existing = store.getSpaces().find((s) => samePath(s.path, path))
     if (existing) {
       store.setActiveSpace(existing.id)
@@ -160,7 +206,7 @@ export function registerIpc(deps: IpcDeps): void {
     store.addSpace(space)
     store.setActiveSpace(space.id)
     return { ...space }
-  })
+  }
 
   handle(INVOKE.spacesRemove, getWindow, (spaceId) => {
     store.removeSpace(spaceId)
@@ -212,22 +258,11 @@ export function registerIpc(deps: IpcDeps): void {
     return registerProject(space.id, path)
   })
 
-  // La ruta solo sale del diálogo nativo; si no es repo, se guarda aquí hasta que el renderer confirme.
+  // La ruta solo sale del diálogo nativo del visor; si no es repo, se guarda aquí hasta que el renderer confirme.
   const pendingInit = new PendingInitStore()
 
-  handle(INVOKE.projectAddExisting, getWindow, async (spaceId) => {
+  const addProjectPath = async (spaceId: string, path: string): Promise<ProjectAddResult> => {
     const space = requireSpace(spaceId)
-    const win = getWindow()
-    const options: Electron.OpenDialogOptions = {
-      title: 'Añadir carpeta existente',
-      buttonLabel: 'Añadir',
-      defaultPath: space.path,
-      properties: ['openDirectory']
-    }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    const picked = result.filePaths[0]
-    if (result.canceled || !picked) return { kind: 'canceled' }
-    const path = resolve(picked)
     if (dirname(path) === path) throw new Error('No se puede añadir la raíz de una unidad como repositorio.')
     const stat = await fs.stat(path).catch(() => null)
     if (!stat?.isDirectory()) throw new Error('Esa carpeta no existe.')
@@ -239,7 +274,7 @@ export function registerIpc(deps: IpcDeps): void {
     }
     const token = pendingInit.put({ spaceId: space.id, path })
     return { kind: 'needs-init', token, name: basename(path), path, parentRepo: await findParentRepo(path) }
-  })
+  }
 
   handle(INVOKE.projectInitPending, getWindow, async (token) => {
     const pending = pendingInit.take(token)
@@ -261,8 +296,8 @@ export function registerIpc(deps: IpcDeps): void {
 
   handle(INVOKE.agentLaunch, getWindow, async (request) => {
     const { repo, spaceId } = await requireRepoSpace(store, request.projectPath)
-    const appInfo = await deps.getAppInfo()
-    if (!appInfo.claudePath) {
+    const hostInfo = await deps.getHostInfo()
+    if (!hostInfo.claudePath) {
       throw new Error('No se encontró el ejecutable de claude. Instala Claude Code y reinicia Orquesta.')
     }
     // Cuenta en cascada (elegida > repo > space > global, solo con sesión) y su entorno (`CLAUDE_CONFIG_DIR`).
@@ -290,7 +325,7 @@ export function registerIpc(deps: IpcDeps): void {
     }
 
     const info = manager.launch({
-      claudePath: appInfo.claudePath,
+      claudePath: hostInfo.claudePath,
       env,
       accountId,
       projectPath: repo,
@@ -316,25 +351,13 @@ export function registerIpc(deps: IpcDeps): void {
   handle(INVOKE.agentDismiss, getWindow, (agentId) => manager.dismiss(agentId))
   handle(INVOKE.agentBuffer, getWindow, (agentId) => manager.getBuffer(agentId))
 
-  handle(INVOKE.clipboardRead, getWindow, () => clipboard.readText())
-  handle(INVOKE.clipboardWrite, getWindow, (text) => clipboard.writeText(text))
-
-  handle(INVOKE.openExternal, getWindow, async (url) => {
-    const protocol = new URL(url).protocol
-    if (protocol !== 'http:' && protocol !== 'https:') throw new Error('Solo se abren enlaces http y https.')
-    await shell.openExternal(url)
-  })
-
-  handle(INVOKE.settingsGet, getWindow, () => store.getSettings())
-  handle(INVOKE.settingsSet, getWindow, (patch) => {
-    const settings = store.setSettings(patch)
-    // Para que `prefers-color-scheme` y los diálogos nativos sigan el tema elegido.
-    if (patch.theme !== undefined) nativeTheme.themeSource = nativeThemeSource(settings.theme)
-    deps.onSettingsChanged?.(patch, settings)
+  handle(INVOKE.hostSettingsGet, getWindow, () => store.getHostSettings())
+  handle(INVOKE.hostSettingsSet, getWindow, (patch) => {
+    const settings = store.setHostSettings(patch)
+    deps.onHostSettingsChanged?.(patch, settings)
     return settings
   })
   handle(INVOKE.rateLimitsGet, getWindow, () => deps.getRateLimits())
-  handle(INVOKE.setBadge, getWindow, (count, pngDataUrl) => deps.setBadge(count, pngDataUrl))
 
   handle(INVOKE.claudeRecheck, getWindow, () => deps.recheckClaude())
   handle(INVOKE.claudeAuthStatus, getWindow, () => deps.claudeAuthStatus())
@@ -403,17 +426,80 @@ export function registerIpc(deps: IpcDeps): void {
   handle(INVOKE.serverStart, getWindow, (serverId, force, cols, rows) => servers.start(serverId, force, cols, rows))
   handle(INVOKE.serverStop, getWindow, (serverId) => servers.stop(serverId))
   handle(INVOKE.serverRestart, getWindow, (serverId, cols, rows) => servers.restart(serverId, cols, rows))
-  handle(INVOKE.serverOpen, getWindow, (serverId) => servers.open(serverId))
+  handle(INVOKE.serverOpen, getWindow, (serverId) => servers.openTarget(serverId))
   handle(INVOKE.procBuffer, getWindow, (procId) => procs.getBuffer(procId))
+
+  on(SEND.agentWrite, getWindow, (agentId, data) => manager.write(agentId, data))
+  on(SEND.agentResize, getWindow, (agentId, cols, rows) => manager.resize(agentId, cols, rows))
+  on(SEND.procWrite, getWindow, (procId, data) => procs.write(procId, data))
+  on(SEND.procResize, getWindow, (procId, cols, rows) => procs.resize(procId, cols, rows))
+
+  return { spacePath: (spaceId) => requireSpace(spaceId).path, addSpacePath, addProjectPath }
+}
+
+/** Carpeta elegida en el diálogo nativo del visor; null si se cancela. */
+async function pickDirectory(
+  getWindow: () => BrowserWindow | null,
+  options: Electron.OpenDialogOptions
+): Promise<string | null> {
+  const win = getWindow()
+  const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+  const picked = result.filePaths[0]
+  return result.canceled || !picked ? null : resolve(picked)
+}
+
+/** Registra los canales del visor: la ventana, su instalación y los diálogos nativos de su máquina. */
+export function registerClientIpc(deps: ClientIpcDeps, local: HostLocalOps): void {
+  const { getWindow, prefs } = deps
+  const handle: Handle<ClientInvokeChannel> = handleInvoke
+
+  handle(INVOKE.appInfo, getWindow, () => deps.clientInfo)
+
+  handle(INVOKE.spacesAdd, getWindow, async () => {
+    const path = await pickDirectory(getWindow, {
+      title: 'Añadir space',
+      buttonLabel: 'Añadir',
+      properties: ['openDirectory']
+    })
+    return path === null ? null : local.addSpacePath(path)
+  })
+
+  handle(INVOKE.projectAddExisting, getWindow, async (spaceId) => {
+    const path = await pickDirectory(getWindow, {
+      title: 'Añadir carpeta existente',
+      buttonLabel: 'Añadir',
+      defaultPath: local.spacePath(spaceId),
+      properties: ['openDirectory']
+    })
+    return path === null ? { kind: 'canceled' } : local.addProjectPath(spaceId, path)
+  })
+
+  handle(INVOKE.clipboardRead, getWindow, () => clipboard.readText())
+  handle(INVOKE.clipboardWrite, getWindow, (text) => clipboard.writeText(text))
+
+  handle(INVOKE.openExternal, getWindow, async (url) => {
+    const protocol = new URL(url).protocol
+    if (protocol !== 'http:' && protocol !== 'https:') throw new Error('Solo se abren enlaces http y https.')
+    await shell.openExternal(url)
+  })
+
+  handle(INVOKE.clientPrefsGet, getWindow, () => prefs.getClientPrefs())
+  handle(INVOKE.clientPrefsSet, getWindow, (patch) => {
+    const next = prefs.setClientPrefs(patch)
+    // Para que `prefers-color-scheme` y los diálogos nativos sigan el tema elegido.
+    if (patch.theme !== undefined) nativeTheme.themeSource = nativeThemeSource(next.theme)
+    return next
+  })
+  handle(INVOKE.setBadge, getWindow, (count, pngDataUrl) => deps.setBadge(count, pngDataUrl))
 
   // La comprobación manual funciona aunque `checkUpdates` esté desactivado. Abrir solo usa URLs de main.
   handle(INVOKE.updatesCheck, getWindow, () => deps.updates.check())
   handle(INVOKE.updatesOpen, getWindow, (kind) => deps.updates.open(kind))
   // Solo se descarga el ZIP de la última comprobación (github.com/.../releases/download/) y se descomprime.
   handle(INVOKE.updatesInstall, getWindow, () => deps.installer.install())
+}
 
-  on(SEND.agentWrite, getWindow, (agentId, data) => manager.write(agentId, data))
-  on(SEND.agentResize, getWindow, (agentId, cols, rows) => manager.resize(agentId, cols, rows))
-  on(SEND.procWrite, getWindow, (procId, data) => procs.write(procId, data))
-  on(SEND.procResize, getWindow, (procId, cols, rows) => procs.resize(procId, cols, rows))
+/** Los dos lados en el mismo proceso (hasta que el anfitrión corra aparte). */
+export function registerIpc(deps: IpcDeps): void {
+  registerClientIpc(deps, registerHostIpc(deps))
 }

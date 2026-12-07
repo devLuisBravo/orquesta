@@ -1,5 +1,21 @@
 // Contrato IPC. Este archivo no importa nada en tiempo de ejecución salvo sus propias constantes,
 // para que el preload (con sandbox) no arrastre dependencias. Los esquemas zod están en schemas.ts.
+//
+// Cada canal es de un solo lado (lo comprueba `ipc.test.ts`):
+// - ANFITRIÓN (`HOST_*`): lo que vive en cada máquina: spaces, repos, agentes, cuentas, servidores, config,
+//   hooks y los ajustes de cómo nacen sus agentes. Hoy corre en el mismo main que la ventana; después será un
+//   proceso aparte por máquina y la ventana le hablará por un pipe local o por Tailscale.
+// - VISOR (`CLIENT_*`): la ventana y su instalación: portapapeles, enlaces, insignia, actualizador, diálogos
+//   nativos y preferencias de sonido y tema. Se queda siempre en el main de la ventana.
+// `INVOKE`, `SEND` y `EVENT` son la unión de los dos lados (lo que usa hoy el preload).
+//
+// Canales mixtos y cómo se parten al separar el anfitrión:
+// - `spacesAdd` y `projectAddExisting` son del visor: el diálogo nativo se abre en su main y la ruta elegida
+//   pasa a su anfitrión local por operaciones de ámbito `local` (`HostLocalOps` en `main/ipc.ts`; luego
+//   `spacesAddPath` y `projectAddPath`), que el renderer nunca puede llamar porque no manda rutas. El token de
+//   «no es un repo» lo guarda el anfitrión, así que `projectInitPending` es del anfitrión.
+// - `appInfo` es del visor (su versión y su sistema) y `hostInfo` del anfitrión (sistema, versión y `claude`).
+// - `serverOpen` es del anfitrión y solo devuelve `{ port, url }`; el visor la abre con `openExternal`.
 
 import type {
   ConfigChangedEvent,
@@ -19,13 +35,16 @@ import type {
   AgentInfo,
   AgentRecord,
   AgentRequestResponse,
-  AppInfo,
-  AppSettings,
   ClaudeAuthStatus,
+  ClientInfo,
+  ClientPrefs,
   DevServerConfigInput,
   DevServerInfo,
+  DevServerOpenTarget,
   DevServerStartResult,
   DevServerSuggestion,
+  HostInfo,
+  HostSettings,
   LaunchRequest,
   ProcBufferSnapshot,
   ProcDataEvent,
@@ -44,12 +63,11 @@ import type {
   WorktreeStatus
 } from './types'
 
-/** Canales renderer → main con respuesta (`ipcRenderer.invoke` / `ipcMain.handle`). */
-export const INVOKE = {
-  appInfo: 'app:info',
+/** Canales del anfitrión con respuesta (`ipcRenderer.invoke` / `ipcMain.handle`). */
+export const HOST_INVOKE = {
+  /** Sistema, versión de Orquesta y `claude` de la máquina. */
+  hostInfo: 'host:info',
   spacesList: 'spaces:list',
-  /** Abre `dialog.showOpenDialog` en main. Devuelve null si se cancela. */
-  spacesAdd: 'spaces:add',
   /** La confirmación la pide el renderer antes de llamar. */
   spacesRemove: 'spaces:remove',
   spacesSetActive: 'spaces:set-active',
@@ -57,8 +75,6 @@ export const INVOKE = {
   projectInspect: 'project:inspect',
   /** Crea `<carpeta del space>/<nombre>` y hace `git init`. El nombre lo valida main. */
   projectCreate: 'project:create',
-  /** Abre el diálogo de carpeta en main. Si no es repo, devuelve un token para `projectInitPending`. */
-  projectAddExisting: 'project:add-existing',
   /** `git init` en la carpeta guardada con ese token (un solo uso) y la añade al space. */
   projectInitPending: 'project:init-pending',
   /** Quita del space un proyecto externo (solo de la lista; no toca el disco). */
@@ -70,19 +86,11 @@ export const INVOKE = {
   /** Quita de la sesión la pestaña de un agente ya cerrado (el registro persistido se conserva). */
   agentDismiss: 'agent:dismiss',
   agentBuffer: 'agent:buffer',
-  clipboardRead: 'clipboard:read',
-  clipboardWrite: 'clipboard:write',
-  /** Solo http y https; main lo valida. */
-  openExternal: 'shell:open-external',
-  settingsGet: 'settings:get',
+  /** Cómo nacen los agentes de esta máquina y el idioma del dictado. */
+  hostSettingsGet: 'host-settings:get',
   /** Cambio parcial; devuelve los ajustes completos ya guardados. */
-  settingsSet: 'settings:set',
+  hostSettingsSet: 'host-settings:set',
   rateLimitsGet: 'rate-limits:get',
-  /**
-   * Contador de agentes que te necesitan en el icono de la app. `pngDataUrl` es la imagen que dibuja
-   * el renderer (Windows la usa como overlay de la barra de tareas); null o count 0 la quita.
-   */
-  setBadge: 'app:set-badge',
   /** Vuelve a buscar `claude` (también en `~/.local/bin`) sin reiniciar la app. */
   claudeRecheck: 'claude:recheck',
   /** `claude auth status`: solo datos de cuenta. */
@@ -104,7 +112,7 @@ export const INVOKE = {
   /** Resuelve cuando el árbol de procesos ha terminado. */
   serverStop: 'server:stop',
   serverRestart: 'server:restart',
-  /** Abre `http://localhost:<puerto>`; la URL la construye main. */
+  /** Qué abrir: `{ port, url }` con `http://localhost:<puerto>` (la URL la construye main). Lo abre el visor. */
   serverOpen: 'server:open',
   /** Buffer de repetición de un proceso auxiliar (servidor o tarea de bienvenida). */
   procBuffer: 'proc:buffer',
@@ -142,12 +150,6 @@ export const INVOKE = {
   configApply: 'config:apply',
   /** Vigila los archivos de configuración de un proyecto (uno a la vez; null = ninguno). */
   configWatch: 'config:watch',
-  /** Comprueba ahora si hay versión nueva (aunque `checkUpdates` esté desactivado). */
-  updatesCheck: 'updates:check',
-  /** Abre la descarga o la página de la última comprobación; la URL la pone main. */
-  updatesOpen: 'updates:open',
-  /** Descarga la versión nueva, cierra la app, la descomprime encima y la vuelve a abrir. Solo si `canInstall`. */
-  updatesInstall: 'updates:install',
   /** Cuentas de Claude (sin rutas), la global, las fijadas por space y repo, y avisos. */
   accountsList: 'accounts:list',
   /** Vuelve a comprobar la sesión de todas las cuentas (`claude auth status` con la carpeta de cada una). */
@@ -169,24 +171,66 @@ export const INVOKE = {
   accountSetRepo: 'account:set-repo'
 } as const
 
-/** Canales renderer → main sin respuesta (`ipcRenderer.send` / `ipcMain.on`). */
-export const SEND = {
+/** Canales del visor con respuesta: los atiende siempre el main de la ventana. */
+export const CLIENT_INVOKE = {
+  /** Versión y sistema de esta instalación. */
+  appInfo: 'app:info',
+  /**
+   * Abre `dialog.showOpenDialog` en el main del visor y añade la carpeta al anfitrión de esta máquina.
+   * Devuelve null si se cancela.
+   */
+  spacesAdd: 'spaces:add',
+  /**
+   * Abre el diálogo de carpeta en el main del visor y la pasa al anfitrión de esta máquina. Si no es repo,
+   * devuelve un token del anfitrión para `projectInitPending`.
+   */
+  projectAddExisting: 'project:add-existing',
+  clipboardRead: 'clipboard:read',
+  clipboardWrite: 'clipboard:write',
+  /** Solo http y https; main lo valida. */
+  openExternal: 'shell:open-external',
+  /** Sonido, volumen, tema y aviso de versiones de esta instalación. */
+  clientPrefsGet: 'client-prefs:get',
+  /** Cambio parcial; devuelve las preferencias completas ya guardadas. */
+  clientPrefsSet: 'client-prefs:set',
+  /**
+   * Contador de agentes que te necesitan en el icono de la app. `pngDataUrl` es la imagen que dibuja
+   * el renderer (Windows la usa como overlay de la barra de tareas); null o count 0 la quita.
+   */
+  setBadge: 'app:set-badge',
+  /** Comprueba ahora si hay versión nueva (aunque `checkUpdates` esté desactivado). */
+  updatesCheck: 'updates:check',
+  /** Abre la descarga o la página de la última comprobación; la URL la pone main. */
+  updatesOpen: 'updates:open',
+  /** Descarga la versión nueva, cierra la app, la descomprime encima y la vuelve a abrir. Solo si `canInstall`. */
+  updatesInstall: 'updates:install'
+} as const
+
+/** Canales renderer → main con respuesta: unión de los dos lados. */
+export const INVOKE = { ...HOST_INVOKE, ...CLIENT_INVOKE } as const
+
+/** Canales del anfitrión sin respuesta (`ipcRenderer.send` / `ipcMain.on`). El visor no tiene ninguno. */
+export const HOST_SEND = {
   agentWrite: 'agent:write',
   agentResize: 'agent:resize',
   procWrite: 'proc:write',
   procResize: 'proc:resize'
 } as const
 
-/** Canales main → renderer (`webContents.send` / `ipcRenderer.on`). */
-export const EVENT = {
+/** Canales renderer → main sin respuesta: hoy, solo los del anfitrión. */
+export const SEND = { ...HOST_SEND } as const
+
+/** Eventos del anfitrión (`webContents.send` / `ipcRenderer.on`). */
+export const HOST_EVENT = {
   agentData: 'agent:data',
   /** Cualquier cambio de estado, actividad, pid, rama, tokens, contexto o registro de un agente. */
   agentUpdate: 'agent:update',
-  /** Un agente entra en "te necesita", "terminado" o "error": el renderer suena (si está activado). */
+  /**
+   * Un agente entra en "te necesita", "terminado" o "error": cada visor suena (si está activado) y
+   * notifica con sus preferencias.
+   */
   agentAlert: 'agent:alert',
   rateLimits: 'rate-limits',
-  /** Se pulsó una notificación del sistema: el renderer activa ese agente. */
-  focusAgent: 'agent:focus',
   /** Salida de un proceso auxiliar (servidor o tarea de bienvenida). */
   procData: 'proc:data',
   serverUpdate: 'server:update',
@@ -194,118 +238,149 @@ export const EVENT = {
   serverRemoved: 'server:removed',
   setupUpdate: 'setup:update',
   configChanged: 'config:changed',
-  /** Hay una versión nueva (como mucho una vez por versión y por arranque). */
-  updateAvailable: 'update:available',
-  updateProgress: 'update:progress',
   /** Cambió algo de las cuentas: alta, baja, nombre, sesión, límites, global o fijadas. */
   accountsChanged: 'accounts:changed'
 } as const
 
+/** Eventos del visor: los emite el main de la ventana. */
+export const CLIENT_EVENT = {
+  /** Se pulsó una notificación del sistema: el renderer activa ese agente. */
+  focusAgent: 'agent:focus',
+  /** Hay una versión nueva (como mucho una vez por versión y por arranque). */
+  updateAvailable: 'update:available',
+  updateProgress: 'update:progress'
+} as const
+
+/** Canales main → renderer: unión de los dos lados. */
+export const EVENT = { ...HOST_EVENT, ...CLIENT_EVENT } as const
+
 type Values<T> = T[keyof T]
+export type HostInvokeChannel = Values<typeof HOST_INVOKE>
+export type ClientInvokeChannel = Values<typeof CLIENT_INVOKE>
 export type InvokeChannel = Values<typeof INVOKE>
+export type HostSendChannel = Values<typeof HOST_SEND>
 export type SendChannel = Values<typeof SEND>
+export type HostEventChannel = Values<typeof HOST_EVENT>
+export type ClientEventChannel = Values<typeof CLIENT_EVENT>
 export type EventChannel = Values<typeof EVENT>
 
-/** Argumentos y resultado de cada canal invoke. */
-export interface InvokeContract {
-  [INVOKE.appInfo]: { args: []; result: AppInfo }
-  [INVOKE.spacesList]: { args: []; result: SpacesState }
-  [INVOKE.spacesAdd]: { args: []; result: Space | null }
-  [INVOKE.spacesRemove]: { args: [spaceId: string]; result: SpacesState }
-  [INVOKE.spacesSetActive]: { args: [spaceId: string]; result: SpacesState }
-  [INVOKE.spacesScan]: { args: [spaceId: string]; result: Project[] }
-  [INVOKE.projectInspect]: { args: [projectPath: string]; result: ProjectInspection }
-  [INVOKE.projectCreate]: { args: [spaceId: string, name: string]; result: Project }
-  [INVOKE.projectAddExisting]: { args: [spaceId: string]; result: ProjectAddResult }
-  [INVOKE.projectInitPending]: { args: [token: string]; result: Project }
-  [INVOKE.projectRemoveExternal]: { args: [spaceId: string, projectPath: string]; result: void }
-  [INVOKE.agentsList]: { args: []; result: AgentInfo[] }
-  [INVOKE.agentLaunch]: { args: [request: LaunchRequest]; result: AgentInfo }
-  [INVOKE.agentClose]: { args: [agentId: string]; result: AgentInfo }
-  [INVOKE.agentDismiss]: { args: [agentId: string]; result: void }
-  [INVOKE.agentBuffer]: { args: [agentId: string]; result: AgentBufferSnapshot }
-  [INVOKE.clipboardRead]: { args: []; result: string }
-  [INVOKE.clipboardWrite]: { args: [text: string]; result: void }
-  [INVOKE.openExternal]: { args: [url: string]; result: void }
-  [INVOKE.settingsGet]: { args: []; result: AppSettings }
-  [INVOKE.settingsSet]: { args: [patch: Partial<AppSettings>]; result: AppSettings }
-  [INVOKE.rateLimitsGet]: { args: []; result: RateLimits }
-  [INVOKE.setBadge]: { args: [count: number, pngDataUrl: string | null]; result: void }
-  [INVOKE.claudeRecheck]: { args: []; result: AppInfo }
-  [INVOKE.claudeAuthStatus]: { args: []; result: ClaudeAuthStatus }
-  [INVOKE.setupRun]: { args: [task: SetupTask, cols: number, rows: number]; result: SetupTaskInfo }
-  [INVOKE.agentSubagentPeek]: { args: [agentId: string, subagentId: string]; result: SubagentPeek }
-  [INVOKE.serversList]: { args: []; result: DevServerInfo[] }
-  [INVOKE.serverSave]: { args: [input: DevServerConfigInput]; result: DevServerInfo }
-  [INVOKE.serverDelete]: { args: [serverId: string]; result: void }
-  [INVOKE.serverDetect]: { args: [projectPath: string]; result: DevServerSuggestion[] }
-  [INVOKE.serverStart]: {
+/** Argumentos y resultado de cada canal invoke del anfitrión. */
+export interface HostInvokeContract {
+  [HOST_INVOKE.hostInfo]: { args: []; result: HostInfo }
+  [HOST_INVOKE.spacesList]: { args: []; result: SpacesState }
+  [HOST_INVOKE.spacesRemove]: { args: [spaceId: string]; result: SpacesState }
+  [HOST_INVOKE.spacesSetActive]: { args: [spaceId: string]; result: SpacesState }
+  [HOST_INVOKE.spacesScan]: { args: [spaceId: string]; result: Project[] }
+  [HOST_INVOKE.projectInspect]: { args: [projectPath: string]; result: ProjectInspection }
+  [HOST_INVOKE.projectCreate]: { args: [spaceId: string, name: string]; result: Project }
+  [HOST_INVOKE.projectInitPending]: { args: [token: string]; result: Project }
+  [HOST_INVOKE.projectRemoveExternal]: { args: [spaceId: string, projectPath: string]; result: void }
+  [HOST_INVOKE.agentsList]: { args: []; result: AgentInfo[] }
+  [HOST_INVOKE.agentLaunch]: { args: [request: LaunchRequest]; result: AgentInfo }
+  [HOST_INVOKE.agentClose]: { args: [agentId: string]; result: AgentInfo }
+  [HOST_INVOKE.agentDismiss]: { args: [agentId: string]; result: void }
+  [HOST_INVOKE.agentBuffer]: { args: [agentId: string]; result: AgentBufferSnapshot }
+  [HOST_INVOKE.hostSettingsGet]: { args: []; result: HostSettings }
+  [HOST_INVOKE.hostSettingsSet]: { args: [patch: Partial<HostSettings>]; result: HostSettings }
+  [HOST_INVOKE.rateLimitsGet]: { args: []; result: RateLimits }
+  [HOST_INVOKE.claudeRecheck]: { args: []; result: HostInfo }
+  [HOST_INVOKE.claudeAuthStatus]: { args: []; result: ClaudeAuthStatus }
+  [HOST_INVOKE.setupRun]: { args: [task: SetupTask, cols: number, rows: number]; result: SetupTaskInfo }
+  [HOST_INVOKE.agentSubagentPeek]: { args: [agentId: string, subagentId: string]; result: SubagentPeek }
+  [HOST_INVOKE.serversList]: { args: []; result: DevServerInfo[] }
+  [HOST_INVOKE.serverSave]: { args: [input: DevServerConfigInput]; result: DevServerInfo }
+  [HOST_INVOKE.serverDelete]: { args: [serverId: string]; result: void }
+  [HOST_INVOKE.serverDetect]: { args: [projectPath: string]; result: DevServerSuggestion[] }
+  [HOST_INVOKE.serverStart]: {
     args: [serverId: string, force: boolean, cols: number, rows: number]
     result: DevServerStartResult
   }
-  [INVOKE.serverStop]: { args: [serverId: string]; result: DevServerInfo }
-  [INVOKE.serverRestart]: { args: [serverId: string, cols: number, rows: number]; result: DevServerInfo }
-  [INVOKE.serverOpen]: { args: [serverId: string]; result: void }
-  [INVOKE.procBuffer]: { args: [procId: string]; result: ProcBufferSnapshot }
-  [INVOKE.agentSetColor]: { args: [agentId: string, color: AgentColor]; result: AgentInfo }
-  [INVOKE.agentRename]: { args: [agentId: string, title: string]; result: AgentInfo }
-  [INVOKE.agentRespondRequest]: {
+  [HOST_INVOKE.serverStop]: { args: [serverId: string]; result: DevServerInfo }
+  [HOST_INVOKE.serverRestart]: { args: [serverId: string, cols: number, rows: number]; result: DevServerInfo }
+  [HOST_INVOKE.serverOpen]: { args: [serverId: string]; result: DevServerOpenTarget }
+  [HOST_INVOKE.procBuffer]: { args: [procId: string]; result: ProcBufferSnapshot }
+  [HOST_INVOKE.agentSetColor]: { args: [agentId: string, color: AgentColor]; result: AgentInfo }
+  [HOST_INVOKE.agentRename]: { args: [agentId: string, title: string]; result: AgentInfo }
+  [HOST_INVOKE.agentRespondRequest]: {
     args: [agentId: string, requestId: string, response: AgentRequestResponse]
     result: boolean
   }
-  [INVOKE.agentsHistory]: { args: []; result: AgentRecord[] }
-  [INVOKE.agentResume]: { args: [agentId: string, cols: number, rows: number]; result: AgentInfo }
-  [INVOKE.agentRestart]: { args: [agentId: string, cols: number, rows: number]; result: AgentInfo }
-  [INVOKE.agentArchive]: { args: [agentId: string]; result: AgentRecord[] }
-  [INVOKE.agentRestore]: { args: [agentId: string]; result: AgentRecord[] }
-  [INVOKE.agentForget]: { args: [agentId: string]; result: AgentRecord[] }
-  [INVOKE.worktreeStatus]: { args: [agentId: string]; result: WorktreeStatus }
-  [INVOKE.worktreeRemove]: { args: [agentId: string, force: boolean]; result: WorktreeStatus }
-  [INVOKE.configOverview]: { args: [projectPath: string]; result: ProjectConfigOverview }
-  [INVOKE.configRead]: { args: [projectPath: string, ref: ConfigFileRef]; result: ConfigFileSnapshot }
-  [INVOKE.configPreview]: { args: [projectPath: string, edit: ConfigEdit]; result: ConfigPreview }
-  [INVOKE.configApply]: {
+  [HOST_INVOKE.agentsHistory]: { args: []; result: AgentRecord[] }
+  [HOST_INVOKE.agentResume]: { args: [agentId: string, cols: number, rows: number]; result: AgentInfo }
+  [HOST_INVOKE.agentRestart]: { args: [agentId: string, cols: number, rows: number]; result: AgentInfo }
+  [HOST_INVOKE.agentArchive]: { args: [agentId: string]; result: AgentRecord[] }
+  [HOST_INVOKE.agentRestore]: { args: [agentId: string]; result: AgentRecord[] }
+  [HOST_INVOKE.agentForget]: { args: [agentId: string]; result: AgentRecord[] }
+  [HOST_INVOKE.worktreeStatus]: { args: [agentId: string]; result: WorktreeStatus }
+  [HOST_INVOKE.worktreeRemove]: { args: [agentId: string, force: boolean]; result: WorktreeStatus }
+  [HOST_INVOKE.configOverview]: { args: [projectPath: string]; result: ProjectConfigOverview }
+  [HOST_INVOKE.configRead]: { args: [projectPath: string, ref: ConfigFileRef]; result: ConfigFileSnapshot }
+  [HOST_INVOKE.configPreview]: { args: [projectPath: string, edit: ConfigEdit]; result: ConfigPreview }
+  [HOST_INVOKE.configApply]: {
     args: [projectPath: string, edit: ConfigEdit, baseHashes: Record<string, string | null>]
     result: ProjectConfigOverview
   }
-  [INVOKE.configWatch]: { args: [projectPath: string | null]; result: void }
-  [INVOKE.updatesCheck]: { args: []; result: UpdateCheckResult }
-  [INVOKE.updatesOpen]: { args: [kind: UpdateOpenKind]; result: void }
-  [INVOKE.updatesInstall]: { args: []; result: void }
-  [INVOKE.accountsList]: { args: []; result: AccountsState }
-  [INVOKE.accountsRefresh]: { args: []; result: AccountsState }
-  [INVOKE.accountCreate]: { args: [name: string, cols: number, rows: number]; result: AccountCreateResult }
-  [INVOKE.accountRename]: { args: [accountId: string, name: string]; result: AccountsState }
-  [INVOKE.accountRemove]: { args: [accountId: string]; result: AccountsState }
-  [INVOKE.accountLogin]: { args: [accountId: string, cols: number, rows: number]; result: SetupTaskInfo }
-  [INVOKE.accountLogout]: { args: [accountId: string]; result: AccountsState }
-  [INVOKE.accountSetDefault]: { args: [accountId: string]; result: AccountsState }
-  [INVOKE.accountSetSpace]: { args: [spaceId: string, accountId: string | null]; result: AccountsState }
-  [INVOKE.accountSetRepo]: { args: [projectPath: string, accountId: string | null]; result: AccountsState }
+  [HOST_INVOKE.configWatch]: { args: [projectPath: string | null]; result: void }
+  [HOST_INVOKE.accountsList]: { args: []; result: AccountsState }
+  [HOST_INVOKE.accountsRefresh]: { args: []; result: AccountsState }
+  [HOST_INVOKE.accountCreate]: { args: [name: string, cols: number, rows: number]; result: AccountCreateResult }
+  [HOST_INVOKE.accountRename]: { args: [accountId: string, name: string]; result: AccountsState }
+  [HOST_INVOKE.accountRemove]: { args: [accountId: string]; result: AccountsState }
+  [HOST_INVOKE.accountLogin]: { args: [accountId: string, cols: number, rows: number]; result: SetupTaskInfo }
+  [HOST_INVOKE.accountLogout]: { args: [accountId: string]; result: AccountsState }
+  [HOST_INVOKE.accountSetDefault]: { args: [accountId: string]; result: AccountsState }
+  [HOST_INVOKE.accountSetSpace]: { args: [spaceId: string, accountId: string | null]; result: AccountsState }
+  [HOST_INVOKE.accountSetRepo]: { args: [projectPath: string, accountId: string | null]; result: AccountsState }
 }
 
-export interface SendContract {
-  [SEND.agentWrite]: [agentId: string, data: string]
-  [SEND.agentResize]: [agentId: string, cols: number, rows: number]
-  [SEND.procWrite]: [procId: string, data: string]
-  [SEND.procResize]: [procId: string, cols: number, rows: number]
+/** Argumentos y resultado de cada canal invoke del visor. */
+export interface ClientInvokeContract {
+  [CLIENT_INVOKE.appInfo]: { args: []; result: ClientInfo }
+  [CLIENT_INVOKE.spacesAdd]: { args: []; result: Space | null }
+  [CLIENT_INVOKE.projectAddExisting]: { args: [spaceId: string]; result: ProjectAddResult }
+  [CLIENT_INVOKE.clipboardRead]: { args: []; result: string }
+  [CLIENT_INVOKE.clipboardWrite]: { args: [text: string]; result: void }
+  [CLIENT_INVOKE.openExternal]: { args: [url: string]; result: void }
+  [CLIENT_INVOKE.clientPrefsGet]: { args: []; result: ClientPrefs }
+  [CLIENT_INVOKE.clientPrefsSet]: { args: [patch: Partial<ClientPrefs>]; result: ClientPrefs }
+  [CLIENT_INVOKE.setBadge]: { args: [count: number, pngDataUrl: string | null]; result: void }
+  [CLIENT_INVOKE.updatesCheck]: { args: []; result: UpdateCheckResult }
+  [CLIENT_INVOKE.updatesOpen]: { args: [kind: UpdateOpenKind]; result: void }
+  [CLIENT_INVOKE.updatesInstall]: { args: []; result: void }
 }
 
-export interface EventContract {
-  [EVENT.agentData]: AgentDataEvent
-  [EVENT.agentUpdate]: AgentInfo
-  [EVENT.agentAlert]: AgentAlert
-  [EVENT.rateLimits]: RateLimits
-  [EVENT.focusAgent]: string
-  [EVENT.procData]: ProcDataEvent
-  [EVENT.serverUpdate]: DevServerInfo
-  [EVENT.serverRemoved]: string
-  [EVENT.setupUpdate]: SetupTaskInfo
-  [EVENT.configChanged]: ConfigChangedEvent
-  [EVENT.updateAvailable]: UpdateCheckResult
-  [EVENT.updateProgress]: UpdateProgress
-  [EVENT.accountsChanged]: AccountsState
+/** Argumentos y resultado de cada canal invoke (los dos lados). */
+export type InvokeContract = HostInvokeContract & ClientInvokeContract
+
+export interface HostSendContract {
+  [HOST_SEND.agentWrite]: [agentId: string, data: string]
+  [HOST_SEND.agentResize]: [agentId: string, cols: number, rows: number]
+  [HOST_SEND.procWrite]: [procId: string, data: string]
+  [HOST_SEND.procResize]: [procId: string, cols: number, rows: number]
 }
+
+export type SendContract = HostSendContract
+
+export interface HostEventContract {
+  [HOST_EVENT.agentData]: AgentDataEvent
+  [HOST_EVENT.agentUpdate]: AgentInfo
+  [HOST_EVENT.agentAlert]: AgentAlert
+  [HOST_EVENT.rateLimits]: RateLimits
+  [HOST_EVENT.procData]: ProcDataEvent
+  [HOST_EVENT.serverUpdate]: DevServerInfo
+  [HOST_EVENT.serverRemoved]: string
+  [HOST_EVENT.setupUpdate]: SetupTaskInfo
+  [HOST_EVENT.configChanged]: ConfigChangedEvent
+  [HOST_EVENT.accountsChanged]: AccountsState
+}
+
+export interface ClientEventContract {
+  [CLIENT_EVENT.focusAgent]: string
+  [CLIENT_EVENT.updateAvailable]: UpdateCheckResult
+  [CLIENT_EVENT.updateProgress]: UpdateProgress
+}
+
+export type EventContract = HostEventContract & ClientEventContract
 
 /**
  * Respuesta de todos los handlers invoke en main. El preload la desenvuelve:
@@ -316,11 +391,16 @@ export type IpcResult<T> = { ok: true; value: T } | { ok: false; error: string }
 /** Lo que el preload expone en `window.orquesta`. */
 export interface OrquestaApi {
   app: {
-    info(): Promise<AppInfo>
+    /** Versión y sistema del visor. */
+    info(): Promise<ClientInfo>
     setBadge(count: number, pngDataUrl: string | null): Promise<void>
   }
+  /** La máquina de esta ventana (su anfitrión). */
+  host: {
+    info(): Promise<HostInfo>
+  }
   claude: {
-    recheck(): Promise<AppInfo>
+    recheck(): Promise<HostInfo>
     /** Sesión de la cuenta global (compatibilidad: la interfaz de una sola cuenta). */
     authStatus(): Promise<ClaudeAuthStatus>
   }
@@ -342,9 +422,15 @@ export interface OrquestaApi {
     run(task: SetupTask, cols: number, rows: number): Promise<SetupTaskInfo>
     onUpdate(listener: (info: SetupTaskInfo) => void): () => void
   }
-  settings: {
-    get(): Promise<AppSettings>
-    set(patch: Partial<AppSettings>): Promise<AppSettings>
+  /** Preferencias del visor (sonido, volumen, tema, aviso de versiones). */
+  clientPrefs: {
+    get(): Promise<ClientPrefs>
+    set(patch: Partial<ClientPrefs>): Promise<ClientPrefs>
+  }
+  /** Ajustes del anfitrión (cómo nacen los agentes, idioma del dictado). */
+  hostSettings: {
+    get(): Promise<HostSettings>
+    set(patch: Partial<HostSettings>): Promise<HostSettings>
   }
   /** Límites de la cuenta global (compatibilidad); los de cada cuenta van en `accounts`. */
   limits: {
@@ -411,7 +497,8 @@ export interface OrquestaApi {
     start(serverId: string, force: boolean, cols: number, rows: number): Promise<DevServerStartResult>
     stop(serverId: string): Promise<DevServerInfo>
     restart(serverId: string, cols: number, rows: number): Promise<DevServerInfo>
-    open(serverId: string): Promise<void>
+    /** Qué abrir (lo da el anfitrión); se abre con `shell.openExternal`. */
+    openTarget(serverId: string): Promise<DevServerOpenTarget>
     onUpdate(listener: (info: DevServerInfo) => void): () => void
     onRemoved(listener: (serverId: string) => void): () => void
   }

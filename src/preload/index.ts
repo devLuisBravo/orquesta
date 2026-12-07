@@ -1,4 +1,6 @@
 // Preload con sandbox: solo electron y las constantes de @shared/ipc (nada de zod ni de Node).
+// Hoy los canales del anfitrión y los del visor van por el mismo IPC; cuando el anfitrión corra aparte, los
+// del anfitrión irán envueltos (`host:invoke`, `host:send`, `host:event`) y este objeto se armará igual.
 
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
@@ -34,6 +36,9 @@ const api: OrquestaApi = {
     info: () => invoke(INVOKE.appInfo),
     setBadge: (count, pngDataUrl) => invoke(INVOKE.setBadge, count, pngDataUrl)
   },
+  host: {
+    info: () => invoke(INVOKE.hostInfo)
+  },
   claude: {
     recheck: () => invoke(INVOKE.claudeRecheck),
     authStatus: () => invoke(INVOKE.claudeAuthStatus)
@@ -55,9 +60,13 @@ const api: OrquestaApi = {
     run: (task, cols, rows) => invoke(INVOKE.setupRun, task, cols, rows),
     onUpdate: (listener) => subscribe(EVENT.setupUpdate, listener)
   },
-  settings: {
-    get: () => invoke(INVOKE.settingsGet),
-    set: (patch) => invoke(INVOKE.settingsSet, patch)
+  clientPrefs: {
+    get: () => invoke(INVOKE.clientPrefsGet),
+    set: (patch) => invoke(INVOKE.clientPrefsSet, patch)
+  },
+  hostSettings: {
+    get: () => invoke(INVOKE.hostSettingsGet),
+    set: (patch) => invoke(INVOKE.hostSettingsSet, patch)
   },
   limits: {
     get: () => invoke(INVOKE.rateLimitsGet),
@@ -118,7 +127,7 @@ const api: OrquestaApi = {
     start: (serverId, force, cols, rows) => invoke(INVOKE.serverStart, serverId, force, cols, rows),
     stop: (serverId) => invoke(INVOKE.serverStop, serverId),
     restart: (serverId, cols, rows) => invoke(INVOKE.serverRestart, serverId, cols, rows),
-    open: (serverId) => invoke(INVOKE.serverOpen, serverId),
+    openTarget: (serverId) => invoke(INVOKE.serverOpen, serverId),
     onUpdate: (listener) => subscribe(EVENT.serverUpdate, listener),
     onRemoved: (listener) => subscribe(EVENT.serverRemoved, listener)
   },

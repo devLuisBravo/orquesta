@@ -1,14 +1,18 @@
 import { create } from 'zustand'
 import {
-  DEFAULT_APP_SETTINGS,
+  DEFAULT_CLIENT_PREFS,
+  DEFAULT_HOST_SETTINGS,
   type AccountsState,
   type AgentColor,
   type AgentInfo,
   type AgentRecord,
   type AppInfo,
-  type AppSettings,
+  type ClientInfo,
+  type ClientPrefs,
   type DevServerConfigInput,
   type DevServerInfo,
+  type HostInfo,
+  type HostSettings,
   type LaunchRequest,
   type Project,
   type SetupTask,
@@ -177,8 +181,10 @@ interface OrquestaState {
   quickLaunchingFor: string | null
   confirm: ConfirmRequest | null
 
-  /** Ajustes de la app (sonido y volumen). Hasta cargarlos, los valores por defecto. */
-  settings: AppSettings
+  /** Preferencias del visor (sonido, volumen, tema, aviso de versiones). Hasta cargarlas, las de por defecto. */
+  clientPrefs: ClientPrefs
+  /** Ajustes del anfitrión (cómo nacen los agentes, idioma del dictado). Hasta cargarlos, los de por defecto. */
+  hostSettings: HostSettings
   /** Agente que está grabando por voz (solo uno a la vez); null si ninguno. */
   recordingAgentId: string | null
   /** Epoch ms en que empezó a grabar. */
@@ -187,7 +193,9 @@ interface OrquestaState {
   init(): Promise<void>
   isWindows(): boolean
   /** Cambio inmediato en la interfaz; se guarda en main con un pequeño retardo (el volumen va a saltos). */
-  updateSettings(patch: Partial<AppSettings>): void
+  updateClientPrefs(patch: Partial<ClientPrefs>): void
+  /** Igual, para los ajustes del anfitrión. */
+  updateHostSettings(patch: Partial<HostSettings>): void
   setNotice(notice: string | null): void
 
   recheckClaude(): Promise<void>
@@ -626,18 +634,21 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     newAgentFor: null,
     quickLaunchingFor: null,
     confirm: null,
-    settings: DEFAULT_APP_SETTINGS,
+    clientPrefs: DEFAULT_CLIENT_PREFS,
+    hostSettings: DEFAULT_HOST_SETTINGS,
     recordingAgentId: null,
     recordingSince: null,
 
     async init() {
       try {
         const api = getApi()
-        const [appInfo, spaces, agents] = await Promise.all([
+        const [clientInfo, hostInfo, spaces, agents] = await Promise.all([
           api.app.info(),
+          api.host.info(),
           api.spaces.list(),
           api.agents.list()
         ])
+        const appInfo = appInfoOf(clientInfo, hostInfo)
         const merged = mergeById(agents, get().agents, (a) => a.record.id)
         const windows = detectWindows(appInfo.platform)
         const activeSpace = spaces.spaces.find((s) => s.id === spaces.activeSpaceId)
@@ -672,11 +683,14 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       return detectWindows(get().appInfo?.platform)
     },
 
-    updateSettings(patch) {
-      set((state) => ({ settings: { ...state.settings, ...patch } }))
-      pendingSettings = { ...pendingSettings, ...patch }
-      if (settingsTimer !== null) clearTimeout(settingsTimer)
-      settingsTimer = setTimeout(() => void flushSettings(), 300)
+    updateClientPrefs(patch) {
+      set((state) => ({ clientPrefs: { ...state.clientPrefs, ...patch } }))
+      clientPrefsSync.queue(patch)
+    },
+
+    updateHostSettings(patch) {
+      set((state) => ({ hostSettings: { ...state.hostSettings, ...patch } }))
+      hostSettingsSync.queue(patch)
     },
 
     setNotice(notice) {
@@ -685,7 +699,8 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
 
     async recheckClaude() {
       try {
-        set({ appInfo: await getApi().claude.recheck() })
+        const hostInfo = await getApi().claude.recheck()
+        set((state) => ({ appInfo: { ...hostInfo, appVersion: state.appInfo?.appVersion ?? hostInfo.appVersion } }))
       } catch (err) {
         set({ notice: errorMessage(err) })
       }
@@ -990,7 +1005,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         const usedElsewhere = state.agents
           .filter((a) => isAlive(a.runtime.status) && !records.some((r) => r.id === a.record.id))
           .map((a) => agentColor(a.record))
-        const defaults = agentDefaults(inspection, records, state.settings.agentDefaults, usedElsewhere)
+        const defaults = agentDefaults(inspection, records, state.hostSettings.agentDefaults, usedElsewhere)
         const size = getLastTerminalSize()
         await get().launchAgent({
           ...launchRequest(projectPath, defaults),
@@ -1122,7 +1137,9 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
 
     async openServer(serverId) {
       try {
-        await getApi().servers.open(serverId)
+        // El anfitrión dice qué abrir y lo abre el visor.
+        const { url } = await getApi().servers.openTarget(serverId)
+        await getApi().shell.openExternal(url)
       } catch (err) {
         set({ notice: errorMessage(err) })
       }
@@ -1499,30 +1516,64 @@ export function connectAccounts(): () => void {
   return getApi().accounts.onChanged((accounts) => useStore.getState().setAccounts(accounts))
 }
 
-let pendingSettings: Partial<AppSettings> = {}
-let settingsTimer: ReturnType<typeof setTimeout> | null = null
+/** Mientras haya una sola máquina: los datos de su anfitrión con la versión de Orquesta del visor. */
+function appInfoOf(client: ClientInfo, host: HostInfo): AppInfo {
+  return { ...host, appVersion: client.appVersion }
+}
 
-async function flushSettings(): Promise<void> {
-  settingsTimer = null
-  const patch = pendingSettings
-  pendingSettings = {}
-  try {
-    const saved = await getApi().settings.set(patch)
-    // Si mientras tanto hubo otro cambio, ese manda sobre lo guardado.
-    useStore.setState({ settings: { ...saved, ...pendingSettings } })
-  } catch (err) {
-    useStore.getState().setNotice(`No se pudieron guardar los ajustes: ${errorMessage(err)}`)
+/** Un lado de los ajustes (visor o anfitrión): se carga una vez y se guarda con un pequeño retardo. */
+function settingsSync<T extends object>(side: {
+  load(): Promise<T>
+  save(patch: Partial<T>): Promise<T>
+  apply(value: T): void
+}): { queue(patch: Partial<T>): void; load(): Promise<void> } {
+  let pending: Partial<T> = {}
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  async function flush(): Promise<void> {
+    timer = null
+    const patch = pending
+    pending = {}
+    try {
+      const saved = await side.save(patch)
+      // Si mientras tanto hubo otro cambio, ese manda sobre lo guardado.
+      side.apply({ ...saved, ...pending })
+    } catch (err) {
+      useStore.getState().setNotice(`No se pudieron guardar los ajustes: ${errorMessage(err)}`)
+    }
+  }
+
+  return {
+    queue(patch) {
+      pending = { ...pending, ...patch }
+      if (timer !== null) clearTimeout(timer)
+      timer = setTimeout(() => void flush(), 300)
+    },
+    async load() {
+      try {
+        side.apply({ ...(await side.load()), ...pending })
+      } catch {
+        // Se quedan los valores por defecto.
+      }
+    }
   }
 }
 
+const clientPrefsSync = settingsSync<ClientPrefs>({
+  load: () => getApi().clientPrefs.get(),
+  save: (patch) => getApi().clientPrefs.set(patch),
+  apply: (clientPrefs) => useStore.setState({ clientPrefs })
+})
+
+const hostSettingsSync = settingsSync<HostSettings>({
+  load: () => getApi().hostSettings.get(),
+  save: (patch) => getApi().hostSettings.set(patch),
+  apply: (hostSettings) => useStore.setState({ hostSettings })
+})
+
 /** Ajustes: van aparte para que un fallo aquí no impida abrir los agentes. */
 async function loadPreferences(): Promise<void> {
-  try {
-    const settings = await getApi().settings.get()
-    useStore.setState({ settings: { ...settings, ...pendingSettings } })
-  } catch {
-    // Se quedan los valores por defecto.
-  }
+  await Promise.all([clientPrefsSync.load(), hostSettingsSync.load()])
 }
 
 /** Cuentas (con sus límites). Si ya llegó un cambio por `onChanged`, ese es más reciente. */
@@ -1553,8 +1604,8 @@ async function loadServers(): Promise<void> {
 /** Avisos de main: suenan si el sonido está activado. */
 export function connectAlerts(): () => void {
   return getApi().agents.onAlert((alert) => {
-    const { settings } = useStore.getState()
-    if (settings.soundEnabled) playSound(alert.kind, settings.volume)
+    const { clientPrefs } = useStore.getState()
+    if (clientPrefs.soundEnabled) playSound(alert.kind, clientPrefs.volume)
   })
 }
 

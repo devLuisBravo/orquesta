@@ -24,8 +24,8 @@ export interface AgentDefaultsDraft {
 }
 
 export function useAgentDefaultsDraft(): AgentDefaultsDraft {
-  const stored = useStore((s) => s.settings.agentDefaults)
-  const updateSettings = useStore((s) => s.updateSettings)
+  const stored = useStore((s) => s.hostSettings.agentDefaults)
+  const updateHostSettings = useStore((s) => s.updateHostSettings)
   const [form, setForm] = useState<AgentDefaultsForm>(() => formFromDefaults(stored))
   const [errors, setErrors] = useState<string[]>([])
   const [saved, setSaved] = useState(false)
@@ -44,7 +44,7 @@ export function useAgentDefaultsDraft(): AgentDefaultsDraft {
       setErrors(problems)
       if (problems.length > 0) return false
       const defaults = defaultsFromForm(form)
-      updateSettings({ agentDefaults: defaults })
+      updateHostSettings({ agentDefaults: defaults })
       // Lo guardado, normalizado (p. ej. instrucciones vacías → las de serie): así no queda «sin guardar».
       setForm(formFromDefaults(defaults))
       setSaved(true)

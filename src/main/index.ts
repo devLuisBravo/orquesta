@@ -6,7 +6,7 @@ import { app, BrowserWindow, dialog, nativeTheme, session, shell } from 'electro
 import treeKill from 'tree-kill'
 import { EVENT } from '@shared/ipc'
 import type { EventContract } from '@shared/ipc'
-import type { AccountsState, AppInfo, ClaudeAuthStatus } from '@shared/types'
+import type { AccountsState, ClaudeAuthStatus, HostInfo, Platform } from '@shared/types'
 import { inheritedConfigDir } from './accounts/accountEnv'
 import { AccountService } from './accounts/accountService'
 import { AgentHistory } from './agents/agentHistory'
@@ -51,37 +51,37 @@ let flushed = false
 
 const store = new AppStore(app.getPath('userData'))
 const envPromise: Promise<Env> = resolveShellEnv()
-let appInfoPromise: Promise<AppInfo> | null = null
+let hostInfoPromise: Promise<HostInfo> | null = null
 
-function platformName(): AppInfo['platform'] {
+function platformName(): Platform {
   const p = process.platform
   return p === 'win32' || p === 'darwin' || p === 'linux' ? p : 'other'
 }
 
 /** Se resuelve una vez; si no se encontró claude, se vuelve a buscar en la siguiente llamada. */
-function getAppInfo(): Promise<AppInfo> {
-  if (!appInfoPromise) {
-    appInfoPromise = (async () => {
+function getHostInfo(): Promise<HostInfo> {
+  if (!hostInfoPromise) {
+    hostInfoPromise = (async () => {
       const env = await envPromise
       const claudePath = await findClaude(env)
       const version = claudePath ? await claudeVersion(claudePath, env) : null
-      const info: AppInfo = {
+      const info: HostInfo = {
         platform: platformName(),
         appVersion: app.getVersion(),
         claudePath,
         claudeVersion: version
       }
-      if (!claudePath) appInfoPromise = null
+      if (!claudePath) hostInfoPromise = null
       return info
     })()
   }
-  return appInfoPromise
+  return hostInfoPromise
 }
 
 /** Vacía la caché y vuelve a buscar `claude` (también en `~/.local/bin`), p. ej. tras instalarlo. */
-async function recheckClaude(): Promise<AppInfo> {
-  appInfoPromise = null
-  const info = await getAppInfo()
+async function recheckClaude(): Promise<HostInfo> {
+  hostInfoPromise = null
+  const info = await getHostInfo()
   // Con otro `claude` (o recién instalado), la versión y las sesiones pueden ser otras.
   void accounts.refreshEnvironment()
   void accounts.refreshAll()
@@ -122,7 +122,7 @@ function onLimitsChanged(accountId: string): void {
 const usagePoller = new UsagePoller({
   accounts: () => accounts.loggedInIds(),
   probe: async (accountId) => {
-    const { claudePath } = await getAppInfo()
+    const { claudePath } = await getHostInfo()
     if (!claudePath) return null
     const cwd = join(app.getPath('userData'), 'usage-probe')
     await fs.mkdir(cwd, { recursive: true })
@@ -170,7 +170,7 @@ const manager: AgentManager = new AgentManager({
     const dir = accounts.projectsDirOf(record.accountId)
     return dir === null ? null : createSubagentFiles(() => dir)
   },
-  agentDefaults: () => store.getSettings().agentDefaults,
+  agentDefaults: () => store.getHostSettings().agentDefaults,
   instructionsFile: new InstructionsFile(app.getPath('userData'))
 })
 
@@ -179,7 +179,7 @@ const history = new AgentHistory({
   store,
   getEnv: () => envPromise,
   getAgentAccount: (record) => accounts.agentAccount(record),
-  getClaudePath: async () => (await getAppInfo()).claudePath,
+  getClaudePath: async () => (await getHostInfo()).claudePath,
   getExpiry: (record) => expiryOf(record, accounts.configDirOf(record.accountId)),
   getSessionHooks: () => getSessionHooks(),
   pathExists
@@ -195,7 +195,7 @@ const setup = new SetupManager({
   platform: process.platform,
   homeDir: homedir(),
   getEnv: () => envPromise,
-  getClaudePath: async () => (await getAppInfo()).claudePath,
+  getClaudePath: async () => (await getHostInfo()).claudePath,
   emitUpdate: (info) => send(EVENT.setupUpdate, info)
 })
 
@@ -208,8 +208,8 @@ const accounts: AccountService = new AccountService({
   inheritedConfigDir: inheritedConfigDir(cleanEnv(process.env)),
   platform: process.platform,
   getEnv: () => envPromise,
-  getClaudePath: async () => (await getAppInfo()).claudePath,
-  getClaudeVersion: async () => (await getAppInfo()).claudeVersion,
+  getClaudePath: async () => (await getHostInfo()).claudePath,
+  getClaudeVersion: async () => (await getHostInfo()).claudeVersion,
   authStatus: (claudePath, env) => claudeAuthStatus(claudePath, buildPtyEnv(env)),
   logout: (claudePath, env) => claudeAuthLogout(claudePath, buildPtyEnv(env)),
   setup,
@@ -240,7 +240,6 @@ const servers = new ServerManager({
   getEnv: () => envPromise,
   emitUpdate: (info) => send(EVENT.serverUpdate, info),
   emitRemoved: (id) => send(EVENT.serverRemoved, id),
-  openExternal: (url) => shell.openExternal(url),
   processOps: process.platform === 'win32' ? windowsProcessOps : unixProcessOps,
   treeKill: (pid) =>
     new Promise<void>((resolve, reject) => treeKill(pid, (error) => (error ? reject(error) : resolve())))
@@ -274,7 +273,7 @@ const updates = new UpdateChecker({
   currentVersion: app.getVersion(),
   platform: process.platform,
   fetch: (url, init) => fetch(url, init),
-  isAutoEnabled: () => store.getSettings().checkUpdates,
+  isAutoEnabled: () => store.getClientPrefs().checkUpdates,
   emitAvailable: (result) => send(EVENT.updateAvailable, result),
   openExternal: (url) => shell.openExternal(url),
   canInstall: (update) => installer.canInstall(update)
@@ -386,7 +385,7 @@ function getSessionHooks(): Promise<AgentSessionHooks | null> {
           nodePath: await findNode(env),
           electronPath: process.execPath,
           platform: process.platform,
-          voiceLanguage: store.getSettings().voiceLanguage
+          voiceLanguage: store.getHostSettings().voiceLanguage
         })
         sessionFiles = { ...files, port }
         return { settingsPath: files.settingsPath, token: hookServer.token, port }
@@ -413,7 +412,7 @@ function refreshSessionSettings(): void {
       await writeSessionSettings(sessionFiles.settingsPath, {
         port: sessionFiles.port,
         statusLineCommand: sessionFiles.statusLineCommand,
-        voiceLanguage: store.getSettings().voiceLanguage
+        voiceLanguage: store.getHostSettings().voiceLanguage
       })
     })
     .catch((error) => console.error('[hooks] No se pudo regenerar el settings de sesión:', error))
@@ -551,14 +550,14 @@ if (!app.requestSingleInstanceLock()) {
       console.error('[app] No se pudo cargar orquesta.json:', error)
     }
     limits.restore(store.getAllRateLimits())
-    nativeTheme.themeSource = nativeThemeSource(store.getSettings().theme)
+    nativeTheme.themeSource = nativeThemeSource(store.getClientPrefs().theme)
     registerIpc({
       getWindow: () => mainWindow,
       store,
       manager,
       history,
       getEnv: () => envPromise,
-      getAppInfo,
+      getHostInfo,
       accounts,
       getSessionHooks,
       getRateLimits: () => limits.get(accounts.globalId()),
@@ -572,11 +571,13 @@ if (!app.requestSingleInstanceLock()) {
       configWatcher,
       updates,
       installer,
-      onSettingsChanged: (patch) => {
+      clientInfo: { platform: platformName(), appVersion: app.getVersion() },
+      prefs: store,
+      onHostSettingsChanged: (patch) => {
         if (patch.voiceLanguage !== undefined) refreshSessionSettings()
       }
     })
-    void getAppInfo()
+    void getHostInfo()
     void getSessionHooks()
     createWindow()
     updates.start()
