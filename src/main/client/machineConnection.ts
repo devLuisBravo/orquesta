@@ -10,6 +10,8 @@
 // - Si se cae, reconecta con espera exponencial (con algo de azar). Con `fail` de token o de versión, para: hace
 //   falta otro token u otra versión (`reconnectNow` lo vuelve a intentar).
 // - Sin noticias del anfitrión (manda `ping` cada 15 s) durante `idleTimeoutMs`, da la conexión por muerta.
+// - `disconnect()` corta sin cerrar para siempre (queda `idle` hasta `reconnectNow`), y `acceptWelcome` puede
+//   rechazar un `welcome` (otra máquina en esa dirección) antes de quedar `online`: igual, `idle` y sin mandar nada.
 //
 // No usa Electron.
 
@@ -73,9 +75,15 @@ export interface MachineConnectionOptions {
   token: Provider<string>
   client: { kind: ClientKind; version: string }
   timings?: Partial<MachineConnectionTimings>
+  /**
+   * Comprueba el `welcome` antes de darlo por bueno (p. ej., que responde la máquina esperada). false (o si lanza):
+   * se corta sin mandar nada más, queda `idle` sin reintentar y `ready()` falla; `reconnectNow()` vuelve a probar.
+   */
+  acceptWelcome?(welcome: WelcomeInfo): boolean
 }
 
 export const OFFLINE_MESSAGE = 'Sin conexión con el anfitrión.'
+export const WELCOME_REJECTED_MESSAGE = 'El anfitrión que respondió no es el esperado.'
 export const CONNECTION_LOST_MESSAGE = 'Se perdió la conexión con el anfitrión.'
 export const REQUEST_TOO_LARGE_MESSAGE = 'Los datos son demasiado grandes para mandarlos al anfitrión.'
 
@@ -154,18 +162,16 @@ export class MachineConnection {
   /** Cierra para siempre: lo pendiente falla y no se reconecta. */
   close(): Promise<void> {
     if (this.state === 'closed') return Promise.resolve()
-    this.setStatus('closed')
-    this.clearReconnect()
-    this.clearTimers()
-    this.failPending(OFFLINE_MESSAGE)
-    this.rejectReady(new Error(OFFLINE_MESSAGE))
-    const socket = this.socket
-    this.socket = null
-    if (!socket || socket.destroyed) return Promise.resolve()
-    return new Promise<void>((resolve) => {
-      socket.once('close', () => resolve())
-      socket.destroy()
-    })
+    return this.drop('closed', OFFLINE_MESSAGE)
+  }
+
+  /**
+   * Corta sin cerrar para siempre (p. ej., el usuario desconecta una máquina): queda `idle` y no reintenta hasta
+   * `reconnectNow()` o `start()`. Lo pendiente falla; las suscripciones se guardan para cuando vuelva.
+   */
+  disconnect(): Promise<void> {
+    if (this.state === 'closed') return Promise.resolve()
+    return this.drop('idle', OFFLINE_MESSAGE)
   }
 
   /** Se resuelve con el `welcome` en cuanto esté `online`; falla si se cierra o el anfitrión lo rechaza. */
@@ -300,7 +306,7 @@ export class MachineConnection {
   private lost(): void {
     this.clearTimers()
     this.failPending(CONNECTION_LOST_MESSAGE)
-    if (this.state === 'closed' || this.state === 'auth-failed' || this.state === 'incompatible') return
+    if (this.state === 'closed' || this.state === 'idle' || this.state === 'auth-failed' || this.state === 'incompatible') return
     this.setStatus('offline')
     const base = Math.min(this.timings.reconnectMaxMs, this.timings.reconnectMinMs * 2 ** this.attempt)
     this.attempt = Math.min(this.attempt + 1, 30)
@@ -344,6 +350,10 @@ export class MachineConnection {
     if (this.handshakeTimer) clearTimeout(this.handshakeTimer)
     this.handshakeTimer = null
     const { t: _t, ...info } = message
+    if (this.options.acceptWelcome && !this.welcomeAccepted(info)) {
+      void this.drop('idle', WELCOME_REJECTED_MESSAGE)
+      return
+    }
     this.welcomeInfo = info
     this.failure = null
     this.attempt = 0
@@ -412,6 +422,31 @@ export class MachineConnection {
   }
 
   // ── Utilidades ──────────────────────────────────────────────────────────────────────────────────────────
+
+  private welcomeAccepted(info: WelcomeInfo): boolean {
+    try {
+      return this.options.acceptWelcome?.(info) !== false
+    } catch (error) {
+      console.error('[machine] Error al comprobar el saludo:', error)
+      return false
+    }
+  }
+
+  /** Deja de conectar (`closed` para siempre, `idle` hasta que se pida): corta el socket y falla lo pendiente. */
+  private drop(status: 'closed' | 'idle', message: string): Promise<void> {
+    this.setStatus(status)
+    this.clearReconnect()
+    this.clearTimers()
+    this.failPending(message)
+    this.rejectReady(new Error(message))
+    const socket = this.socket
+    this.socket = null
+    if (!socket || socket.destroyed) return Promise.resolve()
+    return new Promise<void>((resolve) => {
+      socket.once('close', () => resolve())
+      socket.destroy()
+    })
+  }
 
   private subscription(sub: Subscription): StreamSubscription {
     if (sub.lastSeq === null) return { kind: sub.kind, id: sub.id }

@@ -8,6 +8,8 @@ import { Modal } from './Modal'
 
 
 interface ServerFormDialogProps {
+  /** Máquina del proyecto. */
+  machineId: string
   projectPath: string
   projectName: string
   initial: ServerFormValues
@@ -18,6 +20,7 @@ interface ServerFormDialogProps {
 
 /** Alta o edición de un servidor de desarrollo. Main valida de verdad y sus errores se muestran aquí. */
 export function ServerFormDialog({
+  machineId,
   projectPath,
   projectName,
   initial,
@@ -47,7 +50,7 @@ export function ServerFormDialog({
     setSaving(true)
     setErrors([])
     try {
-      await saveServer(result.input)
+      await saveServer(machineId, result.input)
       onClose()
     } catch (err) {
       setErrors([errorMessage(err)])

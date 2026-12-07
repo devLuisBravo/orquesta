@@ -1,44 +1,54 @@
+// Terminales de agentes y procesos auxiliares de cualquier máquina. Cada terminal se identifica por la clave de lo
+// que pinta (`machineId|id`, ver `machineKey`); un id sin máquina es de la de esta ventana (las terminales de la
+// bienvenida y del asistente de cuentas).
 import type { AgentBufferSnapshot, AgentDataEvent } from '@shared/types'
-import { getApi } from './api'
+import { localMachineId, machineApi } from './api'
+import { machineKey, parseMachineKey } from './machineKey'
 
 type DataListener = (event: AgentDataEvent) => void
 
-/** Reparte una única suscripción global (`agents.onData` o `procs.onData`) por id. */
+/** La máquina y el id de lo que pinta una terminal. */
+function sourceParts(key: string): { machineId: string; id: string } {
+  return parseMachineKey(key) ?? { machineId: localMachineId(), id: key }
+}
+
+/** Reparte una única suscripción por máquina (`agents.onData` o `procs.onData`) por clave. */
 class DataBus {
   private readonly listeners = new Map<string, Set<DataListener>>()
-  private subscribed = false
+  private readonly connected = new Set<string>()
 
-  constructor(private readonly connect: (listener: DataListener) => void) {}
+  constructor(private readonly connect: (machineId: string, listener: DataListener) => void) {}
 
-  subscribe(id: string, listener: DataListener): () => void {
-    if (!this.subscribed) {
-      this.subscribed = true
-      this.connect((event) => {
-        const set = this.listeners.get(event.id)
+  subscribe(machineId: string, id: string, listener: DataListener): () => void {
+    if (!this.connected.has(machineId)) {
+      this.connected.add(machineId)
+      this.connect(machineId, (event) => {
+        const set = this.listeners.get(machineKey(machineId, event.id))
         if (!set) return
         for (const l of set) l(event)
       })
     }
-    let set = this.listeners.get(id)
+    const key = machineKey(machineId, id)
+    let set = this.listeners.get(key)
     if (!set) {
       set = new Set()
-      this.listeners.set(id, set)
+      this.listeners.set(key, set)
     }
     set.add(listener)
     return () => {
-      const current = this.listeners.get(id)
+      const current = this.listeners.get(key)
       if (!current) return
       current.delete(listener)
-      if (current.size === 0) this.listeners.delete(id)
+      if (current.size === 0) this.listeners.delete(key)
     }
   }
 }
 
-const agentBus = new DataBus((listener) => {
-  getApi().agents.onData(listener)
+const agentBus = new DataBus((machineId, listener) => {
+  machineApi(machineId).agents.onData(listener)
 })
-const procBus = new DataBus((listener) => {
-  getApi().procs.onData(listener)
+const procBus = new DataBus((machineId, listener) => {
+  machineApi(machineId).procs.onData(listener)
 })
 
 export type TerminalSourceKind = 'agent' | 'proc'
@@ -46,6 +56,7 @@ export type TerminalSourceKind = 'agent' | 'proc'
 /** De dónde sale y adónde va lo que pinta una terminal: un agente o un proceso auxiliar (`procs`). */
 export interface TerminalSource {
   kind: TerminalSourceKind
+  /** Clave (`machineId|id`) o, para la máquina de esta ventana, también el id a secas. */
   id: string
   getBuffer(): Promise<AgentBufferSnapshot>
   write(data: string): void
@@ -54,7 +65,8 @@ export interface TerminalSource {
   subscribe(listener: DataListener): () => void
 }
 
-type AgentInputListener = (agentId: string, data: string) => void
+/** Recibe la clave del agente. */
+type AgentInputListener = (agentKey: string, data: string) => void
 let agentInputListener: AgentInputListener | null = null
 
 /** Avisa de lo que se escribe en la terminal de un agente (el micrófono lo usa para volver a reposo). */
@@ -62,28 +74,29 @@ export function setAgentInputListener(listener: AgentInputListener | null): void
   agentInputListener = listener
 }
 
-export function terminalSource(kind: TerminalSourceKind, id: string): TerminalSource {
-  const api = getApi()
+export function terminalSource(kind: TerminalSourceKind, key: string): TerminalSource {
+  const { machineId, id } = sourceParts(key)
+  const api = machineApi(machineId)
   if (kind === 'agent') {
     return {
       kind,
-      id,
+      id: key,
       getBuffer: () => api.agents.getBuffer(id),
       write: (data) => {
         api.agents.write(id, data)
-        agentInputListener?.(id, data)
+        agentInputListener?.(machineKey(machineId, id), data)
       },
       resize: (cols, rows) => api.agents.resize(id, cols, rows),
-      subscribe: (listener) => agentBus.subscribe(id, listener)
+      subscribe: (listener) => agentBus.subscribe(machineId, id, listener)
     }
   }
   return {
     kind,
-    id,
+    id: key,
     getBuffer: () => api.procs.getBuffer(id),
     write: (data) => api.procs.write(id, data),
     resize: (cols, rows) => api.procs.resize(id, cols, rows),
-    subscribe: (listener) => procBus.subscribe(id, listener)
+    subscribe: (listener) => procBus.subscribe(machineId, id, listener)
   }
 }
 

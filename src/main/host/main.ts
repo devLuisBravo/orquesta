@@ -2,7 +2,8 @@
 //
 //   ELECTRON_RUN_AS_NODE=1 <Orquesta.exe | electron> out/main/host.js run --user-data-dir <carpeta absoluta>
 //
-// Lo lanza el visor (`client/hostLauncher.ts`) desacoplado y sin consola; también se puede arrancar a mano. Nada
+// Lo lanza el visor (`client/hostLauncher.ts`) desacoplado y sin consola, también al iniciar sesión si está activado
+// «Arrancar con el sistema» (la app en modo `--host`, `autostart/windows.ts`); se puede arrancar a mano. Nada
 // de este grafo puede importar `electron` (con `ELECTRON_RUN_AS_NODE`, `require('electron')` da una ruta).
 //
 // - El orden de arranque y la parada están en `hostProcess.ts`; aquí solo se conecta con `process`.
@@ -19,6 +20,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BUILD_ID } from '../buildInfo'
+import { AutostartFlag } from './autostart/hostFlag'
 import { createHost } from './createHost'
 import { HostLog } from './hostLog'
 import { createHostProcess, HOST_USAGE, IDLE_SHUTDOWN_ENV, idleShutdownMsFromEnv, parseHostArgs } from './hostProcess'
@@ -80,8 +82,8 @@ async function main(): Promise<void> {
       createHost,
       startLocalHostServer,
       openNetwork: (options) => HostNetwork.open(options),
-      // El arranque con el sistema llega en el paso 8 (`host/autostart/`): hasta entonces, nunca.
-      isAutostartEnabled: () => false,
+      // `autostart` de `host.json`: con él activado no se apaga solo (la clave Run la pone el visor).
+      openAutostart: (userDataDir) => AutostartFlag.load(userDataDir),
       // Quedan timers y handles (PTYs, vigilancia, sondeos): la salida tiene que ser explícita.
       exit: async (code) => {
         await log?.close()

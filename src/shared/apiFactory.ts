@@ -1,0 +1,139 @@
+// La API del anfitrión de una máquina sobre un transporte cualquiera. La usa el preload (con sandbox) para armar
+// `window.orquesta.machine(machineId)` sobre los canales envueltos (`MACHINE_IPC`): el mismo código para la máquina
+// de la ventana y para las demás. Sin dependencias en ejecución salvo las constantes de `ipc.ts`.
+
+import { HOST_EVENT, HOST_INVOKE, HOST_SEND } from './ipc'
+import type {
+  HostEventChannel,
+  HostEventContract,
+  HostInvokeChannel,
+  HostInvokeContract,
+  HostSendChannel,
+  HostSendContract,
+  MachineApi
+} from './ipc'
+
+/** Cómo llega una llamada al anfitrión de una máquina (en el preload, por IPC al main de la ventana). */
+export interface MachineTransport {
+  /** Devuelve el valor o lanza un `Error` con el mensaje (en español) del anfitrión. */
+  invoke(machineId: string, channel: HostInvokeChannel, args: unknown[]): Promise<unknown>
+  send(machineId: string, channel: HostSendChannel, args: unknown[]): void
+  /** Eventos de ese canal de esa máquina. Devuelve la baja. */
+  on(machineId: string, channel: HostEventChannel, listener: (payload: unknown) => void): () => void
+}
+
+export function createMachineApi(machineId: string, transport: MachineTransport): MachineApi {
+  const invoke = <C extends HostInvokeChannel>(
+    channel: C,
+    ...args: HostInvokeContract[C]['args']
+  ): Promise<HostInvokeContract[C]['result']> =>
+    transport.invoke(machineId, channel, args) as Promise<HostInvokeContract[C]['result']>
+
+  const send = <C extends HostSendChannel>(channel: C, ...args: HostSendContract[C]): void => {
+    transport.send(machineId, channel, args)
+  }
+
+  const on = <C extends HostEventChannel>(
+    channel: C,
+    listener: (payload: HostEventContract[C]) => void
+  ): (() => void) => transport.on(machineId, channel, (payload) => listener(payload as HostEventContract[C]))
+
+  return {
+    machineId,
+    host: {
+      info: () => invoke(HOST_INVOKE.hostInfo)
+    },
+    claude: {
+      recheck: () => invoke(HOST_INVOKE.claudeRecheck),
+      authStatus: () => invoke(HOST_INVOKE.claudeAuthStatus)
+    },
+    accounts: {
+      list: () => invoke(HOST_INVOKE.accountsList),
+      refresh: () => invoke(HOST_INVOKE.accountsRefresh),
+      create: (name, cols, rows) => invoke(HOST_INVOKE.accountCreate, name, cols, rows),
+      rename: (accountId, name) => invoke(HOST_INVOKE.accountRename, accountId, name),
+      remove: (accountId) => invoke(HOST_INVOKE.accountRemove, accountId),
+      login: (accountId, cols, rows) => invoke(HOST_INVOKE.accountLogin, accountId, cols, rows),
+      logout: (accountId) => invoke(HOST_INVOKE.accountLogout, accountId),
+      setDefault: (accountId) => invoke(HOST_INVOKE.accountSetDefault, accountId),
+      setSpace: (spaceId, accountId) => invoke(HOST_INVOKE.accountSetSpace, spaceId, accountId),
+      setRepo: (projectPath, accountId) => invoke(HOST_INVOKE.accountSetRepo, projectPath, accountId),
+      onChanged: (listener) => on(HOST_EVENT.accountsChanged, listener)
+    },
+    setup: {
+      run: (task, cols, rows) => invoke(HOST_INVOKE.setupRun, task, cols, rows),
+      onUpdate: (listener) => on(HOST_EVENT.setupUpdate, listener)
+    },
+    hostSettings: {
+      get: () => invoke(HOST_INVOKE.hostSettingsGet),
+      set: (patch) => invoke(HOST_INVOKE.hostSettingsSet, patch)
+    },
+    limits: {
+      get: () => invoke(HOST_INVOKE.rateLimitsGet),
+      onUpdate: (listener) => on(HOST_EVENT.rateLimits, listener)
+    },
+    spaces: {
+      list: () => invoke(HOST_INVOKE.spacesList),
+      remove: (spaceId) => invoke(HOST_INVOKE.spacesRemove, spaceId),
+      setActive: (spaceId) => invoke(HOST_INVOKE.spacesSetActive, spaceId),
+      scan: (spaceId) => invoke(HOST_INVOKE.spacesScan, spaceId)
+    },
+    projects: {
+      inspect: (projectPath) => invoke(HOST_INVOKE.projectInspect, projectPath),
+      create: (spaceId, name) => invoke(HOST_INVOKE.projectCreate, spaceId, name),
+      initPending: (token) => invoke(HOST_INVOKE.projectInitPending, token),
+      removeExternal: (spaceId, projectPath) => invoke(HOST_INVOKE.projectRemoveExternal, spaceId, projectPath)
+    },
+    agents: {
+      list: () => invoke(HOST_INVOKE.agentsList),
+      launch: (request) => invoke(HOST_INVOKE.agentLaunch, request),
+      close: (agentId) => invoke(HOST_INVOKE.agentClose, agentId),
+      dismiss: (agentId) => invoke(HOST_INVOKE.agentDismiss, agentId),
+      getBuffer: (agentId) => invoke(HOST_INVOKE.agentBuffer, agentId),
+      write: (agentId, data) => send(HOST_SEND.agentWrite, agentId, data),
+      resize: (agentId, cols, rows) => send(HOST_SEND.agentResize, agentId, cols, rows),
+      onData: (listener) => on(HOST_EVENT.agentData, listener),
+      onUpdate: (listener) => on(HOST_EVENT.agentUpdate, listener),
+      onAlert: (listener) => on(HOST_EVENT.agentAlert, listener),
+      peekSubagent: (agentId, subagentId) => invoke(HOST_INVOKE.agentSubagentPeek, agentId, subagentId),
+      setColor: (agentId, color) => invoke(HOST_INVOKE.agentSetColor, agentId, color),
+      rename: (agentId, title) => invoke(HOST_INVOKE.agentRename, agentId, title),
+      respondRequest: (agentId, requestId, response) =>
+        invoke(HOST_INVOKE.agentRespondRequest, agentId, requestId, response),
+      history: () => invoke(HOST_INVOKE.agentsHistory),
+      resume: (agentId, cols, rows) => invoke(HOST_INVOKE.agentResume, agentId, cols, rows),
+      restart: (agentId, cols, rows) => invoke(HOST_INVOKE.agentRestart, agentId, cols, rows),
+      archive: (agentId) => invoke(HOST_INVOKE.agentArchive, agentId),
+      restore: (agentId) => invoke(HOST_INVOKE.agentRestore, agentId),
+      forget: (agentId) => invoke(HOST_INVOKE.agentForget, agentId),
+      worktreeStatus: (agentId) => invoke(HOST_INVOKE.worktreeStatus, agentId),
+      removeWorktree: (agentId, force) => invoke(HOST_INVOKE.worktreeRemove, agentId, force)
+    },
+    config: {
+      overview: (projectPath) => invoke(HOST_INVOKE.configOverview, projectPath),
+      read: (projectPath, ref) => invoke(HOST_INVOKE.configRead, projectPath, ref),
+      preview: (projectPath, edit) => invoke(HOST_INVOKE.configPreview, projectPath, edit),
+      apply: (projectPath, edit, baseHashes) => invoke(HOST_INVOKE.configApply, projectPath, edit, baseHashes),
+      watch: (projectPath) => invoke(HOST_INVOKE.configWatch, projectPath),
+      onChanged: (listener) => on(HOST_EVENT.configChanged, listener)
+    },
+    servers: {
+      list: () => invoke(HOST_INVOKE.serversList),
+      save: (input) => invoke(HOST_INVOKE.serverSave, input),
+      remove: (serverId) => invoke(HOST_INVOKE.serverDelete, serverId),
+      detect: (projectPath) => invoke(HOST_INVOKE.serverDetect, projectPath),
+      start: (serverId, force, cols, rows) => invoke(HOST_INVOKE.serverStart, serverId, force, cols, rows),
+      stop: (serverId) => invoke(HOST_INVOKE.serverStop, serverId),
+      restart: (serverId, cols, rows) => invoke(HOST_INVOKE.serverRestart, serverId, cols, rows),
+      openTarget: (serverId) => invoke(HOST_INVOKE.serverOpen, serverId),
+      onUpdate: (listener) => on(HOST_EVENT.serverUpdate, listener),
+      onRemoved: (listener) => on(HOST_EVENT.serverRemoved, listener)
+    },
+    procs: {
+      getBuffer: (procId) => invoke(HOST_INVOKE.procBuffer, procId),
+      write: (procId, data) => send(HOST_SEND.procWrite, procId, data),
+      resize: (procId, cols, rows) => send(HOST_SEND.procResize, procId, cols, rows),
+      onData: (listener) => on(HOST_EVENT.procData, listener)
+    }
+  }
+}

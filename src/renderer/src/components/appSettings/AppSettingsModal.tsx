@@ -13,6 +13,7 @@ import { sessionCountText } from '@renderer/lib/account'
 import { AccountsSection } from './AccountsSection'
 import { AgentDefaultsSection } from './AgentDefaultsSection'
 import { GeneralSection } from './GeneralSection'
+import { MachinesSection } from './MachinesSection'
 import { ShortcutsSection } from './ShortcutsSection'
 import { SoundThemeSection } from './SoundThemeSection'
 import { useAgentDefaultsDraft, type AgentDefaultsDraft } from './useAgentDefaultsDraft'
@@ -145,6 +146,8 @@ function SectionBody({ section, draft }: { section: AppSettingsSection; draft: A
   switch (section) {
     case 'general':
       return <GeneralSection />
+    case 'machines':
+      return <MachinesSection />
     case 'agents':
       return <AgentDefaultsSection draft={draft} />
     case 'accounts':

@@ -1,9 +1,12 @@
 #!/usr/bin/env node
-// Tailscale falso para los e2e: responde a `status --json` y `whois --json <ip>`.
+// Tailscale falso para los e2e: responde a `status --json`, `whois --json <ip>` y `up`.
 // El estado sale del JSON cuya ruta llega en ORQUESTA_FAKE_TAILSCALE_STATE:
 //   { "fail": true | "mensaje", "status": { ...como `tailscale status --json` },
-//     "whois": { "<ip>": { ...como `tailscale whois --json` }, "*": { ... } } }
+//     "whois": { "<ip>": { ...como `tailscale whois --json` }, "*": { ... } },
+//     "up": { "url": "https://…", "exitCode": 0 } }
 // Sin variable, devuelve un estado `Running` con Self.TailscaleIPs = ["127.0.0.1"].
+// `up` escribe en stderr la página de inicio de sesión de `up.url` (si la hay, como el de verdad) y sale con
+// `up.exitCode` (0 por defecto).
 // Con `--fail` en los argumentos, o con "fail" en el estado, sale con código 1.
 import { readFileSync } from 'node:fs'
 
@@ -67,6 +70,10 @@ if (command === 'status' && json) {
   const entry = table ? (table[ip] ?? table['*']) : DEFAULT_WHOIS
   if (!entry) fail(`no match for IP ${ip}`)
   process.stdout.write(JSON.stringify(entry))
+} else if (command === 'up') {
+  const up = state.up ?? {}
+  if (up.url) process.stderr.write(`\nTo authenticate, visit:\n\n\t${up.url}\n\n`)
+  process.exit(typeof up.exitCode === 'number' ? up.exitCode : 0)
 } else {
   fail(`fake-tailscale: comando no soportado: ${args.join(' ')}`)
 }

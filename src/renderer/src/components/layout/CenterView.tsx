@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import type { AgentInfo, AgentStatus, DevServerInfo, SetupTaskInfo } from '@shared/types'
+import type { AgentStatus, SetupTaskInfo } from '@shared/types'
 import { selectedLayout, useStore } from '@renderer/state/store'
-import { useSettingsStore } from '@renderer/state/settingsStore'
+import { isSameProject, useSettingsStore } from '@renderer/state/settingsStore'
+import { agentKey, findAgent, serverKey, type MachineAgent, type MachineServer } from '@renderer/lib/machines'
 import { errorBanner, isAlive } from '@renderer/lib/format'
 import { STATE_STYLE, seenState, stateLabel } from '@renderer/lib/agentState'
 import { SERVER_STYLE, isServerActive } from '@renderer/lib/servers'
@@ -63,7 +64,7 @@ function terminalInset(headerHeight: number): Inset {
   return { top: side + headerHeight, right: side, bottom: side, left: side }
 }
 
-function agentBanner(agent: AgentInfo): { text: string; error: boolean } | null {
+function agentBanner(agent: MachineAgent): { text: string; error: boolean } | null {
   if (isAlive(agent.runtime.status)) return null
   if (agent.runtime.status === 'error') {
     return { text: errorBanner(agent.runtime.exitCode, agent.runtime.errorMessage), error: true }
@@ -128,7 +129,7 @@ function AgentPaneHeader({
   focused,
   controls
 }: {
-  agent: AgentInfo
+  agent: MachineAgent
   focused: boolean
   controls: PaneControlsProps
 }): React.JSX.Element {
@@ -138,12 +139,13 @@ function AgentPaneHeader({
   const [editing, setEditing] = useState(false)
   const now = useNow()
   const { record, runtime } = agent
-  const seenSince = useStore((s) => s.seenDone[record.id])
+  const key = agentKey(agent)
+  const seenSince = useStore((s) => s.seenDone[key])
   const state = seenState(runtime, seenSince)
   const label = stateLabel(state, runtime, now)
   const alive = isAlive(runtime.status)
   const color = agentColor(record)
-  const recording = useStore((s) => s.recordingAgentId === record.id)
+  const recording = useStore((s) => s.recordingAgentId === key)
   const closeTitle = runtime.status === 'closing' ? 'Cerrando…' : alive ? 'Cerrar agente' : 'Quitar agente'
 
   return (
@@ -159,7 +161,7 @@ function AgentPaneHeader({
       <AgentColorPicker
         color={color}
         agentTitle={record.title}
-        onChange={(next) => void setAgentColor(record.id, next)}
+        onChange={(next) => void setAgentColor(key, next)}
       />
       <AgentStateIcon state={state} title={label} />
       {editing ? (
@@ -168,7 +170,7 @@ function AgentPaneHeader({
           className="w-40 py-0.5"
           onCommit={(title) => {
             setEditing(false)
-            void renameAgent(record.id, title)
+            void renameAgent(key, title)
           }}
           onCancel={() => setEditing(false)}
         />
@@ -204,12 +206,12 @@ Clic para renombrar`}
         </span>
       )}
       <div className="ml-auto flex shrink-0 items-center">
-        <VoiceButton agentId={record.id} agentTitle={record.title} sizeClass="size-6" />
+        <VoiceButton agentId={key} agentTitle={record.title} sizeClass="size-6" />
         <PaneControls {...controls} />
         <button
           type="button"
           disabled={runtime.status === 'closing'}
-          onClick={() => void closeOrDismissAgent(record.id)}
+          onClick={() => void closeOrDismissAgent(key)}
           className={`${iconButton} hover:text-danger`}
           title={closeTitle}
           aria-label={`${closeTitle}: ${record.title}`}
@@ -226,7 +228,7 @@ function ServerPaneHeader({
   focused,
   controls
 }: {
-  server: DevServerInfo
+  server: MachineServer
   focused: boolean
   controls: PaneControlsProps
 }): React.JSX.Element {
@@ -235,6 +237,7 @@ function ServerPaneHeader({
   const startServer = useStore((s) => s.startServer)
   const openServer = useStore((s) => s.openServer)
   const { config, runtime } = server
+  const key = serverKey(server)
   const style = SERVER_STYLE[runtime.status]
   const active = isServerActive(runtime.status)
 
@@ -259,7 +262,7 @@ function ServerPaneHeader({
               type="button"
               className={headerButton}
               disabled={runtime.status === 'stopping'}
-              onClick={() => void stopServer(config.id)}
+              onClick={() => void stopServer(key)}
             >
               Parar
             </button>
@@ -267,13 +270,13 @@ function ServerPaneHeader({
               type="button"
               className={headerButton}
               disabled={runtime.status === 'stopping'}
-              onClick={() => void restartServer(config.id)}
+              onClick={() => void restartServer(key)}
             >
               Reiniciar
             </button>
           </>
         ) : (
-          <button type="button" className={headerButton} onClick={() => void startServer(config.id)}>
+          <button type="button" className={headerButton} onClick={() => void startServer(key)}>
             Levantar
           </button>
         )}
@@ -282,7 +285,7 @@ function ServerPaneHeader({
             type="button"
             className={headerButton}
             disabled={runtime.status !== 'up'}
-            onClick={() => void openServer(config.id)}
+            onClick={() => void openServer(key)}
           >
             Abrir
           </button>
@@ -333,24 +336,24 @@ function Notice(): React.JSX.Element | null {
 }
 
 /**
- * Lo que muestra un panel, ya resuelto; null si su agente o servidor ya no existe. Del agente solo el id y
+ * Lo que muestra un panel, ya resuelto; null si su agente o servidor ya no existe. Del agente solo la clave y
  * el estado del proceso (decide si hay aviso): el panel se suscribe a su agente, así la rejilla no se
  * repinta con cada `agentUpdate`.
  */
-type ResolvedPane = { kind: 'agent'; id: string; status: AgentStatus } | { kind: 'server'; server: DevServerInfo }
+type ResolvedPane = { kind: 'agent'; id: string; status: AgentStatus } | { kind: 'server'; server: MachineServer }
 
 function resolvePane(
   pane: Pane,
   agentIds: string[],
   agentStatuses: AgentStatus[],
-  servers: DevServerInfo[]
+  servers: MachineServer[]
 ): ResolvedPane | null {
   if (pane.kind === 'agent') {
     const index = agentIds.indexOf(pane.id)
     const status = agentStatuses[index]
     return index !== -1 && status ? { kind: 'agent', id: pane.id, status } : null
   }
-  const server = servers.find((s) => s.config.id === pane.id)
+  const server = servers.find((s) => serverKey(s) === pane.id)
   return server ? { kind: 'server', server } : null
 }
 
@@ -377,7 +380,7 @@ function PaneFrame({
 }): React.JSX.Element | null {
   const focusPane = useStore((s) => s.focusPane)
   const agent = useStore((s) =>
-    resolved.kind === 'agent' ? (s.agents.find((a) => a.record.id === resolved.id) ?? null) : null
+    resolved.kind === 'agent' ? (findAgent(s.agents, resolved.id) ?? null) : null
   )
   if (resolved.kind === 'agent' && !agent) return null
   const title = agent ? agent.record.title : resolved.kind === 'server' ? `Servidor ${resolved.server.config.name}` : ''
@@ -419,14 +422,15 @@ function PaneFrame({
  * siguen montadas pero ocultas (en pausa) y los ajustes abiertos no pierden nada.
  */
 export function CenterView(): React.JSX.Element {
-  // Ids y estado del proceso (alineados por índice): lo único de los agentes que necesita la rejilla.
-  const agentIds = useStore(useShallow((s) => s.agents.map((a) => a.record.id)))
+  // Claves y estado del proceso (alineados por índice): lo único de los agentes que necesita la rejilla.
+  const agentIds = useStore(useShallow((s) => s.agents.map(agentKey)))
   const agentStatuses = useStore(useShallow((s) => s.agents.map((a) => a.runtime.status)))
   const centerProc = useStore((s) => s.centerProc)
   const servers = useStore((s) => s.servers)
-  const openedServerIds = useStore((s) => s.openedServerIds)
+  const openedServerKeys = useStore((s) => s.openedServerKeys)
   const setupTasks = useStore((s) => s.setupTasks)
-  const selectedProjectPath = useStore((s) => s.selectedProjectPath)
+  const selected = useStore((s) => s.selectedProject)
+  const local = useStore((s) => selected?.machineId === s.localMachineId)
   const layout = useStore(selectedLayout)
   const focusPane = useStore((s) => s.focusPane)
   const terminalEpoch = useStore((s) => s.terminalEpoch)
@@ -436,9 +440,9 @@ export function CenterView(): React.JSX.Element {
   const setupList = Object.values(setupTasks)
   const viewedSetup =
     centerProc?.kind === 'setup' ? (setupList.find((t) => t.id === centerProc.id) ?? null) : null
-  const showSettings = selectedProjectPath !== null && settingsFor === selectedProjectPath
+  const showSettings = selected !== null && isSameProject(settingsFor, selected)
   const covered = agentsMode || viewedSetup !== null || showSettings
-  const mountedServers = servers.filter((s) => openedServerIds.includes(s.config.id))
+  const mountedServers = servers.filter((s) => openedServerKeys.includes(serverKey(s)))
 
   const resolved = layout.panes.map((pane) => resolvePane(pane, agentIds, agentStatuses, servers))
   const rects = paneRects(layout.panes.length, layout.maximized)
@@ -496,12 +500,13 @@ export function CenterView(): React.JSX.Element {
           )
         })}
         {mountedServers.map((server) => {
-          const place = placement({ kind: 'server', id: server.config.id })
+          const key = serverKey(server)
+          const place = placement({ kind: 'server', id: key })
           return (
             <TerminalView
-              key={`server:${server.config.id}`}
+              key={`server:${key}`}
               kind="proc"
-              id={server.config.id}
+              id={key}
               visible={place !== null}
               rect={place?.style}
               focused={place !== null && place.index === layout.focused}
@@ -524,7 +529,8 @@ export function CenterView(): React.JSX.Element {
         {showSettings && !viewedSetup && (
           <div className="absolute inset-0 z-20 bg-bg">
             <SettingsView
-              projectPath={selectedProjectPath}
+              key={`${selected.machineId}:${selected.path}`}
+              project={selected}
               onClose={() => useSettingsStore.getState().close()}
             />
           </div>
@@ -534,12 +540,12 @@ export function CenterView(): React.JSX.Element {
 
         {!covered && layout.panes.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-dim">
-            {selectedProjectPath ? (
+            {selected ? (
               <>
                 <span className="text-muted">Este repositorio no tiene agentes abiertos</span>
                 <div className="flex flex-col items-center gap-1.5">
-                  <NewAgentButton projectPath={selectedProjectPath} />
-                  <NewAgentAccountLine projectPath={selectedProjectPath} />
+                  <NewAgentButton project={selected} />
+                  {local && <NewAgentAccountLine projectPath={selected.path} />}
                 </div>
               </>
             ) : (

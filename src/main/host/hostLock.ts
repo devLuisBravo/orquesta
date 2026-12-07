@@ -10,6 +10,8 @@
 //   (`listen: { enabled, port }`, apagada al crearlo; puerto 47100 si no dice otro). Al cambiarla se conservan las
 //   demás claves, también las desconocidas.
 // - `tcp` de `host.lock`: dónde escucha por Tailscale ahora (la primera IP y el puerto), o null.
+// - `autostart` de `host.json`: `{ enabled }`, si el anfitrión arranca con el sistema (sin la clave, sin decidir).
+//   La clave Run de Windows la pone el visor; aquí solo se guarda, para que el anfitrión no se apague solo.
 //
 // El exclusivo de verdad es el bind del endpoint (`localEndpoint.ts`): el lock solo informa.
 
@@ -20,7 +22,7 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { DEFAULT_LISTEN_PORT } from '@shared/types'
-import type { ListenConfig, ListenPatch } from '@shared/types'
+import type { HostAutostart, ListenConfig, ListenPatch } from '@shared/types'
 import { writeFileAtomic } from '../store/appStore'
 
 export const HOST_LOCK_FILE = 'host.lock'
@@ -252,6 +254,18 @@ function isPort(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 65535
 }
 
+/**
+ * Los cambios de `host.json` (escucha y arranque con el sistema) leen, cambian su parte y escriben: de uno en uno
+ * dentro del proceso, para que uno no pise al otro.
+ */
+let configWrites: Promise<unknown> = Promise.resolve()
+
+function serializeConfigWrite<T>(write: () => Promise<T>): Promise<T> {
+  const run = configWrites.then(write)
+  configWrites = run.catch(() => undefined)
+  return run
+}
+
 /** `listen` tal como esté: solo `enabled: true` la activa; un puerto que falta o no vale es el de por defecto. */
 export function parseListenConfig(value: unknown): ListenConfig {
   const listen = isRecord(value) ? value : {}
@@ -282,6 +296,10 @@ export async function readListenConfig(userDataDir: string): Promise<ListenConfi
  */
 export async function updateListenConfig(userDataDir: string, patch: ListenPatch): Promise<ListenConfig> {
   if (patch.port !== undefined && !isPort(patch.port)) throw new Error('Puerto no válido.')
+  return serializeConfigWrite(() => writeListenConfig(userDataDir, patch))
+}
+
+async function writeListenConfig(userDataDir: string, patch: ListenPatch): Promise<ListenConfig> {
   const data = await readHostConfig(userDataDir)
   // Roto: no se pisa (perdería la identidad de la máquina); lo rehace `ensureHostIdentity` al arrancar.
   if (data === null) throw new Error(`${HOST_CONFIG_FILE} no se entiende; no se cambia la escucha.`)
@@ -292,4 +310,34 @@ export async function updateListenConfig(userDataDir: string, patch: ListenPatch
   await fs.mkdir(userDataDir, { recursive: true })
   await writeFileAtomic(join(userDataDir, HOST_CONFIG_FILE), `${JSON.stringify({ ...data, listen }, null, 2)}\n`)
   return parseListenConfig(listen)
+}
+
+// ── Arranque con el sistema (`autostart` de `host.json`) ─────────────────────────────────────────────────────
+
+/** `autostart` tal como esté: `{ enabled: true | false }`; cualquier otra cosa (o nada) es «sin decidir». */
+export function parseAutostart(value: unknown): HostAutostart {
+  const enabled = isRecord(value) ? value['enabled'] : undefined
+  return { enabled: typeof enabled === 'boolean' ? enabled : null }
+}
+
+/** El arranque con el sistema de `host.json`; si falta o no se entiende, sin decidir. */
+export async function readAutostart(userDataDir: string): Promise<HostAutostart> {
+  return parseAutostart((await readHostConfig(userDataDir))?.['autostart'])
+}
+
+/**
+ * Guarda el arranque con el sistema en `host.json` (atómico). Como la escucha: el resto de `host.json` y de
+ * `autostart`, también lo desconocido, se queda como estaba.
+ */
+export function updateAutostart(userDataDir: string, enabled: boolean): Promise<HostAutostart> {
+  return serializeConfigWrite(() => writeAutostart(userDataDir, enabled))
+}
+
+async function writeAutostart(userDataDir: string, enabled: boolean): Promise<HostAutostart> {
+  const data = await readHostConfig(userDataDir)
+  if (data === null) throw new Error(`${HOST_CONFIG_FILE} no se entiende; no se cambia el arranque con el sistema.`)
+  const autostart: Record<string, unknown> = { ...(isRecord(data['autostart']) ? data['autostart'] : {}), enabled }
+  await fs.mkdir(userDataDir, { recursive: true })
+  await writeFileAtomic(join(userDataDir, HOST_CONFIG_FILE), `${JSON.stringify({ ...data, autostart }, null, 2)}\n`)
+  return { enabled }
 }

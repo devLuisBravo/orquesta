@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
-import type { Space } from '@shared/types'
 import { useStore } from '@renderer/state/store'
+import type { MachineSpace } from '@renderer/lib/machines'
 import { errorMessage } from '@renderer/lib/api'
 import { hasSession, inheritSpaceLabel, spaceAccountId, spaceExceptions } from '@renderer/lib/account'
 import { DotsIcon, FolderIcon } from '../icons'
@@ -48,9 +48,13 @@ function AccountOption({
 }
 
 /** Contenido del ⋯ de un space: cuenta por defecto de sus agentes nuevos y quitar el space. */
-function SpaceMenuBody({ space, close }: { space: Space; close(): void }): React.JSX.Element {
-  const accounts = useStore((s) => s.accounts)
-  const spaces = useStore((s) => s.spaces)
+function SpaceMenuBody({ space, close }: { space: MachineSpace; close(): void }): React.JSX.Element {
+  // Las cuentas son de esta máquina: en un space de otra no se elige cuenta.
+  const local = useStore((s) => space.machineId === s.localMachineId)
+  const machineName = useStore((s) => s.machines.find((m) => m.machineId === space.machineId)?.name ?? null)
+  const accounts = useStore((s) => (local ? s.accounts : null))
+  const localMachineId = useStore((s) => s.localMachineId)
+  const spaces = useStore((s) => s.spaces).filter((sp) => sp.machineId === localMachineId)
   const windows = useStore((s) => s.isWindows())
   const setSpaceAccount = useStore((s) => s.setSpaceAccount)
   const removeSpace = useStore((s) => s.removeSpace)
@@ -73,11 +77,13 @@ function SpaceMenuBody({ space, close }: { space: Space; close(): void }): React
         <span className="truncate text-fg" title={space.path}>
           {space.name}
         </span>
-        <span className="ml-auto shrink-0 text-[11px] text-dim">Este equipo</span>
+        <span className="ml-auto shrink-0 text-[11px] text-dim">{local ? 'Este equipo' : machineName}</span>
       </div>
 
       <div className="flex flex-col gap-2 px-3 py-2.5">
-        {accounts === null ? (
+        {!local ? (
+          <span className="text-[11px] leading-snug text-dim">Las cuentas de otra máquina se eligen en esa máquina.</span>
+        ) : accounts === null ? (
           <span className="text-dim">Cargando las cuentas…</span>
         ) : accounts.accounts.length < 2 && current === null ? (
           <p className="text-[11px] leading-snug text-dim">
@@ -159,7 +165,7 @@ function SpaceMenuBody({ space, close }: { space: Space; close(): void }): React
  * ⋯ de la cabecera de un space (columna izquierda): aparece al pasar el ratón o con el foco y abre, a la
  * derecha, la cuenta por defecto para sus agentes nuevos y «Quitar space».
  */
-export function SpaceMenu({ space }: { space: Space }): React.JSX.Element {
+export function SpaceMenu({ space }: { space: MachineSpace }): React.JSX.Element {
   return (
     <Popover
       label={`Ajustes del space ${space.name}`}

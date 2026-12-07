@@ -399,6 +399,48 @@ export interface MachineStatusEvent {
   online: boolean
 }
 
+// ── Máquinas en el visor ─────────────────────────────────────────────────────────────────────────────
+
+/** Tipo de máquina: portátil, sobremesa o servidor (sin pantalla). */
+export type MachineKind = 'laptop' | 'desktop' | 'server'
+
+/**
+ * Conexión del visor con una máquina: `connecting` (primera vez o reintentando), `online`, `offline` (se cayó; se
+ * reintenta), `auth-failed` (token no válido), `incompatible` (otra versión del protocolo), `mismatch` (en esa
+ * dirección responde otra máquina) o `disconnected` (la desconectó el usuario o el visor se está cerrando).
+ */
+export type MachineLinkStatus =
+  | 'connecting'
+  | 'online'
+  | 'offline'
+  | 'auth-failed'
+  | 'incompatible'
+  | 'mismatch'
+  | 'disconnected'
+
+/** Una máquina tal como la ve la interfaz (canal del visor `machinesList` y evento `machinesChanged`). */
+export interface MachineInfo {
+  /** El `machineId` de su anfitrión (`host.json`). */
+  machineId: string
+  /** Nombre visible (el de su `host.json` o el que le dio el usuario). */
+  name: string
+  /** null mientras no se sepa (antes de hablar con su anfitrión). */
+  kind: MachineKind | null
+  /** Sistema de su anfitrión: decide cómo se comparan sus rutas. null mientras no se sepa. */
+  platform: Platform | null
+  /** La máquina de esta ventana («Este equipo»). */
+  isLocal: boolean
+  status: MachineLinkStatus
+  /** Epoch ms de la última vez que estuvo conectada (ahora, si lo está); null si nunca. */
+  lastSeenAt: number | null
+}
+
+/** Un agente de una máquina (clic en una notificación del sistema). */
+export interface AgentRef {
+  machineId: string
+  agentId: string
+}
+
 /**
  * Lo que guarda la interfaz mientras haya una sola máquina: el `HostInfo` de su anfitrión con la versión de
  * Orquesta del visor. Con varias máquinas, cada una traerá el suyo.
@@ -522,6 +564,44 @@ export type TailscaleResult =
   | { kind: 'needs-login'; machineAuth: boolean }
   | { kind: 'stopped' }
   | { kind: 'running'; status: TailscaleStatus }
+
+/**
+ * «Iniciar sesión» en Tailscale (`tailscale up` en el anfitrión, canal de ámbito `local` `tailscale:login`):
+ * - `url`: hay que abrir esa página (iniciar sesión o aprobar este equipo); `tailscale up` sigue esperando.
+ * - `started`: estaba parado y ya está en marcha.
+ * - `waiting`: `tailscale up` sigue en marcha sin dar ninguna página (se vuelve a mirar el estado).
+ */
+export type TailscaleLoginResult =
+  | { kind: 'url'; url: string }
+  | { kind: 'started' }
+  | { kind: 'waiting' }
+  | { kind: 'not-installed' }
+  | { kind: 'error'; message: string }
+
+// ── Este equipo: arranque con el sistema ────────────────────────────────────────────────────────────────
+
+/**
+ * `autostart` de `host.json` (canales de ámbito `local` `autostart:get`/`autostart:set`): si el anfitrión arranca
+ * con el sistema. Mientras esté activado, no se apaga solo por quedarse sin visores. null = aún no se ha decidido
+ * (el visor aplica el valor por defecto la primera vez).
+ */
+export interface HostAutostart {
+  enabled: boolean | null
+}
+
+/** «Arrancar con el sistema» para la interfaz (canal del visor `this-machine:autostart-get`). */
+export interface AutostartInfo {
+  /** Se puede registrar aquí: Windows, la app empaquetada y su carpeta de datos de siempre. */
+  supported: boolean
+  /** Si no se puede, por qué (en español). */
+  unsupportedReason: string | null
+  /** Activado (lo guardado en `host.json`; sin decidir cuenta como desactivado). */
+  enabled: boolean
+  /** Ofrecerlo con un aviso: quien actualiza desde una versión anterior y aún no ha contestado. */
+  offer: boolean
+  /** Está registrado, pero Windows lo tiene desactivado en «Aplicaciones de arranque». */
+  disabledBySystem: boolean
+}
 
 export interface Space {
   id: string

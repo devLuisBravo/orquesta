@@ -8,6 +8,7 @@ import {
   HOST_LOCAL_INVOKE,
   HOST_SEND,
   INVOKE,
+  MACHINE_IPC,
   SEND,
   type ClientEventChannel,
   type ClientEventContract,
@@ -90,6 +91,18 @@ describe('contrato partido entre anfitrión y visor', () => {
     expect(local.filter((c) => others.includes(c))).toEqual([])
     expect(Object.keys(HOST_LOCAL_INVOKE).filter((k) => k in INVOKE || k in SEND)).toEqual([])
     expect(new Set(local).size).toBe(local.length)
+  })
+
+  it('los canales envueltos con machineId no chocan con ningún canal del contrato', () => {
+    const wrapped = Object.values(MACHINE_IPC) as string[]
+    const all = [
+      ...Object.values(INVOKE),
+      ...Object.values(SEND),
+      ...Object.values(EVENT),
+      ...Object.values(HOST_LOCAL_INVOKE)
+    ] as string[]
+    expect(wrapped.filter((c) => all.includes(c))).toEqual([])
+    expect(new Set(wrapped).size).toBe(wrapped.length)
   })
 
   it('los contratos de tipos cubren exactamente los canales de su lado', () => {

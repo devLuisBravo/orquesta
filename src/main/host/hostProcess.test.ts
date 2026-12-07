@@ -465,6 +465,38 @@ describe('createHostProcess (con dobles)', () => {
       expect(exit).not.toHaveBeenCalled()
     })
 
+    it('el arranque con el sistema sale de `host.json` (openAutostart), llega a los canales y cuenta en cuanto cambia', async () => {
+      const flag = {
+        enabled: false,
+        get: () => ({ enabled: flag.enabled }),
+        set: async (enabled: boolean) => {
+          flag.enabled = enabled
+          return { enabled }
+        }
+      }
+      const openAutostart = vi.fn(async () => flag)
+      await idleReady({ openAutostart })
+      expect(openAutostart).toHaveBeenCalledWith(DATA_DIR)
+      expect(hostOptions?.autostart?.()).toBe(flag)
+      await flag.set(true)
+      await vi.advanceTimersByTimeAsync(IDLE * 3)
+      expect(idleStopped()).toBe(false)
+      await flag.set(false)
+      await vi.advanceTimersByTimeAsync(IDLE)
+      expect(idleStopped()).toBe(true)
+    })
+
+    it('si no se puede leer el arranque con el sistema, sigue sin él', async () => {
+      await idleReady({ openAutostart: () => Promise.reject(new Error('host.json roto')) })
+      expect(hostOptions?.autostart?.()).toBeNull()
+      expect(console.error).toHaveBeenCalledWith(
+        '[host] No se pudo leer el arranque con el sistema; sigue sin él:',
+        expect.any(Error)
+      )
+      await vi.advanceTimersByTimeAsync(IDLE)
+      expect(idleStopped()).toBe(true)
+    })
+
     it('una parada por otra causa quita el temporizador', async () => {
       const proc = await idleReady()
       await proc.stop(0, 'SIGINT')

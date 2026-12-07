@@ -14,8 +14,18 @@ import {
   type SummaryCounts,
   type SummaryKey
 } from '@renderer/lib/agentsView'
-import { detectWindows } from '@renderer/lib/paths'
+import { useNow } from '@renderer/lib/clock'
+import {
+  forAttention,
+  groupByMachine,
+  isMachineOffline,
+  lastSeenText,
+  machineTitle,
+  showMachineGroups
+} from '@renderer/lib/machines'
+import type { MachineInfo } from '@shared/types'
 import { FolderIcon } from '../icons'
+import { MachineKindIcon, MachineStatusDot } from '../MachineBadge'
 import { AgentTile } from './AgentTile'
 import { AgentPopover, cardElement } from './AgentPopover'
 
@@ -47,20 +57,76 @@ function SummaryLine({ counts }: { counts: SummaryCounts }): React.JSX.Element {
   )
 }
 
+/** Cabecera de una máquina en el campo (solo con más de una): tipo, nombre, conexión y, sin ella, cuándo se vio. */
+function MachineFieldHeader({ machine }: { machine: MachineInfo }): React.JSX.Element {
+  const now = useNow()
+  const offline = isMachineOffline(machine)
+  return (
+    <div className="mb-3" title={machineTitle(machine, now)}>
+      <h2 className={`flex h-5 items-center gap-1.5 text-[11px] ${offline ? 'text-dim' : 'text-muted'}`}>
+        <MachineKindIcon kind={machine.kind} className="size-3 text-dim" />
+        <span className="truncate font-semibold">{machine.name}</span>
+        <MachineStatusDot machine={machine} />
+        {offline && <span className="ml-1 shrink-0 text-[10px] text-dim">sin conexión</span>}
+      </h2>
+      {offline && machine.lastSeenAt !== null && (
+        <p className="pl-[18px] text-[10px] text-dim">{lastSeenText(machine, now)}</p>
+      )}
+    </div>
+  )
+}
+
+/** Un grupo del campo (un space o los de fuera): su nombre y sus tarjetas. `nested`: bajo la cabecera de su máquina. */
+function FieldSection({
+  group,
+  current,
+  nested = false
+}: {
+  group: FieldGroup
+  current: string | null
+  nested?: boolean
+}): React.JSX.Element {
+  const Heading = nested ? 'h3' : 'h2'
+  return (
+    <section aria-label={group.name} className="mb-6">
+      <Heading className="mb-2 flex h-5 items-center gap-1.5 text-[11px] text-dim">
+        <FolderIcon className="size-3 shrink-0" />
+        <span className="truncate font-semibold text-muted">{group.name}</span>
+        <span className="tabular-nums">{group.ids.length}</span>
+      </Heading>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-4">
+        {group.ids.map((id) => (
+          <AgentTile key={id} id={id} tabbable={id === current} />
+        ))}
+      </div>
+    </section>
+  )
+}
+
 /**
  * Vista «Agentes» del centro: un único campo de tarjetas de todos los agentes vivos de todos los spaces,
- * agrupadas por space y en orden fijo (por creación). Encima, el resumen. Clic en una tarjeta: minimodal
+ * agrupadas por space (y, con varias máquinas, por máquina) y en orden fijo (por creación). Encima, el resumen
+ * (sin las máquinas desconectadas). Clic en una tarjeta: minimodal
  * anclado; doble clic: su terminal. Teclado: J/K o ←/→ y ↑/↓ para moverse, Enter abre, Esc cierra.
  * Se suscribe solo a la forma del campo (qué tarjetas y en qué grupo) y al recuento: cada tarjeta, a lo suyo.
  */
 export function AgentsView(): React.JSX.Element {
   // La forma del campo como texto: solo cambia si entra o sale un agente, o cambia un space.
-  const signature = useStore((s) =>
-    JSON.stringify(fieldGroups(s.agents, s.spaces, detectWindows(s.appInfo?.platform)))
-  )
+  const signature = useStore((s) => JSON.stringify(fieldGroups(s.agents, s.spaces, s.windowsOf)))
   const groups = useMemo(() => JSON.parse(signature) as FieldGroup[], [signature])
-  const order = useMemo(() => fieldOrder(groups), [groups])
-  const counts = useStore(useShallow((s) => summaryCounts(s.agents, s.seenDone)))
+  const machines = useStore((s) => s.machines)
+  // Con más de una máquina, los grupos van bajo la suya (y el orden del campo es el de la pantalla).
+  const byMachine = useMemo(
+    () => (showMachineGroups(machines) ? groupByMachine(groups, (g) => g.machineId, machines) : null),
+    [groups, machines]
+  )
+  const order = useMemo(
+    () => fieldOrder(byMachine ? byMachine.flatMap((m) => m.items) : groups),
+    [groups, byMachine]
+  )
+  const counts = useStore(
+    useShallow((s) => summaryCounts(forAttention(s.agents, s.machines, s.localMachineId), s.seenDone))
+  )
   const selectedId = useAgentsViewStore((s) => s.selectedId)
   const openId = useAgentsViewStore((s) => s.openId)
   const current = currentSelection(order, selectedId)
@@ -138,21 +204,17 @@ export function AgentsView(): React.JSX.Element {
           <p className="py-6 text-dim">
             No hay agentes abiertos. Abre uno con «Nuevo agente» en el panel derecho.
           </p>
-        ) : (
-          groups.map((group) => (
-            <section key={group.key} aria-label={group.name} className="mb-6">
-              <h2 className="mb-2 flex h-5 items-center gap-1.5 text-[11px] text-dim">
-                <FolderIcon className="size-3 shrink-0" />
-                <span className="truncate font-semibold text-muted">{group.name}</span>
-                <span className="tabular-nums">{group.ids.length}</span>
-              </h2>
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-4">
-                {group.ids.map((id) => (
-                  <AgentTile key={id} id={id} tabbable={id === current} />
-                ))}
-              </div>
+        ) : byMachine ? (
+          byMachine.map(({ machine, items }) => (
+            <section key={machine.machineId} aria-label={machine.name} className="mb-2">
+              <MachineFieldHeader machine={machine} />
+              {items.map((group) => (
+                <FieldSection key={group.key} group={group} current={current} nested />
+              ))}
             </section>
           ))
+        ) : (
+          groups.map((group) => <FieldSection key={group.key} group={group} current={current} />)
         )}
       </div>
       {openId !== null && !openGone && <AgentPopover key={openId} agentId={openId} />}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { SubagentPeek, SubagentSummary } from '@shared/types'
-import { errorMessage, getApi } from '@renderer/lib/api'
+import { apiFor, errorMessage } from '@renderer/lib/api'
 import { activeSubagents, formatClock, longestRunningTime, SUBAGENT_STYLE, subagentTime } from '@renderer/lib/subagents'
 import { ChevronIcon } from './icons'
 import { SubagentStateIcon } from './AgentStateIcon'
@@ -26,8 +26,9 @@ function SubagentPeekPanel({
   useEffect(() => {
     let cancelled = false
     const load = (): void => {
-      getApi()
-        .agents.peekSubagent(agentId, subagent.id)
+      const { api, id } = apiFor(agentId)
+      api.agents
+        .peekSubagent(id, subagent.id)
         .then((result) => {
           if (cancelled) return
           setPeek(result)
@@ -159,6 +160,7 @@ export function SubagentList({
   subagents,
   now
 }: {
+  /** Clave del agente (`agentKey`). */
   agentId: string
   subagents: SubagentSummary[]
   now: number

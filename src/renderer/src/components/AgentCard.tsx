@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { AgentColor, AgentInfo } from '@shared/types'
+import type { AgentColor } from '@shared/types'
 import { STATE_STYLE, seenState, stateLabel } from '@renderer/lib/agentState'
 import { formatTokens, isAlive, tokensTooltip, visibleTokens } from '@renderer/lib/format'
 import {
@@ -12,6 +12,7 @@ import {
   LIMIT_SHARE_TOOLTIP
 } from '@renderer/lib/metrics'
 import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
+import { agentKey, type MachineAgent } from '@renderer/lib/machines'
 import { doneSummary } from '@renderer/lib/summary'
 import { useStore } from '@renderer/state/store'
 import { BranchIcon, SplitIcon, TrashIcon } from './icons'
@@ -25,7 +26,7 @@ import { SummaryPopover } from './SummaryPopover'
 import { AccountChip } from './accounts/AccountChip'
 
 interface AgentCardProps {
-  agent: AgentInfo
+  agent: MachineAgent
   /** Es el agente del panel con foco. */
   active: boolean
   /** Se ve en algún panel del centro. */
@@ -90,7 +91,8 @@ export function AgentCard({
   account = null
 }: AgentCardProps): React.JSX.Element {
   const { runtime, record } = agent
-  const seenSince = useStore((s) => s.seenDone[record.id])
+  const key = agentKey(agent)
+  const seenSince = useStore((s) => s.seenDone[key])
   const state = seenState(runtime, seenSince)
   const label = stateLabel(state, runtime, now)
   const alive = isAlive(runtime.status)
@@ -102,7 +104,7 @@ export function AgentCard({
   const showMetricRows = alive || context !== null || limitShare !== null
   const color = agentColor(record)
   const [editing, setEditing] = useState(false)
-  const recording = useStore((s) => s.recordingAgentId === record.id)
+  const recording = useStore((s) => s.recordingAgentId === key)
   const summary = doneSummary(runtime)
   // Hueco a la derecha para los botones de arriba (voz, color, papelera y, si hay, «abrir al lado»):
   // cada uno mide 1.25rem con 0.125rem entre ellos, a 0.375rem del borde, y un margen para el texto.
@@ -218,7 +220,7 @@ ${LIMIT_SHARE_EMPTY_TOOLTIP}`}
 
         {summary && (
           <div className="flex items-center pr-2.5 pb-2 pl-6 text-[11px]">
-            <SummaryPopover agentId={record.id} summary={summary} />
+            <SummaryPopover agentId={key} summary={summary} />
           </div>
         )}
 
@@ -236,12 +238,12 @@ ${LIMIT_SHARE_EMPTY_TOOLTIP}`}
         )}
 
         {runtime.subagents.length > 0 && (
-          <SubagentList agentId={record.id} subagents={runtime.subagents} now={now} />
+          <SubagentList agentId={key} subagents={runtime.subagents} now={now} />
         )}
       </div>
 
       <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5">
-        <VoiceButton agentId={record.id} agentTitle={record.title} />
+        <VoiceButton agentId={key} agentTitle={record.title} />
         <AgentColorPicker color={color} agentTitle={record.title} onChange={onColorChange} />
         <button
           type="button"

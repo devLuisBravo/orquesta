@@ -4,14 +4,14 @@ import type { AgentExpiry, AgentInfo, AgentRecord } from '@shared/types'
 import { samePath } from './paths'
 
 /** Dormidos de un proyecto, del más reciente al más antiguo. */
-export function dormantOf(history: AgentRecord[], projectPath: string, windows: boolean): AgentRecord[] {
+export function dormantOf<T extends AgentRecord>(history: readonly T[], projectPath: string, windows: boolean): T[] {
   return history
     .filter((r) => !r.archivedAt && samePath(r.projectPath, projectPath, windows))
     .sort((x, y) => y.createdAt.localeCompare(x.createdAt))
 }
 
 /** Los que seguían vivos al cerrar la app y aún no se han reanudado ni archivado. */
-export function lastSessionAgents(history: AgentRecord[]): AgentRecord[] {
+export function lastSessionAgents<T extends AgentRecord>(history: readonly T[]): T[] {
   return history.filter((r) => r.endedWithApp && !r.archivedAt)
 }
 

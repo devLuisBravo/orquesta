@@ -12,12 +12,13 @@
 //   json: Node (*tailcfg.Node: Name, ComputedName, Hostinfo.Hostname, Hostinfo.OS) y
 //   UserProfile (*tailcfg.UserProfile: LoginName, DisplayName).
 
-import { execFile as nodeExecFile } from 'node:child_process'
+import { execFile as nodeExecFile, spawn as nodeSpawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { BlockList, isIP } from 'node:net'
 import { posix } from 'node:path'
 import type {
   TailscaleBackendState,
+  TailscaleLoginResult,
   TailscaleNode,
   TailscalePeer,
   TailscaleResult,
@@ -243,8 +244,32 @@ const defaultExecFile: ExecFileFn = (file, args, options) =>
  */
 export const TAILSCALE_CLI_ENV = 'ORQUESTA_TAILSCALE_CLI'
 
+/** Lo que usa «Iniciar sesión» de un proceso hijo (`tailscale up`). */
+export interface LoginChild {
+  stdout: { on(event: 'data', listener: (chunk: Buffer | string) => void): unknown } | null
+  stderr: { on(event: 'data', listener: (chunk: Buffer | string) => void): unknown } | null
+  once(event: 'exit', listener: (code: number | null) => void): unknown
+  once(event: 'error', listener: (error: Error) => void): unknown
+  kill(): boolean
+}
+
+export type SpawnFn = (
+  file: string,
+  args: string[],
+  options: { windowsHide: boolean; env?: NodeJS.ProcessEnv; stdio: ['ignore', 'pipe', 'pipe'] }
+) => LoginChild
+
+const defaultSpawn: SpawnFn = (file, args, options) => nodeSpawn(file, args, { ...options, shell: false })
+
+/** Lo que se espera a que `tailscale up` dé la página de inicio de sesión (o termine) antes de responder. */
+export const LOGIN_URL_WAIT_MS = 15_000
+/** Un `tailscale up` esperando a que se inicie sesión se corta pasado esto. */
+export const LOGIN_MAX_MS = 10 * 60_000
+
 export interface TailscaleOptions {
   execFile?: ExecFileFn
+  /** Para «Iniciar sesión» (`tailscale up`, que se queda esperando). */
+  spawn?: SpawnFn
   exists?: (path: string) => boolean
   env?: NodeJS.ProcessEnv
   platform?: NodeJS.Platform
@@ -257,6 +282,10 @@ export interface TailscaleOptions {
    * `ELECTRON_RUN_AS_NODE=1`, que se pone siempre para el script).
    */
   nodePath?: string
+  /** Lo que se espera la página de inicio de sesión. Por defecto 15 s. */
+  loginUrlWaitMs?: number
+  /** Tope de un `tailscale up` en marcha. Por defecto 10 min. */
+  loginMaxMs?: number
 }
 
 /** ¿Es la CLI un script de Node (solo la de pruebas)? */
@@ -270,6 +299,36 @@ export interface TailscaleClient {
   status(): Promise<TailscaleResult>
   /** Quién es el dispositivo de esa IP de Tailscale. Null si la CLI falla o no hay coincidencia. */
   whois(ip: string): Promise<TailscaleWhois | null>
+  /**
+   * «Iniciar sesión»: `tailscale up` sin opciones (sin sesión, da la página para iniciarla; parado, lo pone en
+   * marcha). Si ya hay uno en marcha, espera a ese. Nunca lanza.
+   */
+  login(): Promise<TailscaleLoginResult>
+}
+
+/** La página de inicio de sesión (o de aprobación) que imprime `tailscale up`. */
+const LOGIN_URL = /https:\/\/[^\s"'<>]+/
+
+/** La primera URL https de la salida de `tailscale up`, sin la puntuación final. */
+export function findLoginUrl(text: string): string | null {
+  const match = LOGIN_URL.exec(text)
+  return match ? match[0].replace(/[.,;:)\]]+$/, '') : null
+}
+
+/** Motivo de un `tailscale up` que salió con error: su primera línea con texto (sin la URL). */
+export function loginFailureMessage(output: string): string {
+  const line = output
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l !== '' && !LOGIN_URL.test(l))
+  return line ? `No se pudo iniciar Tailscale: ${line.slice(0, 300)}` : 'No se pudo iniciar Tailscale.'
+}
+
+/** Un `tailscale up` en marcha: lo que va dando y cómo acabó. */
+interface LoginRun {
+  url: string | null
+  final: TailscaleLoginResult | null
+  readonly changed: Set<() => void>
 }
 
 const MAX_BUFFER = 8 * 1024 * 1024
@@ -301,8 +360,97 @@ export function createTailscale(opts: TailscaleOptions = {}): TailscaleClient {
     return JSON.parse(start > 0 ? text.slice(start) : text)
   }
 
+  const spawn = opts.spawn ?? defaultSpawn
+  const loginUrlWaitMs = opts.loginUrlWaitMs ?? LOGIN_URL_WAIT_MS
+  const loginMaxMs = opts.loginMaxMs ?? LOGIN_MAX_MS
+  let current: LoginRun | null = null
+
+  function startLogin(cli: string): LoginRun {
+    const run: LoginRun = { url: null, final: null, changed: new Set() }
+    const notify = (): void => {
+      for (const listener of [...run.changed]) listener()
+    }
+    let output = ''
+    const finish = (result: TailscaleLoginResult): void => {
+      if (run.final) return
+      clearTimeout(timer)
+      run.final = result
+      if (current === run) current = null
+      notify()
+    }
+    let child: LoginChild
+    const script = isNodeScript(cli)
+    try {
+      child = spawn(script ? (opts.nodePath ?? process.execPath) : cli, script ? [cli, 'up'] : ['up'], {
+        windowsHide: true,
+        env: script ? { ...(opts.env ?? process.env), ELECTRON_RUN_AS_NODE: '1' } : opts.env,
+        stdio: ['ignore', 'pipe', 'pipe']
+      })
+    } catch (error) {
+      run.final = { kind: 'error', message: loginFailureMessage(error instanceof Error ? error.message : '') }
+      return run
+    }
+    // Si nadie inicia sesión, no se queda esperando para siempre.
+    const timer = setTimeout(() => {
+      finish({ kind: 'error', message: 'Tailscale no terminó de iniciar sesión a tiempo.' })
+      child.kill()
+    }, loginMaxMs)
+    timer.unref?.()
+    const onData = (chunk: Buffer | string): void => {
+      // Lo justo para encontrar la URL y el motivo de un fallo.
+      if (output.length < 64 * 1024) output += chunk.toString()
+      if (run.url) return
+      // Solo en líneas completas: la URL puede llegar partida en dos trozos.
+      run.url = findLoginUrl(output.slice(0, output.lastIndexOf('\n') + 1))
+      if (run.url) notify()
+    }
+    child.stdout?.on('data', onData)
+    child.stderr?.on('data', onData)
+    child.once('error', (error) =>
+      finish(
+        (error as NodeJS.ErrnoException).code === 'ENOENT'
+          ? { kind: 'not-installed' }
+          : { kind: 'error', message: loginFailureMessage(error.message) }
+      )
+    )
+    child.once('exit', (code) =>
+      finish(code === 0 ? { kind: 'started' } : { kind: 'error', message: loginFailureMessage(output) })
+    )
+    return run
+  }
+
+  /** Lo que haya dado `run` en cuanto dé la URL o termine; si no, `waiting` pasado `loginUrlWaitMs`. */
+  function settle(run: LoginRun): Promise<TailscaleLoginResult> {
+    return new Promise((resolve) => {
+      const check = (): boolean => {
+        if (run.url) resolve({ kind: 'url', url: run.url })
+        else if (run.final) resolve(run.final)
+        else return false
+        return true
+      }
+      if (check()) return
+      const timer = setTimeout(() => {
+        run.changed.delete(listener)
+        resolve({ kind: 'waiting' })
+      }, loginUrlWaitMs)
+      timer.unref?.()
+      const listener = (): void => {
+        if (!check()) return
+        clearTimeout(timer)
+        run.changed.delete(listener)
+      }
+      run.changed.add(listener)
+    })
+  }
+
   return {
     findCli,
+    async login() {
+      const cli = findCli()
+      if (!cli) return { kind: 'not-installed' }
+      if (!current || current.final) current = startLogin(cli)
+      return settle(current)
+    },
     async status() {
       const cli = findCli()
       if (!cli) return { kind: 'not-installed' }

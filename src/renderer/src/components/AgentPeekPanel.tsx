@@ -2,10 +2,12 @@ import { useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore } from '@renderer/state/store'
 import { seenState } from '@renderer/lib/agentState'
+import { findAgent } from '@renderer/lib/machines'
 import { peekBody, placePeek, type PeekSide } from '@renderer/lib/peek'
 import { VoiceButton } from './VoiceButton'
 
 interface AgentPeekPanelProps {
+  /** Clave del agente (`agentKey`). */
   agentId: string
   /** Elemento junto al que se coloca. */
   anchor: HTMLElement
@@ -33,7 +35,7 @@ export function AgentPeekPanel({
   width = 360,
   maxHeight = 440
 }: AgentPeekPanelProps): React.JSX.Element | null {
-  const agent = useStore((s) => s.agents.find((a) => a.record.id === agentId))
+  const agent = useStore((s) => findAgent(s.agents, agentId))
   const exists = agent !== undefined
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
 
@@ -77,7 +79,7 @@ export function AgentPeekPanel({
 }
 
 function PeekContent({ agentId }: { agentId: string }): React.JSX.Element | null {
-  const agent = useStore((s) => s.agents.find((a) => a.record.id === agentId))
+  const agent = useStore((s) => findAgent(s.agents, agentId))
   const seenSince = useStore((s) => s.seenDone[agentId])
   const [expanded, setExpanded] = useState(false)
   if (!agent) return null

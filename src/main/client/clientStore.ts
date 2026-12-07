@@ -1,6 +1,9 @@
 // Lo que guarda el visor de esta instalación en `<userData>/client.json`: sus preferencias (tema, sonido, volumen y
 // aviso de versiones), su `deviceId` y las marcas de lo que ya se le enseñó (el aviso de «tus agentes siguen» al
-// cerrar con trabajo vivo).
+// cerrar con trabajo vivo y el de «Arrancar con el sistema» a quien actualiza).
+//
+// Al abrirlo se sabe si es una instalación nueva (ni `client.json` ni `orquesta.json`), una actualización desde una
+// versión sin `client.json` (solo `orquesta.json`) o un visor que ya tenía el suyo (`installKind`).
 //
 // Migración: la primera vez (sin `client.json`) se copian las preferencias del `orquesta.json` de siempre. Solo se
 // lee: su dueño es el anfitrión, y las preferencias se quedan también allí para poder volver a una versión anterior.
@@ -26,9 +29,17 @@ const SAVE_DEBOUNCE_MS = 200
 export interface ClientMarks {
   /** Ya se avisó, al cerrar la ventana con trabajo vivo, de que los agentes siguen en segundo plano. */
   backgroundNoticeShown: boolean
+  /** Ya contestó (o decidió en Ajustes) a «Arrancar con el sistema»: el aviso no vuelve a salir. */
+  autostartOfferAnswered: boolean
 }
 
-export const DEFAULT_CLIENT_MARKS: ClientMarks = { backgroundNoticeShown: false }
+export const DEFAULT_CLIENT_MARKS: ClientMarks = { backgroundNoticeShown: false, autostartOfferAnswered: false }
+
+/**
+ * De dónde viene este visor: `new` (primera vez en esta carpeta de datos), `upgrade` (venía de una versión sin
+ * `client.json`: había `orquesta.json`) o `existing` (ya tenía su `client.json`).
+ */
+export type InstallKind = 'new' | 'upgrade' | 'existing'
 
 const DeviceIdSchema = z.uuid()
 
@@ -38,7 +49,10 @@ function asRecord(raw: unknown): Record<string, unknown> | null {
 
 function normalizeMarks(raw: unknown): ClientMarks {
   const src = asRecord(raw) ?? {}
-  return { backgroundNoticeShown: src['backgroundNoticeShown'] === true }
+  return {
+    backgroundNoticeShown: src['backgroundNoticeShown'] === true,
+    autostartOfferAnswered: src['autostartOfferAnswered'] === true
+  }
 }
 
 function timestampForFile(date: Date): string {
@@ -64,6 +78,15 @@ export async function readLegacyClientPrefs(userDataDir: string): Promise<Client
   }
 }
 
+async function fileExists(file: string): Promise<boolean> {
+  try {
+    await fs.access(file)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export interface ClientStoreOptions {
   now?: () => Date
 }
@@ -78,11 +101,16 @@ export class ClientStore {
   private saving: Promise<void> = Promise.resolve()
   readonly file: string
 
+  /** De dónde viene este visor (ver `InstallKind`), según lo que había al abrirlo. */
+  readonly installKind: InstallKind
+
   private constructor(
     file: string,
-    data: { deviceId: string; prefs: ClientPrefs; marks: ClientMarks; extra: Record<string, unknown> }
+    data: { deviceId: string; prefs: ClientPrefs; marks: ClientMarks; extra: Record<string, unknown> },
+    installKind: InstallKind
   ) {
     this.file = file
+    this.installKind = installKind
     this.deviceIdValue = data.deviceId
     this.prefs = data.prefs
     this.marks = data.marks
@@ -117,12 +145,17 @@ export class ClientStore {
 
     if (!parsed) {
       await fs.mkdir(userDataDir, { recursive: true })
-      const store = new ClientStore(file, {
-        deviceId: randomUUID(),
-        prefs: await readLegacyClientPrefs(userDataDir),
-        marks: { ...DEFAULT_CLIENT_MARKS },
-        extra: {}
-      })
+      const upgrade = await fileExists(join(userDataDir, STORE_FILE))
+      const store = new ClientStore(
+        file,
+        {
+          deviceId: randomUUID(),
+          prefs: await readLegacyClientPrefs(userDataDir),
+          marks: { ...DEFAULT_CLIENT_MARKS },
+          extra: {}
+        },
+        upgrade ? 'upgrade' : 'new'
+      )
       await store.saveNow()
       return store
     }
@@ -131,7 +164,7 @@ export class ClientStore {
     const deviceId = DeviceIdSchema.safeParse(rawDeviceId).success ? (rawDeviceId as string) : randomUUID()
     const prefs = normalizeClientPrefs(rawPrefs)
     const marks = normalizeMarks(rawMarks)
-    const store = new ClientStore(file, { deviceId, prefs, marks, extra })
+    const store = new ClientStore(file, { deviceId, prefs, marks, extra }, 'existing')
     // Si algo no valía (o faltaba), se deja el archivo completo.
     const complete =
       deviceId === rawDeviceId &&
@@ -165,6 +198,13 @@ export class ClientStore {
   markBackgroundNoticeShown(): void {
     if (this.marks.backgroundNoticeShown) return
     this.marks = { ...this.marks, backgroundNoticeShown: true }
+    this.scheduleSave()
+  }
+
+  /** Apunta que ya se contestó (o se decidió en Ajustes) a «Arrancar con el sistema». */
+  markAutostartOfferAnswered(): void {
+    if (this.marks.autostartOfferAnswered) return
+    this.marks = { ...this.marks, autostartOfferAnswered: true }
     this.scheduleSave()
   }
 

@@ -3,7 +3,7 @@
 import { basename } from 'node:path'
 import { app, nativeImage, Notification } from 'electron'
 import type { BrowserWindow } from 'electron'
-import type { AgentAlertKind, AgentInfo } from '@shared/types'
+import type { AgentAlertKind, AgentInfo, AgentRef } from '@shared/types'
 
 /** `setAppUserModelId`: sin él, Windows no muestra las notificaciones ni enlaza el clic. */
 export function appUserModelId(isPackaged: boolean, execPath: string): string {
@@ -29,7 +29,7 @@ export function badgeDescription(count: number): string {
 export interface NotifierDeps {
   getWindow(): BrowserWindow | null
   /** Pide al renderer que active el agente (clic en la notificación). */
-  focusAgent(agentId: string): void
+  focusAgent(target: AgentRef): void
   platform?: NodeJS.Platform
 }
 
@@ -53,8 +53,8 @@ export class Notifier {
     return !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused()
   }
 
-  /** Aviso de un agente. Solo actúa si la ventana no tiene el foco. */
-  alert(info: AgentInfo, kind: AgentAlertKind): void {
+  /** Aviso de un agente de esa máquina. Solo actúa si la ventana no tiene el foco. */
+  alert(info: AgentInfo, kind: AgentAlertKind, machineId: string): void {
     const win = this.deps.getWindow()
     if (this.hasFocus(win)) return
     if (kind === 'attention' && win && !win.isDestroyed()) win.flashFrame(true)
@@ -73,7 +73,7 @@ export class Notifier {
         w.show()
         w.focus()
       }
-      this.deps.focusAgent(info.record.id)
+      this.deps.focusAgent({ machineId, agentId: info.record.id })
     })
     n.on('close', release)
     n.on('failed', release)

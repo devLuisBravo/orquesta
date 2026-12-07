@@ -172,7 +172,10 @@ describe('cuenta e instalación', () => {
 
 const T1 = '2026-01-01T10:00:00.000Z'
 const T2 = '2026-01-01T11:00:00.000Z'
-const ag = (id: string, activity: AgentActivity, activitySince = T1, status: AgentStatus = 'running') => ({
+/** Clave del agente `id` de la máquina de prueba. */
+const k = (id: string, machineId = 'm'): string => `${machineId}|${id}`
+const ag = (id: string, activity: AgentActivity, activitySince = T1, status: AgentStatus = 'running', machineId = 'm') => ({
+  machineId,
   record: { id },
   runtime: { status, activity, activitySince }
 })
@@ -183,20 +186,20 @@ describe('displayState (terminado sin ver y visto)', () => {
   })
 
   it('visto solo si la marca es de ese mismo terminado', () => {
-    expect(displayState(ag('a', 'done', T1), { a: T1 })).toBe('seen')
-    expect(displayState(ag('a', 'done', T2), { a: T1 })).toBe('done')
+    expect(displayState(ag('a', 'done', T1), { [k('a')]: T1 })).toBe('seen')
+    expect(displayState(ag('a', 'done', T2), { [k('a')]: T1 })).toBe('done')
   })
 
   it('la marca no afecta a otros estados', () => {
-    expect(displayState(ag('a', 'working', T1), { a: T1 })).toBe('working')
-    expect(displayState(ag('a', 'done', T1, 'closed'), { a: T1 })).toBe('closed')
+    expect(displayState(ag('a', 'working', T1), { [k('a')]: T1 })).toBe('working')
+    expect(displayState(ag('a', 'done', T1, 'closed'), { [k('a')]: T1 })).toBe('closed')
   })
 })
 
 describe('markSeen', () => {
   it('marca el terminado actual y devuelve el mismo objeto si no cambia', () => {
     const seen = markSeen({}, ag('a', 'done', T1))
-    expect(seen).toEqual({ a: T1 })
+    expect(seen).toEqual({ [k('a')]: T1 })
     expect(markSeen(seen, ag('a', 'done', T1))).toBe(seen)
   })
 
@@ -210,30 +213,37 @@ describe('markSeen', () => {
 describe('seenAfterChange', () => {
   it('recibir el foco marca como visto (aunque la ventana no tenga el foco)', () => {
     const agents = [ag('a', 'done'), ag('b', 'done')]
-    expect(seenAfterChange({}, { activeAgentId: 'b', agents }, { activeAgentId: 'a', agents }, false)).toEqual({ a: T1 })
+    expect(seenAfterChange({}, { activeAgentId: k('b'), agents }, { activeAgentId: k('a'), agents }, false)).toEqual({ [k('a')]: T1 })
   })
 
   it('terminar con el foco y la ventana enfocada: visto', () => {
-    const prev = { activeAgentId: 'a', agents: [ag('a', 'working')] }
-    const next = { activeAgentId: 'a', agents: [ag('a', 'done', T2)] }
-    expect(seenAfterChange({}, prev, next, true)).toEqual({ a: T2 })
+    const prev = { activeAgentId: k('a'), agents: [ag('a', 'working')] }
+    const next = { activeAgentId: k('a'), agents: [ag('a', 'done', T2)] }
+    expect(seenAfterChange({}, prev, next, true)).toEqual({ [k('a')]: T2 })
   })
 
   it('terminar con la ventana en segundo plano o en otro panel: sin ver', () => {
-    const prev = { activeAgentId: 'a', agents: [ag('a', 'working'), ag('b', 'working')] }
-    const next = { activeAgentId: 'a', agents: [ag('a', 'done', T2), ag('b', 'done', T2)] }
+    const prev = { activeAgentId: k('a'), agents: [ag('a', 'working'), ag('b', 'working')] }
+    const next = { activeAgentId: k('a'), agents: [ag('a', 'done', T2), ag('b', 'done', T2)] }
     expect(seenAfterChange({}, prev, next, false)).toEqual({})
-    expect(seenAfterChange({}, { ...prev, activeAgentId: 'a' }, next, true)).toEqual({ a: T2 })
+    expect(seenAfterChange({}, { ...prev, activeAgentId: k('a') }, next, true)).toEqual({ [k('a')]: T2 })
   })
 
   it('un cambio cualquiera con un terminado ya en foco no lo marca (terminó en segundo plano)', () => {
-    const prev = { activeAgentId: 'a', agents: [ag('a', 'done', T1)] }
-    const next = { activeAgentId: 'a', agents: [ag('a', 'done', T1), ag('b', 'idle')] }
+    const prev = { activeAgentId: k('a'), agents: [ag('a', 'done', T1)] }
+    const next = { activeAgentId: k('a'), agents: [ag('a', 'done', T1), ag('b', 'idle')] }
     expect(seenAfterChange({}, prev, next, true)).toEqual({})
   })
 
+  it('el mismo id en dos máquinas son dos agentes', () => {
+    const seen = markSeen({}, ag('a', 'done', T1, 'running', 'm1'))
+    expect(seen).toEqual({ [k('a', 'm1')]: T1 })
+    expect(displayState(ag('a', 'done', T1, 'running', 'm1'), seen)).toBe('seen')
+    expect(displayState(ag('a', 'done', T1, 'running', 'm2'), seen)).toBe('done')
+  })
+
   it('un terminado nuevo vuelve a estar sin ver', () => {
-    const seen = { a: T1 }
+    const seen = { [k('a')]: T1 }
     expect(displayState(ag('a', 'done', T2), seen)).toBe('done')
   })
 })

@@ -5,6 +5,7 @@ import { baseName } from '@renderer/lib/format'
 import { spaceOfProject } from '@renderer/lib/paths'
 import { useNow } from '@renderer/lib/clock'
 import { conversationGone } from '@renderer/lib/history'
+import { agentKey, findAgent, isMachineOffline, machineKey, showMachineGroups } from '@renderer/lib/machines'
 import type { RightTab } from '@renderer/lib/uiMemory'
 import { GearIcon, RobotIcon, ServerIcon } from '../icons'
 import { NewAgentButton } from '../NewAgentButton'
@@ -15,6 +16,7 @@ import { SettingsSectionList } from '../settings/SettingsSectionList'
 import { RepoAccountPicker } from '../accounts/RepoAccountPicker'
 import { NewAgentAccountLine } from '../accounts/NewAgentAccountLine'
 import { agentAccount, accountChipTitle } from '@renderer/lib/account'
+import { MachineLabel } from '../MachineBadge'
 
 const TABS: { id: RightTab; label: string; Icon: typeof GearIcon }[] = [
   { id: 'agents', label: 'Agentes', Icon: RobotIcon },
@@ -31,12 +33,14 @@ const AgentCardItem = memo(function AgentCardItem({
   agentId,
   multiple
 }: {
+  /** Clave del agente (`agentKey`). */
   agentId: string
   /** Hay más de un agente en el proyecto («abrir al lado»). */
   multiple: boolean
 }): React.JSX.Element | null {
-  const agent = useStore((s) => s.agents.find((a) => a.record.id === agentId))
-  const active = useStore((s) => s.activeAgentId === agentId)
+  const agent = useStore((s) => findAgent(s.agents, agentId))
+  const active = useStore((s) => s.activeAgentKey === agentId)
+  const local = useStore((s) => agent?.machineId === s.localMachineId)
   const shown = useStore((s) => selectedLayout(s).panes.some((p) => p.kind === 'agent' && p.id === agentId))
   const showInFocused = useStore((s) => s.showInFocused)
   const openBeside = useStore((s) => s.openBeside)
@@ -46,8 +50,8 @@ const AgentCardItem = memo(function AgentCardItem({
   const accounts = useStore((s) => s.accounts)
   const now = useNow()
   if (!agent) return null
-  // El chip de la cuenta solo aporta con más de una cuenta.
-  const account = accounts && accounts.accounts.length > 1 ? agentAccount(accounts, agent.record) : null
+  // El chip de la cuenta solo aporta con más de una cuenta (y las cuentas son de esta máquina).
+  const account = local && accounts && accounts.accounts.length > 1 ? agentAccount(accounts, agent.record) : null
   return (
     <AgentCard
       agent={agent}
@@ -68,26 +72,47 @@ const AgentCardItem = memo(function AgentCardItem({
 export function RightPanel(): React.JSX.Element {
   const tab = useStore((s) => s.rightTab)
   const setTab = useStore((s) => s.setRightTab)
-  const selectedProjectPath = useStore((s) => s.selectedProjectPath)
+  const selected = useStore((s) => s.selectedProject)
+  const selectedProjectPath = selected?.path ?? null
   const projects = useStore((s) => s.projects)
-  const windows = useStore((s) => s.isWindows())
-  // Solo los ids (en orden de apertura): cada tarjeta se suscribe a su agente.
+  const windows = useStore((s) => (selected ? s.windowsOf(selected.machineId) : s.isWindows()))
+  // Solo las claves (en orden de apertura): cada tarjeta se suscribe a su agente.
   const agentIds = useStore(
-    useShallow((s) =>
-      s.selectedProjectPath ? agentsOfProject(s.agents, s.selectedProjectPath, windows).map((a) => a.record.id) : []
-    )
+    useShallow((s) => (s.selectedProject ? agentsOfProject(s.agents, s.selectedProject, windows).map(agentKey) : []))
   )
   const spaces = useStore((s) => s.spaces)
+  const machines = useStore((s) => s.machines)
+  const localMachineId = useStore((s) => s.localMachineId)
+  const now = useNow()
 
-  const project = projects.find((p) => p.path === selectedProjectPath)
+  const project = projects.find((p) => p.machineId === selected?.machineId && p.path === selectedProjectPath)
   const projectName = project?.name ?? (selectedProjectPath ? baseName(selectedProjectPath) : null)
   // Space del proyecto (el que lo tiene como externo o el más interior que lo contiene): «self / orquesta», con el space atenuado.
-  const space = selectedProjectPath ? spaceOfProject(spaces, selectedProjectPath, windows) : null
+  const space = selected
+    ? spaceOfProject(
+        spaces.filter((s) => s.machineId === selected.machineId),
+        selected.path,
+        windows
+      )
+    : null
+  // La máquina del repo, solo si no es este equipo (y hay más de una).
+  const machine =
+    selected && selected.machineId !== localMachineId && showMachineGroups(machines)
+      ? (machines.find((m) => m.machineId === selected.machineId) ?? null)
+      : null
+  const offline = isMachineOffline(machine ?? undefined)
+  const local = selected?.machineId === localMachineId
+  const projectKey = selected ? machineKey(selected.machineId, selected.path) : null
 
   return (
     <aside className="surface flex w-72 shrink-0 flex-col border-l border-line bg-panel">
       <div className="shrink-0 px-3.5 pt-3.5 pb-2.5">
         <div className="section-label">Repositorio</div>
+        {machine && (
+          <div className="mt-1">
+            <MachineLabel machine={machine} now={now} />
+          </div>
+        )}
         <div
           className={`mt-1.5 truncate text-[13px] ${projectName ? 'text-fg' : 'text-dim'}`}
           title={selectedProjectPath ?? undefined}
@@ -126,26 +151,31 @@ export function RightPanel(): React.JSX.Element {
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {tab === 'server' &&
-          (selectedProjectPath ? (
+          (selected ? (
             <ServerPanel
-              key={selectedProjectPath}
-              projectPath={selectedProjectPath}
-              projectName={projectName ?? baseName(selectedProjectPath)}
+              key={projectKey}
+              project={selected}
+              projectName={projectName ?? baseName(selected.path)}
+              disabled={offline}
             />
           ) : (
             <PickProject />
           ))}
         {tab === 'settings' &&
-          (selectedProjectPath ? (
+          (selected ? (
             <>
-              <RepoAccountPicker key={`account:${selectedProjectPath}`} projectPath={selectedProjectPath} />
-              <SettingsSectionList key={selectedProjectPath} projectPath={selectedProjectPath} />
+              {local && <RepoAccountPicker key={`account:${selected.path}`} projectPath={selected.path} />}
+              {offline ? (
+                <p className="p-3 text-dim">Sin conexión con esta máquina.</p>
+              ) : (
+                <SettingsSectionList key={projectKey} project={selected} />
+              )}
             </>
           ) : (
             <PickProject />
           ))}
         {tab === 'agents' &&
-          (!selectedProjectPath ? (
+          (!selected ? (
             <PickProject />
           ) : (
             <>
@@ -160,14 +190,14 @@ export function RightPanel(): React.JSX.Element {
                   ))}
                 </ul>
               )}
-              <ProjectHistory projectPath={selectedProjectPath} />
+              <ProjectHistory project={selected} disabled={offline} />
             </>
           ))}
       </div>
 
       <div className="shrink-0 border-t border-line p-3">
-        <NewAgentButton projectPath={selectedProjectPath} wide />
-        <NewAgentAccountLine projectPath={selectedProjectPath} className="mt-1.5" />
+        <NewAgentButton project={selected} wide disabled={offline} />
+        {(local || !selected) && <NewAgentAccountLine projectPath={selectedProjectPath} className="mt-1.5" />}
       </div>
     </aside>
   )

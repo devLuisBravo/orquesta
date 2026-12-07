@@ -8,10 +8,14 @@ import { existsSync, mkdirSync, readFileSync, rmSync, mkdtempSync, realpathSync,
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
+import { connect as connectSocket } from 'node:net'
 import treeKill from 'tree-kill'
 import { HOST_LOCAL_INVOKE } from '@shared/ipc'
+import { PROTOCOL } from '@shared/protocol'
+import type { HostMessage, PairedMessage } from '@shared/protocol'
 import { MachineConnection } from '../src/main/client/machineConnection'
 import { pidAlive, readHostLock, readLocalToken } from '../src/main/host/hostLock'
+import { CLIENT_FRAME_MAX_BYTES, encodeFrame, FrameDecoder, HOST_FRAME_MAX_BYTES } from '../src/main/net/framing'
 
 const require = createRequire(__filename)
 /** Electron de `node_modules` (el mismo que lanza la app en los e2e y, con `ELECTRON_RUN_AS_NODE`, el anfitrión). */
@@ -171,8 +175,9 @@ export interface Launched {
 
 /**
  * Entorno de la app (y del anfitrión) en los e2e: sin variables `CLAUDE*` ni `ELECTRON_RUN_AS_NODE`, con el `claude`
- * falso delante en el PATH y su registro. `extraEnv` va después de quitar las `CLAUDE*` (p. ej. un
- * `CLAUDE_CONFIG_DIR` temporal).
+ * falso delante en el PATH y su registro, y sin tocar nunca el arranque con Windows (`ORQUESTA_AUTOSTART=off`: la
+ * clave Run registraría un Electron de desarrollo con un perfil temporal). `extraEnv` va después de quitar las
+ * `CLAUDE*` (p. ej. un `CLAUDE_CONFIG_DIR` temporal).
  */
 export function appEnv(env: Env, extraEnv: Record<string, string> = {}): Record<string, string> {
   const clean: Record<string, string> = {}
@@ -187,6 +192,7 @@ export function appEnv(env: Env, extraEnv: Record<string, string> = {}): Record<
   clean[pathKey] = [FAKE_CLAUDE_DIR, ...others].join(delimiter)
   clean.FAKE_CLAUDE_LOG = env.claudeLog
   Object.assign(clean, extraEnv)
+  clean.ORQUESTA_AUTOSTART = 'off'
   delete clean.ELECTRON_RUN_AS_NODE
   return clean
 }
@@ -244,4 +250,32 @@ export function claudeInputs(env: Env): string[] {
       ? [entry.input]
       : []
   )
+}
+
+/** Tailscale falso de los e2e (`ORQUESTA_TAILSCALE_CLI`): da 127.0.0.1 como IP de Tailscale. */
+export const FAKE_TAILSCALE = join(__dirname, 'fixtures', 'fake-tailscale', 'fake-tailscale.mjs')
+
+/** Lo que hará otro equipo con un código: `pair` por TCP y, si vale, `paired` con su token (y el anfitrión cierra). */
+export function pairOverTcp(
+  port: number,
+  fields: { code: string; deviceId: string; deviceName: string; kind: 'desktop' | 'web' }
+): Promise<PairedMessage> {
+  return new Promise((resolve, reject) => {
+    const socket = connectSocket({ host: '127.0.0.1', port })
+    const decoder = new FrameDecoder({ maxBytes: HOST_FRAME_MAX_BYTES })
+    socket.once('connect', () =>
+      socket.write(
+        encodeFrame({ t: 'pair', protocol: PROTOCOL, minProtocol: PROTOCOL, ...fields }, { maxBytes: CLIENT_FRAME_MAX_BYTES })
+      )
+    )
+    socket.on('data', (chunk: Buffer) =>
+      decoder.push(chunk, (raw) => {
+        const message = raw as HostMessage
+        if (message.t === 'paired') resolve(message)
+        else if (message.t === 'fail') reject(new Error(`${message.code}: ${message.message}`))
+      })
+    )
+    socket.on('error', reject)
+    socket.on('close', () => reject(new Error('El anfitrión cerró sin responder al emparejamiento.')))
+  })
 }

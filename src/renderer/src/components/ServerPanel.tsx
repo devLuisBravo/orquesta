@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import type { DevServerInfo, DevServerSuggestion } from '@shared/types'
+import type { DevServerSuggestion } from '@shared/types'
 import { selectedLayout, useStore } from '@renderer/state/store'
-import { errorMessage, getApi } from '@renderer/lib/api'
+import { errorMessage, machineApi } from '@renderer/lib/api'
+import { serverKey, type MachineServer, type ProjectRef } from '@renderer/lib/machines'
 import { samePath } from '@renderer/lib/paths'
 import { isServerActive, SERVER_STYLE } from '@renderer/lib/servers'
 import { emptyServerForm, formFromConfig, formFromSuggestion, type ServerFormValues } from '@renderer/lib/serverForm'
@@ -9,16 +10,16 @@ import { useServerLogTail } from '@renderer/lib/serverLogs'
 import { PlusIcon } from './icons'
 import { ServerFormDialog } from './dialogs/ServerFormDialog'
 
-/** Levanta y, si arrancó, abre sus logs en un panel al lado (no sustituye al agente que se ve). */
-async function startAndShow(serverId: string): Promise<void> {
+/** Levanta (por su clave) y, si arrancó, abre sus logs en un panel al lado (no sustituye al agente que se ve). */
+async function startAndShow(key: string): Promise<void> {
   const store = useStore.getState()
-  await store.startServer(serverId)
-  const info = useStore.getState().servers.find((s) => s.config.id === serverId)
-  if (info && isServerActive(info.runtime.status)) store.openBeside({ kind: 'server', id: serverId })
+  await store.startServer(key)
+  const info = useStore.getState().servers.find((s) => serverKey(s) === key)
+  if (info && isServerActive(info.runtime.status)) store.openBeside({ kind: 'server', id: key })
 }
 
 /** Últimas líneas de la salida, en vivo mientras arranca o está arriba; se conservan si termina en error. */
-function MiniLog({ serverId, lines }: { serverId: string; lines: string[] }): React.JSX.Element {
+function MiniLog({ serverId, lines }: { /** Clave del servidor. */ serverId: string; lines: string[] }): React.JSX.Element {
   const showInFocused = useStore((s) => s.showInFocused)
   return (
     <div className="mt-1.5 ml-4">
@@ -51,7 +52,7 @@ function ServerItem({
   viewing,
   onEdit
 }: {
-  server: DevServerInfo
+  server: MachineServer
   viewing: boolean
   onEdit(): void
 }): React.JSX.Element {
@@ -61,12 +62,13 @@ function ServerItem({
   const deleteServer = useStore((s) => s.deleteServer)
   const showServerLogs = useStore((s) => s.showServerLogs)
   const { config, runtime } = server
+  const key = serverKey(server)
   const style = SERVER_STYLE[runtime.status]
   const active = isServerActive(runtime.status)
   const stopping = runtime.status === 'stopping'
   const failed = runtime.status === 'error'
   const liveLog = runtime.status === 'starting' || runtime.status === 'up'
-  const logLines = useServerLogTail(config.id, liveLog || failed)
+  const logLines = useServerLogTail(key, liveLog || failed)
   const showMiniLog = liveLog || (failed && logLines.length > 0)
 
   return (
@@ -87,24 +89,24 @@ function ServerItem({
       {runtime.errorMessage && (
         <div className="mt-1 pl-4 text-[11px] break-words text-status-error select-text">{runtime.errorMessage}</div>
       )}
-      {showMiniLog && <MiniLog serverId={config.id} lines={logLines} />}
+      {showMiniLog && <MiniLog serverId={key} lines={logLines} />}
       <div className="mt-1.5 flex flex-wrap gap-0.5 pl-3">
         {active ? (
           <>
-            <button type="button" className={actionClass} disabled={stopping} onClick={() => void stopServer(config.id)}>
+            <button type="button" className={actionClass} disabled={stopping} onClick={() => void stopServer(key)}>
               Parar
             </button>
             <button
               type="button"
               className={actionClass}
               disabled={stopping}
-              onClick={() => void restartServer(config.id)}
+              onClick={() => void restartServer(key)}
             >
               Reiniciar
             </button>
           </>
         ) : (
-          <button type="button" className={actionClass} onClick={() => void startAndShow(config.id)}>
+          <button type="button" className={actionClass} onClick={() => void startAndShow(key)}>
             Levantar
           </button>
         )}
@@ -113,12 +115,12 @@ function ServerItem({
             type="button"
             className={actionClass}
             disabled={runtime.status !== 'up'}
-            onClick={() => void openServer(config.id)}
+            onClick={() => void openServer(key)}
           >
             Abrir
           </button>
         )}
-        <button type="button" className={actionClass} onClick={() => showServerLogs(config.id)}>
+        <button type="button" className={actionClass} onClick={() => showServerLogs(key)}>
           Logs
         </button>
         <button type="button" className={actionClass} disabled={stopping} onClick={onEdit}>
@@ -128,7 +130,7 @@ function ServerItem({
           type="button"
           className={`${actionClass} hover:text-danger`}
           disabled={stopping}
-          onClick={() => void deleteServer(config.id)}
+          onClick={() => void deleteServer(key)}
         >
           Borrar
         </button>
@@ -142,11 +144,11 @@ function ServerItem({
  * y abre los logs). Si hay varias, se puede elegir otra; si no hay ninguna, «Añadir manualmente».
  */
 function QuickStart({
-  projectPath,
+  project,
   detect,
   onAddManually
 }: {
-  projectPath: string
+  project: ProjectRef
   detect: DetectState
   onAddManually(): void
 }): React.JSX.Element {
@@ -186,15 +188,15 @@ function QuickStart({
     setBusy(true)
     setError(null)
     try {
-      const info = await saveServer({
-        projectPath,
+      const info = await saveServer(project.machineId, {
+        projectPath: project.path,
         name: picked.name,
         command: picked.command,
         cwd: picked.cwd,
         port: picked.port,
         env: {}
       })
-      await startAndShow(info.config.id)
+      await startAndShow(serverKey(info))
     } catch (err) {
       // Solo puede fallar el guardado: los fallos al levantar ya van a `notice`.
       setError(errorMessage(err))
@@ -257,23 +259,29 @@ type DetectState =
 
 /** Pestaña «Servidor» del panel derecho: servidores del proyecto seleccionado. */
 export function ServerPanel({
-  projectPath,
-  projectName
+  project,
+  projectName,
+  disabled = false
 }: {
-  projectPath: string
+  project: ProjectRef
   projectName: string
+  /** Su máquina no está conectada: no se puede hacer nada. */
+  disabled?: boolean
 }): React.JSX.Element {
+  const { machineId, path: projectPath } = project
   const allServers = useStore((s) => s.servers)
   const layout = useStore(selectedLayout)
-  const windows = useStore((s) => s.isWindows())
+  const windows = useStore((s) => s.windowsOf(machineId))
   const [form, setForm] = useState<{ values: ServerFormValues; running: boolean } | null>(null)
   const [detect, setDetect] = useState<DetectState>({ status: 'idle' })
-  const servers = allServers.filter((s) => samePath(s.config.projectPath, projectPath, windows))
+  const servers = allServers.filter(
+    (s) => s.machineId === machineId && samePath(s.config.projectPath, projectPath, windows)
+  )
 
   async function runDetect(): Promise<void> {
     setDetect({ status: 'loading' })
     try {
-      setDetect({ status: 'done', suggestions: await getApi().servers.detect(projectPath) })
+      setDetect({ status: 'done', suggestions: await machineApi(machineId).servers.detect(projectPath) })
     } catch (err) {
       setDetect({ status: 'error', message: errorMessage(err) })
     }
@@ -283,9 +291,9 @@ export function ServerPanel({
   const empty = servers.length === 0
   // Mientras llega, `idle` se muestra como «Buscando…».
   useEffect(() => {
-    if (!empty) return
+    if (!empty || disabled) return
     let cancelled = false
-    getApi()
+    machineApi(machineId)
       .servers.detect(projectPath)
       .then((suggestions) => {
         if (!cancelled) setDetect({ status: 'done', suggestions })
@@ -296,16 +304,19 @@ export function ServerPanel({
     return () => {
       cancelled = true
     }
-  }, [empty, projectPath])
+  }, [empty, disabled, machineId, projectPath])
 
   const addManually = (): void => setForm({ values: emptyServerForm(), running: false })
+
+  if (disabled) return <p className="p-3 text-dim">Sin conexión con esta máquina.</p>
 
   if (empty) {
     return (
       <div className="flex flex-col gap-1.5 p-2">
-        <QuickStart projectPath={projectPath} detect={detect} onAddManually={addManually} />
+        <QuickStart project={project} detect={detect} onAddManually={addManually} />
         {form && (
           <ServerFormDialog
+            machineId={machineId}
             projectPath={projectPath}
             projectName={projectName}
             initial={form.values}
@@ -321,9 +332,9 @@ export function ServerPanel({
     <div className="flex flex-col gap-1.5 p-2">
       {servers.map((server) => (
           <ServerItem
-            key={server.config.id}
+            key={serverKey(server)}
             server={server}
-            viewing={layout.panes.some((p) => p.kind === 'server' && p.id === server.config.id)}
+            viewing={layout.panes.some((p) => p.kind === 'server' && p.id === serverKey(server))}
             onEdit={() =>
               setForm({ values: formFromConfig(server.config), running: isServerActive(server.runtime.status) })
             }
@@ -386,6 +397,7 @@ export function ServerPanel({
 
       {form && (
         <ServerFormDialog
+          machineId={machineId}
           projectPath={projectPath}
           projectName={projectName}
           initial={form.values}

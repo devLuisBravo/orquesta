@@ -10,7 +10,8 @@ import { slugify, uniqueSlug, worktreeBranch } from '@shared/slug'
 import { agentsOfProject, useStore } from '@renderer/state/store'
 import { agentDefaults, AGENT_TITLE_MAX, defaultWorktree } from '@renderer/lib/newAgent'
 import { isolationToSave } from '@renderer/lib/agentDefaults'
-import { errorMessage, getApi } from '@renderer/lib/api'
+import { errorMessage, machineApi } from '@renderer/lib/api'
+import { agentKey, type ProjectRef } from '@renderer/lib/machines'
 import { getLastTerminalSize } from '@renderer/lib/terminalBus'
 import {
   BASE_SOURCE_LABELS,
@@ -84,11 +85,12 @@ function KindOption({
   )
 }
 
-export function NewAgentDialog({ projectPath }: { projectPath: string }): React.JSX.Element {
+export function NewAgentDialog({ project: target }: { project: ProjectRef }): React.JSX.Element {
+  const { machineId, path: projectPath } = target
   const closeNewAgent = useStore((s) => s.closeNewAgent)
   const launchAgent = useStore((s) => s.launchAgent)
   const updateHostSettings = useStore((s) => s.updateHostSettings)
-  const project = useStore((s) => s.projects.find((p) => p.path === projectPath))
+  const project = useStore((s) => s.projects.find((p) => p.machineId === machineId && p.path === projectPath))
   const projectName = project?.name ?? baseName(projectPath)
 
   const [inspection, setInspection] = useState<ProjectInspection | null>(null)
@@ -97,15 +99,15 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
   // Valores por defecto (los mismos que el lanzamiento con un clic), calculados al abrir.
   const [projectAgents] = useState(() => {
     const state = useStore.getState()
-    return agentsOfProject(state.agents, projectPath, state.isWindows()).map((a) => a.record)
+    return agentsOfProject(state.agents, target, state.windowsOf(machineId)).map((a) => a.record)
   })
   // Predeterminados de la app al abrir (Ajustes de la app → Nuevos agentes).
   const [prefs] = useState(() => useStore.getState().hostSettings.agentDefaults)
   // Colores de los agentes vivos de los demás proyectos, fijados al abrir para que el color aleatorio no cambie.
   const [usedElsewhere] = useState(() => {
     const state = useStore.getState()
-    const own = new Set(agentsOfProject(state.agents, projectPath, state.isWindows()).map((a) => a.record.id))
-    return state.agents.filter((a) => isAlive(a.runtime.status) && !own.has(a.record.id)).map((a) => agentColor(a.record))
+    const own = new Set(agentsOfProject(state.agents, target, state.windowsOf(machineId)).map(agentKey))
+    return state.agents.filter((a) => isAlive(a.runtime.status) && !own.has(agentKey(a))).map((a) => agentColor(a.record))
   })
   const [initial] = useState(() => agentDefaults(null, projectAgents, prefs, usedElsewhere))
   const [title, setTitle] = useState(initial.title)
@@ -121,10 +123,11 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
   const [saveAsDefault, setSaveAsDefault] = useState(false)
   const [launching, setLaunching] = useState(false)
   const [launchError, setLaunchError] = useState<string | null>(null)
-  // Cuenta (fija desde que se crea): por defecto, la que resuelve la cascada (repo > space > global).
-  const accountsState = useStore((s) => s.accounts)
-  const spaces = useStore((s) => s.spaces)
-  const windows = useStore((s) => s.isWindows())
+  // Cuenta (fija desde que se crea): por defecto, la que resuelve la cascada (repo > space > global). Las cuentas son
+  // de esta máquina: en un repo de otra no se elige.
+  const accountsState = useStore((s) => (machineId === s.localMachineId ? s.accounts : null))
+  const spaces = useStore((s) => s.spaces).filter((sp) => sp.machineId === machineId)
+  const windows = useStore((s) => s.windowsOf(machineId))
   const [pickedAccount, setPickedAccount] = useState<string | null>(null)
   const resolvedAccount = accountsState
     ? newAgentAccount(accountsState, {
@@ -140,7 +143,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
 
   useEffect(() => {
     let cancelled = false
-    getApi()
+    machineApi(machineId)
       .projects.inspect(projectPath)
       .then((result) => {
         if (cancelled) return
@@ -155,7 +158,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
     return () => {
       cancelled = true
     }
-  }, [projectPath, projectAgents, prefs])
+  }, [machineId, projectPath, projectAgents, prefs])
 
   const slug = useMemo(
     () => uniqueSlug(slugify(title), inspection?.takenWorktreeSlugs ?? []),
@@ -177,7 +180,7 @@ export function NewAgentDialog({ projectPath }: { projectPath: string }): React.
     const size = getLastTerminalSize()
     try {
       const useWorktree = worktree && canWorktree
-      await launchAgent({
+      await launchAgent(machineId, {
         projectPath,
         title: title.trim(),
         kind,

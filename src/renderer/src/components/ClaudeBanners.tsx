@@ -17,9 +17,10 @@ function SetupButton({
   onRun(): void
 }): React.JSX.Element {
   const showProc = useStore((s) => s.showProc)
+  const machineId = useStore((s) => s.localMachineId)
   if (info?.status === 'running') {
     return (
-      <button type="button" className={bannerButton} onClick={() => showProc({ kind: 'setup', id: info.id })}>
+      <button type="button" className={bannerButton} onClick={() => showProc({ kind: 'setup', machineId, id: info.id })}>
         Ver terminal
       </button>
     )

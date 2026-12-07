@@ -4,6 +4,7 @@ import { useStore } from '@renderer/state/store'
 import { dormantOf, expiryNotice, isConversationGone, shortDate } from '@renderer/lib/history'
 import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { useNow } from '@renderer/lib/clock'
+import { agentKey, recordKey, type ProjectRef } from '@renderer/lib/machines'
 import { BranchIcon, MoonIcon, TrashIcon } from './icons'
 
 const smallButton =
@@ -66,10 +67,17 @@ function HistoryCard({
 }
 
 /** Dormidos del proyecto (se pueden reanudar o eliminar), debajo de los agentes vivos. */
-export function ProjectHistory({ projectPath }: { projectPath: string }): React.JSX.Element | null {
+export function ProjectHistory({
+  project,
+  disabled = false
+}: {
+  project: ProjectRef
+  /** Sin acciones (su máquina no está conectada). */
+  disabled?: boolean
+}): React.JSX.Element | null {
   const history = useStore((s) => s.history)
-  const agentIds = useStore(useShallow((s) => s.agents.map((a) => a.record.id)))
-  const windows = useStore((s) => s.isWindows())
+  const agentIds = useStore(useShallow((s) => s.agents.map(agentKey)))
+  const windows = useStore((s) => s.windowsOf(project.machineId))
   const resuming = useStore((s) => s.resuming)
   const resumeAgent = useStore((s) => s.resumeAgent)
   const resumeAgents = useStore((s) => s.resumeAgents)
@@ -78,8 +86,8 @@ export function ProjectHistory({ projectPath }: { projectPath: string }): React.
 
   // Uno ya reanudado puede seguir en un historial que llegó tarde: los de la sesión no se repiten aquí.
   const sessionIds = new Set(agentIds)
-  const outside = history.filter((r) => !sessionIds.has(r.id))
-  const dormant = dormantOf(outside, projectPath, windows)
+  const outside = history.filter((r) => r.machineId === project.machineId && !sessionIds.has(recordKey(r)))
+  const dormant = dormantOf(outside, project.path, windows)
   if (dormant.length === 0) return null
   const resumable = dormant.filter((r) => !isConversationGone(r))
 
@@ -92,23 +100,24 @@ export function ProjectHistory({ projectPath }: { projectPath: string }): React.
             <button
               type="button"
               className={smallButton}
-              disabled={resuming.length > 0 || resumable.length === 0}
-              onClick={() => void resumeAgents(resumable.map((r) => r.id))}
+              disabled={disabled || resuming.length > 0 || resumable.length === 0}
+              onClick={() => void resumeAgents(resumable.map(recordKey))}
             >
               Reanudar todos
             </button>
           </div>
           <ul className="mt-1 flex flex-col gap-1.5">
             {dormant.map((record) => {
-              const busy = resuming.includes(record.id)
+              const key = recordKey(record)
+              const busy = disabled || resuming.includes(key)
               return (
-                <li key={record.id} data-agent-id={record.id}>
+                <li key={key} data-agent-id={key}>
                   <HistoryCard record={record} now={now}>
                     <button
                       type="button"
                       className={smallButton}
                       disabled={busy || isConversationGone(record)}
-                      onClick={() => void resumeAgent(record.id)}
+                      onClick={() => void resumeAgent(key)}
                       title={
                         isConversationGone(record)
                           ? 'La conversación ya no existe: no se puede reanudar'
@@ -121,7 +130,7 @@ export function ProjectHistory({ projectPath }: { projectPath: string }): React.
                       type="button"
                       className={`${smallButton} flex items-center gap-1 hover:text-danger`}
                       disabled={busy}
-                      onClick={() => requestDelete(record.id)}
+                      onClick={() => requestDelete(key)}
                       title="Lo quita de Orquesta. Su conversación sigue en Claude Code."
                     >
                       <TrashIcon className="size-3" />

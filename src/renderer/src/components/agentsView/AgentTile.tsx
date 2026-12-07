@@ -7,6 +7,7 @@ import { cardStatus, hasDraft } from '@renderer/lib/agentsView'
 import { accountChipTitle } from '@renderer/lib/account'
 import { requestTileStatus, requestTileTitle } from '@renderer/lib/agentRequest'
 import { baseName } from '@renderer/lib/format'
+import { findAgent, isMachineOffline } from '@renderer/lib/machines'
 import { AccountChip } from '../accounts/AccountChip'
 import { openAgentTerminal } from './openTerminal'
 import { useAgentAccountChip } from './useAgentAccountChip'
@@ -21,11 +22,14 @@ export const AgentTile = memo(function AgentTile({
   id,
   tabbable
 }: {
+  /** Clave del agente (`agentKey`). */
   id: string
   /** La del foco del teclado en el campo (tabindex 0; el resto, -1). */
   tabbable: boolean
 }): React.JSX.Element | null {
-  const agent = useStore((s) => s.agents.find((a) => a.record.id === id))
+  const agent = useStore((s) => findAgent(s.agents, id))
+  // De una máquina sin conexión: su última foto, atenuada.
+  const offline = useStore((s) => isMachineOffline(s.machines.find((m) => m.machineId === agent?.machineId)))
   const seenSince = useStore((s) => s.seenDone[id])
   const account = useAgentAccountChip(id)
   const draft = useAgentsViewStore((s) => hasDraft(s.drafts, id))
@@ -59,7 +63,7 @@ export const AgentTile = memo(function AgentTile({
       }}
       onDoubleClick={() => openAgentTerminal(id)}
       onFocus={() => useAgentsViewStore.getState().select(id)}
-      className={`agent-tile tone-${status.tone}${open ? ' is-open' : ''}`}
+      className={`agent-tile tone-${status.tone}${open ? ' is-open' : ''}${offline ? ' opacity-55' : ''}`}
     >
       <span className="flex min-w-0 items-center gap-2">
         <span className="agent-tile-name">{record.title}</span>
@@ -68,6 +72,7 @@ export const AgentTile = memo(function AgentTile({
             ✎
           </span>
         )}
+        {offline && <span className="ml-auto shrink-0 text-[10px] text-dim">sin conexión</span>}
       </span>
       <span className="flex min-w-0 items-center gap-2 text-[11.5px]">
         <span aria-hidden className={`agent-tile-dot tone-${status.tone}`} />

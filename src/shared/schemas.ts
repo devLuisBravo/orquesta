@@ -499,6 +499,7 @@ export const AgentRequestResponseSchema: z.ZodType<AgentRequestResponse> = z.dis
 /** Validación de los argumentos de cada canal invoke del anfitrión (como tupla). */
 export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.hostInfo]: z.tuple([]),
+  [HOST_INVOKE.hostMachineKind]: z.tuple([]),
   [HOST_INVOKE.spacesList]: z.tuple([]),
   [HOST_INVOKE.spacesRemove]: z.tuple([IdSchema]),
   [HOST_INVOKE.spacesSetActive]: z.tuple([IdSchema]),
@@ -574,7 +575,10 @@ export const hostLocalInvokeArgSchemas: DispatchArgSchemas<HostLocalInvokeChanne
   [HOST_LOCAL_INVOKE.listenSet]: z.tuple([ListenPatchSchema]),
   [HOST_LOCAL_INVOKE.pairCreate]: z.tuple([]),
   [HOST_LOCAL_INVOKE.pairCancel]: z.tuple([]),
-  [HOST_LOCAL_INVOKE.pairActive]: z.tuple([])
+  [HOST_LOCAL_INVOKE.pairActive]: z.tuple([]),
+  [HOST_LOCAL_INVOKE.autostartGet]: z.tuple([]),
+  [HOST_LOCAL_INVOKE.autostartSet]: z.tuple([z.boolean()]),
+  [HOST_LOCAL_INVOKE.tailscaleLogin]: z.tuple([])
 }
 
 /** Todo lo que despacha el anfitrión con respuesta (lo del renderer y lo de ámbito `local`). */
@@ -597,7 +601,15 @@ export const clientInvokeArgSchemas: ArgSchemas<ClientInvokeChannel> = {
   [CLIENT_INVOKE.updatesCheck]: z.tuple([]),
   [CLIENT_INVOKE.updatesOpen]: z.tuple([z.enum(UPDATE_OPEN_KINDS)]),
   [CLIENT_INVOKE.updatesInstall]: z.tuple([]),
-  [CLIENT_INVOKE.machineStop]: z.tuple([])
+  [CLIENT_INVOKE.machineStop]: z.tuple([]),
+  [CLIENT_INVOKE.thisMachineListenGet]: z.tuple([]),
+  [CLIENT_INVOKE.thisMachineListenSet]: z.tuple([ListenPatchSchema]),
+  [CLIENT_INVOKE.thisMachinePairCreate]: z.tuple([]),
+  [CLIENT_INVOKE.thisMachinePairCancel]: z.tuple([]),
+  [CLIENT_INVOKE.thisMachineTailscaleLogin]: z.tuple([]),
+  [CLIENT_INVOKE.thisMachineAutostartGet]: z.tuple([]),
+  [CLIENT_INVOKE.thisMachineAutostartSet]: z.tuple([z.boolean()]),
+  [CLIENT_INVOKE.machinesList]: z.tuple([])
 }
 
 /** Validación de los argumentos de cada canal invoke (los dos lados). */

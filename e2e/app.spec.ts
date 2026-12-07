@@ -379,7 +379,8 @@ test('13. vista Agentes: tarjeta con su estado, minimodal, responder con texto y
   await expect(card).toHaveCount(1)
   await expect(card).toContainText('En espera')
   await expect(card).toContainText('repo-e2e')
-  const agentId = (await card.getAttribute('data-card'))!
+  // `data-card` es la clave de la tarjeta, `machineId|id`: a la API de la máquina va solo el id.
+  const agentId = (await card.getAttribute('data-card'))!.split('|').pop()!
 
   // Clic: minimodal de ese agente. Borrador: se queda al cerrar (✎ en la tarjeta) y vuelve al abrir.
   await card.click()
@@ -522,7 +523,7 @@ test('15. cerrar la ventana deja al agente trabajando: al volver, su terminal ti
     .toContain('eco: al volver')
 })
 
-test('16. «Parar este equipo» en Ajustes: se cierran la app y el anfitrión, y el agente queda «de la última vez»', async () => {
+test('16. «Parar este equipo» en Ajustes → Máquinas: se cierran la app y el anfitrión, y el agente queda «de la última vez»', async () => {
   let page = await start()
   await selectProject(page)
   await page.getByRole('button', { name: 'Nuevo agente', exact: true }).last().click()
@@ -534,6 +535,8 @@ test('16. «Parar este equipo» en Ajustes: se cierran la app y el anfitrión, y
 
   await page.getByRole('banner').getByRole('button', { name: 'Ajustes de la app' }).click()
   const dialog = page.getByRole('dialog', { name: 'Ajustes de la app' })
+  await dialog.getByRole('button', { name: /^Máquinas/ }).click()
+  await expect(dialog.getByRole('heading', { name: 'Máquinas', exact: true })).toBeVisible()
   await expect(dialog.getByText('Cerrar la ventana no para los agentes', { exact: false })).toBeVisible()
   const closed = app!.waitForEvent('close', { timeout: 45_000 })
   // La confirmación nativa («Se cerrarán 1 agente…») está sustituida por su primer botón: «Parar este equipo».

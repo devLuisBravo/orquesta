@@ -11,7 +11,9 @@ import { NEW_AGENTS_ONLY } from './SpaceMenu'
  */
 export function RepoAccountPicker({ projectPath }: { projectPath: string }): React.JSX.Element | null {
   const accounts = useStore((s) => s.accounts)
-  const spaces = useStore((s) => s.spaces)
+  // Las cuentas (y este ajuste) son de esta máquina: solo sus spaces.
+  const localMachineId = useStore((s) => s.localMachineId)
+  const spaces = useStore((s) => s.spaces).filter((sp) => sp.machineId === localMachineId)
   const windows = useStore((s) => s.isWindows())
   const setRepoAccount = useStore((s) => s.setRepoAccount)
   const [error, setError] = useState<string | null>(null)

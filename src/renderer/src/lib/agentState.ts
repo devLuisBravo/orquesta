@@ -1,4 +1,5 @@
 import type { AgentRuntimeState, AgentWaiting } from '@shared/types'
+import { agentKey } from './machineKey'
 
 /**
  * Estado que se pinta: combina el del proceso y la actividad de los hooks.
@@ -53,19 +54,20 @@ export function visibleState(runtime: RuntimeLike): VisibleState {
 }
 
 /**
- * Terminados ya vistos: id del agente → `activitySince` del `done` que se vio. Cada terminado nuevo trae
+ * Terminados ya vistos: clave del agente (`agentKey`) → `activitySince` del `done` que se vio. Cada terminado nuevo trae
  * otro `activitySince` y vuelve a estar sin ver. Solo en memoria.
  */
 export type SeenDone = Readonly<Record<string, string>>
 
 interface AgentLike {
+  machineId: string
   record: { id: string }
   runtime: RuntimeLike & Pick<AgentRuntimeState, 'activitySince'>
 }
 
 /** Como `visibleState`, pero un terminado que el usuario ya vio pasa a `seen`. */
 export function displayState(agent: AgentLike, seenDone: SeenDone): VisibleState {
-  return seenState(agent.runtime, seenDone[agent.record.id])
+  return seenState(agent.runtime, seenDone[agentKey(agent)])
 }
 
 /** `displayState` con el `activitySince` visto de ese agente (para leer del store solo lo suyo). */
@@ -80,12 +82,13 @@ export function seenState(
 /** Marca como visto el terminado actual del agente; el mismo objeto si no cambia nada. */
 export function markSeen(seenDone: SeenDone, agent: AgentLike | undefined): SeenDone {
   if (!agent || visibleState(agent.runtime) !== 'done') return seenDone
-  const { id } = agent.record
+  const id = agentKey(agent)
   const since = agent.runtime.activitySince
   return seenDone[id] === since ? seenDone : { ...seenDone, [id]: since }
 }
 
 interface FocusSnapshot {
+  /** Clave del agente del panel con foco. */
   activeAgentId: string | null
   agents: readonly AgentLike[]
 }
@@ -102,11 +105,11 @@ export function seenAfterChange(
 ): SeenDone {
   const id = next.activeAgentId
   if (!id || (id === prev.activeAgentId && next.agents === prev.agents)) return seenDone
-  const agent = next.agents.find((a) => a.record.id === id)
+  const agent = next.agents.find((a) => agentKey(a) === id)
   if (!agent || visibleState(agent.runtime) !== 'done') return seenDone
   if (id === prev.activeAgentId) {
     if (!windowFocused) return seenDone
-    const before = prev.agents.find((a) => a.record.id === id)
+    const before = prev.agents.find((a) => agentKey(a) === id)
     const justDone =
       !before || visibleState(before.runtime) !== 'done' || before.runtime.activitySince !== agent.runtime.activitySince
     if (!justDone) return seenDone

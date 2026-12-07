@@ -16,6 +16,11 @@
 //   guarda el anfitrión, así que `projectInitPending` es del anfitrión.
 // - `appInfo` es del visor (su versión y su sistema) y `hostInfo` del anfitrión (sistema, versión y `claude`).
 // - `serverOpen` es del anfitrión y solo devuelve `{ port, url }`; el visor la abre con `openExternal`.
+//
+// Varias máquinas: el renderer no usa los canales del anfitrión sueltos, sino envueltos con la máquina
+// (`MACHINE_IPC`: `host:invoke(machineId, canal, …args)`, `host:send(…)` y `host:event(machineId, canal, payload)`).
+// El main de la ventana los encamina a la conexión de esa máquina (`client/machineRouter.ts`). La de esta ventana va
+// por el mismo camino que las demás.
 
 import type {
   ConfigChangedEvent,
@@ -34,7 +39,9 @@ import type {
   AgentColor,
   AgentInfo,
   AgentRecord,
+  AgentRef,
   AgentRequestResponse,
+  AutostartInfo,
   ClaudeAuthStatus,
   ClientInfo,
   ClientPrefs,
@@ -43,6 +50,7 @@ import type {
   DevServerOpenTarget,
   DevServerStartResult,
   DevServerSuggestion,
+  HostAutostart,
   HostInfo,
   HostSettings,
   HostStatus,
@@ -50,6 +58,8 @@ import type {
   LaunchRequest,
   ListenInfo,
   ListenPatch,
+  MachineInfo,
+  MachineKind,
   MachineStatusEvent,
   PairChangedEvent,
   PairCodeInfo,
@@ -65,6 +75,7 @@ import type {
   Space,
   SpacesState,
   SubagentPeek,
+  TailscaleLoginResult,
   TailscaleResult,
   UpdateCheckResult,
   UpdateOpenKind,
@@ -76,6 +87,12 @@ import type {
 export const HOST_INVOKE = {
   /** Sistema, versión de Orquesta y `claude` de la máquina. */
   hostInfo: 'host:info',
+  /**
+   * Tipo de máquina (portátil, sobremesa o servidor) para el icono de la lista de máquinas. Va aparte de `host:info`
+   * porque lo detecta el anfitrión al arrancar en paralelo y puede tardar unos segundos: así no retrasa el saludo ni
+   * la búsqueda de `claude`. null si no se pudo; un anfitrión anterior no tiene este canal.
+   */
+  hostMachineKind: 'host:machine-kind',
   spacesList: 'spaces:list',
   /** La confirmación la pide el renderer antes de llamar. */
   spacesRemove: 'spaces:remove',
@@ -223,7 +240,13 @@ export const HOST_LOCAL_INVOKE = {
   /** Anula el código activo. false si no había ninguno. */
   pairCancel: 'pair:cancel',
   /** El código activo (para volver a mostrarlo); null si no hay o caducó. */
-  pairActive: 'pair:active'
+  pairActive: 'pair:active',
+  /** «Arrancar con el sistema» guardado en `host.json` (null = sin decidir). */
+  autostartGet: 'autostart:get',
+  /** Lo guarda en `host.json`: mientras esté activado, el anfitrión no se apaga solo. La clave Run la pone el visor. */
+  autostartSet: 'autostart:set',
+  /** «Iniciar sesión» en Tailscale: `tailscale up` en esta máquina; devuelve la página que hay que abrir, si la hay. */
+  tailscaleLogin: 'tailscale:login'
 } as const
 
 /** Canales del visor con respuesta: los atiende siempre el main de la ventana. */
@@ -263,7 +286,22 @@ export const CLIENT_INVOKE = {
    * «Parar este equipo»: si hay agentes o servidores en marcha, main lo confirma con un diálogo nativo; después
    * para el anfitrión de esta máquina (`host:stop`) y cierra la app. false si se cancela.
    */
-  machineStop: 'machine:stop'
+  machineStop: 'machine:stop',
+  // Este equipo (Ajustes → Máquinas y bienvenida): pasan a los canales de ámbito `local` de su anfitrión, que el
+  // renderer no puede llamar directamente.
+  thisMachineListenGet: 'this-machine:listen-get',
+  thisMachineListenSet: 'this-machine:listen-set',
+  /** Código de emparejamiento nuevo (anula el anterior). */
+  thisMachinePairCreate: 'this-machine:pair-create',
+  thisMachinePairCancel: 'this-machine:pair-cancel',
+  /** `tailscale up` en el anfitrión; si da una página, main la abre en el navegador. */
+  thisMachineTailscaleLogin: 'this-machine:tailscale-login',
+  /** «Arrancar con el sistema»: lo guardado en el anfitrión, si se puede aquí y si hay que ofrecerlo. */
+  thisMachineAutostartGet: 'this-machine:autostart-get',
+  /** Lo guarda en el anfitrión y registra (o quita) la clave Run de Windows. También contesta al aviso. */
+  thisMachineAutostartSet: 'this-machine:autostart-set',
+  /** Las máquinas de esta ventana (hoy, solo la suya) con su estado de conexión. */
+  machinesList: 'machines:list'
 } as const
 
 /** Canales renderer → main con respuesta: unión de los dos lados. */
@@ -316,8 +354,28 @@ export const CLIENT_EVENT = {
   updateAvailable: 'update:available',
   updateProgress: 'update:progress',
   /** Se perdió (o volvió) la conexión con el anfitrión de esta máquina. */
-  machineStatus: 'machine:status'
+  machineStatus: 'machine:status',
+  /** Cambió la lista de máquinas o algo de una (estado, nombre, tipo, sistema): la lista entera. */
+  machinesChanged: 'machines:changed'
 } as const
+
+/**
+ * Canales del anfitrión envueltos con la máquina: los únicos por los que el renderer habla con un anfitrión.
+ * - `invoke`: `(machineId, canal de HOST_INVOKE, ...args)` → `IpcResult`.
+ * - `send`: `(machineId, canal de HOST_SEND, ...args)`.
+ * - `event` (main → renderer): `(machineId, canal de HOST_EVENT, payload)`.
+ */
+export const MACHINE_IPC = {
+  invoke: 'host:invoke',
+  send: 'host:send',
+  event: 'host:event'
+} as const
+
+/**
+ * Argumento del renderer (`webPreferences.additionalArguments`) con el `machineId` de la máquina de la ventana:
+ * `--orquesta-local-machine=<id>`. El preload lo lee de `process.argv` para armar `window.orquesta`.
+ */
+export const LOCAL_MACHINE_ARG = '--orquesta-local-machine'
 
 /** Canales main → renderer: unión de los dos lados. */
 export const EVENT = { ...HOST_EVENT, ...CLIENT_EVENT } as const
@@ -338,6 +396,7 @@ export type EventChannel = Values<typeof EVENT>
 /** Argumentos y resultado de cada canal invoke del anfitrión. */
 export interface HostInvokeContract {
   [HOST_INVOKE.hostInfo]: { args: []; result: HostInfo }
+  [HOST_INVOKE.hostMachineKind]: { args: []; result: MachineKind | null }
   [HOST_INVOKE.spacesList]: { args: []; result: SpacesState }
   [HOST_INVOKE.spacesRemove]: { args: [spaceId: string]; result: SpacesState }
   [HOST_INVOKE.spacesSetActive]: { args: [spaceId: string]; result: SpacesState }
@@ -418,6 +477,9 @@ export interface HostLocalInvokeContract {
   [HOST_LOCAL_INVOKE.pairCreate]: { args: []; result: PairCodeInfo }
   [HOST_LOCAL_INVOKE.pairCancel]: { args: []; result: boolean }
   [HOST_LOCAL_INVOKE.pairActive]: { args: []; result: PairCodeInfo | null }
+  [HOST_LOCAL_INVOKE.autostartGet]: { args: []; result: HostAutostart }
+  [HOST_LOCAL_INVOKE.autostartSet]: { args: [enabled: boolean]; result: HostAutostart }
+  [HOST_LOCAL_INVOKE.tailscaleLogin]: { args: []; result: TailscaleLoginResult }
 }
 
 /** Argumentos y resultado de todo lo que despacha el anfitrión con respuesta. */
@@ -438,6 +500,14 @@ export interface ClientInvokeContract {
   [CLIENT_INVOKE.updatesOpen]: { args: [kind: UpdateOpenKind]; result: void }
   [CLIENT_INVOKE.updatesInstall]: { args: []; result: void }
   [CLIENT_INVOKE.machineStop]: { args: []; result: boolean }
+  [CLIENT_INVOKE.thisMachineListenGet]: { args: []; result: ListenInfo }
+  [CLIENT_INVOKE.thisMachineListenSet]: { args: [patch: ListenPatch]; result: ListenInfo }
+  [CLIENT_INVOKE.thisMachinePairCreate]: { args: []; result: PairCodeInfo }
+  [CLIENT_INVOKE.thisMachinePairCancel]: { args: []; result: boolean }
+  [CLIENT_INVOKE.thisMachineTailscaleLogin]: { args: []; result: TailscaleLoginResult }
+  [CLIENT_INVOKE.thisMachineAutostartGet]: { args: []; result: AutostartInfo }
+  [CLIENT_INVOKE.thisMachineAutostartSet]: { args: [enabled: boolean]; result: AutostartInfo }
+  [CLIENT_INVOKE.machinesList]: { args: []; result: MachineInfo[] }
 }
 
 /** Argumentos y resultado de cada canal invoke (los dos lados). */
@@ -469,10 +539,11 @@ export interface HostEventContract {
 }
 
 export interface ClientEventContract {
-  [CLIENT_EVENT.focusAgent]: string
+  [CLIENT_EVENT.focusAgent]: AgentRef
   [CLIENT_EVENT.updateAvailable]: UpdateCheckResult
   [CLIENT_EVENT.updateProgress]: UpdateProgress
   [CLIENT_EVENT.machineStatus]: MachineStatusEvent
+  [CLIENT_EVENT.machinesChanged]: MachineInfo[]
 }
 
 export type EventContract = HostEventContract & ClientEventContract
@@ -562,8 +633,8 @@ export interface OrquestaApi {
     onData(listener: (event: AgentDataEvent) => void): () => void
     onUpdate(listener: (info: AgentInfo) => void): () => void
     onAlert(listener: (alert: AgentAlert) => void): () => void
-    /** Petición de main (clic en una notificación) para activar un agente. */
-    onFocusRequest(listener: (agentId: string) => void): () => void
+    /** Petición de main (clic en una notificación) para activar un agente, de cualquier máquina. */
+    onFocusRequest(listener: (target: AgentRef) => void): () => void
     peekSubagent(agentId: string, subagentId: string): Promise<SubagentPeek>
     setColor(agentId: string, color: AgentColor): Promise<AgentInfo>
     rename(agentId: string, title: string): Promise<AgentInfo>
@@ -623,4 +694,62 @@ export interface OrquestaApi {
     install(): Promise<void>
     onProgress(listener: (progress: UpdateProgress) => void): () => void
   }
+  /**
+   * Esta máquina (Ajustes → Máquinas → Este equipo, y la bienvenida): Tailscale, la escucha, los códigos de
+   * emparejamiento, sus dispositivos, el arranque con el sistema y pararla. El código solo llega aquí, nunca en un
+   * evento.
+   */
+  thisMachine: {
+    tailscale(): Promise<TailscaleResult>
+    /** `tailscale up` en esta máquina; si da una página, main ya la ha abierto en el navegador. */
+    tailscaleLogin(): Promise<TailscaleLoginResult>
+    listen(): Promise<ListenInfo>
+    setListen(patch: ListenPatch): Promise<ListenInfo>
+    createPairCode(): Promise<PairCodeInfo>
+    cancelPairCode(): Promise<boolean>
+    devices(): Promise<PairedDevice[]>
+    revokeDevice(deviceId: string): Promise<PairedDevice[]>
+    autostart(): Promise<AutostartInfo>
+    setAutostart(enabled: boolean): Promise<AutostartInfo>
+    /** «Parar este equipo» (lo mismo que `app.stopMachine`). */
+    stop(): Promise<boolean>
+    onListenChanged(listener: (info: ListenInfo) => void): () => void
+    onPairChanged(listener: (event: PairChangedEvent) => void): () => void
+    onDevicesChanged(listener: (devices: PairedDevice[]) => void): () => void
+  }
+  /**
+   * `machineId` de la máquina de esta ventana. Los grupos del anfitrión de arriba (`agents`, `spaces`…) son los de
+   * esa máquina: lo mismo que `machine(localMachineId)`.
+   */
+  localMachineId: string
+  /** Las máquinas de esta ventana (hoy, solo la suya). */
+  machines: {
+    list(): Promise<MachineInfo[]>
+    onChanged(listener: (machines: MachineInfo[]) => void): () => void
+  }
+  /** La API del anfitrión de una máquina. El mismo camino para la de esta ventana y las demás. */
+  machine(machineId: string): MachineApi
+}
+
+/**
+ * Lo de una máquina (su anfitrión), sin nada del visor: lo que arma `createMachineApi` (`apiFactory.ts`) sobre los
+ * canales envueltos (`MACHINE_IPC`).
+ */
+export interface MachineApi {
+  readonly machineId: string
+  host: OrquestaApi['host']
+  claude: OrquestaApi['claude']
+  accounts: OrquestaApi['accounts']
+  setup: OrquestaApi['setup']
+  hostSettings: OrquestaApi['hostSettings']
+  limits: OrquestaApi['limits']
+  /** Sin `add`: el diálogo de carpeta es del visor y solo para su máquina. */
+  spaces: Omit<OrquestaApi['spaces'], 'add'>
+  /** Sin `addExisting`: el diálogo de carpeta es del visor y solo para su máquina. */
+  projects: Omit<OrquestaApi['projects'], 'addExisting'>
+  /** Sin `onFocusRequest`: es del visor (notificaciones del sistema). */
+  agents: Omit<OrquestaApi['agents'], 'onFocusRequest'>
+  config: OrquestaApi['config']
+  servers: OrquestaApi['servers']
+  procs: OrquestaApi['procs']
 }

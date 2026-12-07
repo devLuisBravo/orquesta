@@ -6,24 +6,29 @@ import { spawn } from 'node:child_process'
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { connect as connectSocket } from 'node:net'
 import { join } from 'node:path'
 import treeKill from 'tree-kill'
 import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
-import { PROTOCOL } from '@shared/protocol'
-import type { HostMessage, PairedMessage } from '@shared/protocol'
 import type { AgentDataEvent, AgentInfo, HostStatus } from '@shared/types'
 import { ensureHost } from '../src/main/client/hostLauncher'
 import type { EnsuredHost } from '../src/main/client/hostLauncher'
 import { MachineConnection } from '../src/main/client/machineConnection'
 import { HOST_CONFIG_FILE, HOST_LOCK_FILE, pidAlive, readHostLock, readLocalToken } from '../src/main/host/hostLock'
 import type { HostLock } from '../src/main/host/hostLock'
-import { CLIENT_FRAME_MAX_BYTES, encodeFrame, FrameDecoder, HOST_FRAME_MAX_BYTES } from '../src/main/net/framing'
-import { appEnv, claudeInputs, claudeLaunches, cleanupEnvs, createEnv, electronPath, ROOT } from './helpers'
+import {
+  appEnv,
+  claudeInputs,
+  claudeLaunches,
+  cleanupEnvs,
+  createEnv,
+  electronPath,
+  FAKE_TAILSCALE,
+  pairOverTcp,
+  ROOT
+} from './helpers'
 import type { Env } from './helpers'
 
 const HOST_SCRIPT = join(ROOT, 'out', 'main', 'host.js')
-const FAKE_TAILSCALE = join(ROOT, 'e2e', 'fixtures', 'fake-tailscale', 'fake-tailscale.mjs')
 const APP_VERSION = (JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string }).version
 
 let env: Env
@@ -371,31 +376,6 @@ test('sin visores pero con un agente vivo, el anfitrión sigue', async () => {
   expect(await exited).toBe(0)
   if (agent.runtime.pid) await expect.poll(() => pidAlive(agent.runtime.pid as number), { timeout: 10_000 }).toBe(false)
 })
-
-/** Lo que hará otro equipo con un código: `pair` por TCP y, si vale, `paired` con su token (y el anfitrión cierra). */
-function pairOverTcp(
-  port: number,
-  fields: { code: string; deviceId: string; deviceName: string; kind: 'desktop' | 'web' }
-): Promise<PairedMessage> {
-  return new Promise((resolve, reject) => {
-    const socket = connectSocket({ host: '127.0.0.1', port })
-    const decoder = new FrameDecoder({ maxBytes: HOST_FRAME_MAX_BYTES })
-    socket.once('connect', () =>
-      socket.write(
-        encodeFrame({ t: 'pair', protocol: PROTOCOL, minProtocol: PROTOCOL, ...fields }, { maxBytes: CLIENT_FRAME_MAX_BYTES })
-      )
-    )
-    socket.on('data', (chunk: Buffer) =>
-      decoder.push(chunk, (raw) => {
-        const message = raw as HostMessage
-        if (message.t === 'paired') resolve(message)
-        else if (message.t === 'fail') reject(new Error(`${message.code}: ${message.message}`))
-      })
-    )
-    socket.on('error', reject)
-    socket.on('close', () => reject(new Error('El anfitrión cerró sin responder al emparejamiento.')))
-  })
-}
 
 test('escucha por Tailscale: emparejar con un código, conectar por TCP, listar spaces y revocar', async () => {
   const stateFile = join(env.base, 'fake-tailscale.json')

@@ -12,6 +12,7 @@ import {
 
 const p = (path: string): { path: string } => ({ path })
 const agent = (projectPath: string, status: AgentStatus, activity: AgentActivity = 'idle') => ({
+  machineId: 'm',
   record: { id: projectPath, projectPath },
   runtime: { status, activity, activitySince: '2026-01-01T00:00:00.000Z' }
 })

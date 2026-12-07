@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { agentsOfProject, useStore } from '@renderer/state/store'
 import { useSettingsStore } from '@renderer/state/settingsStore'
 import { isAlive } from '@renderer/lib/format'
+import { agentKey, machineKey, type ProjectRef } from '@renderer/lib/machines'
 import { Modal } from '../dialogs/Modal'
 import { buttonClass } from './ui'
 
@@ -10,22 +11,22 @@ import { buttonClass } from './ui'
  * vean. Reiniciar conserva la conversación (cierra y reanuda).
  */
 export function RestartAgentsDialog(): React.JSX.Element | null {
-  const projectPath = useSettingsStore((s) => s.restartOfferFor)
-  if (!projectPath) return null
-  return <RestartAgentsContent key={projectPath} projectPath={projectPath} />
+  const project = useSettingsStore((s) => s.restartOfferFor)
+  if (!project) return null
+  return <RestartAgentsContent key={machineKey(project.machineId, project.path)} project={project} />
 }
 
-function RestartAgentsContent({ projectPath }: { projectPath: string }): React.JSX.Element | null {
+function RestartAgentsContent({ project }: { project: ProjectRef }): React.JSX.Element | null {
   const allAgents = useStore((s) => s.agents)
-  const windows = useStore((s) => s.isWindows())
+  const windows = useStore((s) => s.windowsOf(project.machineId))
   const restartAgents = useStore((s) => s.restartAgents)
   const close = useSettingsStore((s) => s.closeRestartOffer)
-  const live = agentsOfProject(allAgents, projectPath, windows).filter((a) => isAlive(a.runtime.status))
-  const [selected, setSelected] = useState<string[]>(() => live.map((a) => a.record.id))
+  const live = agentsOfProject(allAgents, project, windows).filter((a) => isAlive(a.runtime.status))
+  const [selected, setSelected] = useState<string[]>(() => live.map(agentKey))
   const [busy, setBusy] = useState(false)
 
   if (live.length === 0 && !busy) return null
-  const chosen = selected.filter((id) => live.some((a) => a.record.id === id))
+  const chosen = selected.filter((key) => live.some((a) => agentKey(a) === key))
 
   async function restart(): Promise<void> {
     setBusy(true)
@@ -43,7 +44,7 @@ function RestartAgentsContent({ projectPath }: { projectPath: string }): React.J
         </p>
         <ul className="flex flex-col gap-1">
           {live.map((agent) => {
-            const id = agent.record.id
+            const id = agentKey(agent)
             return (
               <li key={id}>
                 <label className="flex items-center gap-2">

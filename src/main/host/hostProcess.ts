@@ -3,8 +3,9 @@
 // el anfitrión, escuchar y salir llegan por dependencias, para poder probarlo.
 //
 // Arranque: `createHost` → servidor local (pipe; escribe `host.lock`) → red (registro de seguridad, dispositivos,
-// códigos y Tailscale: `network.ts`) → `host.start()` (carga `orquesta.json` y reanuda los agentes que seguían vivos
-// al parar para actualizar) → escucha por Tailscale, si `host.json` la tiene activada.
+// códigos y Tailscale: `network.ts`) → arranque con el sistema de `host.json` (`autostart/hostFlag.ts`) →
+// `host.start()` (carga `orquesta.json` y reanuda los agentes que seguían vivos al parar para actualizar) → escucha
+// por Tailscale, si `host.json` la tiene activada.
 // - Si el pipe ya es de otro anfitrión con la misma carpeta (`EADDRINUSE`), se sale con 0 sin `start()` ni abrir la
 //   red: serían dos escritores de `orquesta.json` y de `devices.json`.
 // - Si la red no se puede abrir, el anfitrión sigue sin ella (sus canales responden que no está disponible).
@@ -21,13 +22,14 @@
 // 4. Salir con el código más alto pedido.
 //
 // Apagado por inactividad (decisión 3): sin visores durante `idleShutdownMs` (10 min), sin agentes ni servidores
-// en marcha, sin arranque con el sistema y sin la escucha por Tailscale activada (otros equipos esperan poder
-// entrar), parada ordenada con 0. Con trabajo vivo, se vuelve a mirar pasado otro tanto. Un visor que conecta lo
-// cancela.
+// en marcha, sin arranque con el sistema (`autostart` de `host.json`) y sin la escucha por Tailscale activada (otros
+// equipos esperan poder entrar), parada ordenada con 0. Con trabajo vivo, se vuelve a mirar pasado otro tanto. Un
+// visor que conecta lo cancela.
 
 import { posix, win32 } from 'node:path'
 import type { HostStopOptions } from '@shared/types'
 import { BUILD_ID } from '../buildInfo'
+import type { AutostartFlag } from './autostart/hostFlag'
 import type { Host, HostOptions, HostRuntime } from './createHost'
 import type { HostDispatch } from './dispatch'
 import type { LocalHostServer, LocalHostServerOptions } from './hostServer'
@@ -118,8 +120,13 @@ export interface HostProcessDeps {
   /** Vacía el log y termina el proceso con ese código. */
   exit(code: number): void | Promise<void>
   /**
-   * ¿Arranca este anfitrión con el sistema? Entonces no se apaga solo por quedarse sin visores. Omitido, false
-   * (el arranque con el sistema llega en el paso 8).
+   * Lee el arranque con el sistema de `host.json` (canales `autostart:get`/`autostart:set`). Omitido: sin él
+   * (los canales responden que no está disponible).
+   */
+  openAutostart?(userDataDir: string): Promise<Pick<AutostartFlag, 'enabled' | 'get' | 'set'>>
+  /**
+   * ¿Arranca este anfitrión con el sistema? Entonces no se apaga solo por quedarse sin visores. Omitido, lo que diga
+   * `openAutostart` (y sin él, false).
    */
   isAutostartEnabled?(): boolean
 }
@@ -154,7 +161,9 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
   const stopTimeoutMs = options.stopTimeoutMs ?? STOP_TIMEOUT_MS
   const idleMs = options.idleShutdownMs ?? IDLE_SHUTDOWN_MS
   const buildId = options.buildId ?? BUILD_ID
-  const isAutostartEnabled = deps.isAutostartEnabled ?? (() => false)
+  /** El arranque con el sistema, una vez leído (null si no hay o no se pudo leer). */
+  let autostart: Pick<AutostartFlag, 'enabled' | 'get' | 'set'> | null = null
+  const isAutostartEnabled = deps.isAutostartEnabled ?? (() => autostart?.enabled ?? false)
   let host: Host | null = null
   let viewers = 0
   let exitCode = 0
@@ -235,7 +244,8 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
       canHoldRequests: () => viewers > 0,
       requestStop: (stopOptions) =>
         void stop(0, stopOptions.forUpdate ? 'host:stop para actualizar' : 'host:stop', stopOptions),
-      network: () => network
+      network: () => network,
+      autostart: () => autostart
     })
     host = created
     // Lo mismo que el anfitrión, pero sus canales con respuesta esperan a que esté cargado.
@@ -285,6 +295,16 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
       })
       network = await networkOpening
       if (stopping) return
+    }
+
+    // También con el endpoint ya suyo: `autostart:set` escribe en `host.json`.
+    if (deps.openAutostart) {
+      autostart = await deps.openAutostart(options.userDataDir).catch((error: unknown) => {
+        console.error('[host] No se pudo leer el arranque con el sistema; sigue sin él:', error)
+        return null
+      })
+      if (stopping) return
+      if (autostart?.enabled) console.info('[host] Arranca con el sistema: sin visores, no se apaga solo.')
     }
 
     starting = created.start()

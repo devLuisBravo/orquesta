@@ -2,11 +2,18 @@
  * Recordar la interfaz entre sesiones (`localStorage`): proyecto seleccionado, pestaña del panel derecho,
  * vista del centro (terminales o agentes) y paneles de cada proyecto, también los de agentes dormidos. Esos paneles quedan «reservados»: no se
  * pintan, pero guardan su sitio para cuando el agente se reanude. Funciones puras.
+ *
+ * Con varias máquinas (v2), todo lleva su máquina: los proyectos con `projectKey` (`machineId|ruta`) y los paneles
+ * con la clave del agente o el servidor (`machineId|id`). Lo guardado en v1 (de antes de haber máquinas, todo de
+ * esta) se pasa a v2 con el `machineId` de esta máquina una sola vez; v1 se deja como estaba.
  */
+import { machineKey, type ProjectRef } from './machines'
 import { MAX_PANES, openBeside, samePane, showInFocused, type Pane, type PaneLayout } from './panes'
 import { trimUsedAt, type UsedAt } from './recent'
 
-export const UI_STORAGE_KEY = 'orquesta.ui.v1'
+export const UI_STORAGE_KEY = 'orquesta.ui.v2'
+/** Lo de antes de haber varias máquinas: claves sin máquina. Solo se lee para migrarlo. */
+export const LEGACY_UI_STORAGE_KEY = 'orquesta.ui.v1'
 
 export const RIGHT_TABS = ['agents', 'server', 'settings'] as const
 export type RightTab = (typeof RIGHT_TABS)[number]
@@ -23,12 +30,21 @@ export interface SavedLayout {
 }
 
 export interface SavedUi {
+  selectedProject: ProjectRef | null
+  rightTab: RightTab
+  centerMode: CenterMode
+  /** Clave: `projectKey` (máquina y `normalizePath` de la ruta del proyecto). */
+  layouts: Record<string, SavedLayout>
+  /** Último uso de cada proyecto (epoch ms). Clave: `projectKey`. */
+  projectUsedAt: UsedAt
+}
+
+/** v1: como `SavedUi` pero sin máquinas (ruta seleccionada, claves por ruta y paneles con el id suelto). */
+export interface SavedUiV1 {
   selectedProjectPath: string | null
   rightTab: RightTab
   centerMode: CenterMode
-  /** Clave: `normalizePath` de la ruta del proyecto. */
   layouts: Record<string, SavedLayout>
-  /** Último uso de cada proyecto (epoch ms). Clave: `normalizePath` de la ruta del proyecto. */
   projectUsedAt: UsedAt
 }
 
@@ -63,8 +79,7 @@ function parseLayout(value: unknown): SavedLayout | null {
   }
 }
 
-/** Lo guardado, validado. Si el JSON no es válido o no tiene la forma esperada, null (se ignora). */
-export function parseSavedUi(raw: string | null): SavedUi | null {
+function parseJsonObject(raw: string | null): Record<string, unknown> | null {
   if (!raw) return null
   let data: unknown
   try {
@@ -72,8 +87,11 @@ export function parseSavedUi(raw: string | null): SavedUi | null {
   } catch {
     return null
   }
-  if (!isObject(data)) return null
-  const selected = data.selectedProjectPath
+  return isObject(data) ? data : null
+}
+
+/** Lo común de v1 y v2: pestaña, vista y paneles. */
+function parseCommon(data: Record<string, unknown>): Omit<SavedUiV1, 'selectedProjectPath'> {
   const tab = data.rightTab
   const mode = data.centerMode
   const layouts: Record<string, SavedLayout> = {}
@@ -84,12 +102,78 @@ export function parseSavedUi(raw: string | null): SavedUi | null {
     }
   }
   return {
-    selectedProjectPath: typeof selected === 'string' && selected !== '' ? selected : null,
     rightTab: RIGHT_TABS.includes(tab as RightTab) ? (tab as RightTab) : 'agents',
     centerMode: CENTER_MODES.includes(mode as CenterMode) ? (mode as CenterMode) : 'terminals',
     layouts,
     projectUsedAt: trimUsedAt(data.projectUsedAt)
   }
+}
+
+function parseProjectRef(value: unknown): ProjectRef | null {
+  if (!isObject(value)) return null
+  const { machineId, path } = value
+  if (typeof machineId !== 'string' || machineId === '' || typeof path !== 'string' || path === '') return null
+  return { machineId, path }
+}
+
+/** Lo guardado (v2), validado. Si el JSON no es válido o no tiene la forma esperada, null (se ignora). */
+export function parseSavedUi(raw: string | null): SavedUi | null {
+  const data = parseJsonObject(raw)
+  if (!data) return null
+  return { selectedProject: parseProjectRef(data.selectedProject), ...parseCommon(data) }
+}
+
+/** Lo guardado en v1, validado; null si no hay o no vale. */
+export function parseSavedUiV1(raw: string | null): SavedUiV1 | null {
+  const data = parseJsonObject(raw)
+  if (!data) return null
+  const selected = data.selectedProjectPath
+  return { selectedProjectPath: typeof selected === 'string' && selected !== '' ? selected : null, ...parseCommon(data) }
+}
+
+/** v1 → v2: todo era de esta máquina. Nada se pierde: cada clave y cada panel pasa a llevar su `machineId`. */
+export function migrateSavedUi(v1: SavedUiV1, localMachineId: string): SavedUi {
+  const prefixed = <T>(record: Record<string, T>): Record<string, T> =>
+    Object.fromEntries(Object.entries(record).map(([key, value]) => [machineKey(localMachineId, key), value]))
+  const layouts: Record<string, SavedLayout> = {}
+  for (const [key, layout] of Object.entries(v1.layouts)) {
+    layouts[machineKey(localMachineId, key)] = {
+      ...layout,
+      panes: layout.panes.map((pane) => ({ ...pane, id: machineKey(localMachineId, pane.id) }))
+    }
+  }
+  return {
+    selectedProject: v1.selectedProjectPath ? { machineId: localMachineId, path: v1.selectedProjectPath } : null,
+    rightTab: v1.rightTab,
+    centerMode: v1.centerMode,
+    layouts,
+    projectUsedAt: prefixed(v1.projectUsedAt)
+  }
+}
+
+/** Lo mínimo de `localStorage` que hace falta (para probarlo sin navegador). */
+export interface UiStorage {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+}
+
+/**
+ * La interfaz guardada: la de v2 si la hay; si no, la de v1 migrada con la máquina de esta ventana, que se guarda ya
+ * en v2 (así se migra una sola vez). v1 no se toca. Sin `machineId` de esta máquina no se migra nada.
+ */
+export function loadSavedUi(storage: UiStorage, localMachineId: string): SavedUi | null {
+  const current = parseSavedUi(storage.getItem(UI_STORAGE_KEY))
+  if (current) return current
+  if (localMachineId === '') return null
+  const legacy = parseSavedUiV1(storage.getItem(LEGACY_UI_STORAGE_KEY))
+  if (!legacy) return null
+  const migrated = migrateSavedUi(legacy, localMachineId)
+  try {
+    storage.setItem(UI_STORAGE_KEY, JSON.stringify(migrated))
+  } catch {
+    // Sin espacio o sin acceso: se volverá a migrar la próxima vez (v1 sigue ahí).
+  }
+  return migrated
 }
 
 const has = (list: Pane[], item: Pane): boolean => list.some((p) => samePane(p, item))

@@ -16,6 +16,7 @@ import type {
   PairCodeInfo,
   PairedDevice,
   SpacesState,
+  TailscaleLoginResult,
   TailscaleResult
 } from '@shared/types'
 import { auditLogPaths } from './audit'
@@ -85,6 +86,10 @@ class FakeTailscale implements TailscaleClient {
 
   async whois(): Promise<TailscaleWhois | null> {
     return this.who
+  }
+
+  async login(): Promise<TailscaleLoginResult> {
+    return { kind: 'started' }
   }
 }
 

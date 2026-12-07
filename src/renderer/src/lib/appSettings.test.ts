@@ -15,11 +15,18 @@ describe('secciones de los ajustes de la app', () => {
   it('en orden y con nombre', () => {
     expect(APP_SETTINGS_SECTIONS.map((s) => APP_SETTINGS_LABELS[s])).toEqual([
       'General',
+      'Máquinas',
       'Nuevos agentes',
       'Cuentas',
       'Sonido y tema',
       'Atajos'
     ])
+  })
+})
+
+describe('appSettingsSubtitle: Máquinas', () => {
+  it('este equipo y sus dispositivos', () => {
+    expect(appSettingsSubtitle('machines', base)).toEqual({ text: 'Este equipo y dispositivos', tone: 'normal' })
   })
 })
 

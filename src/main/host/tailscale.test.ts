@@ -1,21 +1,24 @@
 import { execFile as nodeExecFile } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createTailscale,
+  findLoginUrl,
   findTailscaleCli,
   isAllowedBindAddress,
   isLoopback,
   isNodeScript,
   isTailscaleAddress,
   listenAddresses,
+  loginFailureMessage,
   normalizeIp,
   parseStatus,
   parseWhois
 } from './tailscale'
-import type { ExecFileFn } from './tailscale'
+import type { ExecFileFn, LoginChild, SpawnFn } from './tailscale'
 
 const fixture = (name: string): unknown =>
   JSON.parse(readFileSync(join(__dirname, 'fixtures', name), 'utf8')) as unknown
@@ -221,6 +224,128 @@ describe('createTailscale (execFile falso)', () => {
   })
 })
 
+describe('«Iniciar sesión» (tailscale up)', () => {
+  /** Un `tailscale up` falso que se maneja desde el test. */
+  class FakeChild extends EventEmitter implements LoginChild {
+    readonly stdout = new EventEmitter()
+    readonly stderr = new EventEmitter()
+    killed = false
+    kill(): boolean {
+      this.killed = true
+      this.emit('exit', null)
+      return true
+    }
+  }
+  const setup = (opts: { loginUrlWaitMs?: number; loginMaxMs?: number; throws?: Error } = {}) => {
+    const children: FakeChild[] = []
+    const calls: Array<{ file: string; args: string[]; env?: NodeJS.ProcessEnv }> = []
+    const spawn: SpawnFn = (file, args, o) => {
+      if (opts.throws) throw opts.throws
+      calls.push({ file, args, env: o.env })
+      const child = new FakeChild()
+      children.push(child)
+      return child
+    }
+    const ts = createTailscale({
+      spawn,
+      exists: (p) => p === '/bin/tailscale',
+      env: { PATH: '/bin' },
+      platform: 'linux',
+      loginUrlWaitMs: opts.loginUrlWaitMs ?? 1000,
+      loginMaxMs: opts.loginMaxMs ?? 60_000
+    })
+    return { ts, children, calls }
+  }
+  const tick = (): Promise<void> => new Promise((r) => setImmediate(r))
+
+  it('findLoginUrl y loginFailureMessage', () => {
+    expect(findLoginUrl('\nTo authenticate, visit:\n\n\thttps://login.tailscale.com/a/abc123\n\n')).toBe(
+      'https://login.tailscale.com/a/abc123'
+    )
+    expect(findLoginUrl('visita https://login.tailscale.com/a/x.')).toBe('https://login.tailscale.com/a/x')
+    expect(findLoginUrl('nada que ver http://inseguro')).toBeNull()
+    expect(loginFailureMessage('\n  error: Access denied \nhttps://x\n')).toBe(
+      'No se pudo iniciar Tailscale: error: Access denied'
+    )
+    expect(loginFailureMessage('')).toBe('No se pudo iniciar Tailscale.')
+  })
+
+  it('sin CLI: not-installed, sin lanzar nada', async () => {
+    const spawn = vi.fn()
+    const ts = createTailscale({ spawn, exists: () => false, env: {}, platform: 'linux' })
+    expect(await ts.login()).toEqual({ kind: 'not-installed' })
+    expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it('da la página de inicio de sesión en cuanto aparece (por stderr, troceada)', async () => {
+    const { ts, children, calls } = setup()
+    const result = ts.login()
+    await tick()
+    expect(calls).toEqual([{ file: '/bin/tailscale', args: ['up'], env: { PATH: '/bin' } }])
+    children[0]!.stderr.emit('data', Buffer.from('\nTo authenticate, visit:\n\n\thttps://login.tail'))
+    children[0]!.stderr.emit('data', 'scale.com/a/abc\n\n')
+    expect(await result).toEqual({ kind: 'url', url: 'https://login.tailscale.com/a/abc' })
+    // Mientras sigue esperando, otro clic reutiliza el mismo `tailscale up`.
+    expect(await ts.login()).toEqual({ kind: 'url', url: 'https://login.tailscale.com/a/abc' })
+    expect(calls).toHaveLength(1)
+    children[0]!.emit('exit', 0)
+  })
+
+  it('sale bien sin URL (ya había sesión y estaba parado): started; el siguiente lanza otro', async () => {
+    const { ts, children, calls } = setup()
+    const result = ts.login()
+    await tick()
+    children[0]!.emit('exit', 0)
+    expect(await result).toEqual({ kind: 'started' })
+    const again = ts.login()
+    await tick()
+    expect(calls).toHaveLength(2)
+    children[1]!.emit('exit', 0)
+    expect(await again).toEqual({ kind: 'started' })
+  })
+
+  it('sale con error: el motivo en español', async () => {
+    const { ts, children } = setup()
+    const result = ts.login()
+    await tick()
+    children[0]!.stderr.emit('data', 'failed to connect to local tailscaled\n')
+    children[0]!.emit('exit', 1)
+    expect(await result).toEqual({
+      kind: 'error',
+      message: 'No se pudo iniciar Tailscale: failed to connect to local tailscaled'
+    })
+  })
+
+  it('ENOENT: not-installed; spawn que lanza: error', async () => {
+    const { ts, children } = setup()
+    const result = ts.login()
+    await tick()
+    children[0]!.emit('error', Object.assign(new Error('spawn tailscale ENOENT'), { code: 'ENOENT' }))
+    expect(await result).toEqual({ kind: 'not-installed' })
+    const broken = setup({ throws: new Error('EACCES') }).ts
+    expect(await broken.login()).toEqual({ kind: 'error', message: 'No se pudo iniciar Tailscale: EACCES' })
+  })
+
+  it('sin URL ni final a tiempo: waiting; pasado el tope, se corta', async () => {
+    vi.useFakeTimers()
+    try {
+      const { ts, children } = setup({ loginUrlWaitMs: 100, loginMaxMs: 1000 })
+      const result = ts.login()
+      await vi.advanceTimersByTimeAsync(150)
+      expect(await result).toEqual({ kind: 'waiting' })
+      expect(children[0]!.killed).toBe(false)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(children[0]!.killed).toBe(true)
+      // El cortado ya terminó: el siguiente clic lanza otro.
+      const again = ts.login()
+      children[1]!.emit('exit', 0)
+      expect(await again).toEqual({ kind: 'started' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('con el tailscale falso de verdad', () => {
   const dir = resolve(__dirname, '../../../e2e/fixtures/fake-tailscale')
   const script = join(dir, 'fake-tailscale.mjs')
@@ -294,6 +419,14 @@ describe('con el tailscale falso de verdad', () => {
     const ts = createTailscale({ cliPath: script, env: { ...process.env, ORQUESTA_FAKE_TAILSCALE_STATE: f }, timeoutMs: 15000 })
     const r = await ts.status()
     expect(r.kind === 'running' && listenAddresses(r.status)).toEqual(['127.0.0.1'])
+  })
+
+  it('«Iniciar sesión» con el spawn de verdad: la página, o en marcha sin ella', async () => {
+    const withUrl = writeState({ up: { url: 'https://login.tailscale.com/a/fake' } })
+    const ts = createTailscale({ cliPath: script, env: { ...process.env, ORQUESTA_FAKE_TAILSCALE_STATE: withUrl } })
+    expect(await ts.login()).toEqual({ kind: 'url', url: 'https://login.tailscale.com/a/fake' })
+    const plain = createTailscale({ cliPath: script, env: { ...process.env, ORQUESTA_FAKE_TAILSCALE_STATE: writeState({}) } })
+    expect(await plain.login()).toEqual({ kind: 'started' })
   })
 
   it('NeedsLogin desde el archivo', async () => {

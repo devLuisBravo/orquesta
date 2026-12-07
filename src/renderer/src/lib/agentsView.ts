@@ -1,10 +1,12 @@
 // Vista «Agentes» del centro: un único campo de tarjetas con todos los agentes vivos, agrupadas por space y
 // en orden fijo (el estado nunca mueve una tarjeta: se ve por su estilo). Lógica pura: grupos y orden,
-// resumen, etiqueta y tono por estado, borradores y navegación con el teclado.
+// resumen, etiqueta y tono por estado, borradores y navegación con el teclado. Cada agente y cada space es de
+// una máquina: las tarjetas se identifican por la clave del agente (`agentKey`).
 import type { AgentInfo, Space } from '@shared/types'
 import { isAlive } from './format'
 import { spaceOfProject } from './paths'
 import { displayState, type SeenDone, type VisibleState } from './agentState'
+import { agentKey, machineKey, spaceKey } from './machineKey'
 import type { Rect } from './peek'
 
 // ── Etiqueta y tono ───────────────────────────────────────────────────────────────────────────────
@@ -53,12 +55,16 @@ export function cardStatus(state: VisibleState, need: NeedKind | null = null): C
 // ── Grupos y orden ────────────────────────────────────────────────────────────────────────────────
 
 export interface FieldGroup {
-  /** Id del space; '' para los agentes que no son de ningún space. */
+  /** Clave del space (`spaceKey`); `machineId|` para los agentes de esa máquina que no son de ningún space. */
   key: string
+  machineId: string
   name: string
-  /** Ids de sus agentes, en orden de creación. */
+  /** Claves de sus agentes, en orden de creación. */
   ids: string[]
 }
+
+type FieldAgent = AgentInfo & { machineId: string }
+type FieldSpace = Space & { machineId: string }
 
 /** Nombre del grupo de los agentes de fuera de cualquier space (p. ej. de un space que se quitó). */
 export const LOOSE_GROUP_NAME = 'Fuera de los spaces'
@@ -69,33 +75,46 @@ function createdMs(agent: AgentInfo): number {
 }
 
 /**
- * Agentes vivos agrupados por space (en el orden de los spaces y, al final, los de fuera) y, dentro de
- * cada grupo, por creación (a igualdad, por orden de apertura). No depende del estado: una tarjeta no
- * cambia de sitio porque su agente trabaje, termine o te necesite. Un agente reanudado vuelve a su sitio.
+ * Agentes vivos agrupados por space (en el orden de los spaces y, al final, los de fuera de cada máquina) y,
+ * dentro de cada grupo, por creación (a igualdad, por orden de apertura). Cada agente va a un space de su
+ * máquina (con las reglas de rutas de esa máquina, `windowsOf`). No depende del estado: una tarjeta no cambia de
+ * sitio porque su agente trabaje, termine o te necesite. Un agente reanudado vuelve a su sitio.
  */
-export function fieldGroups(agents: readonly AgentInfo[], spaces: readonly Space[], windows: boolean): FieldGroup[] {
+export function fieldGroups(
+  agents: readonly FieldAgent[],
+  spaces: readonly FieldSpace[],
+  windowsOf: (machineId: string) => boolean
+): FieldGroup[] {
   const opened = new Map<string, number>()
-  const bySpace = new Map<string, AgentInfo[]>()
+  const bySpace = new Map<string, FieldAgent[]>()
+  const looseOrder: string[] = []
   agents.forEach((agent, i) => {
     if (!isAlive(agent.runtime.status)) return
-    opened.set(agent.record.id, i)
-    const key = spaceOfProject(spaces, agent.record.projectPath, windows)?.id ?? ''
+    opened.set(agentKey(agent), i)
+    const own = spaces.filter((s) => s.machineId === agent.machineId)
+    const space = spaceOfProject(own, agent.record.projectPath, windowsOf(agent.machineId))
+    const key = space ? spaceKey(space) : machineKey(agent.machineId, '')
+    if (!space && !looseOrder.includes(agent.machineId)) looseOrder.push(agent.machineId)
     const list = bySpace.get(key)
     if (list) list.push(agent)
     else bySpace.set(key, [agent])
   })
-  const ids = (list: AgentInfo[]): string[] =>
+  const ids = (list: FieldAgent[]): string[] =>
     list
       .slice()
-      .sort((a, b) => createdMs(a) - createdMs(b) || (opened.get(a.record.id) ?? 0) - (opened.get(b.record.id) ?? 0))
-      .map((a) => a.record.id)
+      .sort((a, b) => createdMs(a) - createdMs(b) || (opened.get(agentKey(a)) ?? 0) - (opened.get(agentKey(b)) ?? 0))
+      .map(agentKey)
   const groups: FieldGroup[] = []
   for (const space of spaces) {
-    const list = bySpace.get(space.id)
-    if (list) groups.push({ key: space.id, name: space.name, ids: ids(list) })
+    const key = spaceKey(space)
+    const list = bySpace.get(key)
+    if (list) groups.push({ key, machineId: space.machineId, name: space.name, ids: ids(list) })
   }
-  const loose = bySpace.get('')
-  if (loose) groups.push({ key: '', name: LOOSE_GROUP_NAME, ids: ids(loose) })
+  for (const machineId of looseOrder) {
+    const key = machineKey(machineId, '')
+    const list = bySpace.get(key)
+    if (list) groups.push({ key, machineId, name: LOOSE_GROUP_NAME, ids: ids(list) })
+  }
   return groups
 }
 
@@ -125,7 +144,7 @@ const BUCKET: Partial<Record<VisibleState, SummaryKey>> = {
 }
 
 /** Recuento de los agentes vivos por grupo del resumen. */
-export function summaryCounts(agents: readonly AgentInfo[], seenDone: SeenDone): SummaryCounts {
+export function summaryCounts(agents: readonly FieldAgent[], seenDone: SeenDone): SummaryCounts {
   const counts: SummaryCounts = { needs: 0, working: 0, done: 0, waiting: 0 }
   for (const agent of agents) {
     if (!isAlive(agent.runtime.status)) continue
@@ -176,7 +195,7 @@ export function summaryParts(counts: SummaryCounts): SummaryPart[] {
 
 // ── Borradores ────────────────────────────────────────────────────────────────────────────────────
 
-/** Borrador de respuesta de cada agente (id → texto). Solo en memoria. */
+/** Borrador de respuesta de cada agente (clave del agente → texto). Solo en memoria. */
 export type Drafts = Readonly<Record<string, string>>
 
 /** Guarda el borrador; uno en blanco se quita. Devuelve el mismo objeto si no cambia nada. */

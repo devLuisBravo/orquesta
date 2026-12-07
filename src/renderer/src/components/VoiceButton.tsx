@@ -1,5 +1,6 @@
 import { useStore } from '@renderer/state/store'
 import { VOICE_TOOLTIP } from '@renderer/lib/voice'
+import { findAgent } from '@renderer/lib/machines'
 import { MicIcon } from './icons'
 
 interface VoiceButtonProps {
@@ -16,7 +17,7 @@ interface VoiceButtonProps {
  * Solo se pinta con el agente en marcha.
  */
 export function VoiceButton({ agentId, agentTitle, sizeClass = 'size-5', label }: VoiceButtonProps): React.JSX.Element | null {
-  const alive = useStore((s) => s.agents.find((a) => a.record.id === agentId)?.runtime.status === 'running')
+  const alive = useStore((s) => findAgent(s.agents, agentId)?.runtime.status === 'running')
   const recording = useStore((s) => s.recordingAgentId === agentId)
   const toggleVoice = useStore((s) => s.toggleVoice)
   if (!alive) return null

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { AgentInfo, AgentRequest } from '@shared/types'
+import type { AgentRequest } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { useAgentsViewStore } from '@renderer/state/agentsViewStore'
 import { useNow } from '@renderer/lib/clock'
@@ -8,7 +8,8 @@ import { seenState, stateElapsed, waitingDetail, type VisibleState } from '@rend
 import { cardStatus } from '@renderer/lib/agentsView'
 import { accountChipTitle } from '@renderer/lib/account'
 import { baseName } from '@renderer/lib/format'
-import { detectWindows, spaceOfProject } from '@renderer/lib/paths'
+import { spaceOfProject } from '@renderer/lib/paths'
+import { agentKey, findAgent, type MachineAgent } from '@renderer/lib/machines'
 import { peekBody, placePeek } from '@renderer/lib/peek'
 import { replyText } from '@renderer/lib/reply'
 import { BranchIcon } from '../icons'
@@ -40,9 +41,9 @@ function closeAndFocusCard(agentId: string): void {
  * (el foco vuelve a la tarjeta), con un clic fuera o con otro clic en su tarjeta.
  */
 export function AgentPopover({ agentId }: { agentId: string }): React.JSX.Element | null {
-  const title = useStore((s) => s.agents.find((a) => a.record.id === agentId)?.record.title)
+  const title = useStore((s) => findAgent(s.agents, agentId)?.record.title)
   const tone = useStore((s) => {
-    const agent = s.agents.find((a) => a.record.id === agentId)
+    const agent = findAgent(s.agents, agentId)
     return agent ? cardStatus(seenState(agent.runtime, s.seenDone[agentId])).tone : null
   })
   const exists = title !== undefined
@@ -137,7 +138,7 @@ export function AgentPopover({ agentId }: { agentId: string }): React.JSX.Elemen
 }
 
 function PopoverContent({ agentId }: { agentId: string }): React.JSX.Element | null {
-  const agent = useStore((s) => s.agents.find((a) => a.record.id === agentId))
+  const agent = useStore((s) => findAgent(s.agents, agentId))
   const seenSince = useStore((s) => s.seenDone[agentId])
   const markAgentSeen = useStore((s) => s.markAgentSeen)
   const state = agent ? seenState(agent.runtime, seenSince) : null
@@ -171,12 +172,18 @@ function PopoverHeader({
   state,
   request
 }: {
-  agent: AgentInfo
+  agent: MachineAgent
   state: VisibleState
   request: AgentRequest | null
 }): React.JSX.Element {
-  const space = useStore((s) => spaceOfProject(s.spaces, agent.record.projectPath, detectWindows(s.appInfo?.platform)))
-  const account = useAgentAccountChip(agent.record.id)
+  const space = useStore((s) =>
+    spaceOfProject(
+      s.spaces.filter((sp) => sp.machineId === agent.machineId),
+      agent.record.projectPath,
+      s.windowsOf(agent.machineId)
+    )
+  )
+  const account = useAgentAccountChip(agentKey(agent))
   const now = useNow()
   const { record, runtime } = agent
   const status = cardStatus(state, request?.kind ?? null)
@@ -193,7 +200,7 @@ function PopoverHeader({
         <button
           type="button"
           title="Abrir su terminal (o doble clic en la tarjeta)"
-          onClick={() => openAgentTerminal(record.id)}
+          onClick={() => openAgentTerminal(agentKey(agent))}
           className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-hover hover:text-fg"
         >
           Abrir terminal ↗
@@ -242,7 +249,7 @@ function PopoverSummary({
   state,
   hasRequest
 }: {
-  agent: AgentInfo
+  agent: MachineAgent
   state: VisibleState
   hasRequest: boolean
 }): React.JSX.Element | null {

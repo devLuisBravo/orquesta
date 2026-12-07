@@ -68,8 +68,12 @@ export interface TestHost {
   of<C extends HostEventChannel>(channel: C): HostEventContract[C][]
 }
 
-/** Anfitrión real en `<base>/userdata`, con un space vacío en `<base>/space`. Hay que llamar a `shutdown`. */
+/**
+ * Anfitrión real en `<base>/userdata`, con un space vacío en `<base>/space`. Hay que llamar a `shutdown`. Lo que
+ * venga en `overrides.system` sustituye solo esas piezas del sistema falso.
+ */
 export function createTestHost(base: string, overrides: Partial<HostOptions> = {}): TestHost {
+  const { system: systemOverrides, ...rest } = overrides
   const userData = join(base, 'userdata')
   const spaceDir = join(base, 'space')
   mkdirSync(spaceDir, { recursive: true })
@@ -91,6 +95,8 @@ export function createTestHost(base: string, overrides: Partial<HostOptions> = {
         return pty
       },
       resolveEnv: async () => env,
+      // Sin leer el registro (PowerShell) al volver a buscar `claude`.
+      refreshEnv: async (current) => current,
       findClaude: async () => FAKE_CLAUDE,
       claudeVersion: async () => FAKE_CLAUDE_VERSION,
       claudeAuthStatus: async () => ({
@@ -106,9 +112,12 @@ export function createTestHost(base: string, overrides: Partial<HostOptions> = {
       serverProcessOps: null,
       treeKill: async () => undefined,
       homeDir: base,
-      processEnv: { CLAUDE_CONFIG_DIR: join(base, 'claude-config') }
+      processEnv: { CLAUDE_CONFIG_DIR: join(base, 'claude-config') },
+      // Sin PowerShell: el tipo de máquina, fijo.
+      machineKind: async () => 'desktop',
+      ...systemOverrides
     },
-    ...overrides
+    ...rest
   })
   const of = <C extends HostEventChannel>(channel: C): HostEventContract[C][] =>
     events.filter((e) => e.channel === channel).map((e) => e.payload as HostEventContract[C])

@@ -1,12 +1,8 @@
 import { useEffect } from 'react'
 import {
-  connectAgentUpdates,
-  connectAlerts,
   connectBadge,
   connectFocusRequests,
-  connectAccounts,
-  connectServerUpdates,
-  connectSetupUpdates,
+  connectMachines,
   connectUiMemory,
   connectVoice,
   useStore
@@ -15,6 +11,7 @@ import { connectCenterMode, connectShortcuts, connectTheme } from '@renderer/sta
 import { connectUpdates } from '@renderer/state/updateStore'
 import { connectMachineStatus } from '@renderer/state/machineStore'
 import { errorMessage } from '@renderer/lib/api'
+import { machineKey } from '@renderer/lib/machines'
 import { HostOfflineBanner } from '@renderer/components/HostOfflineBanner'
 import { TopBar } from '@renderer/components/layout/TopBar'
 import { LeftSidebar } from '@renderer/components/layout/LeftSidebar'
@@ -29,6 +26,7 @@ import { UpdateBanner } from '@renderer/components/UpdateBanner'
 import { DeleteAgentDialog } from '@renderer/components/dialogs/DeleteAgentDialog'
 import { AppSettingsModal } from '@renderer/components/appSettings/AppSettingsModal'
 import { RestartAgentsDialog } from '@renderer/components/settings/RestartAgentsDialog'
+import { AutostartOfferBanner } from '@renderer/components/thisMachine/AutostartOfferBanner'
 
 export default function App(): React.JSX.Element {
   const newAgentFor = useStore((s) => s.newAgentFor)
@@ -40,13 +38,9 @@ export default function App(): React.JSX.Element {
     try {
       // Primero las suscripciones, luego la carga inicial: así no se pierde ninguna actualización.
       for (const connect of [
-        connectAgentUpdates,
-        connectAccounts,
-        connectAlerts,
+        connectMachines,
         connectFocusRequests,
         connectBadge,
-        connectServerUpdates,
-        connectSetupUpdates,
         connectUiMemory,
         connectTheme,
         connectShortcuts,
@@ -73,12 +67,15 @@ export default function App(): React.JSX.Element {
       {initialized && !welcome && <ClaudeBanners />}
       {initialized && !welcome && <LastSessionBanner />}
       {initialized && <UpdateBanner />}
+      {initialized && !welcome && <AutostartOfferBanner />}
       <div className="flex min-h-0 flex-1">
         <LeftSidebar />
         {welcome ? <WelcomeScreen /> : <CenterView />}
         <RightPanel />
       </div>
-      {newAgentFor && <NewAgentDialog key={newAgentFor} projectPath={newAgentFor} />}
+      {newAgentFor && (
+        <NewAgentDialog key={machineKey(newAgentFor.machineId, newAgentFor.path)} project={newAgentFor} />
+      )}
       <DeleteAgentDialog />
       <AppSettingsModal />
       <RestartAgentsDialog />

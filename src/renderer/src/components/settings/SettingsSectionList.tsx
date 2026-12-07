@@ -1,29 +1,31 @@
 // Lista de secciones de ajustes en la pestaña ⚙ Ajustes del panel derecho (Fase 4).
 import { useEffect } from 'react'
 import { SECTION_LABELS, SETTINGS_SECTIONS, sectionOrDefault, sectionStatus } from '@renderer/lib/settings/sections'
-import { useSettingsStore } from '@renderer/state/settingsStore'
+import type { ProjectRef } from '@renderer/lib/machines'
+import { isSameProject, useSettingsStore } from '@renderer/state/settingsStore'
 import { ChevronIcon } from '../icons'
 import { navItemClass } from './ui'
 
 export interface SettingsSectionListProps {
-  projectPath: string
+  project: ProjectRef
 }
 
 const TONE_CLASS = { ok: 'text-status-done', empty: 'text-dim', error: 'text-danger' } as const
 
-export function SettingsSectionList({ projectPath }: SettingsSectionListProps): React.JSX.Element {
+export function SettingsSectionList({ project }: SettingsSectionListProps): React.JSX.Element {
+  const { machineId, path: projectPath } = project
   const open = useSettingsStore((s) => s.open)
   const openFor = useSettingsStore((s) => s.openFor)
   const section = useSettingsStore((s) => s.section)
   const overviewFor = useSettingsStore((s) => s.overviewFor)
   const storedOverview = useSettingsStore((s) => s.overview)
   const overviewError = useSettingsStore((s) => s.overviewError)
-  const overview = overviewFor === projectPath ? storedOverview : null
-  const activeSection = openFor === projectPath ? sectionOrDefault(section) : null
+  const overview = isSameProject(overviewFor, project) ? storedOverview : null
+  const activeSection = isSameProject(openFor, project) ? sectionOrDefault(section) : null
 
   useEffect(() => {
-    void useSettingsStore.getState().loadOverview(projectPath)
-  }, [projectPath])
+    void useSettingsStore.getState().loadOverview({ machineId, path: projectPath })
+  }, [machineId, projectPath])
 
   return (
     <div className="flex flex-col px-2 py-3">
@@ -40,7 +42,7 @@ export function SettingsSectionList({ projectPath }: SettingsSectionListProps): 
               <button
                 type="button"
                 aria-current={active ? 'true' : undefined}
-                onClick={() => open(projectPath, id)}
+                onClick={() => open(project, id)}
                 className={`group ${navItemClass(active)} items-center gap-2`}
               >
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">

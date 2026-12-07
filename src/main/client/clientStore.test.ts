@@ -35,7 +35,9 @@ describe('ClientStore', () => {
     const store = await ClientStore.open(dir)
     expect(store.getClientPrefs()).toEqual({ soundEnabled: false, volume: 0.25, theme: 'light', checkUpdates: false })
     expect(store.deviceId).toMatch(/^[0-9a-f-]{36}$/)
-    expect(store.getMarks()).toEqual({ backgroundNoticeShown: false })
+    expect(store.getMarks()).toEqual({ backgroundNoticeShown: false, autostartOfferAnswered: false })
+    // Había orquesta.json: viene de una versión anterior.
+    expect(store.installKind).toBe('upgrade')
 
     // orquesta.json, intacto (es del anfitrión).
     expect(await fs.readFile(join(dir, 'orquesta.json'), 'utf8')).toBe(original)
@@ -43,13 +45,20 @@ describe('ClientStore', () => {
 
     // client.json ya está escrito, sin claves del anfitrión.
     const saved = await readClient()
-    expect(saved).toMatchObject({ version: 1, deviceId: store.deviceId, marks: { backgroundNoticeShown: false } })
+    expect(saved).toMatchObject({
+      version: 1,
+      deviceId: store.deviceId,
+      marks: { backgroundNoticeShown: false, autostartOfferAnswered: false }
+    })
     expect(saved['prefs']).toEqual({ soundEnabled: false, volume: 0.25, theme: 'light', checkUpdates: false })
   })
 
   it('sin orquesta.json (instalación nueva): preferencias por defecto', async () => {
     const store = await ClientStore.open(dir)
     expect(store.getClientPrefs()).toEqual(DEFAULT_CLIENT_PREFS)
+    expect(store.installKind).toBe('new')
+    // Al volver a abrirlo ya tiene su client.json.
+    expect((await ClientStore.open(dir)).installKind).toBe('existing')
   })
 
   it('con client.json no vuelve a migrar: un cambio posterior en orquesta.json no cuenta', async () => {
@@ -73,18 +82,19 @@ describe('ClientStore', () => {
     const reopened = await ClientStore.open(dir)
     expect(reopened.setClientPrefs({ volume: 0.9, theme: 'dim' })).toEqual({ ...DEFAULT_CLIENT_PREFS, volume: 0.9, theme: 'dim' })
     reopened.markBackgroundNoticeShown()
+    reopened.markAutostartOfferAnswered()
     await reopened.flush()
 
     const after = await readClient()
     expect(after['prefs']).toEqual({ ...DEFAULT_CLIENT_PREFS, volume: 0.9, theme: 'dim' })
-    expect(after['marks']).toEqual({ backgroundNoticeShown: true })
+    expect(after['marks']).toEqual({ backgroundNoticeShown: true, autostartOfferAnswered: true })
     expect(after['machinesOrder']).toEqual(['a', 'b'])
     expect(after['deviceId']).toBe(store.deviceId)
     // Sin temporales sueltos.
     expect((await fs.readdir(dir)).filter((f) => f.includes('.tmp-'))).toEqual([])
 
     const third = await ClientStore.open(dir)
-    expect(third.getMarks().backgroundNoticeShown).toBe(true)
+    expect(third.getMarks()).toEqual({ backgroundNoticeShown: true, autostartOfferAnswered: true })
   })
 
   it('rechaza valores que no valen y no cambia nada', async () => {

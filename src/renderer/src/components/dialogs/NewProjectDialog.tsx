@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { PROJECT_NAME_MAX } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { errorMessage } from '@renderer/lib/api'
+import { spaceKey } from '@renderer/lib/machines'
 import { buttonClass, inputClass } from '../settings/ui'
 import { Modal } from './Modal'
 
@@ -9,8 +10,8 @@ const fieldClass = inputClass
 
 /** «Nuevo repositorio»: carpeta nueva dentro del space activo con `git init`. El nombre lo valida main. */
 export function NewProjectDialog({ onClose }: { onClose(): void }): React.JSX.Element | null {
-  const space = useStore((s) => s.spaces.find((sp) => sp.id === s.activeSpaceId) ?? null)
-  const windows = useStore((s) => s.isWindows())
+  const space = useStore((s) => s.spaces.find((sp) => spaceKey(sp) === s.activeSpaceKey) ?? null)
+  const windows = useStore((s) => (space ? s.windowsOf(space.machineId) : s.isWindows()))
   const createProject = useStore((s) => s.createProject)
   const [name, setName] = useState('')
   const [error, setError] = useState<string | null>(null)

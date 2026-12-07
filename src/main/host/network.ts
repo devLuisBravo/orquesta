@@ -29,6 +29,7 @@ import type {
   PairCodeInfo,
   PairedDevice,
   TailscaleIdentity,
+  TailscaleLoginResult,
   TailscaleResult
 } from '@shared/types'
 import { AuditLog } from './audit'
@@ -66,6 +67,8 @@ export interface HostNetworkApi {
   revokeDevice(deviceId: string): Promise<PairedDevice[]>
   /** `tailscale:status` (con la escucha activada, también la pone al día). */
   tailscaleStatus(): Promise<TailscaleResult>
+  /** `tailscale:login`: `tailscale up` («Iniciar sesión»); la escucha se pone al día con el siguiente sondeo. */
+  tailscaleLogin(): Promise<TailscaleLoginResult>
 }
 
 /** La escucha TCP del servidor del protocolo (`HostServer`). */
@@ -274,6 +277,17 @@ export class HostNetwork implements HostNetworkApi, RemoteAccess {
       if (this.config.enabled && !this.stopped) await this.apply(status)
       return status
     })
+  }
+
+  async tailscaleLogin(): Promise<TailscaleLoginResult> {
+    const result = await this.tailscale.login()
+    if (result.kind === 'error') console.warn(`[red] ${result.message}`)
+    else if (result.kind === 'started') console.info('[red] Tailscale puesto en marcha desde «Iniciar sesión».')
+    // Con la escucha activada, se mira Tailscale ya (si acaba de arrancar, empieza a escuchar sin esperar al sondeo).
+    if (result.kind === 'started' && this.config.enabled && !this.stopped) {
+      this.enqueue(() => this.apply()).catch((error: unknown) => console.error('[red] Error al mirar Tailscale:', error))
+    }
+    return result
   }
 
   // ── Acceso remoto (lo usa el servidor por TCP) ──────────────────────────────────────────────────────────

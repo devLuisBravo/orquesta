@@ -1,5 +1,6 @@
-// El anfitrión de esta máquina visto desde el main de la ventana: los canales del anfitrión van por la conexión
-// local (`MachineConnection`, con el token local y por tanto ámbito `local`), que los valida en el otro lado.
+// El anfitrión de una máquina visto desde el main de la ventana: los canales del anfitrión van por su conexión
+// (`MachineConnection`), que los valida en el otro lado. `machineRouter.ts` monta uno por máquina; en la de esta
+// ventana la conexión lleva el token local y por tanto ámbito `local`.
 // Excepciones, resueltas aquí:
 // - `agent:buffer` / `proc:buffer`: se suscribe al stream de esa terminal (`TerminalBridge`), porque el anfitrión
 //   aparte solo manda la salida de los streams suscritos. El id se valida aquí con el mismo esquema.

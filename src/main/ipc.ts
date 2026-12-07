@@ -1,15 +1,16 @@
 // Adaptador IPC de la ventana. Solo se atiende a nuestra ventana.
 // - Canales del visor (`CLIENT_INVOKE`): se resuelven aquí, en el main de la ventana (validados con zod).
-// - Canales del anfitrión (`HOST_INVOKE`, `HOST_SEND`): van al anfitrión de esta máquina por la conexión local
-//   (`client/localHost.ts`, ámbito `local`), que los valida en el otro lado. Los de ámbito `local`
-//   (`HOST_LOCAL_INVOKE`) no se registran: solo los llama este main, tras un diálogo nativo o para parar el anfitrión.
+// - Canales del anfitrión (`HOST_INVOKE`, `HOST_SEND`): llegan envueltos con la máquina (`MACHINE_IPC`) y van al
+//   anfitrión de esa máquina por su conexión (`client/machineRouter.ts`), que los valida en el otro lado. Los de
+//   ámbito `local` (`HOST_LOCAL_INVOKE`) no se atienden así: solo los llama este main con su máquina, tras un diálogo
+//   nativo o para parar el anfitrión.
 // El renderer nunca manda rutas ni ve el token local.
 
 import { resolve } from 'node:path'
 import { clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from 'electron'
-import { ZodError } from 'zod'
-import { HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND, INVOKE } from '@shared/ipc'
+import { z, ZodError } from 'zod'
+import { HOST_INVOKE, HOST_LOCAL_INVOKE, INVOKE, MACHINE_IPC } from '@shared/ipc'
 import type {
   ClientInvokeChannel,
   ClientInvokeContract,
@@ -18,8 +19,11 @@ import type {
   IpcResult
 } from '@shared/ipc'
 import { clientInvokeArgSchemas } from '@shared/schemas'
-import type { ClientInfo, ClientPrefs } from '@shared/types'
+import type { ClientInfo, ClientPrefs, MachineInfo } from '@shared/types'
+import type { AutostartController } from './client/autostart'
 import type { LocalHost } from './client/localHost'
+import { isHostInvokeChannel, isHostSendChannel } from './client/machineRouter'
+import type { MachineRouter } from './client/machineRouter'
 import { errorMessage } from './host/dispatch'
 import { nativeThemeSource } from './store/appStore'
 import type { UpdateChecker } from './updates/updateChecker'
@@ -43,10 +47,17 @@ export interface ClientIpcDeps {
   installer: Pick<UpdateInstaller, 'install'>
   /** «Parar este equipo»: confirma si hay trabajo vivo, para el anfitrión y cierra la app. false si se cancela. */
   stopMachine(): Promise<boolean>
+  /** Las máquinas de la ventana con su estado. */
+  machines(): MachineInfo[]
+  /** «Arrancar con el sistema» de esta máquina (`client/autostart.ts`). */
+  autostart: Pick<AutostartController, 'info' | 'set'>
 }
 
 export interface IpcDeps extends ClientIpcDeps {
+  /** El anfitrión de esta máquina (diálogos nativos y canales de ámbito `local`). */
   host: LocalHost
+  /** Todas las máquinas de la ventana (también esta): por aquí van los canales envueltos del renderer. */
+  router: Pick<MachineRouter, 'invoke' | 'send'>
 }
 
 type ClientHandler<C extends ClientInvokeChannel> = (
@@ -91,23 +102,32 @@ async function callHost<C extends HostDispatchChannel>(
   return result.value
 }
 
+/** `machineId` que manda el renderer en los canales envueltos (un UUID en la práctica). */
+const MachineIdArgSchema = z.string().min(1).max(200)
+
 /**
- * Canales del anfitrión que usa el renderer: solo `HOST_INVOKE` y `HOST_SEND`. Los de `HOST_LOCAL_INVOKE` no se
- * registran: solo los llama este main.
+ * Canales del anfitrión que usa el renderer, envueltos con la máquina: solo `HOST_INVOKE` y `HOST_SEND` (los
+ * argumentos los valida el anfitrión). Los de `HOST_LOCAL_INVOKE` no pasan: solo los llama este main.
  */
-export function registerHostIpc(getWindow: () => BrowserWindow | null, host: LocalHost): void {
-  for (const channel of Object.values(HOST_INVOKE)) {
-    ipcMain.handle(channel, async (event, ...raw: unknown[]): Promise<IpcResult<unknown>> => {
+export function registerHostIpc(
+  getWindow: () => BrowserWindow | null,
+  router: Pick<MachineRouter, 'invoke' | 'send'>
+): void {
+  ipcMain.handle(
+    MACHINE_IPC.invoke,
+    async (event, machineId: unknown, channel: unknown, ...raw: unknown[]): Promise<IpcResult<unknown>> => {
       if (!isFromOurWindow(event, getWindow)) return { ok: false, error: 'Origen no permitido' }
-      return host.dispatch(channel, raw)
-    })
-  }
-  for (const channel of Object.values(HOST_SEND)) {
-    ipcMain.on(channel, (event, ...raw: unknown[]) => {
-      if (!isFromOurWindow(event, getWindow)) return
-      host.send(channel, raw)
-    })
-  }
+      const id = MachineIdArgSchema.safeParse(machineId)
+      if (!id.success || !isHostInvokeChannel(channel)) return { ok: false, error: 'Datos no válidos' }
+      return router.invoke(id.data, channel, raw)
+    }
+  )
+  ipcMain.on(MACHINE_IPC.send, (event, machineId: unknown, channel: unknown, ...raw: unknown[]) => {
+    if (!isFromOurWindow(event, getWindow)) return
+    const id = MachineIdArgSchema.safeParse(machineId)
+    if (!id.success || !isHostSendChannel(channel)) return
+    router.send(id.data, channel, raw)
+  })
 }
 
 /** Carpeta elegida en el diálogo nativo del visor; null si se cancela. */
@@ -175,10 +195,25 @@ export function registerClientIpc(deps: ClientIpcDeps, host: LocalHost): void {
   handleClient(INVOKE.updatesInstall, getWindow, () => deps.installer.install())
 
   handleClient(INVOKE.machineStop, getWindow, () => deps.stopMachine())
+  handleClient(INVOKE.machinesList, getWindow, () => deps.machines())
+
+  // Este equipo: a los canales de ámbito `local` de su anfitrión (el renderer no puede llamarlos).
+  handleClient(INVOKE.thisMachineListenGet, getWindow, () => callHost(host, HOST_LOCAL_INVOKE.listenGet, []))
+  handleClient(INVOKE.thisMachineListenSet, getWindow, (patch) => callHost(host, HOST_LOCAL_INVOKE.listenSet, [patch]))
+  handleClient(INVOKE.thisMachinePairCreate, getWindow, () => callHost(host, HOST_LOCAL_INVOKE.pairCreate, []))
+  handleClient(INVOKE.thisMachinePairCancel, getWindow, () => callHost(host, HOST_LOCAL_INVOKE.pairCancel, []))
+  handleClient(INVOKE.thisMachineTailscaleLogin, getWindow, async () => {
+    const result = await callHost(host, HOST_LOCAL_INVOKE.tailscaleLogin, [])
+    // La página de inicio de sesión de Tailscale (solo https), en el navegador de este equipo.
+    if (result.kind === 'url' && new URL(result.url).protocol === 'https:') await shell.openExternal(result.url)
+    return result
+  })
+  handleClient(INVOKE.thisMachineAutostartGet, getWindow, () => deps.autostart.info())
+  handleClient(INVOKE.thisMachineAutostartSet, getWindow, (enabled) => deps.autostart.set(enabled))
 }
 
 /** Los canales de la ventana: los del anfitrión (por la conexión local) y los del visor. */
 export function registerIpc(deps: IpcDeps): void {
-  registerHostIpc(deps.getWindow, deps.host)
+  registerHostIpc(deps.getWindow, deps.router)
   registerClientIpc(deps, deps.host)
 }

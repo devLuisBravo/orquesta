@@ -11,6 +11,7 @@ export type UsedAt = Record<string, number>
 
 /** Lo que hace falta de un agente para elegir proyecto. */
 export interface AgentLike {
+  machineId: string
   record: { id: string; projectPath: string }
   runtime: Pick<AgentRuntimeState, 'status' | 'activity' | 'activitySince'>
 }

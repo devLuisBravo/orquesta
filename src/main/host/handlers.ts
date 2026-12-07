@@ -11,6 +11,7 @@ import type {
   HostSettings,
   HostStatus,
   HostStopOptions,
+  MachineKind,
   Project,
   ProjectAddResult,
   RateLimits,
@@ -30,6 +31,7 @@ import type { ServerManager } from '../servers/serverManager'
 import { createProjectFolder, findParentRepo, gitInit, PendingInitStore } from '../spaces/projects'
 import { findRegisteredRepo, findRegisteredRepoSpace, isGitRepo, isScanLocation, samePath, scanRepos } from '../spaces/scanRepos'
 import type { AppStore } from '../store/appStore'
+import type { HostAutostartApi } from './autostart/hostFlag'
 import type { HostHandlers, HostInvokeHandlers, HostSendHandlers } from './dispatch'
 import { NETWORK_UNAVAILABLE_MESSAGE } from './network'
 import type { HostNetworkApi } from './network'
@@ -42,6 +44,8 @@ export interface HostHandlerDeps {
   history: AgentHistory
   getEnv(): Promise<Env>
   getHostInfo(): Promise<HostInfo>
+  /** Tipo de esta máquina (`machineKind.ts`), detectado una vez al arrancar; null si no se pudo. */
+  getMachineKind(): Promise<MachineKind | null>
   /** Cuentas de Claude: entorno por cuenta, cascada, sesión, alta/baja y fijadas por space y repo. */
   accounts: AccountService
   /** `--settings` y entorno de los hooks; null si el servidor de hooks no está disponible. */
@@ -74,9 +78,12 @@ export interface HostHandlerDeps {
    * canales responden con `NETWORK_UNAVAILABLE_MESSAGE`.
    */
   network?(): HostNetworkApi | null
+  /** Arranque con el sistema de `host.json`. Solo en el anfitrión aparte; sin él, sus canales responden con error. */
+  autostart?(): HostAutostartApi | null
 }
 
 export const HOST_STOP_UNAVAILABLE_MESSAGE = 'Este equipo no se puede parar desde aquí.'
+export const AUTOSTART_UNAVAILABLE_MESSAGE = 'El arranque con el sistema no está disponible en este anfitrión.'
 
 const NOT_A_REPO_MESSAGE = 'Esa carpeta no es un repo de ninguno de tus spaces.'
 
@@ -107,6 +114,11 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     const net = deps.network?.() ?? null
     if (!net) throw new Error(NETWORK_UNAVAILABLE_MESSAGE)
     return net
+  }
+  const autostart = (): HostAutostartApi => {
+    const flag = deps.autostart?.() ?? null
+    if (!flag) throw new Error(AUTOSTART_UNAVAILABLE_MESSAGE)
+    return flag
   }
 
   const requireSpace = (spaceId: string): Space => {
@@ -156,6 +168,7 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
 
   const invoke: HostInvokeHandlers = {
     [HOST_INVOKE.hostInfo]: () => deps.getHostInfo(),
+    [HOST_INVOKE.hostMachineKind]: () => deps.getMachineKind(),
 
     [HOST_INVOKE.spacesList]: () => store.getSpacesState(),
 
@@ -358,7 +371,11 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     [HOST_LOCAL_INVOKE.listenSet]: (patch) => network().setListen(patch),
     [HOST_LOCAL_INVOKE.pairCreate]: () => network().createPairCode(),
     [HOST_LOCAL_INVOKE.pairCancel]: () => network().cancelPairCode(),
-    [HOST_LOCAL_INVOKE.pairActive]: () => network().activePairCode()
+    [HOST_LOCAL_INVOKE.pairActive]: () => network().activePairCode(),
+    [HOST_LOCAL_INVOKE.tailscaleLogin]: () => network().tailscaleLogin(),
+    // Arranque con el sistema: solo se guarda aquí (la clave Run la pone el visor de esta máquina).
+    [HOST_LOCAL_INVOKE.autostartGet]: () => autostart().get(),
+    [HOST_LOCAL_INVOKE.autostartSet]: (enabled) => autostart().set(enabled)
   }
 
   const send: HostSendHandlers = {

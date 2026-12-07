@@ -22,6 +22,7 @@ import type {
   HostLiveWork,
   HostStatus,
   HostStopOptions,
+  MachineKind,
   Platform
 } from '@shared/types'
 import { inheritedConfigDir } from '../accounts/accountEnv'
@@ -41,6 +42,7 @@ import { claudeAuthLogout, claudeAuthStatus } from '../env/claudeAuth'
 import { claudeVersion, findClaude } from '../env/claudeBin'
 import { cleanEnv, resolveShellEnv } from '../env/shellEnv'
 import type { Env } from '../env/shellEnv'
+import { refreshWindowsPath } from '../env/windowsPath'
 import { createHookRouter } from '../hooks/hookRouter'
 import { HookServer } from '../hooks/hookServer'
 import type { HookPayload } from '../hooks/payload'
@@ -59,9 +61,11 @@ import { probeUsage, UsagePoller } from '../stats/usageProbe'
 import type { UsageWindows } from '../stats/usageProbe'
 import { AppStore } from '../store/appStore'
 import { BUILD_ID } from '../buildInfo'
+import type { HostAutostartApi } from './autostart/hostFlag'
 import { createDispatcher } from './dispatch'
 import type { HostDispatch, HostSendDispatch } from './dispatch'
 import { createHostHandlers } from './handlers'
+import { detectMachineKind } from './machineKind'
 import type { HostNetworkApi } from './network'
 import { hostPaths } from './paths'
 import type { HostPaths } from './paths'
@@ -82,6 +86,11 @@ export interface HostSystem {
   ptyFactory: PtyFactory
   /** Entorno con el PATH de la shell de login. Se resuelve una vez, al crear el anfitrión. */
   resolveEnv(): Promise<Env>
+  /**
+   * El mismo entorno con el PATH al día (en Windows, el `Path` actual del registro: un anfitrión vivo desde que se
+   * inició sesión no ve lo que se instaló después). Al volver a buscar `claude`. Nunca lanza.
+   */
+  refreshEnv(env: Env): Promise<Env>
   findClaude(env: Env): Promise<string | null>
   claudeVersion(claudePath: string, env: Env): Promise<string | null>
   claudeAuthStatus(claudePath: string, env: Env): Promise<ClaudeAuthStatus>
@@ -95,6 +104,8 @@ export interface HostSystem {
   homeDir: string
   /** Entorno del proceso: cuenta heredada (`CLAUDE_CONFIG_DIR`) y carpetas que nunca se tocan. */
   processEnv: NodeJS.ProcessEnv
+  /** Tipo de máquina (`machineKind.ts`); una vez, al crear el anfitrión. Nunca lanza. */
+  machineKind(): Promise<MachineKind | null>
 }
 
 export interface HostOptions {
@@ -129,6 +140,11 @@ export interface HostOptions {
    * crear el anfitrión, por eso va con una función. Omitida o null: sus canales responden que no está disponible.
    */
   network?: () => HostNetworkApi | null
+  /**
+   * Arranque con el sistema de `host.json` (`autostart/hostFlag.ts`). Lo da el anfitrión aparte; omitido o null,
+   * sus canales responden que no está disponible.
+   */
+  autostart?: () => HostAutostartApi | null
   /** Solo tests: sustituye partes del sistema. */
   system?: Partial<HostSystem>
 }
@@ -208,6 +224,7 @@ function defaultSystem(platform: NodeJS.Platform): HostSystem {
   return {
     ptyFactory: nodePtyFactory,
     resolveEnv: () => resolveShellEnv(),
+    refreshEnv: (env) => refreshWindowsPath(env, undefined, platform),
     findClaude: (env) => findClaude(env),
     claudeVersion: (claudePath, env) => claudeVersion(claudePath, env),
     claudeAuthStatus: (claudePath, env) => claudeAuthStatus(claudePath, env),
@@ -218,7 +235,8 @@ function defaultSystem(platform: NodeJS.Platform): HostSystem {
     treeKill: (pid) =>
       new Promise<void>((resolve, reject) => treeKill(pid, (error) => (error ? reject(error) : resolve()))),
     homeDir: homedir(),
-    processEnv: process.env
+    processEnv: process.env,
+    machineKind: () => detectMachineKind(platform)
   }
 }
 
@@ -253,8 +271,12 @@ export function createHost(options: HostOptions): Host {
   }
 
   const store = new AppStore(paths.userDataDir)
-  const envPromise: Promise<Env> = sys.resolveEnv()
+  // Se cambia al volver a buscar `claude` (PATH al día); todos lo leen al usarlo.
+  let envPromise: Promise<Env> = sys.resolveEnv()
   let hostInfoPromise: Promise<HostInfo> | null = null
+  // Desde ya, en paralelo con la búsqueda de `claude` (tiene su propio límite de tiempo). Solo lo espera
+  // `host:machine-kind`: ni el saludo ni la búsqueda de `claude` (`getHostInfo`) esperan a esta detección.
+  const machineKindPromise = sys.machineKind().catch(() => null)
 
   /** Se resuelve una vez; si no se encontró claude, se vuelve a buscar en la siguiente llamada. */
   function getHostInfo(): Promise<HostInfo> {
@@ -276,8 +298,14 @@ export function createHost(options: HostOptions): Host {
     return hostInfoPromise
   }
 
-  /** Vacía la caché y vuelve a buscar `claude` (también en `~/.local/bin`), p. ej. tras instalarlo. */
+  /**
+   * Vacía la caché y vuelve a buscar `claude` (también en `~/.local/bin`), p. ej. tras instalarlo. Antes pone el PATH
+   * al día: el instalador pudo cambiar el `Path` de usuario después de arrancar el anfitrión.
+   */
   async function recheckClaude(): Promise<HostInfo> {
+    const previous = envPromise
+    envPromise = previous.then((env) => sys.refreshEnv(env)).catch(() => previous)
+    await envPromise
     hostInfoPromise = null
     const info = await getHostInfo()
     // Con otro `claude` (o recién instalado), la versión y las sesiones pueden ser otras.
@@ -589,6 +617,7 @@ export function createHost(options: HostOptions): Host {
       history,
       getEnv: () => envPromise,
       getHostInfo,
+      getMachineKind: () => machineKindPromise,
       accounts,
       getSessionHooks,
       getRateLimits: () => limits.get(accounts.globalId()),
@@ -604,7 +633,8 @@ export function createHost(options: HostOptions): Host {
       },
       requestStop: options.requestStop,
       hostStatus,
-      network: () => options.network?.() ?? null
+      network: () => options.network?.() ?? null,
+      autostart: () => options.autostart?.() ?? null
     })
   )
 

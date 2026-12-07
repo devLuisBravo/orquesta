@@ -5,9 +5,10 @@
 // - Arranque: preferencias del visor (`client.json`) → `ensureHost` (lo lanza si no está) → conexión local con el
 //   token local → `welcome` y comprobación de versión (`client/localMachine.ts`) → solo entonces la ventana. Si el
 //   anfitrión no arranca: diálogo con el error y la ruta de `logs/host.log`, y se sale.
-// - Canales del anfitrión por la conexión (`ipc.ts` + `client/localHost.ts`), terminales por suscripción
-//   (`client/terminalBridge.ts`), sus eventos a la ventana tal cual y los avisos también a las notificaciones del
-//   sistema (`client/agentDirectory.ts`). El sonido lo pone el renderer con las preferencias del visor.
+// - Máquinas (`client/machineRouter.ts`): hoy solo esta. Los canales del anfitrión llegan envueltos con la máquina
+//   (`ipc.ts`) y van a su conexión, con las terminales por suscripción (`client/terminalBridge.ts`); sus eventos van a
+//   la ventana marcados con la máquina y los avisos también a las notificaciones del sistema
+//   (`client/agentDirectory.ts`, uno por máquina). El sonido lo pone el renderer con las preferencias del visor.
 // - Conexión caída: franja «Sin conexión…» (`machineStatus`), se relanza el anfitrión si hace falta y, al volver,
 //   se recarga el renderer.
 // - Cerrar la ventana cierra solo el visor (decisión 3): el anfitrión y sus agentes siguen. La primera vez con
@@ -20,18 +21,19 @@ import { join } from 'node:path'
 import { app, BrowserWindow, dialog, nativeTheme, session, shell } from 'electron'
 import type { MessageBoxOptions } from 'electron'
 import treeKill from 'tree-kill'
-import { CLIENT_EVENT, HOST_EVENT, HOST_INVOKE } from '@shared/ipc'
-import type { EventContract, HostEventChannel, HostEventContract } from '@shared/ipc'
+import { CLIENT_EVENT, HOST_EVENT, HOST_INVOKE, LOCAL_MACHINE_ARG, MACHINE_IPC } from '@shared/ipc'
+import type { EventContract } from '@shared/ipc'
 import type { AgentAlert, AgentInfo, Platform } from '@shared/types'
 import { BUILD_ID } from './buildInfo'
 import { AgentDirectory } from './client/agentDirectory'
+import { runHostOnly } from './client/autostart'
+import { createAutostart } from './client/autostartElectron'
 import { ClientStore } from './client/clientStore'
 import { ensureHost, HostLaunchError } from './client/hostLauncher'
-import { createLocalHost } from './client/localHost'
 import { HostRestartDeclinedError, LocalMachine, liveWorkCount } from './client/localMachine'
 import type { RestartChoice, RestartPrompt } from './client/localMachine'
 import { MachineConnection } from './client/machineConnection'
-import { TerminalBridge } from './client/terminalBridge'
+import { localRoutedMachine, MachineRouter } from './client/machineRouter'
 import {
   BACKGROUND_NOTICE_BUTTONS,
   backgroundNoticeText,
@@ -39,6 +41,7 @@ import {
   STOP_MACHINE_BUTTONS,
   stopMachineText
 } from './client/viewerTexts'
+import { isHostLaunch } from './host/autostart/windows'
 import { pidAlive, readHostLock, readLocalToken } from './host/hostLock'
 import { hostLogPaths } from './host/hostLog'
 import { localEndpoint } from './host/localEndpoint'
@@ -60,6 +63,8 @@ let flushed = false
 /** Conexión con el anfitrión (para la franja de un renderer que se recarga sin ella). */
 let hostOnline = true
 let clientStore: ClientStore | null = null
+/** `machineId` de esta máquina (de su `welcome`), para el preload de la ventana. */
+let localMachineId: string | null = null
 
 const userDataDir = app.getPath('userData')
 
@@ -85,7 +90,7 @@ async function messageBox(options: MessageBoxOptions): Promise<number> {
 
 const notifier = new Notifier({
   getWindow: () => mainWindow,
-  focusAgent: (agentId) => send(CLIENT_EVENT.focusAgent, agentId)
+  focusAgent: (target) => send(CLIENT_EVENT.focusAgent, target)
 })
 
 // ── Conexión con el anfitrión de esta máquina ──────────────────────────────────────────────────────────────
@@ -101,36 +106,47 @@ const connection = new MachineConnection({
   client: { kind: 'desktop', version: app.getVersion() }
 })
 
-const terminals = new TerminalBridge({ connection, emit: (channel, payload) => send(channel, payload) })
-const localHost = createLocalHost(connection, terminals)
-
-const agents = new AgentDirectory({
-  listAgents: async () => {
-    const result = await connection.invoke(HOST_INVOKE.agentsList, [])
-    return result.ok ? result.value : null
-  }
+/** Las máquinas de la ventana: sus eventos van al renderer marcados con su `machineId`. */
+const router = new MachineRouter({
+  emitEvent: (machineId, channel, payload) => liveWindow()?.webContents.send(MACHINE_IPC.event, machineId, channel, payload),
+  emitMachines: (machines) => send(CLIENT_EVENT.machinesChanged, machines)
 })
 
-async function notifyAlert(alert: AgentAlert): Promise<void> {
+/** Agentes de cada máquina, para el texto de las notificaciones del sistema. */
+const directories = new Map<string, AgentDirectory>()
+
+function directoryOf(machineId: string): AgentDirectory {
+  let directory = directories.get(machineId)
+  if (!directory) {
+    directory = new AgentDirectory({
+      listAgents: async () => {
+        const result = await router.invoke(machineId, HOST_INVOKE.agentsList, [])
+        return result.ok ? (result.value as AgentInfo[]) : null
+      }
+    })
+    directories.set(machineId, directory)
+  }
+  return directory
+}
+
+async function notifyAlert(machineId: string, alert: AgentAlert): Promise<void> {
   try {
-    const info = await agents.resolve(alert.agentId)
-    if (info) notifier.alert(info, alert.kind)
+    const info = await directoryOf(machineId).resolve(alert.agentId)
+    if (info) notifier.alert(info, alert.kind, machineId)
   } catch (error) {
     console.error('[notify] No se pudo mostrar el aviso:', error)
   }
 }
 
-/** Eventos del anfitrión: a la ventana tal cual; los avisos, también a las notificaciones del sistema. */
-connection.onEvent((channel: HostEventChannel, payload: unknown) => {
-  send(channel, payload as HostEventContract[HostEventChannel])
-  if (channel === HOST_EVENT.agentUpdate) agents.update(payload as AgentInfo)
-  else if (channel === HOST_EVENT.agentAlert) void notifyAlert(payload as AgentAlert)
-  else if (channel === HOST_EVENT.serverRemoved && typeof payload === 'string') terminals.release('proc', payload)
+/** Los avisos de cualquier máquina van también a las notificaciones del sistema. */
+router.onEvent((machineId, channel, payload) => {
+  if (channel === HOST_EVENT.agentUpdate) directoryOf(machineId).update(payload as AgentInfo)
+  else if (channel === HOST_EVENT.agentAlert) void notifyAlert(machineId, payload as AgentAlert)
 })
 
-// Tras cada `welcome`, la lista de agentes para el texto de las notificaciones.
-connection.onStatus((status) => {
-  if (status === 'online') void agents.seed()
+// Tras cada `welcome`, la lista de agentes de esa máquina para el texto de las notificaciones.
+router.onStatus((machineId, status) => {
+  if (status === 'online') void directoryOf(machineId).seed()
 })
 
 async function askRestart(prompt: RestartPrompt): Promise<RestartChoice> {
@@ -345,7 +361,9 @@ function createWindow(): void {
       webSecurity: true,
       webviewTag: false,
       // Los sonidos de aviso (Web Audio) tienen que poder sonar sin un clic previo.
-      autoplayPolicy: 'no-user-gesture-required'
+      autoplayPolicy: 'no-user-gesture-required',
+      // El preload arma `window.orquesta` con la máquina de esta ventana.
+      additionalArguments: localMachineId ? [`${LOCAL_MACHINE_ARG}=${localMachineId}`] : []
     }
   })
   mainWindow = win
@@ -403,7 +421,13 @@ function failStartup(error: unknown): void {
   app.quit()
 }
 
-if (!app.requestSingleInstanceLock()) {
+if (isHostLaunch(process.argv)) {
+  // Arranque con el sistema (clave Run, `host/autostart/windows.ts`): sin ventana ni bloqueo de instancia única
+  // (no le quita el sitio a una ventana que se abra a la vez); solo el anfitrión, y fuera.
+  void runHostOnly({ userDataDir, execPath: process.execPath, hostScript: join(__dirname, 'host.js'), ensureHost }).then(
+    (code) => app.exit(code)
+  )
+} else if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', () => {
@@ -444,8 +468,9 @@ if (!app.requestSingleInstanceLock()) {
     clientStore = store
     nativeTheme.themeSource = nativeThemeSource(store.getClientPrefs().theme)
 
+    let welcome: Awaited<ReturnType<LocalMachine['start']>>
     try {
-      await machine.start()
+      welcome = await machine.start()
     } catch (error) {
       if (error instanceof HostRestartDeclinedError) {
         quitting = true
@@ -456,9 +481,23 @@ if (!app.requestSingleInstanceLock()) {
       return
     }
 
+    // Esta máquina, por el mismo camino que tendrán las demás.
+    localMachineId = welcome.machineId
+    router.add(localRoutedMachine(connection, { machineId: welcome.machineId, fallbackName: welcome.machineName }))
+    void directoryOf(welcome.machineId).seed()
+    const localHost = router.host(welcome.machineId)
+    if (!localHost) throw new Error('No se pudo registrar la máquina de este equipo.')
+
+    // «Arrancar con el sistema»: la primera vez, el valor por defecto; si está activado, se vuelve a registrar.
+    const autostart = createAutostart({ store, host: localHost, userDataDir })
+    void autostart.syncOnStart()
+
     registerIpc({
+      autostart,
       getWindow: () => mainWindow,
       host: localHost,
+      router,
+      machines: () => router.list(),
       setBadge: (count, pngDataUrl) => notifier.setBadge(count, pngDataUrl),
       updates,
       installer,

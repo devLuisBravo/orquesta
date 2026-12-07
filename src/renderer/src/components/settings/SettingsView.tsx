@@ -1,8 +1,9 @@
 // Editor de ajustes del proyecto en el centro (Fase 4): navegación de secciones y su editor.
 import { useEffect } from 'react'
 import type { ProjectConfigOverview } from '@shared/config'
-import { getApi } from '@renderer/lib/api'
+import { machineApi } from '@renderer/lib/api'
 import { baseName } from '@renderer/lib/format'
+import type { ProjectRef } from '@renderer/lib/machines'
 import {
   SECTION_LABELS,
   SETTINGS_SECTIONS,
@@ -10,7 +11,7 @@ import {
   sectionStatus,
   type SettingsSection
 } from '@renderer/lib/settings/sections'
-import { useSettingsStore } from '@renderer/state/settingsStore'
+import { isSameProject, useSettingsStore } from '@renderer/state/settingsStore'
 import { AgentsSection } from './AgentsSection'
 import { ClaudeMdSection } from './ClaudeMdSection'
 import { HooksSection } from './HooksSection'
@@ -23,33 +24,34 @@ import { SkillsSection } from './SkillsSection'
 import { headerGradient, Loading, navItemClass } from './ui'
 
 export interface SettingsViewProps {
-  projectPath: string
+  project: ProjectRef
   /** Vuelve a las terminales. */
   onClose(): void
 }
 
-export function SettingsView({ projectPath, onClose }: SettingsViewProps): React.JSX.Element {
+export function SettingsView({ project, onClose }: SettingsViewProps): React.JSX.Element {
+  const { machineId, path: projectPath } = project
   const section = sectionOrDefault(useSettingsStore((s) => s.section))
   const open = useSettingsStore((s) => s.open)
   const overviewFor = useSettingsStore((s) => s.overviewFor)
   const storedOverview = useSettingsStore((s) => s.overview)
   const overviewError = useSettingsStore((s) => s.overviewError)
-  const overview = overviewFor === projectPath ? storedOverview : null
+  const overview = isSameProject(overviewFor, project) ? storedOverview : null
 
-  // Vigila los archivos del proyecto mientras la vista está abierta.
+  // Vigila los archivos del proyecto (en su máquina) mientras la vista está abierta.
   useEffect(() => {
-    const api = getApi()
+    const api = machineApi(machineId)
     const { loadOverview, notifyChanged } = useSettingsStore.getState()
-    void loadOverview(projectPath)
+    void loadOverview({ machineId, path: projectPath })
     void api.config.watch(projectPath).catch(() => undefined)
     const off = api.config.onChanged((event) => {
-      if (event.projectPath === projectPath) notifyChanged(event)
+      if (event.projectPath === projectPath) notifyChanged(event, machineId)
     })
     return () => {
       off()
       void api.config.watch(null).catch(() => undefined)
     }
-  }, [projectPath])
+  }, [machineId, projectPath])
 
   // Al cerrar la vista, una vista previa pendiente se cancela.
   useEffect(() => () => useSettingsStore.getState().finishSave('cancelled'), [])
@@ -80,7 +82,7 @@ export function SettingsView({ projectPath, onClose }: SettingsViewProps): React
                   <button
                     type="button"
                     aria-current={active ? 'page' : undefined}
-                    onClick={() => open(projectPath, id)}
+                    onClick={() => open(project, id)}
                     className={`${navItemClass(active)} flex-col items-start gap-0.5`}
                   >
                     <span>{SECTION_LABELS[id]}</span>
@@ -99,7 +101,12 @@ export function SettingsView({ projectPath, onClose }: SettingsViewProps): React
         </nav>
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           {overview ? (
-            <SectionBody key={`${projectPath}:${section}`} section={section} projectPath={projectPath} overview={overview} />
+            <SectionBody
+              key={`${machineId}:${projectPath}:${section}`}
+              section={section}
+              projectPath={projectPath}
+              overview={overview}
+            />
           ) : (
             <Loading error={overviewError} />
           )}

@@ -2,11 +2,12 @@
 import type { AppTheme } from '@shared/types'
 import { THEME_LABELS } from './theme'
 
-export const APP_SETTINGS_SECTIONS = ['general', 'agents', 'accounts', 'sound', 'shortcuts'] as const
+export const APP_SETTINGS_SECTIONS = ['general', 'machines', 'agents', 'accounts', 'sound', 'shortcuts'] as const
 export type AppSettingsSection = (typeof APP_SETTINGS_SECTIONS)[number]
 
 export const APP_SETTINGS_LABELS: Record<AppSettingsSection, string> = {
   general: 'General',
+  machines: 'Máquinas',
   agents: 'Nuevos agentes',
   accounts: 'Cuentas',
   sound: 'Sonido y tema',
@@ -38,6 +39,8 @@ export function appSettingsSubtitle(section: AppSettingsSection, s: AppSettingsS
   switch (section) {
     case 'general':
       return { text: s.appVersion ? `Versión ${s.appVersion}` : 'Versiones y actualizaciones', tone: 'normal' }
+    case 'machines':
+      return { text: 'Este equipo y dispositivos', tone: 'normal' }
     case 'agents':
       if (s.agentsDirty) return { text: 'Cambios sin guardar', tone: 'warn' }
       return { text: s.orchestrate ? 'Con orquestador' : 'Sin orquestador', tone: 'normal' }

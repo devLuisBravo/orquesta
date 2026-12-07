@@ -48,6 +48,24 @@ describe('createHost', () => {
     expect(host.hasLiveWork()).toBe(false)
   })
 
+  it('el tipo de máquina va aparte: ni `host:info` ni el saludo esperan a detectarlo', async () => {
+    let detected: (kind: 'laptop') => void = () => undefined
+    const machineKind = vi.fn(() => new Promise<'laptop'>((resolve) => (detected = resolve)))
+    const { host } = setup({ system: { machineKind } })
+    await host.start()
+    // Con la detección aún en marcha, `host:info` responde.
+    expect(value(await host.dispatch(HOST_INVOKE.hostInfo, [], 'full'))).not.toHaveProperty('kind')
+    const kind = host.dispatch(HOST_INVOKE.hostMachineKind, [], 'full')
+    detected('laptop')
+    expect(value(await kind)).toBe('laptop')
+    expect(machineKind).toHaveBeenCalledTimes(1)
+  })
+
+  it('si la detección del tipo falla, null', async () => {
+    const { host } = setup({ system: { machineKind: () => Promise.reject(new Error('sin CIM')) } })
+    expect(value(await host.dispatch(HOST_INVOKE.hostMachineKind, [], 'full'))).toBeNull()
+  })
+
   it('exige una carpeta de datos absoluta', () => {
     expect(() => setup({ userDataDir: 'relativa' })).toThrow(/absoluta/)
   })
@@ -209,6 +227,56 @@ describe('createHost', () => {
     }
     await vi.waitFor(() => expect(requestStop).toHaveBeenCalledTimes(2))
     expect(requestStop.mock.calls).toEqual([[{ forUpdate: false }], [{ forUpdate: true }]])
+  })
+
+  it('volver a buscar `claude` pone antes el PATH al día (y lo usan los siguientes); si falla, sigue el de antes', async () => {
+    const seen: Array<string | undefined> = []
+    let refreshed = 0
+    const refreshEnv = vi.fn(async (env: Record<string, string>) => {
+      refreshed++
+      if (refreshed === 2) throw new Error('sin registro')
+      return { ...env, ORQUESTA_TEST_PATH: `nuevo-${refreshed}` }
+    })
+    const findClaude = vi.fn(async (env: Record<string, string>) => {
+      seen.push(env['ORQUESTA_TEST_PATH'])
+      return FAKE_CLAUDE
+    })
+    const { host } = setup({ system: { refreshEnv, findClaude } })
+    await host.start()
+    value(await host.dispatch(HOST_INVOKE.hostInfo, [], 'full'))
+    expect(seen).toEqual([undefined])
+    value(await host.dispatch(HOST_INVOKE.claudeRecheck, [], 'full'))
+    expect(seen.at(-1)).toBe('nuevo-1')
+    value(await host.dispatch(HOST_INVOKE.claudeRecheck, [], 'full'))
+    expect(seen.at(-1)).toBe('nuevo-1')
+    value(await host.dispatch(HOST_INVOKE.claudeRecheck, [], 'full'))
+    expect(seen.at(-1)).toBe('nuevo-3')
+    expect(refreshEnv).toHaveBeenCalledTimes(3)
+  })
+
+  it('arranque con el sistema (solo ámbito local): sin la pieza, un error claro; con ella, se lee y se cambia', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const bare = setup()
+    await bare.host.start()
+    expect(await bare.host.dispatch(HOST_LOCAL_INVOKE.autostartGet, [], 'local')).toEqual({
+      ok: false,
+      error: 'El arranque con el sistema no está disponible en este anfitrión.'
+    })
+    await bare.host.shutdown()
+    let state: { enabled: boolean | null } = { enabled: null }
+    const { host } = setup({
+      autostart: () => ({
+        get: () => ({ ...state }),
+        set: async (enabled: boolean) => (state = { enabled })
+      })
+    })
+    await host.start()
+    expect(await host.dispatch(HOST_LOCAL_INVOKE.autostartSet, [true], 'full')).toEqual({ ok: false, error: SCOPE_DENIED_MESSAGE })
+    expect((await host.dispatch(HOST_LOCAL_INVOKE.autostartSet, ['sí'], 'local')).ok).toBe(false)
+    expect(value(await host.dispatch(HOST_LOCAL_INVOKE.autostartGet, [], 'local'))).toEqual({ enabled: null })
+    expect(value(await host.dispatch(HOST_LOCAL_INVOKE.autostartSet, [true], 'local'))).toEqual({ enabled: true })
+    expect(value(await host.dispatch(HOST_LOCAL_INVOKE.autostartGet, [], 'local'))).toEqual({ enabled: true })
+    logged.mockRestore()
   })
 
   describe('reanudar tras actualizar', () => {

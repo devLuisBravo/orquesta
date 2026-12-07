@@ -2,6 +2,7 @@ import { useHoverPeek } from '@renderer/lib/useHoverPeek'
 import { AgentPeekPanel } from './AgentPeekPanel'
 
 interface SummaryPopoverProps {
+  /** Clave del agente (`agentKey`). */
   agentId: string
   summary: string
 }

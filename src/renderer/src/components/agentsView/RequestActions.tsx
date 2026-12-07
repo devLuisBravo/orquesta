@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentRequest, AgentRequestQuestion, AgentRequestResponse } from '@shared/types'
 import { useStore } from '@renderer/state/store'
-import { errorMessage, getApi } from '@renderer/lib/api'
+import { apiFor, errorMessage, getApi } from '@renderer/lib/api'
+import { findAgent } from '@renderer/lib/machines'
 import {
   REQUEST_EXPIRED_TEXT,
   REQUEST_STALE_TEXT,
@@ -49,7 +50,7 @@ const BTN_TOGGLE = `${BTN_QUIET} aria-expanded:bg-hover aria-expanded:text-fg`
  */
 export function RequestActions({ agentId }: { agentId: string }): React.JSX.Element | null {
   const request = useStore((s) => {
-    const agent = s.agents.find((a) => a.record.id === agentId)
+    const agent = findAgent(s.agents, agentId)
     return agent?.runtime.status === 'running' ? (agent.runtime.request ?? null) : null
   })
   if (!request) return null
@@ -59,7 +60,7 @@ export function RequestActions({ agentId }: { agentId: string }): React.JSX.Elem
 function RequestPanel({ agentId, request }: { agentId: string; request: AgentRequest }): React.JSX.Element {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const note = useStore((s) =>
-    subagentNote(request.subagentId, s.agents.find((a) => a.record.id === agentId)?.runtime.subagents ?? [])
+    subagentNote(request.subagentId, findAgent(s.agents, agentId)?.runtime.subagents ?? [])
   )
   const expired = request.state === 'expired' || phase.kind === 'stale'
   const busy = phase.kind === 'sending' || phase.kind === 'sent'
@@ -69,8 +70,9 @@ function RequestPanel({ agentId, request }: { agentId: string; request: AgentReq
   const respond: Respond = (response) => {
     if (busy || expired) return
     setPhase({ kind: 'sending' })
-    getApi()
-      .agents.respondRequest(agentId, request.id, response)
+    const { api, id } = apiFor(agentId)
+    api.agents
+      .respondRequest(id, request.id, response)
       .then(
         (ok) => setPhase(ok ? { kind: 'sent' } : { kind: 'stale' }),
         (err: unknown) => setPhase({ kind: 'error', message: errorMessage(err) })

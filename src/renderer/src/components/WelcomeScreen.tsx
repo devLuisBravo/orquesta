@@ -4,8 +4,11 @@ import { useStore } from '@renderer/state/store'
 import { accountLabel, installCommand } from '@renderer/lib/format'
 import { loginTaskKey, setupStatusText } from '@renderer/lib/setup'
 import { globalAccount } from '@renderer/lib/account'
+import { tailscaleReady } from '@renderer/lib/thisMachine'
 import { buttonClass } from './dialogs/Modal'
 import { TerminalView } from './terminal/TerminalView'
+import { OtherMachinesStepBody, TailscaleStepBody } from './thisMachine/WelcomeMachineSteps'
+import { useTailscale } from './thisMachine/useTailscale'
 
 function Step({
   number,
@@ -49,7 +52,10 @@ function SetupTerminal({ info }: { info: SetupTaskInfo }): React.JSX.Element {
   )
 }
 
-/** Primera vez (sin spaces): instalar Claude Code, iniciar sesión y elegir la carpeta de proyectos. */
+/**
+ * Primera vez (sin spaces): instalar Claude Code, iniciar sesión y elegir la carpeta de proyectos; y, opcionales,
+ * Tailscale y otras máquinas.
+ */
 export function WelcomeScreen(): React.JSX.Element {
   const appInfo = useStore((s) => s.appInfo)
   // La sesión es la de la cuenta global (en la bienvenida, normalmente la única).
@@ -63,6 +69,8 @@ export function WelcomeScreen(): React.JSX.Element {
   const addSpace = useStore((s) => s.addSpace)
   const notice = useStore((s) => s.notice)
   const [checking, setChecking] = useState(false)
+  const tailscale = useTailscale()
+  const tailscaleOk = tailscaleReady(tailscale.result)
 
   const hasClaude = Boolean(appInfo?.claudePath)
   const installing = install?.status === 'running'
@@ -79,7 +87,10 @@ export function WelcomeScreen(): React.JSX.Element {
       <div className="mx-auto flex max-w-2xl flex-col gap-6 px-6 py-10">
         <div>
           <h1 className="text-[18px] font-semibold tracking-wide text-fg">Bienvenido a Orquesta</h1>
-          <p className="mt-1.5 text-muted">Tres pasos y podrás lanzar agentes de Claude Code en tus repos.</p>
+          <p className="mt-1.5 text-muted">
+            Tres pasos y podrás lanzar agentes de Claude Code en tus repos. Los dos últimos, para conectar otras
+            máquinas, son opcionales.
+          </p>
         </div>
 
         {notice && <p className="rounded border border-danger/30 bg-danger/10 px-3 py-2 text-danger select-text">{notice}</p>}
@@ -154,6 +165,14 @@ export function WelcomeScreen(): React.JSX.Element {
                 Elegir carpeta
               </button>
             </div>
+          </Step>
+
+          <Step number={4} title="Tailscale (opcional)" done={tailscaleOk}>
+            <TailscaleStepBody tailscale={tailscale} />
+          </Step>
+
+          <Step number={5} title="Otras máquinas (opcional)" done={false} disabled={!tailscaleOk}>
+            <OtherMachinesStepBody ready={tailscaleOk} />
           </Step>
         </ol>
       </div>

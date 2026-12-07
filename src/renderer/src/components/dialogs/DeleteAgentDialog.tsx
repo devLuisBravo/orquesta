@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import type { WorktreeStatus } from '@shared/types'
 import { useStore } from '@renderer/state/store'
-import { errorMessage, getApi } from '@renderer/lib/api'
+import { apiFor, errorMessage } from '@renderer/lib/api'
+import { findAgent, recordKey } from '@renderer/lib/machines'
 import { isAlive } from '@renderer/lib/format'
 import { buttonClass, cardClass } from '../settings/ui'
 import { Modal } from './Modal'
@@ -36,11 +37,12 @@ export function DeleteAgentDialog(): React.JSX.Element | null {
   return <DeleteAgentDialogContent key={agentId} agentId={agentId} />
 }
 
+/** `agentId`: clave del agente (`agentKey`). */
 function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.Element | null {
   const record = useStore(
-    (s) => s.history.find((r) => r.id === agentId) ?? s.agents.find((a) => a.record.id === agentId)?.record ?? null
+    (s) => s.history.find((r) => recordKey(r) === agentId) ?? findAgent(s.agents, agentId)?.record ?? null
   )
-  const agentStatus = useStore((s) => s.agents.find((a) => a.record.id === agentId)?.runtime.status ?? null)
+  const agentStatus = useStore((s) => findAgent(s.agents, agentId)?.runtime.status ?? null)
   const alive = agentStatus !== null && isAlive(agentStatus)
   const closeDelete = useStore((s) => s.closeDelete)
   const deleteAgent = useStore((s) => s.deleteAgent)
@@ -56,7 +58,8 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
     if (!checked || status.phase === 'ready' || status.phase === 'loading') return
     setStatus({ phase: 'loading' })
     try {
-      setStatus({ phase: 'ready', status: await getApi().agents.worktreeStatus(agentId) })
+      const { api, id } = apiFor(agentId)
+      setStatus({ phase: 'ready', status: await api.agents.worktreeStatus(id) })
     } catch (err) {
       setStatus({ phase: 'error', message: errorMessage(err) })
     }

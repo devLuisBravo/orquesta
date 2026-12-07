@@ -25,21 +25,37 @@ interface AgentOpts {
   project?: string
 }
 
-function agent(id: string, opts: AgentOpts = {}): AgentInfo {
+type MachineAgent = AgentInfo & { machineId: string }
+
+/** Clave del agente (o del grupo) `id` de la máquina de prueba. */
+const k = (id: string, machineId = 'm'): string => `${machineId}|${id}`
+
+function agent(id: string, opts: AgentOpts & { machineId?: string } = {}): MachineAgent {
   return {
+    machineId: opts.machineId ?? 'm',
     record: { id, title: id, projectPath: opts.project ?? '/dev/work/api', createdAt: opts.createdAt ?? '2026-01-01T09:00:00Z' },
     runtime: {
       status: opts.status ?? 'running',
       activity: opts.activity ?? 'idle',
       activitySince: opts.since ?? '2026-01-01T10:00:00Z'
     }
-  } as AgentInfo
+  } as MachineAgent
 }
 
-const spaces: Space[] = [
-  { id: 'work', path: '/dev/work', name: 'work', addedAt: '2026-01-01T00:00:00Z' },
-  { id: 'home', path: '/dev/home', name: 'home', addedAt: '2026-01-02T00:00:00Z', extraProjects: ['/elsewhere/dotfiles'] }
+type MachineSpace = Space & { machineId: string }
+
+const spaces: MachineSpace[] = [
+  { machineId: 'm', id: 'work', path: '/dev/work', name: 'work', addedAt: '2026-01-01T00:00:00Z' },
+  {
+    machineId: 'm',
+    id: 'home',
+    path: '/dev/home',
+    name: 'home',
+    addedAt: '2026-01-02T00:00:00Z',
+    extraProjects: ['/elsewhere/dotfiles']
+  }
 ]
+const posix = (): boolean => false
 
 describe('cardStatus', () => {
   it('etiqueta y tono de cada estado', () => {
@@ -75,10 +91,10 @@ describe('fieldGroups', () => {
       agent('w1', { project: '/dev/work/api', createdAt: '2026-01-01T08:00:00Z' }),
       agent('h1', { project: '/elsewhere/dotfiles', createdAt: '2026-01-01T07:00:00Z' })
     ]
-    expect(fieldGroups(agents, spaces, false)).toEqual([
-      { key: 'work', name: 'work', ids: ['w1', 'w2'] },
-      { key: 'home', name: 'home', ids: ['h1', 'h2'] },
-      { key: '', name: LOOSE_GROUP_NAME, ids: ['loose'] }
+    expect(fieldGroups(agents, spaces, posix)).toEqual([
+      { key: k('work'), machineId: 'm', name: 'work', ids: [k('w1'), k('w2')] },
+      { key: k('home'), machineId: 'm', name: 'home', ids: [k('h1'), k('h2')] },
+      { key: k(''), machineId: 'm', name: LOOSE_GROUP_NAME, ids: [k('loose')] }
     ])
   })
 
@@ -89,7 +105,7 @@ describe('fieldGroups', () => {
       agent('c', { status: 'closed' }),
       agent('d', { status: 'error' })
     ]
-    expect(fieldOrder(fieldGroups(agents, spaces, false))).toEqual(['a', 'b'])
+    expect(fieldOrder(fieldGroups(agents, spaces, posix))).toEqual([k('a'), k('b')])
   })
 
   it('el estado no mueve ninguna tarjeta', () => {
@@ -99,7 +115,7 @@ describe('fieldGroups', () => {
       agent('b', { activity: 'failed' }),
       agent('c', { activity: 'working' })
     ]
-    expect(fieldOrder(fieldGroups(after, spaces, false))).toEqual(fieldOrder(fieldGroups(before, spaces, false)))
+    expect(fieldOrder(fieldGroups(after, spaces, posix))).toEqual(fieldOrder(fieldGroups(before, spaces, posix)))
   })
 
   it('a igual creación, por orden de apertura; fecha ilegible, al final', () => {
@@ -108,17 +124,36 @@ describe('fieldGroups', () => {
       agent('x', { createdAt: '2026-01-01T09:00:00Z' }),
       agent('y', { createdAt: '2026-01-01T09:00:00Z' })
     ]
-    expect(fieldOrder(fieldGroups(agents, spaces, false))).toEqual(['x', 'y', 'bad'])
+    expect(fieldOrder(fieldGroups(agents, spaces, posix))).toEqual([k('x'), k('y'), k('bad')])
   })
 
   it('en Windows compara rutas sin distinguir mayúsculas ni barras', () => {
-    const win: Space[] = [{ id: 's', path: 'C:\\Dev\\Work', name: 'Work', addedAt: '' }]
+    const win: MachineSpace[] = [{ machineId: 'm', id: 's', path: 'C:\\Dev\\Work', name: 'Work', addedAt: '' }]
     const agents = [agent('a', { project: 'c:/dev/work/api' })]
-    expect(fieldGroups(agents, win, true)).toEqual([{ key: 's', name: 'Work', ids: ['a'] }])
+    expect(fieldGroups(agents, win, () => true)).toEqual([{ key: k('s'), machineId: 'm', name: 'Work', ids: [k('a')] }])
   })
 
   it('sin agentes vivos, sin grupos', () => {
-    expect(fieldGroups([agent('a', { status: 'closed' })], spaces, false)).toEqual([])
+    expect(fieldGroups([agent('a', { status: 'closed' })], spaces, posix)).toEqual([])
+  })
+
+  it('cada agente va a un space de su máquina; los de fuera, un grupo por máquina', () => {
+    const other: MachineSpace[] = [
+      ...spaces,
+      { machineId: 'm2', id: 'work', path: '/dev/work', name: 'work (m2)', addedAt: '2026-01-03T00:00:00Z' }
+    ]
+    const agents = [
+      agent('a', { project: '/dev/work/api' }),
+      agent('a', { project: '/dev/work/api', machineId: 'm2' }),
+      agent('x', { project: '/tmp/x', machineId: 'm2' }),
+      agent('y', { project: '/tmp/y' })
+    ]
+    expect(fieldGroups(agents, other, posix)).toEqual([
+      { key: k('work'), machineId: 'm', name: 'work', ids: [k('a')] },
+      { key: k('work', 'm2'), machineId: 'm2', name: 'work (m2)', ids: [k('a', 'm2')] },
+      { key: k('', 'm2'), machineId: 'm2', name: LOOSE_GROUP_NAME, ids: [k('x', 'm2')] },
+      { key: k(''), machineId: 'm', name: LOOSE_GROUP_NAME, ids: [k('y')] }
+    ])
   })
 })
 
@@ -137,11 +172,11 @@ describe('summaryCounts y summaryParts', () => {
   ]
 
   it('cuenta los vivos en su grupo; el error, entre los que te necesitan', () => {
-    expect(summaryCounts(agents, { seen: 'T2' })).toEqual({ needs: 3, working: 2, done: 1, waiting: 2 })
+    expect(summaryCounts(agents, { [k('seen')]: 'T2' })).toEqual({ needs: 3, working: 2, done: 1, waiting: 2 })
   })
 
   it('un terminado ya visto pasa de listos a en espera', () => {
-    expect(summaryCounts(agents, { seen: 'T2', d: 'T1' })).toEqual({ needs: 3, working: 2, done: 0, waiting: 3 })
+    expect(summaryCounts(agents, { [k('seen')]: 'T2', [k('d')]: 'T1' })).toEqual({ needs: 3, working: 2, done: 0, waiting: 3 })
   })
 
   it('partes no vacías en orden, en singular o plural', () => {

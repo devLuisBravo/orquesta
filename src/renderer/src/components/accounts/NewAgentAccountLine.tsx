@@ -4,7 +4,8 @@ import { AccountChip } from './AccountChip'
 
 /**
  * Bajo «Nuevo agente»: con qué cuenta se lanzaría y de dónde sale («con ✻ Trabajo · del space «x»»), con la
- * misma cascada que main. Con una sola cuenta no se muestra, salvo si no tiene sesión.
+ * misma cascada que main. Con una sola cuenta no se muestra, salvo si no tiene sesión. Solo para repos de esta
+ * máquina (las cuentas son suyas).
  */
 export function NewAgentAccountLine({
   projectPath,
@@ -14,7 +15,8 @@ export function NewAgentAccountLine({
   className?: string
 }): React.JSX.Element | null {
   const accounts = useStore((s) => s.accounts)
-  const spaces = useStore((s) => s.spaces)
+  const localMachineId = useStore((s) => s.localMachineId)
+  const spaces = useStore((s) => s.spaces).filter((sp) => sp.machineId === localMachineId)
   const windows = useStore((s) => s.isWindows())
   if (!accounts || !projectPath) return null
   const resolved = newAgentAccount(accounts, {

@@ -1,5 +1,6 @@
 import { useStore } from '@renderer/state/store'
 import { needsYouCount } from '@renderer/lib/agentsView'
+import { forAttention } from '@renderer/lib/machines'
 import { isMacPlatform, toggleCenterKeys } from '@renderer/lib/shortcuts'
 import type { CenterMode } from '@renderer/lib/uiMemory'
 import { CardsIcon, GearIcon, TerminalIcon } from '../icons'
@@ -17,7 +18,8 @@ const MODES: { mode: CenterMode; label: string; Icon: typeof GearIcon }[] = [
 function CenterSwitch(): React.JSX.Element {
   const centerMode = useStore((s) => s.centerMode)
   const setCenterMode = useStore((s) => s.setCenterMode)
-  const needs = useStore((s) => needsYouCount(s.agents))
+  // Las máquinas sin conexión no cuentan.
+  const needs = useStore((s) => needsYouCount(forAttention(s.agents, s.machines, s.localMachineId)))
   const mac = useStore((s) => (s.appInfo ? s.appInfo.platform === 'darwin' : isMacPlatform()))
   const keys = toggleCenterKeys(mac)
 

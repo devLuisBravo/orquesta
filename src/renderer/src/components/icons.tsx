@@ -241,3 +241,42 @@ export function RobotSolidIcon({ className }: IconProps): React.JSX.Element {
     </svg>
   )
 }
+
+/** Copiar al portapapeles. */
+export function CopyIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+      <path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" />
+    </svg>
+  )
+}
+
+/** Volver a empezar (otro código, volver a comprobar). */
+export function RestartIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M2.75 8a5.25 5.25 0 1 0 1.6-3.77M2.5 2.5v3h3" />
+    </svg>
+  )
+}
+
+/** Un dispositivo de escritorio emparejado (pantalla con pie). */
+export function MonitorIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <rect x="2" y="2.75" width="12" height="8" rx="1.25" />
+      <path d="M6 13.5h4M8 10.75v2.75" />
+    </svg>
+  )
+}
+
+/** Un dispositivo web emparejado (navegador). */
+export function GlobeIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <circle cx="8" cy="8" r="5.75" />
+      <path d="M2.25 8h11.5M8 2.25c1.6 1.6 2.4 3.5 2.4 5.75S9.6 12.15 8 13.75M8 2.25C6.4 3.85 5.6 5.75 5.6 8s.8 4.15 2.4 5.75" />
+    </svg>
+  )
+}

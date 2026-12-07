@@ -12,12 +12,15 @@ import {
   HOST_LOCK_FILE,
   LOCAL_TOKEN_FILE,
   markHostLockStopping,
+  parseAutostart,
   parseListenConfig,
   pidAlive,
+  readAutostart,
   readHostLock,
   readListenConfig,
   readLocalToken,
   removeHostLock,
+  updateAutostart,
   updateListenConfig,
   writeHostLock
 } from './hostLock'
@@ -231,5 +234,52 @@ describe('host.json: escucha por Tailscale', () => {
     await expect(updateListenConfig(base, { enabled: true })).rejects.toThrow(/no se entiende/)
     expect(readFileSync(join(base, HOST_CONFIG_FILE), 'utf8')).toBe('{roto')
     expect(await readListenConfig(base)).toEqual({ enabled: false, port: 47100 })
+  })
+})
+
+describe('host.json: arranque con el sistema', () => {
+  const hostJson = (): unknown => JSON.parse(readFileSync(join(base, HOST_CONFIG_FILE), 'utf8'))
+
+  it('solo un booleano decide; lo demás (o nada) es sin decidir', () => {
+    expect(parseAutostart(undefined)).toEqual({ enabled: null })
+    expect(parseAutostart({})).toEqual({ enabled: null })
+    expect(parseAutostart({ enabled: 'true' })).toEqual({ enabled: null })
+    expect(parseAutostart({ enabled: true })).toEqual({ enabled: true })
+    expect(parseAutostart({ enabled: false })).toEqual({ enabled: false })
+  })
+
+  it('sin host.json o sin `autostart`: sin decidir', async () => {
+    expect(await readAutostart(base)).toEqual({ enabled: null })
+    await ensureHostIdentity(base, 'torre')
+    expect(await readAutostart(base)).toEqual({ enabled: null })
+  })
+
+  it('guardarlo conserva el resto de host.json y lo desconocido de `autostart`', async () => {
+    writeFileSync(
+      join(base, HOST_CONFIG_FILE),
+      JSON.stringify({ machineId: 'm-1', listen: { enabled: true, port: 0 }, autostart: { futuro: 1 }, otra: [1] })
+    )
+    expect(await updateAutostart(base, true)).toEqual({ enabled: true })
+    expect(hostJson()).toEqual({
+      machineId: 'm-1',
+      listen: { enabled: true, port: 0 },
+      autostart: { futuro: 1, enabled: true },
+      otra: [1]
+    })
+    expect(await updateAutostart(base, false)).toEqual({ enabled: false })
+    expect(await readAutostart(base)).toEqual({ enabled: false })
+  })
+
+  it('a la vez que la escucha: ninguno pisa al otro', async () => {
+    await ensureHostIdentity(base, 'torre')
+    await Promise.all([updateListenConfig(base, { enabled: true }), updateAutostart(base, true)])
+    expect(await readListenConfig(base)).toEqual({ enabled: true, port: 47100 })
+    expect(await readAutostart(base)).toEqual({ enabled: true })
+  })
+
+  it('un host.json roto no se pisa', async () => {
+    writeFileSync(join(base, HOST_CONFIG_FILE), '{roto')
+    await expect(updateAutostart(base, true)).rejects.toThrow(/no se entiende/)
+    expect(readFileSync(join(base, HOST_CONFIG_FILE), 'utf8')).toBe('{roto')
   })
 })
