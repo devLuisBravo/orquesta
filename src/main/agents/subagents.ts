@@ -38,6 +38,11 @@ export interface SubagentMeta {
 export interface SubagentFiles {
   readMeta(paths: string[]): Promise<SubagentMeta | null>
   readLastMessage(paths: string[]): Promise<string | null>
+  /**
+   * Ruta real de un transcript (el del agente principal) si existe y está dentro de los mismos `projects`; si no,
+   * null. Omitido = no se vigilan las interrupciones (ver `interruptWatcher.ts`).
+   */
+  resolveTranscript?(path: string): Promise<string | null>
 }
 
 /** Lo que el tracker usa de un hook (ver `hooks/payload.ts`). */
@@ -196,7 +201,8 @@ export function createSubagentFiles(
         }
       }
       return null
-    }
+    },
+    resolveTranscript: (path) => resolveTranscript(path, projectsDir(), platform)
   }
 }
 

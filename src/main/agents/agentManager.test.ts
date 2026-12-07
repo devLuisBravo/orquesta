@@ -1,3 +1,6 @@
+import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentAlert, AgentDataEvent, AgentDefaults, AgentInfo, AgentRecord } from '@shared/types'
 import { AGENT_COLORS, DEFAULT_AGENT_DEFAULTS, SUMMARY_INSTRUCTION } from '@shared/types'
@@ -6,6 +9,7 @@ import { AgentManager, buildPtyEnv, pickAgentColor } from './agentManager'
 import type { AgentHookEvent, AgentLaunchPlan, AgentManagerDeps } from './agentManager'
 import type { ProcessTreeOps } from './processTree'
 import type { RequestInput } from './requests'
+import { createSubagentFiles } from './subagents'
 
 class FakePty implements PtyProcess {
   readonly pid = 4242
@@ -1270,5 +1274,139 @@ describe('AgentManager: peticiones (permisos, preguntas y planes)', () => {
     const b = withRequest()
     ;(b.ptys[0] as FakePty).exit(0)
     await expect(b.pending).resolves.toBeNull()
+  })
+})
+
+describe('AgentManager: Esc en la terminal sin petición retenida (transcript)', () => {
+  const hook = (event: AgentHookEvent['event'], extra: Partial<AgentHookEvent> = {}): AgentHookEvent => ({
+    event,
+    sessionId: null,
+    agentId: null,
+    notificationType: null,
+    toolName: null,
+    reason: null,
+    ...extra
+  })
+  /** Entrada que escribe Claude Code al interrumpir (bloque de texto, como hoy). */
+  const interruptLine = (timestamp: string, extra: Record<string, unknown> = {}): string =>
+    `${JSON.stringify({
+      isSidechain: false,
+      type: 'user',
+      message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] },
+      timestamp,
+      ...extra
+    })}\n`
+  const WRITE = { file_path: 'C:\\dev\\a\\x.ts', content: 'x' }
+  let dir = ''
+  let projects = ''
+  let transcript = ''
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(join(tmpdir(), 'orquesta-esc-'))
+    projects = join(dir, 'projects')
+    await fs.mkdir(join(projects, 'C--dev-a'), { recursive: true })
+    transcript = join(projects, 'C--dev-a', `${IDS[0]}.jsonl`)
+  })
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+
+  /** Agente trabajando con su transcript (que trae una interrupción vieja) y la vigilancia ya fijada. */
+  async function working(overrides: Partial<AgentManagerDeps> = {}) {
+    await fs.writeFile(transcript, interruptLine('2026-12-03T09:00:00.000Z'))
+    const t = setup({ subagentFilesFor: () => createSubagentFiles(() => projects), ...overrides })
+    t.manager.launch(PLAN)
+    const id = IDS[0] as string
+    t.manager.applyHook(id, hook('UserPromptSubmit', { transcriptPath: transcript }))
+    await t.manager.checkInterrupts(id)
+    return { ...t, id }
+  }
+
+  it('trabajando + línea de interrupción → idle sin aviso; la vieja no contaba', async () => {
+    const { manager, id, alerts, updates } = await working()
+    await manager.checkInterrupts(id)
+    expect(manager.get(id).runtime.activity).toBe('working')
+    await fs.appendFile(transcript, interruptLine('2026-12-03T10:00:05.000Z'))
+    await manager.checkInterrupts(id)
+    expect(manager.get(id).runtime).toMatchObject({ activity: 'idle', workStartedAt: null, request: null })
+    expect((updates[updates.length - 1] as AgentInfo).runtime.activity).toBe('idle')
+    expect(alerts).toEqual([])
+    // Un prompt nuevo sigue su curso normal.
+    manager.applyHook(id, hook('UserPromptSubmit', { transcriptPath: transcript }))
+    expect(manager.get(id).runtime.activity).toBe('working')
+  })
+
+  it('solo hay timer mientras trabaja: se para al pasar a reposo y al cerrar', async () => {
+    const { manager, id, ptys } = await working()
+    expect(vi.getTimerCount()).toBe(1)
+    manager.applyHook(id, hook('Stop'))
+    expect(manager.get(id).runtime.activity).toBe('done')
+    expect(vi.getTimerCount()).toBe(0)
+    // En reposo no se lee: una interrupción nueva no cambia nada.
+    await fs.appendFile(transcript, interruptLine('2026-12-03T10:00:05.000Z'))
+    await manager.checkInterrupts(id)
+    expect(manager.get(id).runtime.activity).toBe('done')
+
+    manager.applyHook(id, hook('UserPromptSubmit', { transcriptPath: transcript }))
+    await manager.checkInterrupts(id)
+    expect(vi.getTimerCount()).toBe(1)
+    ;(ptys[0] as FakePty).exit(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('cada intervalo mira lo nuevo del transcript', async () => {
+    const { manager, id } = await working({ options: { bufferMaxChars: 100, interruptPollMs: 500 } })
+    await fs.appendFile(transcript, interruptLine('2026-12-03T10:00:05.000Z'))
+    // Sin lectura a mano: la hace el timer (waitFor avanza los timers falsos en cada intento).
+    await vi.waitFor(() => expect(manager.get(id).runtime.activity).toBe('idle'), { timeout: 5000, interval: 500 })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('trabajo del principal después de la interrupción (ya iba otro prompt): sigue trabajando', async () => {
+    let now = Date.parse('2026-12-03T10:00:00.000Z')
+    const { manager, id } = await working({ now: () => new Date(now) })
+    await fs.appendFile(transcript, interruptLine('2026-12-03T10:00:05.000Z'))
+    now = Date.parse('2026-12-03T10:00:06.000Z')
+    manager.applyHook(id, hook('UserPromptSubmit', { transcriptPath: transcript }))
+    await manager.checkInterrupts(id)
+    expect(manager.get(id).runtime.activity).toBe('working')
+  })
+
+  it('needs-input sin petición retenida también se vigila; con una retenida, no (la resuelve onRequestClosed)', async () => {
+    const { manager, id } = await working()
+    manager.applyHook(id, hook('PreToolUse', { toolName: 'AskUserQuestion' }))
+    expect(manager.get(id).runtime.activity).toBe('needs-input')
+    await fs.appendFile(transcript, interruptLine('2026-12-03T10:00:05.000Z'))
+    await manager.checkInterrupts(id)
+    expect(manager.get(id).runtime.activity).toBe('idle')
+
+    manager.applyHook(id, hook('UserPromptSubmit', { transcriptPath: transcript }))
+    manager.applyHook(id, hook('PermissionRequest', { toolName: 'Write', toolInput: WRITE }))
+    const held = manager.openRequest(
+      id,
+      { toolName: 'Write', toolInput: WRITE, agentId: null, permissionSuggestions: null, cwd: 'C:\\dev\\a' },
+      new AbortController().signal
+    )
+    expect(held).not.toBeNull()
+    await fs.appendFile(transcript, interruptLine('2026-12-03T10:00:07.000Z'))
+    await manager.checkInterrupts(id)
+    expect(manager.get(id).runtime.activity).toBe('needs-input')
+    expect(vi.getTimerCount()).toBe(1) // solo el vencimiento de la petición
+  })
+
+  it('interrupción de un subagente (isSidechain) o hooks de subagente con otra ruta: no cuentan', async () => {
+    const { manager, id } = await working()
+    manager.applyHook(id, hook('PreToolUse', { agentId: 'sub-1', toolName: 'Read', transcriptPath: join(projects, 'otro.jsonl') }))
+    await fs.appendFile(transcript, interruptLine('2026-12-03T10:00:05.000Z', { isSidechain: true, agentId: 'sub-1' }))
+    await manager.checkInterrupts(id)
+    expect(manager.get(id).runtime.activity).toBe('working')
+  })
+
+  it('sin lector del transcript (cuenta que ya no existe): sin vigilancia ni timers', () => {
+    const { manager } = setup({ subagentFilesFor: () => null })
+    manager.launch(PLAN)
+    manager.applyHook(IDS[0] as string, hook('UserPromptSubmit', { transcriptPath: transcript }))
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

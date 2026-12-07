@@ -93,6 +93,44 @@ export function addUsage(a: TokenUsage, b: TokenUsage): TokenUsage {
   }
 }
 
+/**
+ * Lee de `file` las líneas completas escritas desde `offset` y pasa cada una a `onLine` (sin el `\n`; el `Buffer`
+ * solo vale durante la llamada). Devuelve el desplazamiento tras la última línea completa: una a medias se lee
+ * entera la próxima vez. Si el archivo ha encogido, sigue desde `restart(size)`. Lanza si no se puede leer.
+ */
+export async function readNewLines(
+  file: string,
+  offset: number,
+  onLine: (line: Buffer) => void,
+  restart: (size: number) => number = () => 0
+): Promise<number> {
+  const handle = await fs.open(file, 'r')
+  try {
+    const { size } = await handle.stat()
+    let position = size < offset ? Math.min(Math.max(0, restart(size)), size) : offset
+    let consumed = position
+    let carry: Buffer = Buffer.alloc(0)
+    // Del tamaño de lo nuevo (casi siempre poco), hasta `READ_CHUNK_BYTES`.
+    const chunk = Buffer.alloc(Math.min(READ_CHUNK_BYTES, size - position))
+    while (position < size) {
+      const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, size - position), position)
+      if (bytesRead === 0) break
+      position += bytesRead
+      const data: Buffer = carry.length > 0 ? Buffer.concat([carry, chunk.subarray(0, bytesRead)]) : chunk.subarray(0, bytesRead)
+      let start = 0
+      for (let nl = data.indexOf(NEWLINE, start); nl !== -1; nl = data.indexOf(NEWLINE, start)) {
+        onLine(data.subarray(start, nl))
+        start = nl + 1
+      }
+      carry = Buffer.from(data.subarray(start))
+      consumed = position - carry.length
+    }
+    return consumed
+  } finally {
+    await handle.close()
+  }
+}
+
 /** Lector incremental de un `.jsonl`: recuerda el desplazamiento y deja las líneas a medias para la siguiente. */
 export class TranscriptFileReader {
   private offset = 0
@@ -102,33 +140,15 @@ export class TranscriptFileReader {
 
   /** Lee lo nuevo. Si el archivo ha encogido, empieza de cero. Lanza si no se puede leer. */
   async read(): Promise<void> {
-    const handle = await fs.open(this.file, 'r')
-    try {
-      const { size } = await handle.stat()
-      if (size < this.offset) {
-        this.offset = 0
+    this.offset = await readNewLines(
+      this.file,
+      this.offset,
+      (line) => this.consume(line),
+      () => {
         this.byId.clear()
+        return 0
       }
-      let position = this.offset
-      let carry: Buffer = Buffer.alloc(0)
-      const chunk = Buffer.alloc(READ_CHUNK_BYTES)
-      while (position < size) {
-        const { bytesRead } = await handle.read(chunk, 0, Math.min(READ_CHUNK_BYTES, size - position), position)
-        if (bytesRead === 0) break
-        position += bytesRead
-        let data: Buffer = carry.length > 0 ? Buffer.concat([carry, chunk.subarray(0, bytesRead)]) : chunk.subarray(0, bytesRead)
-        let start = 0
-        for (let nl = data.indexOf(NEWLINE, start); nl !== -1; nl = data.indexOf(NEWLINE, start)) {
-          this.consume(data.subarray(start, nl))
-          start = nl + 1
-        }
-        data = data.subarray(start)
-        carry = Buffer.from(data)
-        this.offset = position - carry.length
-      }
-    } finally {
-      await handle.close()
-    }
+    )
   }
 
   private consume(line: Buffer): void {

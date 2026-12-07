@@ -29,6 +29,7 @@ import { ReplayBuffer } from '../pty/replayBuffer'
 import { samePath } from '../spaces/scanRepos'
 import { INITIAL_ACTIVITY, MAIN_ORIGIN, nextActivity, nextWorkSpan, sameWaiting } from './activity'
 import type { ActivityResult, ActivityState, HookEventName } from './activity'
+import { InterruptWatcher, INTERRUPT_POLL_MS } from './interruptWatcher'
 import { appendedSystemPrompt, mergeEnv, orchestratorEnv } from './orchestrator'
 import { buildClaudeArgs, buildResumeArgs, buildSpawnCommand, isConversationMissing, resumeSessionId } from './buildArgs'
 import type { ProcInfo, ProcessTreeOps } from './processTree'
@@ -52,6 +53,8 @@ export interface AgentManagerOptions {
   resumeCheckMs: number
   /** Cuándo se suelta (204) una petición retenida sin respuesta: un poco antes del `timeout` del hook. */
   requestExpireMs: number
+  /** Cada cuánto se mira el transcript en busca de un Esc mientras el agente trabaja (ver `interruptWatcher.ts`). */
+  interruptPollMs: number
 }
 
 export const DEFAULT_AGENT_OPTIONS: AgentManagerOptions = {
@@ -63,7 +66,8 @@ export const DEFAULT_AGENT_OPTIONS: AgentManagerOptions = {
   worktreePollMs: 1000,
   subagentEmitMs: 250,
   resumeCheckMs: 15000,
-  requestExpireMs: REQUEST_EXPIRE_MS
+  requestExpireMs: REQUEST_EXPIRE_MS,
+  interruptPollMs: INTERRUPT_POLL_MS
 }
 
 /** Error de un agente reanudado cuya conversación ya no existe. */
@@ -91,8 +95,8 @@ export interface AgentManagerDeps {
   /** Solo Windows: foto del árbol de procesos y kill de huérfanos. */
   processOps?: ProcessTreeOps | null
   /**
-   * Lectura de `.meta.json` y `.jsonl` de los subagentes de un agente: solo dentro de los `projects` de
-   * la carpeta de su cuenta.
+   * Lectura de `.meta.json` y `.jsonl` de los subagentes de un agente y del transcript principal (interrupciones):
+   * solo dentro de los `projects` de la carpeta de su cuenta.
    */
   subagentFilesFor?(record: AgentRecord): SubagentFiles | null
   /** Predeterminados de los agentes nuevos (se leen en cada lanzamiento). Omitido = sin modo orquestador. */
@@ -208,12 +212,16 @@ interface AgentEntry {
   resumeDeadline: number | null
   /** Permisos, preguntas y planes retenidos (hook `PermissionRequest`) que se pueden responder desde la app. */
   requests: RequestQueue
+  /** Esc en la terminal sin petición retenida (no manda ningún hook); null si no se puede leer el transcript. */
+  interrupts: InterruptWatcher | null
 }
 
 /** Eventos tras los que no queda nada que responder en ese agente: 204 a todo lo retenido. */
 const RELEASE_ALL_EVENTS = new Set<HookEventName>(['UserPromptSubmit', 'Stop', 'StopFailure', 'SessionEnd'])
 /** Trabajo de un origen: sus peticiones vencidas ya se respondieron en la terminal. */
 const DROP_EXPIRED_EVENTS = new Set<HookEventName>(['PreToolUse', 'PostToolUse', 'SubagentStart', 'SubagentStop'])
+/** Hooks del principal tras los que una interrupción ya escrita no cuenta: siguió trabajando (p. ej. prompt nuevo). */
+const MAIN_WORK_EVENTS = new Set<HookEventName>(['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionRequest'])
 
 /** Datos del lanzamiento del PTY (comunes a `launch` y `resume`). */
 interface SpawnSpec {
@@ -393,6 +401,7 @@ export class AgentManager {
       this.stopWorktreeWatch(previous)
       this.stopSubagentEmit(previous)
       this.stopMissingCheck(previous)
+      previous.interrupts?.stop()
       previous.requests.releaseAll()
       entry.buffer = previous.buffer
       // Lector de tokens y reparto de 5 h desde cero: se recalculan del transcript con los hooks nuevos.
@@ -435,6 +444,8 @@ export class AgentManager {
   private newEntry(record: AgentRecord, sessionId: string): AgentEntry {
     let resolveExited: () => void = () => undefined
     const exited = new Promise<void>((r) => (resolveExited = r))
+    const files = this.deps.subagentFilesFor?.(record) ?? null
+    const resolveTranscript = files?.resolveTranscript?.bind(files)
     const entry: AgentEntry = {
       record,
       runtime: {
@@ -471,7 +482,7 @@ export class AgentManager {
       activityState: { ...INITIAL_ACTIVITY },
       subagents: new SubagentTracker({
         agentName: record.agentName,
-        files: this.deps.subagentFilesFor?.(record) ?? null,
+        files,
         now: this.now,
         onAsyncChange: () => this.scheduleSubagentEmit(entry)
       }),
@@ -487,7 +498,15 @@ export class AgentManager {
         now: this.now,
         onExpired: () => this.onRequestExpired(entry),
         onClosed: () => this.onRequestClosed(entry)
-      })
+      }),
+      interrupts: resolveTranscript
+        ? new InterruptWatcher({
+            resolve: resolveTranscript,
+            onInterrupt: () => this.onInterrupted(entry),
+            intervalMs: this.opts.interruptPollMs,
+            now: () => this.now().getTime()
+          })
+        : null
     }
     return entry
   }
@@ -603,6 +622,7 @@ export class AgentManager {
     this.stopWorktreeWatch(e)
     this.stopSubagentEmit(e)
     this.stopMissingCheck(e)
+    e.interrupts?.stop()
     e.requests.releaseAll()
     this.agents.delete(id)
     this.deps.onRemoved?.(id)
@@ -641,6 +661,7 @@ export class AgentManager {
     })
     const { state, alert } = this.withOpenRequests(e, hook, next)
     const activityChanged = this.setActivity(e, state)
+    this.trackInterrupts(e, hook)
     const messageChanged = hook.agentId ? false : this.updateLastMessage(e, hook)
     const subagentsChanged = e.subagents.apply({
       event: hook.event,
@@ -678,6 +699,7 @@ export class AgentManager {
     const pending = e.requests.open(input, signal)
     if (!pending) return null
     if (this.syncRequest(e)) this.deps.emitUpdate(this.info(e))
+    this.syncInterruptWatch(e)
     return pending
   }
 
@@ -691,6 +713,7 @@ export class AgentManager {
     if (!e.requests.respond(requestId, response)) return false
     this.syncRequest(e)
     if (e.requests.size === 0) this.setActivity(e, nextActivity(e.activityState, { type: 'answered' }).state)
+    this.syncInterruptWatch(e)
     this.deps.emitUpdate(this.info(e))
     return true
   }
@@ -700,6 +723,7 @@ export class AgentManager {
     for (const e of this.agents.values()) {
       if (!e.requests.releaseAll()) continue
       if (this.syncRequest(e)) this.deps.emitUpdate(this.info(e))
+      this.syncInterruptWatch(e)
     }
   }
 
@@ -745,6 +769,7 @@ export class AgentManager {
   private onRequestExpired(e: AgentEntry): void {
     if (this.agents.get(e.record.id) !== e) return
     if (this.syncRequest(e)) this.deps.emitUpdate(this.info(e))
+    this.syncInterruptWatch(e)
   }
 
   /**
@@ -757,6 +782,54 @@ export class AgentManager {
     if (e.requests.size === 0) {
       changed = this.setActivity(e, nextActivity(e.activityState, { type: 'interrupted' }).state) || changed
     }
+    this.syncInterruptWatch(e)
+    if (changed) this.deps.emitUpdate(this.info(e))
+  }
+
+  // ── Interrupciones (Esc en la terminal sin petición retenida) ──
+
+  /** Lectura inmediata del transcript del agente en busca de un Esc (tests y depuración). */
+  checkInterrupts(id: string): Promise<void> {
+    return this.agents.get(id)?.interrupts?.poll() ?? Promise.resolve()
+  }
+
+  /** Transcript y trabajo del agente principal para la vigilancia de interrupciones; la enciende o la apaga. */
+  private trackInterrupts(e: AgentEntry, hook: AgentHookEvent): void {
+    const watcher = e.interrupts
+    if (!watcher) return
+    // Solo el principal: los transcripts de los subagentes van aparte.
+    if (!hook.agentId) {
+      if (hook.transcriptPath) watcher.setTranscript(hook.transcriptPath)
+      if (MAIN_WORK_EVENTS.has(hook.event)) watcher.noteWork()
+    }
+    this.syncInterruptWatch(e)
+  }
+
+  /**
+   * Se vigila mientras el principal trabaja o espera algo que la app no retiene (con una petición retenida, el Esc
+   * cierra su conexión y lo resuelve `onRequestClosed`). Fuera de eso, sin timers.
+   */
+  private syncInterruptWatch(e: AgentEntry): void {
+    const watcher = e.interrupts
+    if (!watcher) return
+    const activity = e.activityState.activity
+    const watch =
+      this.agents.get(e.record.id) === e &&
+      e.runtime.status === 'running' &&
+      (activity === 'working' || (activity === 'needs-input' && !e.requests.hasPending()))
+    if (watch) watcher.start()
+    else watcher.stop()
+  }
+
+  /**
+   * El transcript trae un Esc del usuario y no llegará ningún hook: reposo sin aviso, como un rechazo en la terminal.
+   * Lo vencido («responde en la terminal») ya no espera nada.
+   */
+  private onInterrupted(e: AgentEntry): void {
+    if (this.agents.get(e.record.id) !== e || e.runtime.status !== 'running') return
+    let changed = !e.requests.hasPending() && e.requests.releaseAll() && this.syncRequest(e)
+    changed = this.setActivity(e, nextActivity(e.activityState, { type: 'interrupted' }).state) || changed
+    this.syncInterruptWatch(e)
     if (changed) this.deps.emitUpdate(this.info(e))
   }
 
@@ -916,6 +989,7 @@ export class AgentManager {
     if (e.runtime.status !== 'running' || !e.pty) return Promise.resolve(this.info(e))
     e.closedByUs = true
     this.setStatus(e, 'closing')
+    e.interrupts?.stop()
     e.closing = this.doClose(e).finally(() => {
       e.closing = null
     })
@@ -1041,6 +1115,7 @@ export class AgentManager {
     e.pty = null
     this.stopWorktreeWatch(e)
     this.stopMissingCheck(e)
+    e.interrupts?.stop()
     // El estado final (con los subagentes interrumpidos) sale en el agentUpdate de setStatus.
     e.subagents.interruptRunning()
     this.stopSubagentEmit(e)
