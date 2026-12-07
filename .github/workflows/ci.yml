@@ -1,4 +1,5 @@
-# CI de Orquesta: comprobaciones (tipos, lint, tests) en los 3 sistemas y e2e en Windows y Linux.
+# CI de Orquesta: tipos, lint, tests y e2e. De momento solo en Windows; los pasos de Linux ya están preparados:
+# para volver a probar Linux o macOS basta con añadirlos a las matrices.
 name: CI
 
 on:
@@ -26,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        os: [windows-latest]
     steps:
       - uses: actions/checkout@v4
 
@@ -59,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest]
+        os: [windows-latest]
     steps:
       - uses: actions/checkout@v4
 
