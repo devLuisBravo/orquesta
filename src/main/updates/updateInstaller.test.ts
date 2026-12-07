@@ -103,6 +103,9 @@ describe('script de actualización', () => {
     expect(script).toContain(`$ExePath = '${EXE}'`)
     expect(script).toContain(`$ArgLine = '"--user-data-dir=C:\\Mis datos" it''s "di \\"hola\\""'`)
     expect(script).toContain('Expand-Archive -LiteralPath $ZipPath -DestinationPath $InstallDir -Force')
+    // El módulo de ZIP del propio Windows PowerShell, aunque se herede el PSModulePath de PowerShell 7.
+    expect(script).toContain("Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Archive') -Force")
+    expect(script.indexOf('Import-Module')).toBeLessThan(script.indexOf('Expand-Archive'))
     expect(script).toContain('if ($attempt -gt 5) { throw }')
     expect(script).toContain('AddSeconds(60)')
     expect(script).toContain('Start-Process -FilePath $ExePath -ArgumentList $ArgLine -WorkingDirectory $InstallDir')

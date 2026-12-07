@@ -95,6 +95,9 @@ export function buildUpdateScript(input: UpdateScriptInput): string {
     '# Actualizacion de Orquesta (generado por Orquesta). Solo descomprime el ZIP y vuelve a abrir la app.',
     "$ErrorActionPreference = 'Stop'",
     "$ProgressPreference = 'SilentlyContinue'",
+    // Si la app se abrió desde PowerShell 7, su PSModulePath se hereda y Windows PowerShell cargaría la versión
+    // de PS7 del módulo de ZIP, que aquí falla («ExtractToDirectory» con 3 argumentos): se fija el del sistema.
+    "try { Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Archive') -Force } catch {}",
     `$OrquestaPid = ${input.pid}`,
     `$ZipPath = ${psQuote(input.zipPath)}`,
     `$InstallDir = ${psQuote(input.installDir)}`,
