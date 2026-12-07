@@ -1,17 +1,26 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { HOST_EVENT } from '@shared/ipc'
+import { HOST_EVENT, HOST_INVOKE } from '@shared/ipc'
+import type { IpcResult } from '@shared/ipc'
 import type { BufferMessage, StreamRef } from '@shared/protocol'
 import type { MachineStatus } from './machineConnection'
 import { TERMINAL_OFFLINE_MESSAGE, TERMINAL_TIMEOUT_MESSAGE, TerminalBridge } from './terminalBridge'
 import type { TerminalConnection } from './terminalBridge'
 
-/** Conexión falsa: apunta las suscripciones y deja mandar `buf` y cambios de estado. */
+/** Conexión falsa: apunta las suscripciones y las peticiones, y deja mandar `buf` y cambios de estado. */
 class FakeConnection implements TerminalConnection {
   status: MachineStatus = 'online'
   readonly subscribed: StreamRef[] = []
   readonly unsubscribed: StreamRef[] = []
+  readonly invoked: { channel: string; args: readonly unknown[] }[] = []
+  /** Lo que contesta `invoke` (por defecto, un error). */
+  answer: (channel: string, args: readonly unknown[]) => IpcResult<unknown> = () => ({ ok: false, error: 'sin respuesta' })
   private bufferListener: ((buf: BufferMessage) => void) | null = null
-  private statusListener: ((status: MachineStatus) => void) | null = null
+  private readonly statusListeners = new Set<(status: MachineStatus) => void>()
+
+  invoke(channel: string, args: readonly unknown[]): Promise<IpcResult<unknown>> {
+    this.invoked.push({ channel, args })
+    return Promise.resolve(this.answer(channel, args))
+  }
 
   subscribe(stream: StreamRef): void {
     this.subscribed.push({ kind: stream.kind, id: stream.id })
@@ -29,9 +38,9 @@ class FakeConnection implements TerminalConnection {
   }
 
   onStatus(listener: (status: MachineStatus) => void): () => void {
-    this.statusListener = listener
+    this.statusListeners.add(listener)
     return () => {
-      this.statusListener = null
+      this.statusListeners.delete(listener)
     }
   }
 
@@ -41,7 +50,46 @@ class FakeConnection implements TerminalConnection {
 
   setStatus(status: MachineStatus): void {
     this.status = status
-    this.statusListener?.(status)
+    for (const listener of [...this.statusListeners]) listener(status)
+  }
+
+  get statusListenerCount(): number {
+    return this.statusListeners.size
+  }
+}
+
+/**
+ * Lo que hace el anfitrión con un stream (`hostServer.ts` + `agentManager.getBuffer`): antes de cualquier foto vacía
+ * lo pendiente del PTY. Con `sub`, la conexión sale de los suscritos antes de la foto (lo pendiente va dentro del
+ * `buf` y no como evento); con `agent:buffer`, lo pendiente sale como evento a los suscritos y después la foto.
+ */
+class FakeHostStream {
+  data = ''
+  seq = 0
+  pending = ''
+  /** Lo que llega a la ventana por eventos de datos (`ev`, que el router reenvía tal cual). */
+  readonly events: { data: string; seq: number }[] = []
+
+  constructor(private readonly connection: FakeConnection) {
+    const subscribe = connection.subscribe.bind(connection)
+    connection.subscribe = (stream) => {
+      subscribe(stream)
+      this.flush(false)
+      connection.buf(stream, this.data, this.seq, true)
+    }
+    connection.answer = (channel) => {
+      if (channel !== HOST_INVOKE.agentBuffer) return { ok: false, error: 'canal' }
+      this.flush(true)
+      return { ok: true, value: { data: this.data, seq: this.seq } }
+    }
+  }
+
+  private flush(toSubscribers: boolean): void {
+    if (this.pending === '') return
+    this.seq += 1
+    this.data += this.pending
+    if (toSubscribers) this.events.push({ data: this.pending, seq: this.seq })
+    this.pending = ''
   }
 }
 
@@ -85,11 +133,36 @@ describe('TerminalBridge', () => {
       { data: 'log', seq: 3 },
       { data: 'log', seq: 3 }
     ])
-    // Otro más tarde vuelve a pedir el buffer entero.
+    // Otro más tarde pide la foto sin volver a suscribirse.
+    connection.answer = () => ({ ok: true, value: { data: 'log y más', seq: 5 } })
     const c = bridge.getBuffer('proc', 'srv')
-    expect(connection.subscribed).toEqual([PROC, PROC])
-    connection.buf(PROC, 'log y más', 5, true)
+    expect(connection.subscribed).toEqual([PROC])
     await expect(c).resolves.toEqual({ data: 'log y más', seq: 5 })
+    expect(connection.invoked).toEqual([{ channel: HOST_INVOKE.procBuffer, args: ['srv'] }])
+  })
+
+  it('pedir otra vez el buffer de un stream que ya se sigue: lo pendiente llega también a la ventana', async () => {
+    const { connection, emit, bridge } = setup()
+    const host = new FakeHostStream(connection)
+    host.pending = 'hola'
+    await expect(bridge.getBuffer('agent', 'a1')).resolves.toEqual({ data: 'hola', seq: 1 })
+    // Otra vista de la misma terminal, con salida aún sin vaciar en el PTY.
+    host.pending = ' y lo pendiente'
+    await expect(bridge.getBuffer('agent', 'a1')).resolves.toEqual({ data: 'hola y lo pendiente', seq: 2 })
+    // La vista que ya la pintaba también lo recibe (como evento de datos), no solo la segunda petición.
+    const delivered = [...host.events, ...emit.mock.calls.map(([, payload]) => payload as { data: string; seq: number })]
+    expect(delivered).toContainEqual(expect.objectContaining({ data: ' y lo pendiente', seq: 2 }))
+    expect(connection.subscribed).toEqual([AGENT])
+  })
+
+  it('la foto de un stream que ya se sigue falla si el anfitrión no la da', async () => {
+    const { connection, bridge } = setup()
+    const first = bridge.getBuffer('agent', 'a1')
+    connection.buf(AGENT, 'hola', 1, true)
+    await first
+    connection.answer = () => ({ ok: false, error: 'Ese agente no existe.' })
+    await expect(bridge.getBuffer('agent', 'a1')).rejects.toThrow('Ese agente no existe.')
+    expect(bridge.streams).toEqual([AGENT])
   })
 
   it('un buf sin reset mientras se espera es salida normal: no resuelve lo pedido', async () => {
@@ -203,6 +276,50 @@ describe('TerminalBridge', () => {
       connection.setStatus('online')
       connection.buf(AGENT, 'hola', 2, true)
       await expect(buffer).resolves.toEqual({ data: 'hola', seq: 2 })
+    })
+
+    it('conectando, otra petición de un stream que ya sigue espera a conectar y pide la foto sin volver a suscribirse', async () => {
+      const { connection, emit, bridge } = setup(undefined, true)
+      const first = bridge.getBuffer('agent', 'a1')
+      connection.buf(AGENT, 'hola', 1, true)
+      await first
+      connection.setStatus('offline')
+      connection.setStatus('connecting')
+      const second = bridge.getBuffer('agent', 'a1')
+      expect(connection.subscribed).toEqual([AGENT])
+      connection.answer = () => ({ ok: true, value: { data: 'hola y lo del corte', seq: 2 } })
+      connection.setStatus('online')
+      // Al volver, la conexión se suscribe sola desde el último `seq`: lo que faltó llega a la ventana.
+      connection.buf(AGENT, ' y lo del corte', 2, false)
+      await expect(second).resolves.toEqual({ data: 'hola y lo del corte', seq: 2 })
+      expect(emit).toHaveBeenCalledWith(HOST_EVENT.agentData, { id: 'a1', data: ' y lo del corte', seq: 2 })
+      expect(connection.invoked).toEqual([{ channel: HOST_INVOKE.agentBuffer, args: ['a1'] }])
+    })
+
+    it('conectando, si se cae antes de conectar, la petición de un stream que ya sigue falla', async () => {
+      const { connection, bridge } = setup(undefined, true)
+      const first = bridge.getBuffer('agent', 'a1')
+      connection.buf(AGENT, 'hola', 1, true)
+      await first
+      connection.setStatus('connecting')
+      const second = bridge.getBuffer('agent', 'a1')
+      connection.setStatus('offline')
+      await expect(second).rejects.toThrow(TERMINAL_OFFLINE_MESSAGE)
+      expect(connection.invoked).toEqual([])
+      // No deja oyentes colgados: solo el del puente.
+      expect(connection.statusListenerCount).toBe(1)
+    })
+
+    it('conectando, soltar el puente falla lo que esperaba a conectar', async () => {
+      const { connection, bridge } = setup(undefined, true)
+      const first = bridge.getBuffer('agent', 'a1')
+      connection.buf(AGENT, 'hola', 1, true)
+      await first
+      connection.setStatus('connecting')
+      const second = bridge.getBuffer('agent', 'a1')
+      bridge.dispose()
+      await expect(second).rejects.toThrow(TERMINAL_OFFLINE_MESSAGE)
+      expect(connection.statusListenerCount).toBe(0)
     })
 
     it('sin conexión, getBuffer falla enseguida pero se queda suscrito: al volver llega el buffer entero', async () => {

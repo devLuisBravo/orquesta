@@ -239,6 +239,10 @@ export function registerClientIpc(deps: ClientIpcDeps, host: LocalHost): void {
   })
   handleClient(INVOKE.thisMachineAutostartGet, getWindow, () => deps.autostart.info())
   handleClient(INVOKE.thisMachineAutostartSet, getWindow, (enabled) => deps.autostart.set(enabled))
+  // El nombre nuevo llega a la lista de máquinas con `machine:renamed` (antes que esta respuesta).
+  handleClient(INVOKE.thisMachineRename, getWindow, async (name) => {
+    await callHost(host, HOST_LOCAL_INVOKE.machineRename, [name])
+  })
 }
 
 /**

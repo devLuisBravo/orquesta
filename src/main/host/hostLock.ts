@@ -7,8 +7,8 @@
 // - `local-client.token`: 32 bytes aleatorios en hex. Lo presenta el visor local en `hello` y da ámbito `local`.
 //   Hace falta aunque el pipe sea local (su DACL por defecto deja leer a todos los usuarios).
 // - `host.json`: identidad de la máquina (`machineId`, nombre) y la escucha por Tailscale
-//   (`listen: { enabled, port }`, apagada al crearlo; puerto 47100 si no dice otro). Al cambiarla se conservan las
-//   demás claves, también las desconocidas.
+//   (`listen: { enabled, port }`, apagada al crearlo; puerto 47100 si no dice otro). Al cambiarla (o el nombre,
+//   «Este equipo») se conservan las demás claves, también las desconocidas.
 // - `tcp` de `host.lock`: dónde escucha por Tailscale ahora (la primera IP y el puerto), o null.
 // - `autostart` de `host.json`: `{ enabled }`, si el anfitrión arranca con el sistema (sin la clave, sin decidir).
 //   La clave Run de Windows la pone el visor; aquí solo se guarda, para que el anfitrión no se apague solo.
@@ -21,7 +21,7 @@ import { connect } from 'node:net'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { DEFAULT_LISTEN_PORT } from '@shared/types'
+import { DEFAULT_LISTEN_PORT, MACHINE_NAME_MAX } from '@shared/types'
 import type { HostAutostart, ListenConfig, ListenPatch } from '@shared/types'
 import { writeFileAtomic } from '../store/appStore'
 
@@ -203,7 +203,6 @@ export async function ensureLocalToken(userDataDir: string): Promise<string> {
 }
 
 const MachineIdSchema = z.uuid()
-const MACHINE_NAME_MAX = 200
 
 /**
  * Identidad de la máquina (`host.json`). Si falta, la crea con un `machineId` nuevo, el nombre del sistema y la
@@ -255,8 +254,8 @@ function isPort(value: unknown): value is number {
 }
 
 /**
- * Los cambios de `host.json` (escucha y arranque con el sistema) leen, cambian su parte y escriben: de uno en uno
- * dentro del proceso, para que uno no pise al otro.
+ * Los cambios de `host.json` (escucha, arranque con el sistema y nombre) leen, cambian su parte y escriben: de uno en
+ * uno dentro del proceso, para que uno no pise al otro.
  */
 let configWrites: Promise<unknown> = Promise.resolve()
 
@@ -340,4 +339,36 @@ async function writeAutostart(userDataDir: string, enabled: boolean): Promise<Ho
   await fs.mkdir(userDataDir, { recursive: true })
   await writeFileAtomic(join(userDataDir, HOST_CONFIG_FILE), `${JSON.stringify({ ...data, autostart }, null, 2)}\n`)
   return { enabled }
+}
+
+// ── Nombre de la máquina (`name` de `host.json`, «Este equipo») ───────────────────────────────────────────────
+
+// eslint-disable-next-line no-control-regex
+const NAME_CONTROL_CHARS = /[\u0000-\u001f\u007f]/
+
+/**
+ * Cambia el nombre de la máquina en `host.json` (atómico, en la misma cola que la escucha y el arranque). Sin
+ * espacios a los lados; vacío, demasiado largo o con saltos de línea, no vale. El resto de `host.json` se queda como
+ * estaba; si le faltara el `machineId`, se escribe el de esta máquina (`machineId`), para no perder su identidad.
+ */
+export function updateMachineName(userDataDir: string, machineId: string, name: string): Promise<HostIdentity> {
+  const next = name.trim()
+  if (next === '') return Promise.reject(new Error('Escribe un nombre para este equipo.'))
+  if (next.length > MACHINE_NAME_MAX) return Promise.reject(new Error('El nombre es demasiado largo.'))
+  if (NAME_CONTROL_CHARS.test(next)) {
+    return Promise.reject(new Error('El nombre no puede tener saltos de línea ni caracteres de control.'))
+  }
+  return serializeConfigWrite(() => writeMachineName(userDataDir, machineId, next))
+}
+
+async function writeMachineName(userDataDir: string, machineId: string, name: string): Promise<HostIdentity> {
+  const data = await readHostConfig(userDataDir)
+  if (data === null) throw new Error(`${HOST_CONFIG_FILE} no se entiende; no se cambia el nombre.`)
+  const id = MachineIdSchema.safeParse(data['machineId']).success ? (data['machineId'] as string) : machineId
+  await fs.mkdir(userDataDir, { recursive: true })
+  await writeFileAtomic(
+    join(userDataDir, HOST_CONFIG_FILE),
+    `${JSON.stringify({ ...data, machineId: id, name }, null, 2)}\n`
+  )
+  return { machineId: id, name }
 }

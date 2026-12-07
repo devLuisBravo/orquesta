@@ -22,6 +22,7 @@ import type {
   HostLiveWork,
   HostStatus,
   HostStopOptions,
+  MachineIdentity,
   MachineKind,
   Platform
 } from '@shared/types'
@@ -146,6 +147,11 @@ export interface HostOptions {
    * sus canales responden que no está disponible.
    */
   autostart?: () => HostAutostartApi | null
+  /**
+   * Cambia el nombre de esta máquina (`host.json` y el `welcome`). Lo da el anfitrión aparte; omitido, `machine:rename`
+   * responde que no está disponible. Si va bien, el anfitrión lo avisa a sus visores locales (`machine:renamed`).
+   */
+  renameMachine?: (name: string) => Promise<MachineIdentity>
   /** Solo tests: sustituye partes del sistema. */
   system?: Partial<HostSystem>
 }
@@ -611,6 +617,16 @@ export function createHost(options: HostOptions): Host {
       .catch((error) => console.error('[hooks] No se pudo regenerar el settings de sesión:', error))
   }
 
+  /** `machine:rename`: el nombre nuevo, y después el aviso a los visores locales. */
+  const rename = options.renameMachine
+  const renameMachine = rename
+    ? async (name: string): Promise<MachineIdentity> => {
+        const identity = await rename(name)
+        emit(HOST_EVENT.machineRenamed, identity)
+        return identity
+      }
+    : undefined
+
   const { dispatch, send } = createDispatcher(
     createHostHandlers({
       store,
@@ -636,6 +652,7 @@ export function createHost(options: HostOptions): Host {
       hostStatus,
       network: () => options.network?.() ?? null,
       autostart: () => options.autostart?.() ?? null,
+      renameMachine,
       // Nunca la carpeta de datos (cuentas, tokens) ni la de ninguna cuenta de Claude.
       folders: new FolderBrowser({
         platform,

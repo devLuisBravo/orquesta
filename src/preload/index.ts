@@ -176,6 +176,7 @@ const api: OrquestaApi = {
     revokeDevice: (deviceId) => invoke(HOST_INVOKE.devicesRevoke, deviceId),
     autostart: () => invoke(CLIENT_INVOKE.thisMachineAutostartGet),
     setAutostart: (enabled) => invoke(CLIENT_INVOKE.thisMachineAutostartSet, enabled),
+    rename: (name) => invoke(CLIENT_INVOKE.thisMachineRename, name),
     stop: () => invoke(CLIENT_INVOKE.machineStop),
     onListenChanged: (listener) => subscribe(HOST_EVENT.listenChanged, listener),
     onPairChanged: (listener) => subscribe(HOST_EVENT.pairChanged, listener),

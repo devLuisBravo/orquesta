@@ -22,6 +22,7 @@ import {
   removeHostLock,
   updateAutostart,
   updateListenConfig,
+  updateMachineName,
   writeHostLock
 } from './hostLock'
 import type { HostLock } from './hostLock'
@@ -280,6 +281,55 @@ describe('host.json: arranque con el sistema', () => {
   it('un host.json roto no se pisa', async () => {
     writeFileSync(join(base, HOST_CONFIG_FILE), '{roto')
     await expect(updateAutostart(base, true)).rejects.toThrow(/no se entiende/)
+    expect(readFileSync(join(base, HOST_CONFIG_FILE), 'utf8')).toBe('{roto')
+  })
+})
+
+describe('host.json: nombre de la máquina', () => {
+  const hostJson = (): unknown => JSON.parse(readFileSync(join(base, HOST_CONFIG_FILE), 'utf8'))
+  const ID = '5f8a2c1e-9b7d-4e3f-a1c2-0d9e8f7a6b5c'
+
+  it('cambiarlo conserva el resto de host.json (también lo desconocido) y lo deja sin espacios a los lados', async () => {
+    writeFileSync(
+      join(base, HOST_CONFIG_FILE),
+      JSON.stringify({ machineId: ID, name: 'torre', listen: { enabled: true, port: 0 }, otra: [1] })
+    )
+    expect(await updateMachineName(base, ID, '  Torre del salón  ')).toEqual({ machineId: ID, name: 'Torre del salón' })
+    expect(hostJson()).toEqual({ machineId: ID, name: 'Torre del salón', listen: { enabled: true, port: 0 }, otra: [1] })
+    // El arranque lo vuelve a leer tal cual.
+    expect(await ensureHostIdentity(base, 'otro')).toEqual({ machineId: ID, name: 'Torre del salón' })
+  })
+
+  it('vacío, demasiado largo o con saltos de línea no se guarda', async () => {
+    await ensureHostIdentity(base, 'torre')
+    const before = readFileSync(join(base, HOST_CONFIG_FILE), 'utf8')
+    await expect(updateMachineName(base, ID, '   ')).rejects.toThrow('Escribe un nombre para este equipo.')
+    await expect(updateMachineName(base, ID, 'x'.repeat(201))).rejects.toThrow('El nombre es demasiado largo.')
+    await expect(updateMachineName(base, ID, 'a\nb')).rejects.toThrow(/saltos de línea/)
+    expect(readFileSync(join(base, HOST_CONFIG_FILE), 'utf8')).toBe(before)
+  })
+
+  it('sin `machineId` en host.json (lo borró alguien), se escribe el de esta máquina: no se pierde la identidad', async () => {
+    writeFileSync(join(base, HOST_CONFIG_FILE), JSON.stringify({ listen: { enabled: false } }))
+    expect(await updateMachineName(base, ID, 'Torre')).toEqual({ machineId: ID, name: 'Torre' })
+    expect(hostJson()).toEqual({ listen: { enabled: false }, machineId: ID, name: 'Torre' })
+  })
+
+  it('a la vez que la escucha y el arranque (la misma cola): ninguno pisa a los otros', async () => {
+    const { machineId } = await ensureHostIdentity(base, 'torre')
+    await Promise.all([
+      updateListenConfig(base, { enabled: true }),
+      updateMachineName(base, machineId, 'Torre'),
+      updateAutostart(base, true)
+    ])
+    expect(await readListenConfig(base)).toEqual({ enabled: true, port: 47100 })
+    expect(await readAutostart(base)).toEqual({ enabled: true })
+    expect(await ensureHostIdentity(base, 'otro')).toEqual({ machineId, name: 'Torre' })
+  })
+
+  it('un host.json roto no se pisa', async () => {
+    writeFileSync(join(base, HOST_CONFIG_FILE), '{roto')
+    await expect(updateMachineName(base, ID, 'Torre')).rejects.toThrow(/no se entiende/)
     expect(readFileSync(join(base, HOST_CONFIG_FILE), 'utf8')).toBe('{roto')
   })
 })

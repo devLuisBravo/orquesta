@@ -1,10 +1,11 @@
-// Ajustes → Máquinas con el Tailscale falso (`ORQUESTA_TAILSCALE_CLI`, 127.0.0.1 como IP de Tailscale): permitir
-// conexiones, mostrar un código, emparejar otro equipo por TCP desde el test y ver (y revocar) el dispositivo.
+// Ajustes → Máquinas con el Tailscale falso (`ORQUESTA_TAILSCALE_CLI`, 127.0.0.1 como IP de Tailscale): cambiar el
+// nombre de este equipo, permitir conexiones, mostrar un código, emparejar otro equipo por TCP desde el test y ver (y
+// revocar) el dispositivo.
 import { expect, test } from '@playwright/test'
 import type { ElectronApplication } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HOST_CONFIG_FILE, readHostLock } from '../src/main/host/hostLock'
 import { cleanupEnvs, close, createEnv, FAKE_TAILSCALE, launch, pairOverTcp, stopHosts } from './helpers'
@@ -40,7 +41,11 @@ function runKey(): string {
 test('Este equipo: permitir conexiones, mostrar un código, emparejar por TCP y revocar', async () => {
   const runBefore = runKey()
   // Puerto libre cualquiera (0): nada de chocar con otra Orquesta o con otros e2e.
-  writeFileSync(join(env.userData, HOST_CONFIG_FILE), JSON.stringify({ listen: { enabled: false, port: 0 } }))
+  writeFileSync(
+    join(env.userData, HOST_CONFIG_FILE),
+    JSON.stringify({ name: 'Sobremesa e2e', listen: { enabled: false, port: 0 } })
+  )
+  const savedName = (): unknown => JSON.parse(readFileSync(join(env.userData, HOST_CONFIG_FILE), 'utf8')).name
   const stateFile = join(env.base, 'fake-tailscale.json')
   writeFileSync(
     stateFile,
@@ -74,6 +79,34 @@ test('Este equipo: permitir conexiones, mostrar un código, emparejar por TCP y 
   const autostart = dialog.getByRole('switch', { name: 'Arrancar con el sistema' })
   await expect(autostart).toBeDisabled()
   await expect(autostart).not.toBeChecked()
+
+  // Nombre de este equipo desde «Tus máquinas»: con el lápiz; vacío no vale y el campo sigue abierto.
+  const machines = dialog.getByRole('list', { name: 'Tus máquinas' })
+  const localRow = machines.getByRole('listitem', { name: 'Sobremesa e2e' })
+  await expect(localRow.getByText('Este equipo', { exact: true }).first()).toBeVisible()
+  await localRow.getByRole('button', { name: 'Renombrar Sobremesa e2e (o doble clic en el nombre)' }).click()
+  const rowInput = localRow.getByRole('textbox', { name: 'Nuevo nombre de Sobremesa e2e' })
+  await rowInput.fill('')
+  await rowInput.press('Enter')
+  await expect(localRow.getByRole('alert')).toHaveText('Escribe un nombre.')
+  await expect(rowInput).toBeVisible()
+  await rowInput.fill('  Estudio e2e ')
+  await rowInput.press('Enter')
+  // Lo guarda el anfitrión en `host.json` y llega a la fila y al subtítulo de «Este equipo».
+  const renamedRow = machines.getByRole('listitem', { name: 'Estudio e2e' })
+  await expect(renamedRow.getByText('Este equipo', { exact: true }).first()).toBeVisible()
+  const subtitle = dialog.locator('[data-this-machine-name]')
+  await expect(subtitle.getByText('Estudio e2e', { exact: true })).toBeVisible()
+  await expect.poll(savedName).toBe('Estudio e2e')
+  // En el subtítulo, doble clic y Esc: se queda como estaba (y los ajustes siguen abiertos).
+  await subtitle.getByText('Estudio e2e', { exact: true }).dblclick()
+  const subtitleInput = subtitle.getByRole('textbox', { name: 'Nuevo nombre de Estudio e2e' })
+  await subtitleInput.fill('Otro nombre')
+  await subtitleInput.press('Escape')
+  await expect(subtitleInput).toBeHidden()
+  await expect(subtitle.getByText('Estudio e2e', { exact: true })).toBeVisible()
+  await expect(dialog).toBeVisible()
+  expect(savedName()).toBe('Estudio e2e')
 
   // Permitir conexiones: escucha en la IP de Tailscale (la falsa) con un puerto libre.
   const listen = dialog.getByRole('switch', { name: 'Permitir conexiones por Tailscale' })

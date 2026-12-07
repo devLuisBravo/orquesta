@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,7 +7,7 @@ import { PROTOCOL } from '@shared/protocol'
 import type { BufferMessage } from '@shared/protocol'
 import type { AgentDataEvent, AgentInfo, HostInfo, SpacesState } from '@shared/types'
 import { DEV_BUILD_ID } from '../buildInfo'
-import { checkHostLock, readHostLock, readLocalToken, writeHostLock } from './hostLock'
+import { checkHostLock, HOST_CONFIG_FILE, readHostLock, readLocalToken, writeHostLock } from './hostLock'
 import {
   BAD_TOKEN_MESSAGE,
   HELLO_MISSING_MESSAGE,
@@ -142,6 +142,20 @@ describe('hostServer: saludo', () => {
     expect(await silent.next('fail')).toEqual({ t: 'fail', code: 'auth', message: HELLO_MISSING_MESSAGE })
     await vi.waitFor(() => expect(silent.closed).toBe(true))
     expect(server.server.viewerCount).toBe(0)
+  })
+
+  it('cambiar el nombre de la máquina: lo guarda en host.json y los saludos siguientes ya lo dicen', async () => {
+    const server = await start()
+    const { machineId } = server.identity
+    expect(await server.rename('  Torre del salón ')).toEqual({ machineId, name: 'Torre del salón' })
+    expect(server.identity.name).toBe('Torre del salón')
+    const config = JSON.parse(readFileSync(join(th.userData, HOST_CONFIG_FILE), 'utf8')) as Record<string, unknown>
+    expect(config).toMatchObject({ machineId, name: 'Torre del salón' })
+    const c = await raw(server)
+    expect(await c.hello(await token())).toMatchObject({ machineId, machineName: 'Torre del salón' })
+    // Vacío no vale y no cambia nada.
+    await expect(server.rename('  ')).rejects.toThrow('Escribe un nombre para este equipo.')
+    expect(server.identity.name).toBe('Torre del salón')
   })
 
   it('compara tokens en tiempo constante, también con longitudes distintas', () => {

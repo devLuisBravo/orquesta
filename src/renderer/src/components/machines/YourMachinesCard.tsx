@@ -20,6 +20,7 @@ import {
   reconnectTitle,
   removeConfirmText,
   removeTitle,
+  renamedMachineName,
   renameTitle,
   spaceChipTitle,
   toggleHiddenSpace,
@@ -30,7 +31,8 @@ import { removeMachine, setHiddenSpaces } from '@renderer/state/remoteMachines'
 import { useStore } from '@renderer/state/store'
 import { CheckIcon, FolderIcon, PencilIcon, RestartIcon, TrashIcon, UnplugIcon } from '../icons'
 import { MachineKindIcon } from '../MachineBadge'
-import { buttonClass, Card, iconButton, inputBase, smallButton } from '../settings/ui'
+import { buttonClass, Card, iconButton, smallButton } from '../settings/ui'
+import { MachineNameInput } from './MachineNameField'
 
 const ROW_GRID = 'grid grid-cols-[36px_1.3fr_1.3fr_.9fr_96px] gap-x-4'
 
@@ -61,7 +63,10 @@ function KindBadge({ machine }: { machine: MachineInfo }): React.JSX.Element {
   )
 }
 
-/** El nombre: doble clic (o el lápiz) lo edita; Enter o salir del campo guarda, Esc lo deja como estaba. */
+/**
+ * El nombre: doble clic (o el lápiz) lo edita; Enter o salir del campo guarda (vacío no), Esc lo deja como estaba.
+ * También el de este equipo (lo guarda su anfitrión).
+ */
 function NameField({
   machine,
   editing,
@@ -73,38 +78,14 @@ function NameField({
   onEdit(): void
   onDone(name: string | null): void
 }): React.JSX.Element {
-  const [draft, setDraft] = useState(machine.name)
   if (!editing) {
     return (
-      <span
-        className="truncate text-[13px] text-fg"
-        onDoubleClick={machine.isLocal ? undefined : onEdit}
-        title={machine.name}
-      >
+      <span className="truncate text-[13px] text-fg" onDoubleClick={onEdit} title={machine.name}>
         {machine.name}
       </span>
     )
   }
-  return (
-    <input
-      className={`${inputBase} w-full py-0.5 text-[13px]`}
-      aria-label={`Nuevo nombre de ${machine.name}`}
-      autoFocus
-      value={draft}
-      maxLength={200}
-      onFocus={(e) => e.currentTarget.select()}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => onDone(draft)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') e.currentTarget.blur()
-        else if (e.key === 'Escape') {
-          // Que no cierre los ajustes.
-          e.stopPropagation()
-          onDone(null)
-        }
-      }}
-    />
-  )
+  return <MachineNameInput name={machine.name} onDone={onDone} />
 }
 
 function MachineRow({
@@ -154,9 +135,10 @@ function MachineRow({
 
   function rename(name: string | null): void {
     setEditing(false)
-    const next = name?.trim() ?? ''
-    if (next === '' || next === machine.name) return
-    void run(() => getApi().machines.rename(machine.machineId, next))
+    const next = renamedMachineName(name, machine.name)
+    if (next === null) return
+    const api = getApi()
+    void run(() => (machine.isLocal ? api.thisMachine.rename(next) : api.machines.rename(machine.machineId, next)))
   }
 
   const dim = down ? 'opacity-50' : ''
@@ -247,18 +229,18 @@ function MachineRow({
         </div>
 
         <div className="flex items-center justify-end">
+          <button
+            type="button"
+            className={iconButton}
+            title={renameTitle(machine.name)}
+            aria-label={renameTitle(machine.name)}
+            disabled={busy || editing}
+            onClick={() => setEditing(true)}
+          >
+            <PencilIcon className="size-[13px]" />
+          </button>
           {!machine.isLocal && (
             <>
-              <button
-                type="button"
-                className={iconButton}
-                title={renameTitle(machine.name)}
-                aria-label={renameTitle(machine.name)}
-                disabled={busy || editing}
-                onClick={() => setEditing(true)}
-              >
-                <PencilIcon className="size-[13px]" />
-              </button>
               <button
                 type="button"
                 className={iconButton}
@@ -347,7 +329,7 @@ function LegendItem({ dot, children }: { dot: MachineDot; children: React.ReactN
 
 /**
  * «Tus máquinas»: este equipo y las emparejadas, con su estado, dirección, versiones, spaces y agentes abiertos, y
- * las acciones de cada remota (renombrar, reconectar, desconectar y quitar). `connected`: la recién conectada (se
+ * las acciones (renombrar, también este equipo; de las remotas, además, reconectar, desconectar y quitar). `connected`: la recién conectada (se
  * lleva a la vista y se avisa encima).
  */
 export function YourMachinesCard({

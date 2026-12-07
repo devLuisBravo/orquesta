@@ -25,6 +25,8 @@ import {
   peerTitle,
   removeConfirmText,
   revokeConfirmText,
+  renamedMachineName,
+  renameTitle,
   revokeSelfTitle,
   spaceChipTitle,
   toggleHiddenSpace,
@@ -152,6 +154,14 @@ describe('Tus máquinas', () => {
     const agents = [agent('r', 'running'), agent('r', 'closed'), agent('r', 'running'), agent(LOCAL, 'running')]
     expect(openAgentsCount(agents, 'r')).toBe(2)
     expect(openAgentsCount(agents, 'otra')).toBe(0)
+  })
+
+  it('renombrar (también este equipo): sin espacios a los lados; vacío, cancelado o igual no se guarda', () => {
+    expect(renameTitle('Torre')).toBe('Renombrar Torre (o doble clic en el nombre)')
+    expect(renamedMachineName('  Torre del salón ', 'Torre')).toBe('Torre del salón')
+    expect(renamedMachineName('   ', 'Torre')).toBeNull()
+    expect(renamedMachineName(null, 'Torre')).toBeNull()
+    expect(renamedMachineName(' Torre ', 'Torre')).toBeNull()
   })
 
   it('ocultar y mostrar un space de una remota', () => {

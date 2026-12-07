@@ -4,7 +4,7 @@ import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, posix, win32 } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HOST_INVOKE, HOST_LOCAL_INVOKE } from '@shared/ipc'
+import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE } from '@shared/ipc'
 import { PROTOCOL } from '@shared/protocol'
 import type { HostMessage } from '@shared/protocol'
 import { DEV_BUILD_ID } from '../buildInfo'
@@ -13,7 +13,7 @@ import { RESUME_ON_START_COLS, RESUME_ON_START_ROWS } from './createHost'
 import type { Host, HostOptions } from './createHost'
 import { SCOPE_DENIED_MESSAGE } from './dispatch'
 import { HOST_STOP_UNAVAILABLE_MESSAGE } from './handlers'
-import { HOST_LOCK_FILE, readLocalToken } from './hostLock'
+import { HOST_CONFIG_FILE, HOST_LOCK_FILE, readLocalToken } from './hostLock'
 import { createHostProcess, IDLE_SHUTDOWN_MS, idleShutdownMsFromEnv, parseHostArgs } from './hostProcess'
 import type { HostProcess, HostProcessDeps, HostProcessOptions } from './hostProcess'
 import { startLocalHostServer } from './hostServer'
@@ -620,6 +620,47 @@ describe('createHostProcess (anfitrión y pipe de verdad)', () => {
       agents: { id: string; endedWithApp?: boolean }[]
     }
     expect(saved.agents.find((a) => a.id === id)).toMatchObject({ endedWithApp: true })
+  })
+
+  it('`machine:rename` (solo local): guarda el nombre, lo avisa a los visores locales y el saludo siguiente lo dice', async () => {
+    const userData = join(base, 'userdata')
+    const proc = createHostProcess(
+      { userDataDir: userData, appVersion: '9.9.9', runtime: 'node', execPath: process.execPath },
+      {
+        createHost: (options) => {
+          th = createTestHost(base, { canHoldRequests: options.canHoldRequests, renameMachine: options.renameMachine })
+          return th.host
+        },
+        startLocalHostServer: async (options) => {
+          local = await startLocalHostServer({ ...options, timings: { closeGraceMs: 200 } })
+          return local
+        },
+        exit: vi.fn<(code: number) => void>()
+      }
+    )
+    await proc.run()
+    const server = local as unknown as LocalHostServer
+    const token = (await readLocalToken(userData)) ?? ''
+    client = await PipeClient.open(server.endpoint, token)
+    const { machineId } = server.identity
+
+    const res = await client.invoke(HOST_LOCAL_INVOKE.machineRename, ['Torre del salón'])
+    expect(res).toMatchObject({ t: 'res', ok: true, value: { machineId, name: 'Torre del salón' } })
+    // El aviso sale antes que la respuesta.
+    const renamed = client.messages.findIndex((m) => m.t === 'ev' && m.ch === HOST_EVENT.machineRenamed)
+    expect(renamed).toBeGreaterThanOrEqual(0)
+    expect(renamed).toBeLessThan(client.messages.indexOf(res))
+    expect(client.messages[renamed]).toMatchObject({ p: { machineId, name: 'Torre del salón' } })
+    expect(JSON.parse(await fs.readFile(join(userData, HOST_CONFIG_FILE), 'utf8'))).toMatchObject({
+      machineId,
+      name: 'Torre del salón'
+    })
+    const again = await PipeClient.open(server.endpoint, token)
+    expect(again.messages.find((m) => m.t === 'welcome')).toMatchObject({ machineName: 'Torre del salón' })
+    again.socket.destroy()
+    // Vacío no.
+    expect(await client.invoke(HOST_LOCAL_INVOKE.machineRename, ['  '])).toMatchObject({ t: 'res', ok: false })
+    await proc.stop(0, 'fin del test')
   })
 
   it('`host:status` y `host:stop` con `forUpdate`: el siguiente anfitrión reanuda el agente vivo con `--resume`', async () => {

@@ -252,6 +252,15 @@ export function claudeInputs(env: Env): string[] {
   )
 }
 
+/** Códigos que ha recibido `claude auth login` (con `FAKE_CLAUDE_LOGIN_URL`) en ese perfil, en orden. */
+export function claudeLoginCodes(env: Env): string[] {
+  return claudeLog(env).flatMap((entry) =>
+    entry !== null && typeof entry === 'object' && 'loginCode' in entry && typeof entry.loginCode === 'string'
+      ? [entry.loginCode]
+      : []
+  )
+}
+
 /** Tailscale falso de los e2e (`ORQUESTA_TAILSCALE_CLI`): da 127.0.0.1 como IP de Tailscale. */
 export const FAKE_TAILSCALE = join(__dirname, 'fixtures', 'fake-tailscale', 'fake-tailscale.mjs')
 

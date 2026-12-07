@@ -11,6 +11,7 @@ import type {
   HostSettings,
   HostStatus,
   HostStopOptions,
+  MachineIdentity,
   MachineKind,
   Project,
   ProjectAddResult,
@@ -81,12 +82,18 @@ export interface HostHandlerDeps {
   network?(): HostNetworkApi | null
   /** Arranque con el sistema de `host.json`. Solo en el anfitrión aparte; sin él, sus canales responden con error. */
   autostart?(): HostAutostartApi | null
+  /**
+   * Cambia el nombre de esta máquina (`host.json` y el `welcome`) y lo avisa a sus visores locales. Solo en el
+   * anfitrión aparte; sin él, `machine:rename` responde con `MACHINE_RENAME_UNAVAILABLE_MESSAGE`.
+   */
+  renameMachine?(name: string): Promise<MachineIdentity>
   /** Explorador de carpetas con handles opacos (`fsBrowse.ts`), para elegir una carpeta desde otra máquina. */
   folders: Pick<FolderBrowser, 'browse' | 'resolve'>
 }
 
 export const HOST_STOP_UNAVAILABLE_MESSAGE = 'Este equipo no se puede parar desde aquí.'
 export const AUTOSTART_UNAVAILABLE_MESSAGE = 'El arranque con el sistema no está disponible en este anfitrión.'
+export const MACHINE_RENAME_UNAVAILABLE_MESSAGE = 'El nombre de este equipo no se puede cambiar ahora.'
 
 const NOT_A_REPO_MESSAGE = 'Esa carpeta no es un repo de ninguno de tus spaces.'
 
@@ -386,7 +393,13 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     [HOST_LOCAL_INVOKE.tailscaleLogin]: () => network().tailscaleLogin(),
     // Arranque con el sistema: solo se guarda aquí (la clave Run la pone el visor de esta máquina).
     [HOST_LOCAL_INVOKE.autostartGet]: () => autostart().get(),
-    [HOST_LOCAL_INVOKE.autostartSet]: (enabled) => autostart().set(enabled)
+    [HOST_LOCAL_INVOKE.autostartSet]: (enabled) => autostart().set(enabled),
+    // El nombre de «Este equipo» (las remotas le ponen el suyo en su `machines.json`).
+    [HOST_LOCAL_INVOKE.machineRename]: (name) => {
+      const renameMachine = deps.renameMachine
+      if (!renameMachine) throw new Error(MACHINE_RENAME_UNAVAILABLE_MESSAGE)
+      return renameMachine(name)
+    }
   }
 
   const send: HostSendHandlers = {

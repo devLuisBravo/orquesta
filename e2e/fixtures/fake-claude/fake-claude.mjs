@@ -33,7 +33,23 @@ if (args[0] === 'auth' && args[1] === 'status') {
   process.exit(loggedIn ? 0 : 1)
 }
 
+// URL del inicio de sesión que imprime `auth login` con `FAKE_CLAUDE_LOGIN_URL` (corta, para que la terminal no la parta).
+const LOGIN_URL = 'https://claude.ai/oauth/authorize?code=true&state=e2e'
+
 if (args[0] === 'auth' && args[1] === 'login') {
+  // Con `FAKE_CLAUDE_LOGIN_URL`, como el de verdad en otra máquina: imprime la URL del navegador y espera el código
+  // que da la página (una línea por la entrada); lo anota en el registro (`{ loginCode }`) y entonces hay sesión.
+  // Sin la variable, la sesión queda iniciada al momento.
+  if (process.env.FAKE_CLAUDE_LOGIN_URL) {
+    if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ login: 'url' })}\n`)
+    console.log('Opening browser to sign in...')
+    console.log(`If the browser didn't open, visit: ${LOGIN_URL}`)
+    process.stdout.write('Paste code here if prompted > ')
+    const code = await new Promise((resolve) => createInterface({ input: process.stdin }).once('line', resolve))
+    if (process.env.FAKE_CLAUDE_LOG) {
+      appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ loginCode: String(code).trim() })}\n`)
+    }
+  }
   if (sessionMarker) writeFileSync(sessionMarker, 'e2e')
   console.log('Login successful.')
   process.exit(0)

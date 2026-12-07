@@ -11,6 +11,8 @@
 //   cuándo se vio por última vez, el sistema y las versiones (del `welcome`), el tipo (de `host:machine-kind`, que se
 //   pide al conectar), si está plegada y, de las remotas, lo guardado en `machines.json` (nunca el token). Lo que
 //   cambia fuera del router (un nombre, el plegado) se manda con `refresh()`.
+// - El nombre de este equipo es el de su `welcome`; si se cambia (`machine:renamed`, que su anfitrión solo manda a los
+//   visores locales), el nuevo vale hasta el siguiente `welcome`, que ya lo trae.
 //
 // No usa Electron.
 
@@ -199,7 +201,17 @@ interface Entry {
   host: LocalHost
   terminals: Pick<TerminalBridge, 'getBuffer' | 'release' | 'dispose'>
   kind: MachineKind | null
+  /** Nombre nuevo de este equipo (`machine:renamed`) hasta el siguiente `welcome`; null si no ha cambiado. */
+  renamed: string | null
   disposers: (() => void)[]
+}
+
+/** El nombre de un `machine:renamed` de esa máquina; null si no es suyo o no se entiende. */
+function renamedName(payload: unknown, machineId: string): string | null {
+  if (typeof payload !== 'object' || payload === null) return null
+  const { machineId: id, name } = payload as { machineId?: unknown; name?: unknown }
+  if (id !== machineId || typeof name !== 'string' || name.trim() === '') return null
+  return name.trim()
 }
 
 type EventListener = (machineId: string, channel: HostEventChannel, payload: unknown) => void
@@ -226,6 +238,7 @@ export class MachineRouter {
       host: createLocalHost(connection, terminals),
       terminals,
       kind: null,
+      renamed: null,
       disposers: []
     }
     entry.disposers.push(
@@ -233,6 +246,7 @@ export class MachineRouter {
         this.forward(machineId, channel, payload)
         // Un servidor borrado ya no manda nada: se deja de seguir su terminal.
         if (channel === HOST_EVENT.serverRemoved && typeof payload === 'string') terminals.release('proc', payload)
+        if (channel === HOST_EVENT.machineRenamed && machine.isLocal) this.onRenamed(entry, payload)
       }),
       machine.onStatusChange((status) => this.statusChanged(entry, status))
     )
@@ -339,7 +353,11 @@ export class MachineRouter {
   private statusChanged(entry: Entry, status: MachineLinkStatus): void {
     // Una máquina ya quitada (o sustituida) no avisa más.
     if (this.entries.get(entry.machine.machineId) !== entry) return
-    if (status === 'online') void this.fetchKind(entry)
+    if (status === 'online') {
+      // El `welcome` nuevo ya trae el nombre de ahora.
+      entry.renamed = null
+      void this.fetchKind(entry)
+    }
     for (const listener of [...this.statusListeners]) {
       try {
         listener(entry.machine.machineId, status)
@@ -347,6 +365,15 @@ export class MachineRouter {
         console.error('[machines] Error en un oyente de estado:', error)
       }
     }
+    this.changed()
+  }
+
+  /** Este equipo cambió de nombre: vale el nuevo hasta el siguiente `welcome`. */
+  private onRenamed(entry: Entry, payload: unknown): void {
+    if (this.entries.get(entry.machine.machineId) !== entry) return
+    const name = renamedName(payload, entry.machine.machineId)
+    if (name === null || name === (entry.renamed ?? entry.machine.name)) return
+    entry.renamed = name
     this.changed()
   }
 
@@ -367,7 +394,7 @@ export class MachineRouter {
     const platform: Platform | null = welcome?.platform ?? null
     return {
       machineId: machine.machineId,
-      name: machine.name,
+      name: entry.renamed ?? machine.name,
       kind: entry.kind,
       platform,
       isLocal: machine.isLocal,

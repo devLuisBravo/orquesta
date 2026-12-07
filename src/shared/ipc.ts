@@ -60,6 +60,7 @@ import type {
   LaunchRequest,
   ListenInfo,
   ListenPatch,
+  MachineIdentity,
   MachineInfo,
   MachineKind,
   MachinePeer,
@@ -259,7 +260,12 @@ export const HOST_LOCAL_INVOKE = {
   /** Lo guarda en `host.json`: mientras esté activado, el anfitrión no se apaga solo. La clave Run la pone el visor. */
   autostartSet: 'autostart:set',
   /** «Iniciar sesión» en Tailscale: `tailscale up` en esta máquina; devuelve la página que hay que abrir, si la hay. */
-  tailscaleLogin: 'tailscale:login'
+  tailscaleLogin: 'tailscale:login',
+  /**
+   * Cambia el nombre de esta máquina (`name` de `host.json`): el del `welcome` desde ahora y el de los visores de
+   * esta máquina al momento (`machine:renamed`). Las remotas siguen con el que le dieron ellas.
+   */
+  machineRename: 'machine:rename'
 } as const
 
 /** Canales del visor con respuesta: los atiende siempre el main de la ventana. */
@@ -318,6 +324,8 @@ export const CLIENT_INVOKE = {
   thisMachineAutostartGet: 'this-machine:autostart-get',
   /** Lo guarda en el anfitrión y registra (o quita) la clave Run de Windows. También contesta al aviso. */
   thisMachineAutostartSet: 'this-machine:autostart-set',
+  /** Cambia el nombre de este equipo en su anfitrión; la lista de máquinas llega después con `machines:changed`. */
+  thisMachineRename: 'this-machine:rename',
   /** Las máquinas de esta ventana (esta y las emparejadas) con su estado de conexión. */
   machinesList: 'machines:list',
   // Otras máquinas (Ajustes → Máquinas, asistente «Conectar una máquina» y columna izquierda). Las guarda el visor
@@ -379,7 +387,9 @@ export const HOST_EVENT = {
   /** Cambió el código de emparejamiento: creado, usado o anulado. Sin el código (solo al visor local). */
   pairChanged: 'pair:changed',
   /** Se emparejó o se quitó un dispositivo: la lista nueva (sin `lastSeenAt` al momento: eso no avisa). */
-  devicesChanged: 'devices:changed'
+  devicesChanged: 'devices:changed',
+  /** Cambió el nombre de esta máquina («Este equipo»): `{ machineId, name }` (solo al visor local). */
+  machineRenamed: 'machine:renamed'
 } as const
 
 /** Eventos del visor: los emite el main de la ventana. */
@@ -519,6 +529,7 @@ export interface HostLocalInvokeContract {
   [HOST_LOCAL_INVOKE.autostartGet]: { args: []; result: HostAutostart }
   [HOST_LOCAL_INVOKE.autostartSet]: { args: [enabled: boolean]; result: HostAutostart }
   [HOST_LOCAL_INVOKE.tailscaleLogin]: { args: []; result: TailscaleLoginResult }
+  [HOST_LOCAL_INVOKE.machineRename]: { args: [name: string]; result: MachineIdentity }
 }
 
 /** Argumentos y resultado de todo lo que despacha el anfitrión con respuesta. */
@@ -547,6 +558,7 @@ export interface ClientInvokeContract {
   [CLIENT_INVOKE.thisMachineTailscaleLogin]: { args: []; result: TailscaleLoginResult }
   [CLIENT_INVOKE.thisMachineAutostartGet]: { args: []; result: AutostartInfo }
   [CLIENT_INVOKE.thisMachineAutostartSet]: { args: [enabled: boolean]; result: AutostartInfo }
+  [CLIENT_INVOKE.thisMachineRename]: { args: [name: string]; result: void }
   [CLIENT_INVOKE.machinesList]: { args: []; result: MachineInfo[] }
   [CLIENT_INVOKE.machinesPeers]: { args: []; result: MachinePeer[] }
   [CLIENT_INVOKE.machinesPair]: { args: [address: string, code: string]; result: MachineInfo }
@@ -585,6 +597,7 @@ export interface HostEventContract {
   [HOST_EVENT.listenChanged]: ListenInfo
   [HOST_EVENT.pairChanged]: PairChangedEvent
   [HOST_EVENT.devicesChanged]: PairedDevice[]
+  [HOST_EVENT.machineRenamed]: MachineIdentity
 }
 
 export interface ClientEventContract {
@@ -773,6 +786,8 @@ export interface OrquestaApi {
     revokeDevice(deviceId: string): Promise<PairedDevice[]>
     autostart(): Promise<AutostartInfo>
     setAutostart(enabled: boolean): Promise<AutostartInfo>
+    /** Cambia el nombre de este equipo (el que ven sus visores y el `welcome`). */
+    rename(name: string): Promise<void>
     /** «Parar este equipo» (lo mismo que `app.stopMachine`). */
     stop(): Promise<boolean>
     onListenChanged(listener: (info: ListenInfo) => void): () => void

@@ -316,6 +316,48 @@ describe('createHost', () => {
     logged.mockRestore()
   })
 
+  it('nombre de este equipo (solo ámbito local): sin la pieza, un error claro; con ella, se guarda y se avisa', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const bare = setup()
+    await bare.host.start()
+    expect(await bare.host.dispatch(HOST_LOCAL_INVOKE.machineRename, ['Torre'], 'local')).toEqual({
+      ok: false,
+      error: 'El nombre de este equipo no se puede cambiar ahora.'
+    })
+    await bare.host.shutdown()
+    const renameMachine = vi.fn(async (name: string) => ({ machineId: 'm1', name }))
+    const { host } = setup({ renameMachine })
+    const events: unknown[] = []
+    host.onEmit((channel, payload) => {
+      if (channel === HOST_EVENT.machineRenamed) events.push(payload)
+    })
+    await host.start()
+    expect(await host.dispatch(HOST_LOCAL_INVOKE.machineRename, ['Torre'], 'full')).toEqual({
+      ok: false,
+      error: SCOPE_DENIED_MESSAGE
+    })
+    // Vacío o con saltos de línea no llega a guardarse.
+    expect((await host.dispatch(HOST_LOCAL_INVOKE.machineRename, ['   '], 'local')).ok).toBe(false)
+    expect((await host.dispatch(HOST_LOCAL_INVOKE.machineRename, ['a\nb'], 'local')).ok).toBe(false)
+    expect(renameMachine).not.toHaveBeenCalled()
+    expect(events).toEqual([])
+    // Sin espacios a los lados; el aviso, después de guardarlo.
+    expect(value(await host.dispatch(HOST_LOCAL_INVOKE.machineRename, ['  Torre  '], 'local'))).toEqual({
+      machineId: 'm1',
+      name: 'Torre'
+    })
+    expect(renameMachine).toHaveBeenCalledWith('Torre')
+    expect(events).toEqual([{ machineId: 'm1', name: 'Torre' }])
+    // Si no se puede guardar, no se avisa.
+    renameMachine.mockRejectedValueOnce(new Error('host.json no se entiende; no se cambia el nombre.'))
+    expect(await host.dispatch(HOST_LOCAL_INVOKE.machineRename, ['Otra'], 'local')).toEqual({
+      ok: false,
+      error: 'host.json no se entiende; no se cambia el nombre.'
+    })
+    expect(events).toHaveLength(1)
+    logged.mockRestore()
+  })
+
   describe('reanudar tras actualizar', () => {
     type Saved = { resumeOnStart?: string[]; agents: { id: string; endedWithApp?: boolean }[] }
     const readSaved = async (h: Host): Promise<Saved> => JSON.parse(await fs.readFile(h.paths.storeFile, 'utf8')) as Saved

@@ -32,6 +32,7 @@ import { BUILD_ID } from '../buildInfo'
 import type { AutostartFlag } from './autostart/hostFlag'
 import type { Host, HostOptions, HostRuntime } from './createHost'
 import type { HostDispatch } from './dispatch'
+import { MACHINE_RENAME_UNAVAILABLE_MESSAGE } from './handlers'
 import type { LocalHostServer, LocalHostServerOptions } from './hostServer'
 import type { HostNetwork, HostNetworkOptions } from './network'
 
@@ -169,6 +170,8 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
   let exitCode = 0
   let forUpdate = false
   let listening: Promise<LocalHostServer> | null = null
+  /** El servidor local, ya escuchando (para cambiar el nombre de la máquina en `host.json` y en el `welcome`). */
+  let localServer: LocalHostServer | null = null
   /** La red, una vez abierta (null si no hay o no se pudo abrir). */
   let network: HostNetwork | null = null
   let networkOpening: Promise<HostNetwork | null> | null = null
@@ -245,7 +248,11 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
       requestStop: (stopOptions) =>
         void stop(0, stopOptions.forUpdate ? 'host:stop para actualizar' : 'host:stop', stopOptions),
       network: () => network,
-      autostart: () => autostart
+      autostart: () => autostart,
+      renameMachine: (name) => {
+        if (!localServer) return Promise.reject(new Error(MACHINE_RENAME_UNAVAILABLE_MESSAGE))
+        return localServer.rename(name)
+      }
     })
     host = created
     // Lo mismo que el anfitrión, pero sus canales con respuesta esperan a que esté cargado.
@@ -275,6 +282,7 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
       }
       return
     }
+    localServer = local
     if (stopping) return
     console.info(
       `[host] Escuchando en ${local.endpoint} (pid ${local.lock.pid}, versión ${options.appVersion}, compilación ${buildId}).`

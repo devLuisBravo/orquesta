@@ -218,6 +218,35 @@ describe('MachineRouter', () => {
     expect(terminals.get(remote)?.release).not.toHaveBeenCalled()
   })
 
+  it('este equipo cambia de nombre (`machine:renamed`): la lista lo dice al momento y el welcome siguiente manda', () => {
+    const { router, lists } = setup()
+    const local = new FakeConnection(LOCAL)
+    const remote = new FakeConnection(REMOTE)
+    router.add(localRoutedMachine(local as never, { machineId: LOCAL, fallbackName: 'x' }))
+    router.add(fromRemoteMachine(fakeRemote(remote)))
+    lists.length = 0
+
+    local.emit(HOST_EVENT.machineRenamed, { machineId: LOCAL, name: 'Torre del salón' })
+    expect(lists).toHaveLength(1)
+    expect(router.info(LOCAL)?.name).toBe('Torre del salón')
+    // Repetido, de otra máquina, vacío o sin forma: nada.
+    local.emit(HOST_EVENT.machineRenamed, { machineId: LOCAL, name: 'Torre del salón' })
+    local.emit(HOST_EVENT.machineRenamed, { machineId: REMOTE, name: 'Otra' })
+    local.emit(HOST_EVENT.machineRenamed, { machineId: LOCAL, name: '  ' })
+    local.emit(HOST_EVENT.machineRenamed, 'Torre')
+    expect(lists).toHaveLength(1)
+    // El de una remota no toca su nombre (el que le dio este visor).
+    remote.emit(HOST_EVENT.machineRenamed, { machineId: REMOTE, name: 'Otra' })
+    expect(router.info(REMOTE)?.name).toBe('Torre de casa')
+    expect(lists).toHaveLength(1)
+
+    // Al reconectar, el welcome nuevo ya trae el nombre de ahora (aunque lo cambiaran por otro lado).
+    local.setStatus('offline')
+    local.welcome = { ...local.welcome!, machineName: 'Torre renombrada' }
+    local.setStatus('online')
+    expect(router.info(LOCAL)?.name).toBe('Torre renombrada')
+  })
+
   it('la lista: este equipo primero, con su nombre, sistema y tipo (de host:info)', async () => {
     const { router, lists } = setup()
     const remote = new FakeConnection(REMOTE, 'server')

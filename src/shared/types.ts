@@ -418,6 +418,15 @@ export type MachineLinkStatus =
   | 'mismatch'
   | 'disconnected'
 
+/** Identidad de una máquina (`host.json`): su id y su nombre visible. */
+export interface MachineIdentity {
+  machineId: string
+  name: string
+}
+
+/** Tope del nombre de una máquina (`host.json` y `machines.json`). */
+export const MACHINE_NAME_MAX = 200
+
 /** Una máquina tal como la ve la interfaz (canal del visor `machinesList` y evento `machinesChanged`). */
 export interface MachineInfo {
   /** El `machineId` de su anfitrión (`host.json`). */

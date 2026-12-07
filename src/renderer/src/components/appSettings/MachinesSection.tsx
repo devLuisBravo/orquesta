@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { AutostartInfo, ListenInfo, MachineInfo } from '@shared/types'
 import { errorMessage, getApi } from '@renderer/lib/api'
 import { PLATFORM_LABEL } from '@renderer/lib/machines'
-import { connectedText } from '@renderer/lib/remoteMachines'
+import { connectedText, renamedMachineName, renameTitle } from '@renderer/lib/remoteMachines'
 import {
   PORT_INVALID_MESSAGE,
   autostartHelp,
@@ -11,10 +11,12 @@ import {
   magicDnsName,
   parsePort
 } from '@renderer/lib/thisMachine'
+import { PencilIcon } from '../icons'
 import { ConnectMachineWizard } from '../machines/ConnectMachineWizard'
+import { MachineNameInput } from '../machines/MachineNameField'
 import { PairedDevicesCard } from '../machines/PairedDevicesCard'
 import { YourMachinesCard } from '../machines/YourMachinesCard'
-import { buttonClass, Card, inputBase, smallButton } from '../settings/ui'
+import { buttonClass, Card, iconButton, inputBase, smallButton } from '../settings/ui'
 import { PairCodeDialog } from '../thisMachine/PairCodeDialog'
 import { TailscaleStatusLine } from '../thisMachine/TailscaleStatusLine'
 import { useTailscale, type TailscaleState } from '../thisMachine/useTailscale'
@@ -301,16 +303,75 @@ function StopRow(): React.JSX.Element {
 
 // ── Este equipo ───────────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Subtítulo de «Este equipo»: «{nombre} · {SO} · {MagicDNS}». El nombre se cambia con doble clic o con el lápiz:
+ * Enter o salir del campo guarda (vacío no), Esc cancela. Lo guarda su anfitrión en `host.json`.
+ */
+function ThisMachineSubtitle({ machine, rest }: { machine: MachineInfo | null; rest: string }): React.JSX.Element | null {
+  const [editing, setEditing] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  if (!machine) return rest ? <span>{rest}</span> : null
+  const name = machine.name
+
+  async function rename(draft: string | null): Promise<void> {
+    setEditing(false)
+    const next = renamedMachineName(draft, name)
+    if (next === null) return
+    setBusy(true)
+    setError(null)
+    try {
+      await getApi().thisMachine.rename(next)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <span className="flex flex-col gap-0.5" data-this-machine-name>
+      <span className="flex min-w-0 items-center gap-1.5">
+        {editing ? (
+          <span className="w-56 max-w-full">
+            <MachineNameInput name={name} onDone={(draft) => void rename(draft)} />
+          </span>
+        ) : (
+          <span className="truncate" title={name} onDoubleClick={() => setEditing(true)}>
+            {name}
+          </span>
+        )}
+        <button
+          type="button"
+          className={iconButton}
+          title={renameTitle(name)}
+          aria-label={renameTitle(name)}
+          disabled={busy || editing}
+          onClick={() => setEditing(true)}
+        >
+          <PencilIcon className="size-3" />
+        </button>
+        {rest && <span className="truncate">· {rest}</span>}
+      </span>
+      {error && (
+        <span role="alert" className="text-danger select-text">
+          {error}
+        </span>
+      )}
+    </span>
+  )
+}
+
 function ThisMachineCard(): React.JSX.Element {
   const machine = useLocalMachine()
   const tailscale = useTailscale()
   const dns = magicDnsName(tailscale.result)
-  const subtitle = [machine?.name, machine?.platform ? PLATFORM_LABEL[machine.platform] : null, dns]
+  const rest = [machine?.platform ? PLATFORM_LABEL[machine.platform] : null, dns]
     .filter((part): part is string => !!part)
     .join(' · ')
 
   return (
-    <Card title="Este equipo" help={subtitle || undefined}>
+    <Card title="Este equipo" help={machine || rest ? <ThisMachineSubtitle machine={machine} rest={rest} /> : undefined}>
       <div className="flex flex-col gap-1.5">
         <span className="text-fg">Tailscale</span>
         <TailscaleStatusLine tailscale={tailscale} />

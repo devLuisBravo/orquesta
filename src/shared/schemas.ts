@@ -38,6 +38,7 @@ import {
   AGENT_STATUSES,
   EFFORT_LEVELS,
   FOLDER_HANDLE_PATTERN,
+  MACHINE_NAME_MAX,
   PERMISSION_MODES,
   PROJECT_NAME_MAX,
   type AccountRecord,
@@ -251,7 +252,14 @@ export const MachineIdSchema = z.string().regex(DEVICE_ID_PATTERN, 'Identificado
 export const MachineAddressInputSchema = z.string().max(300, 'Esa dirección es demasiado larga.')
 /** El código tal como lo teclea el usuario (con espacios o guiones; lo normaliza main). */
 export const PairCodeInputSchema = z.string().max(32, 'El código tiene 6 caracteres.')
-export const MachineNameSchema = z.string().max(200, 'El nombre es demasiado largo.')
+export const MachineNameSchema = z.string().max(MACHINE_NAME_MAX, 'El nombre es demasiado largo.')
+/** Nombre nuevo de esta máquina («Este equipo», `name` de `host.json`): sin vacíos ni saltos de línea. */
+export const HostMachineNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Escribe un nombre para este equipo.')
+  .max(MACHINE_NAME_MAX, 'El nombre es demasiado largo.')
+  .refine((s) => !CONTROL_CHARS.test(s), 'El nombre no puede tener saltos de línea ni caracteres de control.')
 export const HiddenSpacesSchema = z.array(z.string().min(1).max(200)).max(1000)
 
 // ── Fase 3: servidores de desarrollo ──
@@ -596,7 +604,8 @@ export const hostLocalInvokeArgSchemas: DispatchArgSchemas<HostLocalInvokeChanne
   [HOST_LOCAL_INVOKE.pairActive]: z.tuple([]),
   [HOST_LOCAL_INVOKE.autostartGet]: z.tuple([]),
   [HOST_LOCAL_INVOKE.autostartSet]: z.tuple([z.boolean()]),
-  [HOST_LOCAL_INVOKE.tailscaleLogin]: z.tuple([])
+  [HOST_LOCAL_INVOKE.tailscaleLogin]: z.tuple([]),
+  [HOST_LOCAL_INVOKE.machineRename]: z.tuple([HostMachineNameSchema])
 }
 
 /** Todo lo que despacha el anfitrión con respuesta (lo del renderer y lo de ámbito `local`). */
@@ -628,6 +637,7 @@ export const clientInvokeArgSchemas: ArgSchemas<ClientInvokeChannel> = {
   [CLIENT_INVOKE.thisMachineTailscaleLogin]: z.tuple([]),
   [CLIENT_INVOKE.thisMachineAutostartGet]: z.tuple([]),
   [CLIENT_INVOKE.thisMachineAutostartSet]: z.tuple([z.boolean()]),
+  [CLIENT_INVOKE.thisMachineRename]: z.tuple([HostMachineNameSchema]),
   [CLIENT_INVOKE.machinesList]: z.tuple([]),
   [CLIENT_INVOKE.machinesPeers]: z.tuple([]),
   [CLIENT_INVOKE.machinesPair]: z.tuple([MachineAddressInputSchema, PairCodeInputSchema]),

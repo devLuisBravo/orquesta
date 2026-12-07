@@ -8,13 +8,11 @@ import { expect, test } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
 import type { AgentDataEvent, AgentInfo, AgentRecord } from '@shared/types'
 import { ensureHost } from '../src/main/client/hostLauncher'
-import { MachineConnection } from '../src/main/client/machineConnection'
-import { HOST_CONFIG_FILE, readHostLock, readLocalToken } from '../src/main/host/hostLock'
+import { HOST_CONFIG_FILE, readHostLock } from '../src/main/host/hostLock'
 import {
   appEnv,
   claudeInputs,
@@ -23,83 +21,32 @@ import {
   close,
   createEnv,
   electronPath,
-  FAKE_TAILSCALE,
   launch,
   ROOT,
   stopHost,
   stopHosts
 } from './helpers'
 import type { Env } from './helpers'
+import { closeLocalConnections, connectLocal, freePort, tailscaleEnv } from './remote-helpers'
 
 const HOST_SCRIPT = join(ROOT, 'out', 'main', 'host.js')
 
 let envA: Env
 let envB: Env
 let app: ElectronApplication | null = null
-let connections: MachineConnection[] = []
 
 test.beforeEach(() => {
   envA = createEnv()
   envB = createEnv()
-  connections = []
 })
 
 test.afterEach(async () => {
-  await Promise.all(connections.splice(0).map((c) => c.close()))
+  await closeLocalConnections()
   if (app) await close(app)
   app = null
   await stopHosts()
   cleanupEnvs()
 })
-
-/** Un puerto TCP libre en 127.0.0.1 (se suelta enseguida para que lo use el anfitrión de B). */
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer()
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      const port = typeof address === 'object' && address ? address.port : 0
-      server.close(() => resolve(port))
-    })
-  })
-}
-
-/** Estado del Tailscale falso de un perfil: en marcha, con 127.0.0.1 como IP propia y algún par en la red. */
-function tailscaleEnv(env: Env, self: string, peers: Record<string, unknown> = {}): Record<string, string> {
-  const file = join(env.base, 'fake-tailscale.json')
-  writeFileSync(
-    file,
-    JSON.stringify({
-      status: {
-        BackendState: 'Running',
-        TailscaleIPs: ['127.0.0.1'],
-        MagicDNSSuffix: 'fake.ts.net',
-        Self: { HostName: self, DNSName: `${self}.fake.ts.net.`, OS: 'windows', TailscaleIPs: ['127.0.0.1'], Online: true },
-        Peer: peers
-      },
-      whois: {
-        '*': {
-          Node: { Name: 'portatil-a.fake.ts.net.', ComputedName: 'portatil-a', Hostinfo: { Hostname: 'portatil-a', OS: 'windows' } },
-          UserProfile: { LoginName: 'ana@example.com', DisplayName: 'Ana' }
-        }
-      }
-    })
-  )
-  return { ORQUESTA_TAILSCALE_CLI: FAKE_TAILSCALE, ORQUESTA_FAKE_TAILSCALE_STATE: file }
-}
-
-/** Conexión por el pipe local de un perfil, con su token local (lo que hace su propia ventana). */
-async function connectLocal(env: Env): Promise<MachineConnection> {
-  const lock = await readHostLock(env.userData)
-  const token = await readLocalToken(env.userData)
-  if (!lock || !token) throw new Error('El anfitrión no está escuchando.')
-  const connection = new MachineConnection({ endpoint: lock.endpoint, token, client: { kind: 'desktop', version: 'e2e' } })
-  connections.push(connection)
-  connection.start()
-  await connection.ready()
-  return connection
-}
 
 type Bridge = {
   orquesta: {

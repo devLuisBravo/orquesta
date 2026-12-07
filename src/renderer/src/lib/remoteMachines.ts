@@ -95,6 +95,18 @@ export function renameTitle(name: string): string {
   return `Renombrar ${name} (o doble clic en el nombre)`
 }
 
+/** Aviso del campo de nombre si se intenta guardar vacío. */
+export const MACHINE_NAME_EMPTY_MESSAGE = 'Escribe un nombre.'
+
+/**
+ * Lo que guarda una edición del nombre de una máquina: sin espacios a los lados. null si no hay nada que guardar
+ * (cancelada, vacía o igual que antes).
+ */
+export function renamedMachineName(draft: string | null, current: string): string | null {
+  const next = draft?.trim() ?? ''
+  return next === '' || next === current ? null : next
+}
+
 export function reconnectTitle(name: string): string {
   return `Reconectar con ${name}`
 }

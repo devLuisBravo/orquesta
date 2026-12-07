@@ -5,6 +5,10 @@
 // - `getBuffer(kind, id)` → `subscribe({ kind, id })` completo (sin `afterSeq`) y espera al `buf` de ese stream, que
 //   llega con el buffer entero y `reset`. Varios a la vez del mismo id se resuelven con el mismo `buf`. Sin conexión,
 //   falla enseguida (el renderer sigue sin buffer).
+// - Otra petición de un stream que ya se sigue (otra vista de la misma terminal) no vuelve a suscribirse: el anfitrión
+//   meterá en el `buf` nuevo lo pendiente del PTY y esa salida no llegaría a las vistas que ya la pintan. Se pide la
+//   foto con `agent:buffer` / `proc:buffer`: el anfitrión emite antes lo pendiente como evento (a todas las vistas)
+//   y después contesta. Si la remota se está conectando, se espera a que conecte.
 // - La suscripción se mantiene: sus `ev` de datos los reenvía `index.ts` a la ventana tal cual.
 // - Un `buf` que nadie pidió (tras un `resync`, p. ej. un agente reanudado con el mismo id o un servidor
 //   reiniciado): con `reset`, va a la ventana como `agent:data`/`proc:data` con `reset: true` y el buffer entero
@@ -22,8 +26,8 @@
 //
 // No usa Electron.
 
-import { HOST_EVENT } from '@shared/ipc'
-import type { HostEventContract } from '@shared/ipc'
+import { HOST_EVENT, HOST_INVOKE } from '@shared/ipc'
+import type { HostEventContract, IpcResult } from '@shared/ipc'
 import { streamKey } from '@shared/protocol'
 import type { BufferMessage, StreamKind, StreamRef } from '@shared/protocol'
 import type { AgentBufferSnapshot } from '@shared/types'
@@ -34,7 +38,9 @@ export const TERMINAL_OFFLINE_MESSAGE = 'Sin conexión con el anfitrión de este
 export const TERMINAL_TIMEOUT_MESSAGE = 'El anfitrión no mandó la salida de la terminal a tiempo.'
 
 /** Lo que el puente usa de la conexión con el anfitrión. */
-export type TerminalConnection = Pick<MachineConnection, 'subscribe' | 'unsubscribe' | 'onBuffer' | 'onStatus' | 'status'>
+export type TerminalConnection = Pick<MachineConnection, 'subscribe' | 'unsubscribe' | 'onBuffer' | 'onStatus' | 'status'> & {
+  invoke(channel: string, args: readonly unknown[]): Promise<IpcResult<unknown>>
+}
 
 type DataChannel = typeof HOST_EVENT.agentData | typeof HOST_EVENT.procData
 
@@ -57,11 +63,18 @@ const DATA_CHANNEL: Record<StreamKind, DataChannel> = {
   proc: HOST_EVENT.procData
 }
 
+const BUFFER_CHANNEL: Record<StreamKind, string> = {
+  agent: HOST_INVOKE.agentBuffer,
+  proc: HOST_INVOKE.procBuffer
+}
+
 export class TerminalBridge {
   private readonly pending = new Map<string, Pending>()
   private readonly subscribed = new Map<string, StreamRef>()
   private readonly timeoutMs: number
   private readonly disposers: (() => void)[]
+  /** Peticiones de streams ya seguidos que esperan a que la remota conecte (se cancelan al soltar el puente). */
+  private readonly waitingOnline = new Set<(error: Error) => void>()
 
   constructor(private readonly options: TerminalBridgeOptions) {
     this.timeoutMs = options.timeoutMs ?? TERMINAL_BUFFER_TIMEOUT_MS
@@ -76,6 +89,11 @@ export class TerminalBridge {
     const { connection, keepOnDisconnect = false } = this.options
     const stream: StreamRef = { kind, id }
     const key = streamKey(stream)
+    // Ya se sigue (y no hay un `buf` entero en camino): la foto sin volver a suscribirse.
+    if (this.subscribed.has(key) && !this.pending.has(key)) {
+      if (connection.status === 'online') return this.snapshot(kind, id)
+      if (keepOnDisconnect && connection.status === 'connecting') return this.whenOnline().then(() => this.snapshot(kind, id))
+    }
     if (connection.status !== 'online') {
       if (!keepOnDisconnect) return Promise.reject(new Error(TERMINAL_OFFLINE_MESSAGE))
       // Remota sin conexión: se sigue igual (al volver llega el buffer entero como salida) y, si se está
@@ -94,6 +112,40 @@ export class TerminalBridge {
       const timer = setTimeout(() => this.fail(key, new Error(TERMINAL_TIMEOUT_MESSAGE)), this.timeoutMs)
       this.pending.set(key, { waiters: [{ resolve, reject }], timer })
       this.follow(key, stream)
+    })
+  }
+
+  /**
+   * Buffer entero de un stream que ya se sigue, por `agent:buffer` / `proc:buffer`. El anfitrión vacía antes lo
+   * pendiente del PTY como evento de datos (llega a la ventana como siempre) y la foto ya lo lleva dentro.
+   */
+  private async snapshot(kind: StreamKind, id: string): Promise<AgentBufferSnapshot> {
+    const result = await this.options.connection.invoke(BUFFER_CHANNEL[kind], [id])
+    if (!result.ok) throw new Error(result.error)
+    const value = result.value as Partial<AgentBufferSnapshot> | null
+    if (!value || typeof value.data !== 'string' || typeof value.seq !== 'number') {
+      throw new Error(TERMINAL_TIMEOUT_MESSAGE)
+    }
+    return { data: value.data, seq: value.seq }
+  }
+
+  /** Espera a que la conexión (conectando) quede en línea; falla si se cae, no llega a tiempo o se suelta el puente. */
+  private whenOnline(): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const done = (error: Error | null): void => {
+        clearTimeout(timer)
+        off()
+        this.waitingOnline.delete(cancel)
+        if (error) reject(error)
+        else resolve()
+      }
+      const cancel = (error: Error): void => done(error)
+      const timer = setTimeout(() => done(new Error(TERMINAL_TIMEOUT_MESSAGE)), this.timeoutMs)
+      const off = this.options.connection.onStatus((status) => {
+        if (status === 'connecting') return
+        done(status === 'online' ? null : new Error(TERMINAL_OFFLINE_MESSAGE))
+      })
+      this.waitingOnline.add(cancel)
     })
   }
 
@@ -119,6 +171,7 @@ export class TerminalBridge {
 
   dispose(): void {
     for (const dispose of this.disposers.splice(0)) dispose()
+    for (const cancel of [...this.waitingOnline]) cancel(new Error(TERMINAL_OFFLINE_MESSAGE))
     this.dropAll()
   }
 

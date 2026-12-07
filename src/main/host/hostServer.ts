@@ -45,7 +45,14 @@ import { CLIENT_FRAME_MAX_BYTES, encodeFrame, FrameDecoder, FrameError, HOST_FRA
 import { platformName } from './createHost'
 import type { HostEmit } from './createHost'
 import type { HostDispatch, HostSendDispatch } from './dispatch'
-import { ensureHostIdentity, ensureLocalToken, markHostLockStopping, removeHostLock, writeHostLock } from './hostLock'
+import {
+  ensureHostIdentity,
+  ensureLocalToken,
+  markHostLockStopping,
+  removeHostLock,
+  updateMachineName,
+  writeHostLock
+} from './hostLock'
 import type { HostIdentity, HostLock } from './hostLock'
 import { listenExclusive, localEndpoint } from './localEndpoint'
 import { invokeIdOf, parseClientMessage } from './protocolSchemas'
@@ -842,6 +849,11 @@ export interface LocalHostServer {
   /** Apunta en `host.lock` dónde escucha por TCP (o null). Después de `close()`, ya no cambia nada. */
   setTcp(tcp: HostLock['tcp']): Promise<void>
   /**
+   * Cambia el nombre de la máquina en `host.json` (`updateMachineName`) y en `identity`: los `welcome` siguientes ya
+   * lo dicen. Devuelve la identidad nueva.
+   */
+  rename(name: string): Promise<HostIdentity>
+  /**
    * Marca el lock `stopping` (si sigue siendo suyo), deja de escuchar y cierra las conexiones. El lock se queda:
    * un visor que llegue ahora espera a que se borre (`releaseLock`) en vez de lanzar otro anfitrión.
    */
@@ -910,6 +922,12 @@ export async function startLocalHostServer(options: LocalHostServerOptions): Pro
         lock.tcp = tcp ? { addr: tcp.addr, port: tcp.port } : null
         await writeHostLock(options.userDataDir, lock)
       }),
+    rename: async (name) => {
+      // `identity` es el mismo objeto que lee el servidor en cada `welcome`.
+      const renamed = await updateMachineName(options.userDataDir, identity.machineId, name)
+      identity.name = renamed.name
+      return { ...identity }
+    },
     close: async () => {
       // Primero la marca: entre dejar de escuchar y borrar el lock, un visor no debe tomarlo por viejo.
       await queueLockWrite(async () => {

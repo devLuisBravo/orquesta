@@ -63,7 +63,9 @@ export const EVENT_SCOPES: Record<HostEventChannel, HostScope> = {
   [HOST_EVENT.accountsChanged]: 'full',
   [HOST_EVENT.listenChanged]: 'local',
   [HOST_EVENT.pairChanged]: 'local',
-  [HOST_EVENT.devicesChanged]: 'full'
+  [HOST_EVENT.devicesChanged]: 'full',
+  // El nombre de este equipo solo lo usan sus visores locales (las remotas le ponen el suyo).
+  [HOST_EVENT.machineRenamed]: 'local'
 }
 
 /** Ámbito de un evento; uno desconocido, el más exigente. */
