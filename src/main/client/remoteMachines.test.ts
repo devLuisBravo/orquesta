@@ -3,9 +3,9 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HOST_INVOKE } from '@shared/ipc'
+import { HOST_EVENT, HOST_INVOKE } from '@shared/ipc'
 import type { HostEventChannel, IpcResult } from '@shared/ipc'
-import type { MachineInfo, MachineLinkStatus, TailscaleStatus } from '@shared/types'
+import type { MachineIconId, MachineInfo, MachineLinkStatus, TailscaleStatus } from '@shared/types'
 import type { MachineStatus, WelcomeInfo } from './machineConnection'
 import { localRoutedMachine, MachineRouter } from './machineRouter'
 import type { RoutedConnection } from './machineRouter'
@@ -15,6 +15,7 @@ import type { PairFunction } from './remoteMachines'
 import {
   LOCAL_HIDDEN_SPACES_MESSAGE,
   LOCAL_MACHINE_ACTION_MESSAGE,
+  LOCAL_MACHINE_ICON_MESSAGE,
   machinePeers,
   PAIR_SELF_MESSAGE,
   RemoteMachines
@@ -126,8 +127,12 @@ function remotes(overrides: { pair?: PairFunction } = {}): RemoteMachines {
   return machines
 }
 
-async function remoteHost(name = 'torre', userData = join(base, 'remota')): Promise<RemoteHost> {
-  const host = await startRemoteHost({ userData, name })
+async function remoteHost(
+  name = 'torre',
+  userData = join(base, 'remota'),
+  icon?: MachineIconId
+): Promise<RemoteHost> {
+  const host = await startRemoteHost({ userData, name, ...(icon ? { icon } : {}) })
   let stopped = false
   const stop = host.stop
   host.stop = async () => {
@@ -306,6 +311,92 @@ describe('RemoteMachines: acciones', () => {
   })
 })
 
+describe('RemoteMachines: icono', () => {
+  it('llega el que eligió su dueño (welcome), se guarda para verlo sin conexión y sus cambios llegan al momento', async () => {
+    const host = await remoteHost('torre', join(base, 'remota'), 'nas')
+    const machines = remotes()
+    const { machineId } = await machines.pairNew(`127.0.0.1:${host.port}`, host.createCode())
+    await until(machineId, 'online')
+    await vi.waitFor(() => expect(router.info(machineId)).toMatchObject({ icon: 'nas', hostIcon: 'nas', remote: { icon: null } }))
+    await vi.waitFor(() => expect(store.get(machineId)).toMatchObject({ icon: null, hostIcon: 'nas' }))
+
+    // Su dueño lo cambia con este visor conectado: llega por la red (`machine:icon-changed`) y se guarda.
+    host.identity.icon = 'server'
+    host.emit(HOST_EVENT.machineIconChanged, { machineId, icon: 'server' })
+    await vi.waitFor(() => expect(router.info(machineId)).toMatchObject({ icon: 'server', hostIcon: 'server' }))
+    await vi.waitFor(() => expect(store.get(machineId)?.hostIcon).toBe('server'))
+    // El de otra máquina no le toca.
+    host.emit(HOST_EVENT.machineIconChanged, { machineId: randomUUID(), icon: 'phone' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(router.info(machineId)?.hostIcon).toBe('server')
+
+    // Lo restablece: el de su tipo (el anfitrión de prueba no sabe el suyo: sobremesa).
+    delete host.identity.icon
+    host.emit(HOST_EVENT.machineIconChanged, { machineId, icon: null })
+    await vi.waitFor(() => expect(router.info(machineId)).toMatchObject({ icon: 'desktop', hostIcon: null }))
+    await vi.waitFor(() => expect(store.get(machineId)?.hostIcon).toBeNull())
+
+    // Al reconectar, el del welcome nuevo.
+    host.identity.icon = 'cloud'
+    await machines.disconnect(machineId)
+    machines.reconnect(machineId)
+    await until(machineId, 'online')
+    await vi.waitFor(() => expect(router.info(machineId)).toMatchObject({ icon: 'cloud', hostIcon: 'cloud' }))
+    await vi.waitFor(() => expect(store.get(machineId)?.hostIcon).toBe('cloud'))
+  })
+
+  it('el que le pone este visor manda (guardado); null vuelve al de la máquina; el de este equipo no se cambia aquí', async () => {
+    const host = await remoteHost('torre', join(base, 'remota'), 'nas')
+    const machines = remotes()
+    const { machineId } = await machines.pairNew(`127.0.0.1:${host.port}`, host.createCode())
+    await until(machineId, 'online')
+    await vi.waitFor(() => expect(router.info(machineId)?.hostIcon).toBe('nas'))
+
+    await machines.setIcon(machineId, 'tower')
+    expect(lists.at(-1)?.[1]).toMatchObject({ machineId, icon: 'tower', hostIcon: 'nas', remote: { icon: 'tower' } })
+    expect(store.get(machineId)?.icon).toBe('tower')
+    // Aunque su dueño lo cambie, aquí sigue el de este visor.
+    host.emit(HOST_EVENT.machineIconChanged, { machineId, icon: 'server' })
+    await vi.waitFor(() => expect(router.info(machineId)).toMatchObject({ icon: 'tower', hostIcon: 'server' }))
+
+    await machines.setIcon(machineId, null)
+    expect(router.info(machineId)).toMatchObject({ icon: 'server', hostIcon: 'server', remote: { icon: null } })
+    expect(store.get(machineId)?.icon).toBeNull()
+
+    await expect(machines.setIcon(LOCAL, 'laptop')).rejects.toThrow(LOCAL_MACHINE_ICON_MESSAGE)
+    await expect(machines.setIcon(randomUUID(), 'laptop')).rejects.toThrow('Esa máquina ya no está en la lista.')
+  })
+
+  it('al abrir el visor con la otra máquina apagada: el último icono guardado (el propio o el de su dueño)', async () => {
+    const host = await remoteHost('torre', join(base, 'remota'), 'nas')
+    const first = remotes()
+    const { machineId } = await first.pairNew(`127.0.0.1:${host.port}`, host.createCode())
+    await until(machineId, 'online')
+    await vi.waitFor(() => expect(store.get(machineId)?.hostIcon).toBe('nas'))
+    await first.close()
+    await router.remove(machineId)
+    await host.stop()
+
+    const second = remotes()
+    await vi.waitFor(() => expect(router.info(machineId)?.status).toBe('offline'))
+    expect(router.info(machineId)).toMatchObject({ icon: 'nas', hostIcon: 'nas' })
+    await second.setIcon(machineId, 'tablet')
+    expect(router.info(machineId)).toMatchObject({ icon: 'tablet', hostIcon: 'nas' })
+  })
+
+  it('un anfitrión sin icono (o anterior a él): el de su tipo, y nada guardado', async () => {
+    const host = await remoteHost()
+    const machines = remotes()
+    const { machineId } = await machines.pairNew(`127.0.0.1:${host.port}`, host.createCode())
+    await until(machineId, 'online')
+    await vi.waitFor(() => expect(router.info(machineId)?.name).toBe('torre'))
+    expect(router.info(machineId)).toMatchObject({ icon: 'desktop', hostIcon: null })
+    expect(store.get(machineId)).toMatchObject({ icon: null, hostIcon: null })
+    const saved = JSON.parse(readFileSync(join(base, 'visor', MACHINES_FILE), 'utf8')) as { machines: object[] }
+    expect(saved.machines[0]).not.toHaveProperty('hostIcon')
+  })
+})
+
 describe('RemoteMachines: equipos de Tailscale', () => {
   it('del anfitrión local, con el nombre de los que ya están', async () => {
     const machines = remotes()
@@ -341,7 +432,9 @@ describe('RemoteMachines: equipos de Tailscale', () => {
       lastSeenAt: null,
       disconnectedAt: null,
       collapsed: false,
-      hiddenSpaces: []
+      hiddenSpaces: [],
+      icon: null,
+      hostIcon: null
     })
     const peers = machinePeers(status, [record('torre.prueba.ts.net', 'Torre'), record('100.64.0.5', 'Servidor')])
     expect(peers.map((p) => [p.hostName, p.address, p.connectedAs])).toEqual([

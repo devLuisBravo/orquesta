@@ -32,7 +32,7 @@ import { BUILD_ID } from '../buildInfo'
 import type { AutostartFlag } from './autostart/hostFlag'
 import type { Host, HostOptions, HostRuntime } from './createHost'
 import type { HostDispatch } from './dispatch'
-import { MACHINE_RENAME_UNAVAILABLE_MESSAGE } from './handlers'
+import { MACHINE_ICON_UNAVAILABLE_MESSAGE, MACHINE_RENAME_UNAVAILABLE_MESSAGE } from './handlers'
 import type { LocalHostServer, LocalHostServerOptions } from './hostServer'
 import type { HostNetwork, HostNetworkOptions } from './network'
 
@@ -170,7 +170,7 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
   let exitCode = 0
   let forUpdate = false
   let listening: Promise<LocalHostServer> | null = null
-  /** El servidor local, ya escuchando (para cambiar el nombre de la máquina en `host.json` y en el `welcome`). */
+  /** El servidor local, ya escuchando (para cambiar el nombre y el icono de la máquina en `host.json` y `welcome`). */
   let localServer: LocalHostServer | null = null
   /** La red, una vez abierta (null si no hay o no se pudo abrir). */
   let network: HostNetwork | null = null
@@ -252,6 +252,10 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
       renameMachine: (name) => {
         if (!localServer) return Promise.reject(new Error(MACHINE_RENAME_UNAVAILABLE_MESSAGE))
         return localServer.rename(name)
+      },
+      setMachineIcon: (icon) => {
+        if (!localServer) return Promise.reject(new Error(MACHINE_ICON_UNAVAILABLE_MESSAGE))
+        return localServer.setIcon(icon)
       }
     })
     host = created

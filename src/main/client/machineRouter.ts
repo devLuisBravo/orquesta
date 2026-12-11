@@ -13,12 +13,24 @@
 //   cambia fuera del router (un nombre, el plegado) se manda con `refresh()`.
 // - El nombre de este equipo es el de su `welcome`; si se cambia (`machine:renamed`, que su anfitrión solo manda a los
 //   visores locales), el nuevo vale hasta el siguiente `welcome`, que ya lo trae.
+// - El icono que eligió el dueño de cada máquina (`hostIcon`), igual: el de su `welcome` (o, de una remota que aún no
+//   ha conectado, el guardado en `machines.json`) y, si cambia (`machine:icon-changed`, que va a todos sus visores),
+//   el nuevo hasta el siguiente `welcome`. El que se enseña (`icon`) es el que le puso este visor a una remota, si no
+//   ese, y si no, el de su tipo (`resolveMachineIcon`).
 //
 // No usa Electron.
 
 import { HOST_EVENT, HOST_INVOKE, HOST_SEND } from '@shared/ipc'
 import type { HostEventChannel, HostInvokeChannel, HostSendChannel, IpcResult } from '@shared/ipc'
-import type { MachineInfo, MachineKind, MachineLinkStatus, Platform, RemoteMachineInfo } from '@shared/types'
+import { parseMachineIcon, parseMachineIconChoice, resolveMachineIcon } from '@shared/machineIcons'
+import type {
+  MachineIconId,
+  MachineInfo,
+  MachineKind,
+  MachineLinkStatus,
+  Platform,
+  RemoteMachineInfo
+} from '@shared/types'
 import { formatMachineAddress } from './machineAddress'
 import { createLocalHost } from './localHost'
 import type { LocalHost } from './localHost'
@@ -46,6 +58,11 @@ export interface RoutedMachine {
   readonly lastSeenAt: number | null
   /** Nombre visible (el que le dio el usuario o el de su `welcome`). */
   readonly name: string
+  /**
+   * Icono que eligió su dueño (`icon` de su `host.json`): el de su `welcome` o, de una remota que aún no ha conectado,
+   * el guardado. null si ninguno o no se sabe.
+   */
+  readonly hostIcon: MachineIconId | null
   /** Plegada en la columna izquierda. */
   readonly collapsed: boolean
   /** Lo guardado de una remota (para la interfaz, sin el token); null en la de esta ventana. */
@@ -68,6 +85,10 @@ export interface RemoteMachineLike {
     readonly collapsed: boolean
     readonly hiddenSpaces: readonly string[]
     readonly disconnectedAt: number | null
+    /** El que le puso este visor; null = el de la máquina. */
+    readonly icon: MachineIconId | null
+    /** El último que eligió su dueño (para enseñarlo sin conexión). */
+    readonly hostIcon: MachineIconId | null
   }
   /** Qué hacer cuando no se conecta sola; null si nada. */
   readonly message: string | null
@@ -81,6 +102,7 @@ export function remoteInfoOf(remote: Pick<RemoteMachineLike, 'record' | 'message
     address: formatMachineAddress(record.address, record.port),
     deviceId: record.deviceId,
     hiddenSpaces: [...record.hiddenSpaces],
+    icon: record.icon,
     disconnectedAt: record.disconnectedAt,
     message: remote.message
   }
@@ -111,6 +133,11 @@ export function fromRemoteMachine(remote: RemoteMachineLike): RoutedMachine {
     },
     get name() {
       return remote.record.name
+    },
+    get hostIcon() {
+      // Conectada alguna vez en esta sesión: lo que dijo su `welcome`; si no, lo último guardado.
+      const welcome = remote.connection.welcome
+      return welcome ? parseMachineIcon(welcome.machineIcon) : remote.record.hostIcon
     },
     close: () => remote.close()
   }
@@ -164,6 +191,9 @@ export function localRoutedMachine(
     get name() {
       return connection.welcome?.machineName ?? options.fallbackName
     },
+    get hostIcon() {
+      return parseMachineIcon(connection.welcome?.machineIcon)
+    },
     get collapsed() {
       return collapsed()
     },
@@ -203,6 +233,8 @@ interface Entry {
   kind: MachineKind | null
   /** Nombre nuevo de este equipo (`machine:renamed`) hasta el siguiente `welcome`; null si no ha cambiado. */
   renamed: string | null
+  /** Icono nuevo que eligió su dueño (`machine:icon-changed`) hasta el siguiente `welcome`; null si no ha cambiado. */
+  iconChanged: { icon: MachineIconId | null } | null
   disposers: (() => void)[]
 }
 
@@ -239,6 +271,7 @@ export class MachineRouter {
       terminals,
       kind: null,
       renamed: null,
+      iconChanged: null,
       disposers: []
     }
     entry.disposers.push(
@@ -247,6 +280,8 @@ export class MachineRouter {
         // Un servidor borrado ya no manda nada: se deja de seguir su terminal.
         if (channel === HOST_EVENT.serverRemoved && typeof payload === 'string') terminals.release('proc', payload)
         if (channel === HOST_EVENT.machineRenamed && machine.isLocal) this.onRenamed(entry, payload)
+        // El icono, de cualquier máquina (su anfitrión lo manda a todos sus visores).
+        if (channel === HOST_EVENT.machineIconChanged) this.onIconChanged(entry, payload)
       }),
       machine.onStatusChange((status) => this.statusChanged(entry, status))
     )
@@ -354,8 +389,9 @@ export class MachineRouter {
     // Una máquina ya quitada (o sustituida) no avisa más.
     if (this.entries.get(entry.machine.machineId) !== entry) return
     if (status === 'online') {
-      // El `welcome` nuevo ya trae el nombre de ahora.
+      // El `welcome` nuevo ya trae el nombre y el icono de ahora.
       entry.renamed = null
+      entry.iconChanged = null
       void this.fetchKind(entry)
     }
     for (const listener of [...this.statusListeners]) {
@@ -377,6 +413,20 @@ export class MachineRouter {
     this.changed()
   }
 
+  /** Su dueño cambió el icono: vale el nuevo hasta el siguiente `welcome`. */
+  private onIconChanged(entry: Entry, payload: unknown): void {
+    if (this.entries.get(entry.machine.machineId) !== entry) return
+    const choice = parseMachineIconChoice(payload)
+    if (!choice || choice.machineId !== entry.machine.machineId || choice.icon === this.hostIconOf(entry)) return
+    entry.iconChanged = { icon: choice.icon }
+    this.changed()
+  }
+
+  /** El icono que eligió su dueño, según lo último que se sabe. */
+  private hostIconOf(entry: Entry): MachineIconId | null {
+    return entry.iconChanged ? entry.iconChanged.icon : entry.machine.hostIcon
+  }
+
   /** El tipo de máquina lo cuenta su anfitrión en `host:machine-kind` (lo detecta al arrancar). */
   private async fetchKind(entry: Entry): Promise<void> {
     // Un anfitrión anterior a este canal responde con error: se queda sin tipo (icono genérico).
@@ -392,10 +442,14 @@ export class MachineRouter {
     const { machine } = entry
     const welcome = machine.connection.welcome
     const platform: Platform | null = welcome?.platform ?? null
+    const hostIcon = this.hostIconOf(entry)
+    const remote = machine.remote
     return {
       machineId: machine.machineId,
       name: entry.renamed ?? machine.name,
       kind: entry.kind,
+      icon: resolveMachineIcon(remote?.icon ?? hostIcon, entry.kind),
+      hostIcon,
       platform,
       isLocal: machine.isLocal,
       status: machine.status,
@@ -403,7 +457,7 @@ export class MachineRouter {
       hostVersion: welcome?.hostVersion ?? null,
       claudeVersion: welcome?.claudeVersion ?? null,
       collapsed: machine.collapsed,
-      remote: machine.remote
+      remote
     }
   }
 

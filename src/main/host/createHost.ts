@@ -22,6 +22,8 @@ import type {
   HostLiveWork,
   HostStatus,
   HostStopOptions,
+  MachineIconChoice,
+  MachineIconId,
   MachineIdentity,
   MachineKind,
   Platform
@@ -152,6 +154,12 @@ export interface HostOptions {
    * responde que no está disponible. Si va bien, el anfitrión lo avisa a sus visores locales (`machine:renamed`).
    */
   renameMachine?: (name: string) => Promise<MachineIdentity>
+  /**
+   * Cambia (o, con null, quita) el icono de esta máquina (`host.json` y el `welcome`). Lo da el anfitrión aparte;
+   * omitido, `machine:set-icon` responde que no está disponible. Si va bien, el anfitrión lo avisa a todos sus visores
+   * (`machine:icon-changed`).
+   */
+  setMachineIcon?: (icon: MachineIconId | null) => Promise<MachineIconChoice>
   /** Solo tests: sustituye partes del sistema. */
   system?: Partial<HostSystem>
 }
@@ -627,6 +635,16 @@ export function createHost(options: HostOptions): Host {
       }
     : undefined
 
+  /** `machine:set-icon`: el icono nuevo, y después el aviso a todos los visores. */
+  const setIcon = options.setMachineIcon
+  const setMachineIcon = setIcon
+    ? async (icon: MachineIconId | null): Promise<MachineIconChoice> => {
+        const choice = await setIcon(icon)
+        emit(HOST_EVENT.machineIconChanged, choice)
+        return choice
+      }
+    : undefined
+
   const { dispatch, send } = createDispatcher(
     createHostHandlers({
       store,
@@ -653,6 +671,7 @@ export function createHost(options: HostOptions): Host {
       network: () => options.network?.() ?? null,
       autostart: () => options.autostart?.() ?? null,
       renameMachine,
+      setMachineIcon,
       // Nunca la carpeta de datos (cuentas, tokens) ni la de ninguna cuenta de Claude.
       folders: new FolderBrowser({
         platform,

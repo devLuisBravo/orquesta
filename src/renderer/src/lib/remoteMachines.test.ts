@@ -43,6 +43,8 @@ function machine(machineId: string, extra: Partial<MachineInfo> = {}): MachineIn
     machineId,
     name: machineId === LOCAL ? 'Portátil' : 'Torre',
     kind: null,
+    icon: 'desktop',
+    hostIcon: null,
     platform: 'win32',
     isLocal: machineId === LOCAL,
     status: 'online',
@@ -53,7 +55,14 @@ function machine(machineId: string, extra: Partial<MachineInfo> = {}): MachineIn
     remote:
       machineId === LOCAL
         ? null
-        : { address: 'torre.tail1234.ts.net', deviceId: 'visor', hiddenSpaces: [], disconnectedAt: null, message: null },
+        : {
+            address: 'torre.tail1234.ts.net',
+            deviceId: 'visor',
+            hiddenSpaces: [],
+            icon: null,
+            disconnectedAt: null,
+            message: null
+          },
     ...extra
   }
 }
@@ -93,7 +102,7 @@ describe('Tus máquinas', () => {
     const disconnected = machine('r', {
       status: 'disconnected',
       lastSeenAt: NOW - 3 * MIN,
-      remote: { address: 'torre', deviceId: 'v', hiddenSpaces: [], disconnectedAt: NOW - 2 * MIN, message: null }
+      remote: { address: 'torre', deviceId: 'v', hiddenSpaces: [], icon: null, disconnectedAt: NOW - 2 * MIN, message: null }
     })
     expect(machineStatusLine(disconnected, NOW)).toEqual({
       dot: 'off',

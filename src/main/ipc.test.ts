@@ -32,6 +32,7 @@ function fakeRemotes() {
     pairNew: vi.fn(async (address: string) => ({ machineId: MACHINE, address })),
     repair: vi.fn(async () => ({ machineId: MACHINE })),
     rename: vi.fn(async () => undefined),
+    setIcon: vi.fn(async () => undefined),
     disconnect: vi.fn(async () => undefined),
     reconnect: vi.fn(() => undefined),
     remove: vi.fn(async () => {
@@ -72,6 +73,10 @@ describe('canales machines:*', () => {
     expect(remotes?.repair).toHaveBeenCalledWith(MACHINE, 'ABC123')
     await call(CLIENT_INVOKE.machinesRename, MACHINE, 'Torre')
     expect(remotes?.rename).toHaveBeenCalledWith(MACHINE, 'Torre')
+    await call(CLIENT_INVOKE.machinesSetIcon, MACHINE, 'nas')
+    await call(CLIENT_INVOKE.machinesSetIcon, MACHINE, null)
+    expect(remotes?.setIcon).toHaveBeenNthCalledWith(1, MACHINE, 'nas')
+    expect(remotes?.setIcon).toHaveBeenNthCalledWith(2, MACHINE, null)
     await call(CLIENT_INVOKE.machinesDisconnect, MACHINE)
     await call(CLIENT_INVOKE.machinesReconnect, MACHINE)
     expect(remotes?.disconnect).toHaveBeenCalledWith(MACHINE)
@@ -95,6 +100,9 @@ describe('canales machines:*', () => {
     for (const [channel, args] of [
       [CLIENT_INVOKE.machinesRemove, ['../x']],
       [CLIENT_INVOKE.machinesRename, [MACHINE, 'x'.repeat(201)]],
+      [CLIENT_INVOKE.machinesSetIcon, [MACHINE, 'robot']],
+      [CLIENT_INVOKE.machinesSetIcon, [MACHINE]],
+      [CLIENT_INVOKE.machinesSetIcon, ['../x', 'nas']],
       [CLIENT_INVOKE.machinesPair, ['a'.repeat(301), 'ABC123']],
       [CLIENT_INVOKE.machinesPair, [42, 'ABC123']],
       [CLIENT_INVOKE.machinesSetCollapsed, [MACHINE, 'sí']],
@@ -107,6 +115,7 @@ describe('canales machines:*', () => {
     }
     expect(remotes?.remove).not.toHaveBeenCalled()
     expect(remotes?.rename).not.toHaveBeenCalled()
+    expect(remotes?.setIcon).not.toHaveBeenCalled()
     expect(remotes?.pairNew).not.toHaveBeenCalled()
     expect(remotes?.setCollapsed).not.toHaveBeenCalled()
     expect(remotes?.setHiddenSpaces).not.toHaveBeenCalled()

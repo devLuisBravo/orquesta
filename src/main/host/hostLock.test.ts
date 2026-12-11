@@ -3,6 +3,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MACHINE_ICON_INVALID_MESSAGE } from '@shared/machineIcons'
 import {
   checkHostLock,
   endpointAnswers,
@@ -22,6 +23,7 @@ import {
   removeHostLock,
   updateAutostart,
   updateListenConfig,
+  updateMachineIcon,
   updateMachineName,
   writeHostLock
 } from './hostLock'
@@ -330,6 +332,96 @@ describe('host.json: nombre de la máquina', () => {
   it('un host.json roto no se pisa', async () => {
     writeFileSync(join(base, HOST_CONFIG_FILE), '{roto')
     await expect(updateMachineName(base, ID, 'Torre')).rejects.toThrow(/no se entiende/)
+    expect(readFileSync(join(base, HOST_CONFIG_FILE), 'utf8')).toBe('{roto')
+  })
+})
+
+describe('host.json: icono de la máquina', () => {
+  const hostJson = (): unknown => JSON.parse(readFileSync(join(base, HOST_CONFIG_FILE), 'utf8'))
+  const ID = '5f8a2c1e-9b7d-4e3f-a1c2-0d9e8f7a6b5c'
+
+  it('sin la clave, ninguno (va el de su tipo): no se escribe al crear host.json', async () => {
+    const identity = await ensureHostIdentity(base, 'torre')
+    expect(identity).not.toHaveProperty('icon')
+    expect(hostJson()).not.toHaveProperty('icon')
+  })
+
+  it('elegirlo conserva el resto de host.json (también lo desconocido) y el arranque lo vuelve a leer', async () => {
+    writeFileSync(
+      join(base, HOST_CONFIG_FILE),
+      JSON.stringify({ machineId: ID, name: 'Torre', listen: { enabled: true, port: 0 }, otra: [1] })
+    )
+    expect(await updateMachineIcon(base, ID, 'nas')).toEqual({ machineId: ID, icon: 'nas' })
+    expect(hostJson()).toEqual({ machineId: ID, name: 'Torre', listen: { enabled: true, port: 0 }, otra: [1], icon: 'nas' })
+    expect(await ensureHostIdentity(base, 'otro')).toEqual({ machineId: ID, name: 'Torre', icon: 'nas' })
+    // Otro encima: en su sitio.
+    expect(await updateMachineIcon(base, ID, 'tower')).toEqual({ machineId: ID, icon: 'tower' })
+    expect(Object.keys(hostJson() as object)).toEqual(['machineId', 'name', 'listen', 'otra', 'icon'])
+  })
+
+  it('restablecer (null) quita la clave y deja lo demás', async () => {
+    writeFileSync(join(base, HOST_CONFIG_FILE), JSON.stringify({ machineId: ID, name: 'Torre', icon: 'nas', otra: true }))
+    expect(await updateMachineIcon(base, ID, null)).toEqual({ machineId: ID, icon: null })
+    expect(hostJson()).toEqual({ machineId: ID, name: 'Torre', otra: true })
+    expect(await ensureHostIdentity(base, 'otro')).toEqual({ machineId: ID, name: 'Torre' })
+    // Sin icono que quitar, tampoco rompe nada.
+    expect(await updateMachineIcon(base, ID, null)).toEqual({ machineId: ID, icon: null })
+  })
+
+  it('un valor raro al leer se ignora sin romper y sin borrarlo (puede ser de una versión más nueva)', async () => {
+    for (const raro of ['robot', 42, null, { id: 'nas' }, ['nas'], 'NAS']) {
+      writeFileSync(join(base, HOST_CONFIG_FILE), JSON.stringify({ machineId: ID, name: 'Torre', icon: raro }))
+      expect(await ensureHostIdentity(base, 'otro')).toEqual({ machineId: ID, name: 'Torre' })
+      expect(hostJson()).toEqual({ machineId: ID, name: 'Torre', icon: raro })
+    }
+    // Cambiar otra cosa (nombre, escucha) tampoco lo toca.
+    writeFileSync(join(base, HOST_CONFIG_FILE), JSON.stringify({ machineId: ID, name: 'Torre', icon: 'robot' }))
+    await updateMachineName(base, ID, 'Torre 2')
+    await updateListenConfig(base, { enabled: true })
+    expect(hostJson()).toMatchObject({ name: 'Torre 2', icon: 'robot', listen: { enabled: true } })
+    // Al completar lo que falta (sin nombre), se conserva igual.
+    writeFileSync(join(base, HOST_CONFIG_FILE), JSON.stringify({ machineId: ID, icon: 'robot' }))
+    expect(await ensureHostIdentity(base, 'torre')).toEqual({ machineId: ID, name: 'torre' })
+    expect(hostJson()).toMatchObject({ machineId: ID, name: 'torre', icon: 'robot' })
+    // Elegir uno lo sustituye.
+    await updateMachineIcon(base, ID, 'cloud')
+    expect(hostJson()).toMatchObject({ icon: 'cloud' })
+  })
+
+  it('un icono que no es del catálogo no se guarda', async () => {
+    await ensureHostIdentity(base, 'torre')
+    const before = readFileSync(join(base, HOST_CONFIG_FILE), 'utf8')
+    for (const raro of ['robot', '', 'Laptop', 7, {}]) {
+      await expect(updateMachineIcon(base, ID, raro as never)).rejects.toThrow(MACHINE_ICON_INVALID_MESSAGE)
+    }
+    expect(readFileSync(join(base, HOST_CONFIG_FILE), 'utf8')).toBe(before)
+  })
+
+  it('sin `machineId` en host.json, se escribe el de esta máquina; sin host.json, se crea', async () => {
+    writeFileSync(join(base, HOST_CONFIG_FILE), JSON.stringify({ name: 'Torre' }))
+    expect(await updateMachineIcon(base, ID, 'board')).toEqual({ machineId: ID, icon: 'board' })
+    expect(hostJson()).toEqual({ name: 'Torre', machineId: ID, icon: 'board' })
+    const other = join(base, 'nueva')
+    expect(await updateMachineIcon(other, ID, 'linux')).toEqual({ machineId: ID, icon: 'linux' })
+    expect(JSON.parse(readFileSync(join(other, HOST_CONFIG_FILE), 'utf8'))).toEqual({ machineId: ID, icon: 'linux' })
+  })
+
+  it('a la vez que el nombre, la escucha y el arranque (la misma cola): ninguno pisa a los otros', async () => {
+    const { machineId } = await ensureHostIdentity(base, 'torre')
+    await Promise.all([
+      updateMachineIcon(base, machineId, 'mini-pc'),
+      updateListenConfig(base, { enabled: true }),
+      updateMachineName(base, machineId, 'Torre'),
+      updateAutostart(base, true)
+    ])
+    expect(await readListenConfig(base)).toEqual({ enabled: true, port: 47100 })
+    expect(await readAutostart(base)).toEqual({ enabled: true })
+    expect(await ensureHostIdentity(base, 'otro')).toEqual({ machineId, name: 'Torre', icon: 'mini-pc' })
+  })
+
+  it('un host.json roto no se pisa', async () => {
+    writeFileSync(join(base, HOST_CONFIG_FILE), '{roto')
+    await expect(updateMachineIcon(base, ID, 'nas')).rejects.toThrow(/no se entiende/)
     expect(readFileSync(join(base, HOST_CONFIG_FILE), 'utf8')).toBe('{roto')
   })
 })

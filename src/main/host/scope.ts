@@ -65,7 +65,10 @@ export const EVENT_SCOPES: Record<HostEventChannel, HostScope> = {
   [HOST_EVENT.pairChanged]: 'local',
   [HOST_EVENT.devicesChanged]: 'full',
   // El nombre de este equipo solo lo usan sus visores locales (las remotas le ponen el suyo).
-  [HOST_EVENT.machineRenamed]: 'local'
+  [HOST_EVENT.machineRenamed]: 'local',
+  // El icono, en cambio, lo enseñan todos los visores (salvo los que le pusieron uno suyo), como el del `welcome`, que
+  // va a cualquier ámbito: solo es un id del catálogo.
+  [HOST_EVENT.machineIconChanged]: 'view'
 }
 
 /** Ámbito de un evento; uno desconocido, el más exigente. */

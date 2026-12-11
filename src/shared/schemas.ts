@@ -38,6 +38,7 @@ import {
   AGENT_STATUSES,
   EFFORT_LEVELS,
   FOLDER_HANDLE_PATTERN,
+  MACHINE_ICONS,
   MACHINE_NAME_MAX,
   PERMISSION_MODES,
   PROJECT_NAME_MAX,
@@ -261,6 +262,8 @@ export const HostMachineNameSchema = z
   .max(MACHINE_NAME_MAX, 'El nombre es demasiado largo.')
   .refine((s) => !CONTROL_CHARS.test(s), 'El nombre no puede tener saltos de línea ni caracteres de control.')
 export const HiddenSpacesSchema = z.array(z.string().min(1).max(200)).max(1000)
+/** Un icono del catálogo, al elegirlo (al leerlo de un archivo o del protocolo, `parseMachineIcon`). */
+export const MachineIconSchema = z.enum(MACHINE_ICONS, 'Icono no válido')
 
 // ── Fase 3: servidores de desarrollo ──
 
@@ -605,7 +608,8 @@ export const hostLocalInvokeArgSchemas: DispatchArgSchemas<HostLocalInvokeChanne
   [HOST_LOCAL_INVOKE.autostartGet]: z.tuple([]),
   [HOST_LOCAL_INVOKE.autostartSet]: z.tuple([z.boolean()]),
   [HOST_LOCAL_INVOKE.tailscaleLogin]: z.tuple([]),
-  [HOST_LOCAL_INVOKE.machineRename]: z.tuple([HostMachineNameSchema])
+  [HOST_LOCAL_INVOKE.machineRename]: z.tuple([HostMachineNameSchema]),
+  [HOST_LOCAL_INVOKE.machineSetIcon]: z.tuple([MachineIconSchema.nullable()])
 }
 
 /** Todo lo que despacha el anfitrión con respuesta (lo del renderer y lo de ámbito `local`). */
@@ -638,11 +642,13 @@ export const clientInvokeArgSchemas: ArgSchemas<ClientInvokeChannel> = {
   [CLIENT_INVOKE.thisMachineAutostartGet]: z.tuple([]),
   [CLIENT_INVOKE.thisMachineAutostartSet]: z.tuple([z.boolean()]),
   [CLIENT_INVOKE.thisMachineRename]: z.tuple([HostMachineNameSchema]),
+  [CLIENT_INVOKE.thisMachineSetIcon]: z.tuple([MachineIconSchema.nullable()]),
   [CLIENT_INVOKE.machinesList]: z.tuple([]),
   [CLIENT_INVOKE.machinesPeers]: z.tuple([]),
   [CLIENT_INVOKE.machinesPair]: z.tuple([MachineAddressInputSchema, PairCodeInputSchema]),
   [CLIENT_INVOKE.machinesRepair]: z.tuple([MachineIdSchema, PairCodeInputSchema]),
   [CLIENT_INVOKE.machinesRename]: z.tuple([MachineIdSchema, MachineNameSchema]),
+  [CLIENT_INVOKE.machinesSetIcon]: z.tuple([MachineIdSchema, MachineIconSchema.nullable()]),
   [CLIENT_INVOKE.machinesDisconnect]: z.tuple([MachineIdSchema]),
   [CLIENT_INVOKE.machinesReconnect]: z.tuple([MachineIdSchema]),
   [CLIENT_INVOKE.machinesRemove]: z.tuple([MachineIdSchema]),

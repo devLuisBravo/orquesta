@@ -60,6 +60,8 @@ import type {
   LaunchRequest,
   ListenInfo,
   ListenPatch,
+  MachineIconChoice,
+  MachineIconId,
   MachineIdentity,
   MachineInfo,
   MachineKind,
@@ -265,7 +267,13 @@ export const HOST_LOCAL_INVOKE = {
    * Cambia el nombre de esta máquina (`name` de `host.json`): el del `welcome` desde ahora y el de los visores de
    * esta máquina al momento (`machine:renamed`). Las remotas siguen con el que le dieron ellas.
    */
-  machineRename: 'machine:rename'
+  machineRename: 'machine:rename',
+  /**
+   * Cambia el icono de esta máquina (`icon` de `host.json`; null lo quita y vuelve el de su tipo): el del `welcome`
+   * desde ahora y el de todos sus visores al momento (`machine:icon-changed`), también los de otros equipos, salvo
+   * los que le pusieron uno suyo.
+   */
+  machineSetIcon: 'machine:set-icon'
 } as const
 
 /** Canales del visor con respuesta: los atiende siempre el main de la ventana. */
@@ -326,6 +334,11 @@ export const CLIENT_INVOKE = {
   thisMachineAutostartSet: 'this-machine:autostart-set',
   /** Cambia el nombre de este equipo en su anfitrión; la lista de máquinas llega después con `machines:changed`. */
   thisMachineRename: 'this-machine:rename',
+  /**
+   * Cambia (o con null restablece al de su tipo) el icono de este equipo en su anfitrión; la lista de máquinas llega
+   * después con `machines:changed`.
+   */
+  thisMachineSetIcon: 'this-machine:set-icon',
   /** Las máquinas de esta ventana (esta y las emparejadas) con su estado de conexión. */
   machinesList: 'machines:list',
   // Otras máquinas (Ajustes → Máquinas, asistente «Conectar una máquina» y columna izquierda). Las guarda el visor
@@ -337,6 +350,8 @@ export const CLIENT_INVOKE = {
   /** Vuelve a emparejar una máquina que ya no acepta a este equipo (`auth-failed`), en su dirección guardada. */
   machinesRepair: 'machines:repair',
   machinesRename: 'machines:rename',
+  /** Icono de otra máquina solo en este visor (`machines.json`); null vuelve al que eligió su dueño. */
+  machinesSetIcon: 'machines:set-icon',
   /** Deja de conectarse (también tras reiniciar) hasta «Reconectar». En esa máquina no se toca nada. */
   machinesDisconnect: 'machines:disconnect',
   machinesReconnect: 'machines:reconnect',
@@ -389,7 +404,9 @@ export const HOST_EVENT = {
   /** Se emparejó o se quitó un dispositivo: la lista nueva (sin `lastSeenAt` al momento: eso no avisa). */
   devicesChanged: 'devices:changed',
   /** Cambió el nombre de esta máquina («Este equipo»): `{ machineId, name }` (solo al visor local). */
-  machineRenamed: 'machine:renamed'
+  machineRenamed: 'machine:renamed',
+  /** Cambió el icono de esta máquina: `{ machineId, icon }` (a todos sus visores, también los de otros equipos). */
+  machineIconChanged: 'machine:icon-changed'
 } as const
 
 /** Eventos del visor: los emite el main de la ventana. */
@@ -530,6 +547,7 @@ export interface HostLocalInvokeContract {
   [HOST_LOCAL_INVOKE.autostartSet]: { args: [enabled: boolean]; result: HostAutostart }
   [HOST_LOCAL_INVOKE.tailscaleLogin]: { args: []; result: TailscaleLoginResult }
   [HOST_LOCAL_INVOKE.machineRename]: { args: [name: string]; result: MachineIdentity }
+  [HOST_LOCAL_INVOKE.machineSetIcon]: { args: [icon: MachineIconId | null]; result: MachineIconChoice }
 }
 
 /** Argumentos y resultado de todo lo que despacha el anfitrión con respuesta. */
@@ -559,11 +577,13 @@ export interface ClientInvokeContract {
   [CLIENT_INVOKE.thisMachineAutostartGet]: { args: []; result: AutostartInfo }
   [CLIENT_INVOKE.thisMachineAutostartSet]: { args: [enabled: boolean]; result: AutostartInfo }
   [CLIENT_INVOKE.thisMachineRename]: { args: [name: string]; result: void }
+  [CLIENT_INVOKE.thisMachineSetIcon]: { args: [icon: MachineIconId | null]; result: void }
   [CLIENT_INVOKE.machinesList]: { args: []; result: MachineInfo[] }
   [CLIENT_INVOKE.machinesPeers]: { args: []; result: MachinePeer[] }
   [CLIENT_INVOKE.machinesPair]: { args: [address: string, code: string]; result: MachineInfo }
   [CLIENT_INVOKE.machinesRepair]: { args: [machineId: string, code: string]; result: MachineInfo }
   [CLIENT_INVOKE.machinesRename]: { args: [machineId: string, name: string]; result: void }
+  [CLIENT_INVOKE.machinesSetIcon]: { args: [machineId: string, icon: MachineIconId | null]; result: void }
   [CLIENT_INVOKE.machinesDisconnect]: { args: [machineId: string]; result: void }
   [CLIENT_INVOKE.machinesReconnect]: { args: [machineId: string]; result: void }
   [CLIENT_INVOKE.machinesRemove]: { args: [machineId: string]; result: void }
@@ -598,6 +618,7 @@ export interface HostEventContract {
   [HOST_EVENT.pairChanged]: PairChangedEvent
   [HOST_EVENT.devicesChanged]: PairedDevice[]
   [HOST_EVENT.machineRenamed]: MachineIdentity
+  [HOST_EVENT.machineIconChanged]: MachineIconChoice
 }
 
 export interface ClientEventContract {
@@ -788,6 +809,11 @@ export interface OrquestaApi {
     setAutostart(enabled: boolean): Promise<AutostartInfo>
     /** Cambia el nombre de este equipo (el que ven sus visores y el `welcome`). */
     rename(name: string): Promise<void>
+    /**
+     * Cambia el icono de este equipo (el que ven todos sus visores, también los de otros equipos); null lo restablece
+     * al de su tipo. El nuevo llega en `machines.onChanged` (`MachineInfo.icon` y `hostIcon`).
+     */
+    setIcon(icon: MachineIconId | null): Promise<void>
     /** «Parar este equipo» (lo mismo que `app.stopMachine`). */
     stop(): Promise<boolean>
     onListenChanged(listener: (info: ListenInfo) => void): () => void
@@ -807,6 +833,11 @@ export interface OrquestaApi {
     pair(address: string, code: string): Promise<MachineInfo>
     repair(machineId: string, code: string): Promise<MachineInfo>
     rename(machineId: string, name: string): Promise<void>
+    /**
+     * Icono de otra máquina solo en este visor; null vuelve al que eligió su dueño (o al de su tipo). Con este equipo
+     * falla: el suyo se cambia con `thisMachine.setIcon`.
+     */
+    setIcon(machineId: string, icon: MachineIconId | null): Promise<void>
     disconnect(machineId: string): Promise<void>
     reconnect(machineId: string): Promise<void>
     remove(machineId: string): Promise<void>

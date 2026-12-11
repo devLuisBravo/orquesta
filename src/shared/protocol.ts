@@ -132,6 +132,12 @@ export interface WelcomeMessage {
   machineId: string
   /** Nombre de la máquina (`host.json`; al crearlo, el del sistema). */
   machineName: string
+  /**
+   * Icono que eligió su dueño (`icon` de `host.json`): un id de `MACHINE_ICONS`. Sin él, ninguno (va el de su tipo).
+   * Aditivo: un anfitrión anterior a este campo no lo manda, y el visor ignora un id que no conoce (de una versión más
+   * nueva), así que llega como texto y se lee con `parseMachineIcon`.
+   */
+  machineIcon?: string
   platform: Platform
   /** Versión de Orquesta del anfitrión. */
   hostVersion: string

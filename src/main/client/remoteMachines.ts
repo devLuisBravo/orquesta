@@ -1,13 +1,17 @@
 // Las otras máquinas de este visor: las de `machines.json` (`machinesStore.ts`), cada una conectada por Tailscale
 // (`remoteMachine.ts`) y en la lista del router (`machineRouter.ts`), y lo que hace con ellas la interfaz (canales del
-// visor `machines:*`): emparejar (asistente «Conectar una máquina»), volver a emparejar, renombrar, desconectar,
-// reconectar, quitar, plegar y ocultar spaces. Los equipos de Tailscale para el asistente los da el anfitrión local.
+// visor `machines:*`): emparejar (asistente «Conectar una máquina»), volver a emparejar, renombrar, cambiar su icono,
+// desconectar, reconectar, quitar, plegar y ocultar spaces. Los equipos de Tailscale para el asistente los da el
+// anfitrión local.
 //
 // - El token nunca sale de main: lo entrega `pairOverTcp`, lo guarda cifrado `MachinesStore` y lo lee `RemoteMachine`
 //   al saludar. A la interfaz solo va `MachineInfo`.
 // - Antes de emparejar se comprueba que se podrá guardar (`canStoreTokens`): el código se gasta al aceptarlo.
 // - Nombre: al emparejar, el que dé el anfitrión en `paired` (hoy ninguno) o la dirección; en cada `welcome`, si el
 //   usuario no le ha puesto otro (sigue siendo la dirección), el de esa máquina (`welcome.machineName`).
+// - Icono: el usuario puede ponerle uno suyo (`icon` de `machines.json`, manda; null vuelve al de la máquina). El que
+//   eligió su dueño (`welcome.machineIcon` y `machine:icon-changed`) se guarda como `hostIcon`, para enseñarlo también
+//   sin conexión.
 // - Volver a emparejar (`repair`, para `auth-failed`): en su dirección guardada y comprobando que responde la misma
 //   máquina; el token nuevo sustituye al viejo y se reconecta ya.
 // - Emparejar con este mismo equipo (su propia dirección) no se guarda: se quita en su anfitrión el dispositivo recién
@@ -16,9 +20,10 @@
 //
 // No usa Electron.
 
-import { HOST_INVOKE } from '@shared/ipc'
+import { HOST_EVENT, HOST_INVOKE } from '@shared/ipc'
+import { parseMachineIcon, parseMachineIconChoice } from '@shared/machineIcons'
 import type { ClientKind } from '@shared/protocol'
-import type { MachineInfo, MachinePeer, TailscaleStatus } from '@shared/types'
+import type { MachineIconId, MachineInfo, MachinePeer, TailscaleStatus } from '@shared/types'
 import type { LocalHost } from './localHost'
 import { formatMachineAddress, parseMachineAddress } from './machineAddress'
 import type { MachineAddress } from './machineAddress'
@@ -34,6 +39,7 @@ import { REMOTE_MISMATCH_MESSAGE, RemoteMachine } from './remoteMachine'
 export const PAIR_SELF_MESSAGE =
   'Esa dirección es la de este equipo. Escribe la de la otra máquina (o elígela en la lista).'
 export const LOCAL_MACHINE_RENAME_MESSAGE = 'El nombre de este equipo no se cambia desde aquí.'
+export const LOCAL_MACHINE_ICON_MESSAGE = 'El icono de este equipo no se cambia desde aquí.'
 export const LOCAL_HIDDEN_SPACES_MESSAGE = 'Los spaces de este equipo se quitan desde su menú en la columna izquierda.'
 export const LOCAL_MACHINE_ACTION_MESSAGE = 'Eso solo se puede hacer con otra máquina, no con este equipo.'
 export const MACHINES_UNAVAILABLE_MESSAGE =
@@ -204,6 +210,12 @@ export class RemoteMachines {
     await this.options.store.update(machineId, { name })
   }
 
+  /** Icono de otra máquina solo en este visor; null vuelve al que eligió su dueño (o al de su tipo). */
+  async setIcon(machineId: string, icon: MachineIconId | null): Promise<void> {
+    if (machineId === this.options.router.localMachineId) throw new Error(LOCAL_MACHINE_ICON_MESSAGE)
+    await this.options.store.update(machineId, { icon })
+  }
+
   /** «Desconectar»: deja de verla aquí (también tras reiniciar) hasta «Reconectar». */
   async disconnect(machineId: string): Promise<void> {
     await this.require(machineId).disconnect()
@@ -280,7 +292,14 @@ export class RemoteMachines {
       ...(this.options.timings ? { timings: this.options.timings } : {})
     })
     remote.onStatusChange((status) => {
-      if (status === 'online') void this.adoptName(remote)
+      if (status !== 'online') return
+      void this.adoptName(remote)
+      void this.adoptHostIcon(remote, parseMachineIcon(remote.connection.welcome?.machineIcon))
+    })
+    remote.connection.onEvent((channel, payload) => {
+      if (channel !== HOST_EVENT.machineIconChanged) return
+      const choice = parseMachineIconChoice(payload)
+      if (choice?.machineId === remote.machineId) void this.adoptHostIcon(remote, choice.icon)
     })
     this.remotes.set(machineId, remote)
     this.options.router.add(fromRemoteMachine(remote))
@@ -295,6 +314,17 @@ export class RemoteMachines {
       await this.options.store.update(remote.machineId, { name })
     } catch (error) {
       console.error('[machines] No se pudo guardar el nombre de la máquina:', error)
+    }
+  }
+
+  /** El icono que eligió su dueño, guardado para enseñarlo también sin conexión. */
+  private async adoptHostIcon(remote: RemoteMachine, icon: MachineIconId | null): Promise<void> {
+    const record = this.options.store.get(remote.machineId)
+    if (!record || record.hostIcon === icon) return
+    try {
+      await this.options.store.update(remote.machineId, { hostIcon: icon })
+    } catch (error) {
+      console.error('[machines] No se pudo guardar el icono de la máquina:', error)
     }
   }
 

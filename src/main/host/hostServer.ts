@@ -39,7 +39,7 @@ import type {
   StreamRef,
   SubscribeMessage
 } from '@shared/protocol'
-import type { AgentDataEvent, BufferDelta, Platform } from '@shared/types'
+import type { AgentDataEvent, BufferDelta, MachineIconChoice, MachineIconId, Platform } from '@shared/types'
 import { BUILD_ID } from '../buildInfo'
 import { CLIENT_FRAME_MAX_BYTES, encodeFrame, FrameDecoder, FrameError, HOST_FRAME_MAX_BYTES } from '../net/framing'
 import { platformName } from './createHost'
@@ -50,6 +50,7 @@ import {
   ensureLocalToken,
   markHostLockStopping,
   removeHostLock,
+  updateMachineIcon,
   updateMachineName,
   writeHostLock
 } from './hostLock'
@@ -604,6 +605,8 @@ export class HostServer {
       protocol: Math.min(PROTOCOL, hello.protocol),
       machineId: this.options.identity.machineId,
       machineName: this.options.identity.name,
+      // Solo si su dueño eligió uno (sin él, cada visor pone el de su tipo).
+      ...(this.options.identity.icon ? { machineIcon: this.options.identity.icon } : {}),
       platform: description.platform,
       hostVersion: description.hostVersion,
       buildId: this.options.buildId ?? BUILD_ID,
@@ -854,6 +857,11 @@ export interface LocalHostServer {
    */
   rename(name: string): Promise<HostIdentity>
   /**
+   * Cambia (o, con null, quita) el icono de la máquina en `host.json` (`updateMachineIcon`) y en `identity`: los
+   * `welcome` siguientes ya lo dicen. Devuelve el elegido.
+   */
+  setIcon(icon: MachineIconId | null): Promise<MachineIconChoice>
+  /**
    * Marca el lock `stopping` (si sigue siendo suyo), deja de escuchar y cierra las conexiones. El lock se queda:
    * un visor que llegue ahora espera a que se borre (`releaseLock`) en vez de lanzar otro anfitrión.
    */
@@ -926,7 +934,13 @@ export async function startLocalHostServer(options: LocalHostServerOptions): Pro
       // `identity` es el mismo objeto que lee el servidor en cada `welcome`.
       const renamed = await updateMachineName(options.userDataDir, identity.machineId, name)
       identity.name = renamed.name
-      return { ...identity }
+      return { machineId: identity.machineId, name: identity.name }
+    },
+    setIcon: async (icon) => {
+      const changed = await updateMachineIcon(options.userDataDir, identity.machineId, icon)
+      if (changed.icon) identity.icon = changed.icon
+      else delete identity.icon
+      return { machineId: identity.machineId, icon: changed.icon }
     },
     close: async () => {
       // Primero la marca: entre dejar de escuchar y borrar el lock, un visor no debe tomarlo por viejo.

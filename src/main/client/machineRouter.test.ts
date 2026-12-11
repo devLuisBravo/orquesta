@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { HOST_EVENT, HOST_INVOKE, HOST_SEND } from '@shared/ipc'
 import type { HostEventChannel, HostInvokeChannel, IpcResult } from '@shared/ipc'
-import type { MachineInfo, MachineLinkStatus } from '@shared/types'
+import type { MachineIconId, MachineInfo, MachineLinkStatus } from '@shared/types'
 import type { MachineStatus, WelcomeInfo } from './machineConnection'
 import {
   fromRemoteMachine,
@@ -135,7 +135,9 @@ function fakeRemote(connection: FakeConnection, status: MachineLinkStatus = 'onl
       deviceId: 'visor-1',
       collapsed: false,
       hiddenSpaces: ['s-oculto'] as string[],
-      disconnectedAt: null as number | null
+      disconnectedAt: null as number | null,
+      icon: null as MachineIconId | null,
+      hostIcon: null as MachineIconId | null
     },
     message: null as string | null,
     onStatusChange(listener: (s: MachineLinkStatus) => void) {
@@ -247,6 +249,89 @@ describe('MachineRouter', () => {
     expect(router.info(LOCAL)?.name).toBe('Torre renombrada')
   })
 
+  it('icono: el que eligió su dueño (welcome) o el de su tipo; `machine:icon-changed` al momento y el welcome manda', async () => {
+    const { router, lists } = setup()
+    const local = new FakeConnection(LOCAL, 'laptop')
+    local.welcome = { ...local.welcome!, machineIcon: 'nas' }
+    const remote = new FakeConnection(REMOTE, 'server')
+    router.add(localRoutedMachine(local as never, { machineId: LOCAL, fallbackName: 'x' }))
+    router.add(fromRemoteMachine(fakeRemote(remote)))
+    await flush()
+    expect(router.info(LOCAL)).toMatchObject({ icon: 'nas', hostIcon: 'nas', kind: 'laptop' })
+    // Un anfitrión sin icono (o anterior a él): el de su tipo.
+    expect(router.info(REMOTE)).toMatchObject({ icon: 'server', hostIcon: null })
+    lists.length = 0
+
+    local.emit(HOST_EVENT.machineIconChanged, { machineId: LOCAL, icon: 'tower' })
+    expect(lists).toHaveLength(1)
+    expect(router.info(LOCAL)).toMatchObject({ icon: 'tower', hostIcon: 'tower' })
+    // Repetido, de otra máquina o sin forma: nada.
+    local.emit(HOST_EVENT.machineIconChanged, { machineId: LOCAL, icon: 'tower' })
+    local.emit(HOST_EVENT.machineIconChanged, { machineId: REMOTE, icon: 'cloud' })
+    local.emit(HOST_EVENT.machineIconChanged, 'cloud')
+    local.emit(HOST_EVENT.machineIconChanged, null)
+    expect(lists).toHaveLength(1)
+    // Restablecido: el de su tipo. Uno que no se conoce (de una versión más nueva) cuenta igual.
+    local.emit(HOST_EVENT.machineIconChanged, { machineId: LOCAL, icon: null })
+    expect(router.info(LOCAL)).toMatchObject({ icon: 'laptop', hostIcon: null })
+    local.emit(HOST_EVENT.machineIconChanged, { machineId: LOCAL, icon: 'cloud' })
+    local.emit(HOST_EVENT.machineIconChanged, { machineId: LOCAL, icon: 'robot' })
+    expect(router.info(LOCAL)).toMatchObject({ icon: 'laptop', hostIcon: null })
+
+    // El de una remota también llega (su anfitrión lo manda a todos sus visores).
+    remote.emit(HOST_EVENT.machineIconChanged, { machineId: REMOTE, icon: 'mini-pc' })
+    expect(router.info(REMOTE)).toMatchObject({ icon: 'mini-pc', hostIcon: 'mini-pc' })
+
+    // Al reconectar, el welcome nuevo ya trae el de ahora (aunque lo cambiaran por otro lado).
+    local.setStatus('offline')
+    local.welcome = { ...local.welcome!, machineIcon: 'board' }
+    local.setStatus('online')
+    expect(router.info(LOCAL)).toMatchObject({ icon: 'board', hostIcon: 'board' })
+    local.setStatus('offline')
+    local.welcome = { ...local.welcome!, machineIcon: 'robot' }
+    local.setStatus('online')
+    expect(router.info(LOCAL)).toMatchObject({ icon: 'laptop', hostIcon: null })
+  })
+
+  it('icono de una remota: el que le puso este visor manda; sin conexión todavía, el último guardado de su dueño', async () => {
+    const { router } = setup()
+    const connection = new FakeConnection(REMOTE, 'desktop')
+    connection.welcome = { ...connection.welcome!, machineIcon: 'nas' }
+    const fake = fakeRemote(connection)
+    fake.record.icon = 'tower'
+    fake.record.hostIcon = 'cloud'
+    router.add(fromRemoteMachine(fake))
+    await flush()
+    // Conectada: el de su welcome (no el guardado), pero manda el de este visor.
+    expect(router.info(REMOTE)).toMatchObject({ icon: 'tower', hostIcon: 'nas', remote: { icon: 'tower' } })
+    connection.emit(HOST_EVENT.machineIconChanged, { machineId: REMOTE, icon: 'server' })
+    expect(router.info(REMOTE)).toMatchObject({ icon: 'tower', hostIcon: 'server' })
+    // Sin el de este visor (`refresh()` tras guardarlo), el de su dueño.
+    fake.record.icon = null
+    router.refresh()
+    expect(router.info(REMOTE)).toMatchObject({ icon: 'server', hostIcon: 'server', remote: { icon: null } })
+
+    // Una que aún no ha hablado con este visor: lo guardado; sin nada guardado, el de sobremesa (tipo sin saber).
+    const { router: other } = setup()
+    const offline = new FakeConnection(REMOTE)
+    offline.welcome = null
+    const stored = fakeRemote(offline, 'offline')
+    stored.record.hostIcon = 'cloud'
+    other.add(fromRemoteMachine(stored))
+    await flush()
+    expect(other.info(REMOTE)).toMatchObject({ kind: null, icon: 'cloud', hostIcon: 'cloud' })
+    stored.record.hostIcon = null
+    other.refresh()
+    expect(other.info(REMOTE)).toMatchObject({ icon: 'desktop', hostIcon: null })
+  })
+
+  it('un tipo que no se conoce (anfitrión más nuevo) no deja sin icono', async () => {
+    const { router } = setup()
+    router.add(fromRemoteMachine(fakeRemote(new FakeConnection(REMOTE, 'tablet'))))
+    await flush()
+    expect(router.info(REMOTE)).toMatchObject({ icon: 'desktop', hostIcon: null })
+  })
+
   it('la lista: este equipo primero, con su nombre, sistema y tipo (de host:info)', async () => {
     const { router, lists } = setup()
     const remote = new FakeConnection(REMOTE, 'server')
@@ -260,6 +345,8 @@ describe('MachineRouter', () => {
         machineId: LOCAL,
         name: 'Portátil',
         kind: 'laptop',
+        icon: 'laptop',
+        hostIcon: null,
         platform: 'win32',
         isLocal: true,
         status: 'online',
@@ -273,6 +360,8 @@ describe('MachineRouter', () => {
         machineId: REMOTE,
         name: 'Torre de casa',
         kind: 'server',
+        icon: 'server',
+        hostIcon: null,
         platform: 'win32',
         isLocal: false,
         status: 'online',
@@ -284,6 +373,7 @@ describe('MachineRouter', () => {
           address: 'torre.tail1234.ts.net',
           deviceId: 'visor-1',
           hiddenSpaces: ['s-oculto'],
+          icon: null,
           disconnectedAt: null,
           message: null
         }

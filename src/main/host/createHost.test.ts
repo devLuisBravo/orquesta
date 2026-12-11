@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
-import type { AgentDataEvent, AgentInfo } from '@shared/types'
+import type { AgentDataEvent, AgentInfo, MachineIconId } from '@shared/types'
 import { DEV_BUILD_ID } from '../buildInfo'
 import { SESSION_SETTINGS_FILE } from '../hooks/sessionSettings'
 import { RESUME_ON_START_COLS, RESUME_ON_START_ROWS } from './createHost'
@@ -355,6 +355,59 @@ describe('createHost', () => {
       error: 'host.json no se entiende; no se cambia el nombre.'
     })
     expect(events).toHaveLength(1)
+    logged.mockRestore()
+  })
+
+  it('icono de este equipo (solo ámbito local): sin la pieza, un error claro; con ella, se guarda y se avisa a todos', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const bare = setup()
+    await bare.host.start()
+    expect(await bare.host.dispatch(HOST_LOCAL_INVOKE.machineSetIcon, ['nas'], 'local')).toEqual({
+      ok: false,
+      error: 'El icono de este equipo no se puede cambiar ahora.'
+    })
+    await bare.host.shutdown()
+    const setMachineIcon = vi.fn(async (icon: MachineIconId | null) => ({ machineId: 'm1', icon }))
+    const { host } = setup({ setMachineIcon })
+    const events: unknown[] = []
+    host.onEmit((channel, payload) => {
+      if (channel === HOST_EVENT.machineIconChanged) events.push(payload)
+    })
+    await host.start()
+    // Un visor de otro equipo (ni siquiera con `full`) no puede cambiar el de esta máquina.
+    expect(await host.dispatch(HOST_LOCAL_INVOKE.machineSetIcon, ['nas'], 'full')).toEqual({
+      ok: false,
+      error: SCOPE_DENIED_MESSAGE
+    })
+    // Uno que no es del catálogo, sin argumento o de más: no llega a guardarse.
+    for (const args of [['robot'], [], ['nas', 'tower'], [42]]) {
+      expect((await host.dispatch(HOST_LOCAL_INVOKE.machineSetIcon, args, 'local')).ok).toBe(false)
+    }
+    expect(setMachineIcon).not.toHaveBeenCalled()
+    expect(events).toEqual([])
+    // El aviso, después de guardarlo.
+    expect(value(await host.dispatch(HOST_LOCAL_INVOKE.machineSetIcon, ['nas'], 'local'))).toEqual({
+      machineId: 'm1',
+      icon: 'nas'
+    })
+    expect(setMachineIcon).toHaveBeenLastCalledWith('nas')
+    expect(events).toEqual([{ machineId: 'm1', icon: 'nas' }])
+    // Restablecer (null) también se avisa.
+    expect(value(await host.dispatch(HOST_LOCAL_INVOKE.machineSetIcon, [null], 'local'))).toEqual({
+      machineId: 'm1',
+      icon: null
+    })
+    expect(events).toEqual([
+      { machineId: 'm1', icon: 'nas' },
+      { machineId: 'm1', icon: null }
+    ])
+    // Si no se puede guardar, no se avisa.
+    setMachineIcon.mockRejectedValueOnce(new Error('host.json no se entiende; no se cambia el icono.'))
+    expect(await host.dispatch(HOST_LOCAL_INVOKE.machineSetIcon, ['cloud'], 'local')).toEqual({
+      ok: false,
+      error: 'host.json no se entiende; no se cambia el icono.'
+    })
+    expect(events).toHaveLength(2)
     logged.mockRestore()
   })
 

@@ -405,6 +405,37 @@ export interface MachineStatusEvent {
 export type MachineKind = 'laptop' | 'desktop' | 'server'
 
 /**
+ * Iconos que se pueden elegir para una máquina (`@shared/machineIcons`). Ids estables: se guardan en `host.json` y en
+ * `machines.json` y viajan en el protocolo, así que no se renombran (se pueden añadir; los que no conoce una versión
+ * anterior se ignoran y queda el de por defecto).
+ */
+export const MACHINE_ICONS = [
+  'laptop',
+  'desktop',
+  'tower',
+  'mini-pc',
+  'all-in-one',
+  'server',
+  'nas',
+  'cloud',
+  'phone',
+  'tablet',
+  'board',
+  'terminal',
+  'windows',
+  'macos',
+  'linux'
+] as const
+export type MachineIconId = (typeof MACHINE_ICONS)[number]
+
+/** Icono elegido para una máquina en ella misma (`icon` de `host.json`): `machine:set-icon` y `machine:icon-changed`. */
+export interface MachineIconChoice {
+  machineId: string
+  /** null: ninguno elegido (va el de su tipo). */
+  icon: MachineIconId | null
+}
+
+/**
  * Conexión del visor con una máquina: `connecting` (primera vez o reintentando), `online`, `offline` (se cayó; se
  * reintenta), `auth-failed` (token no válido), `incompatible` (otra versión del protocolo), `mismatch` (en esa
  * dirección responde otra máquina) o `disconnected` (la desconectó el usuario o el visor se está cerrando).
@@ -435,6 +466,17 @@ export interface MachineInfo {
   name: string
   /** null mientras no se sepa (antes de hablar con su anfitrión). */
   kind: MachineKind | null
+  /**
+   * Icono que se enseña (`resolveMachineIcon`): el que le puso este visor (solo remotas, `remote.icon`); si no, el que
+   * eligió su dueño (`hostIcon`); si no, el de su tipo.
+   */
+  icon: MachineIconId
+  /**
+   * Icono que eligió su dueño en esa máquina (`icon` de su `host.json`), según su último `welcome` o
+   * `machine:icon-changed` (de una remota que aún no ha conectado, el último que se guardó). null si no eligió ninguno
+   * (va el de su tipo) o no se sabe.
+   */
+  hostIcon: MachineIconId | null
   /** Sistema de su anfitrión: decide cómo se comparan sus rutas. null mientras no se sepa. */
   platform: Platform | null
   /** La máquina de esta ventana («Este equipo»). */
@@ -459,6 +501,8 @@ export interface RemoteMachineInfo {
   deviceId: string
   /** Spaces de esa máquina que no se enseñan aquí (ids). */
   hiddenSpaces: string[]
+  /** Icono que le puso el usuario en este visor (`machines.json`); null = el de esa máquina. */
+  icon: MachineIconId | null
   /** La desconectó el usuario (epoch ms); null si no. */
   disconnectedAt: number | null
   /** Qué hacer cuando no se conecta sola (`auth-failed`, `incompatible`, `mismatch`); null si nada. */

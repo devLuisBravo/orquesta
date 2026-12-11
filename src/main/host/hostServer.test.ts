@@ -158,6 +158,33 @@ describe('hostServer: saludo', () => {
     expect(server.identity.name).toBe('Torre del salón')
   })
 
+  it('cambiar el icono de la máquina: lo guarda en host.json y los saludos siguientes lo dicen; sin él, no va', async () => {
+    const server = await start()
+    const { machineId } = server.identity
+    const first = await raw(server)
+    expect(await first.hello(await token())).not.toHaveProperty('machineIcon')
+
+    expect(await server.setIcon('nas')).toEqual({ machineId, icon: 'nas' })
+    expect(server.identity.icon).toBe('nas')
+    const config = JSON.parse(readFileSync(join(th.userData, HOST_CONFIG_FILE), 'utf8')) as Record<string, unknown>
+    expect(config).toMatchObject({ machineId, icon: 'nas' })
+    const c = await raw(server)
+    expect(await c.hello(await token())).toMatchObject({ machineId, machineIcon: 'nas' })
+    // Cambiar el nombre no se lo lleva (ni lo mete en la respuesta del nombre).
+    expect(await server.rename('Torre')).toEqual({ machineId, name: 'Torre' })
+    expect(server.identity.icon).toBe('nas')
+
+    // Restablecer: fuera de host.json y del saludo.
+    expect(await server.setIcon(null)).toEqual({ machineId, icon: null })
+    expect(server.identity).not.toHaveProperty('icon')
+    expect(JSON.parse(readFileSync(join(th.userData, HOST_CONFIG_FILE), 'utf8'))).not.toHaveProperty('icon')
+    const after = await raw(server)
+    expect(await after.hello(await token())).not.toHaveProperty('machineIcon')
+    // Uno que no existe no cambia nada.
+    await expect(server.setIcon('robot' as never)).rejects.toThrow('Ese icono no existe.')
+    expect(server.identity).not.toHaveProperty('icon')
+  })
+
   it('compara tokens en tiempo constante, también con longitudes distintas', () => {
     expect(tokensMatch('a'.repeat(64), 'a'.repeat(64))).toBe(true)
     expect(tokensMatch('a'.repeat(64), 'a'.repeat(63))).toBe(false)

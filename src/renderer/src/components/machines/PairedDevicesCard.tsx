@@ -37,6 +37,8 @@ function useMachines(): MachineInfo[] {
       lastSeenAt: null,
       platform: null,
       kind: null,
+      icon: 'desktop',
+      hostIcon: null,
       hostVersion: null,
       claudeVersion: null,
       collapsed: false,

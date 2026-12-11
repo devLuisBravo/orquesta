@@ -5,11 +5,12 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { expect, vi } from 'vitest'
-import type { IpcResult } from '@shared/ipc'
+import type { HostEventChannel, IpcResult } from '@shared/ipc'
 import type { StreamKind } from '@shared/protocol'
-import type { BufferDelta, TailscaleResult } from '@shared/types'
+import type { BufferDelta, MachineIconId, TailscaleResult } from '@shared/types'
 import type { HostEmit } from '../host/createHost'
 import type { HostDispatch, HostSendDispatch } from '../host/dispatch'
+import type { HostIdentity } from '../host/hostLock'
 import { HostServer } from '../host/hostServer'
 import type { HostServerTarget } from '../host/hostServer'
 import { HostNetwork } from '../host/network'
@@ -54,10 +55,14 @@ export interface RemoteHostOptions {
   /** Omitido, uno nuevo. */
   machineId?: string
   name?: string
+  /** Icono que eligió su dueño (`icon` de su `host.json`); omitido, ninguno. */
+  icon?: MachineIconId
 }
 
 export interface RemoteHost {
   machineId: string
+  /** La que dice en cada `welcome` (se puede cambiar: los saludos siguientes ya lo dicen). */
+  identity: HostIdentity
   port: number
   network: HostNetwork
   server: HostServer
@@ -69,6 +74,8 @@ export interface RemoteHost {
   welcomes: number
   /** Un código nuevo, tal como lo enseña la otra máquina (`ABC-123`). */
   createCode(): string
+  /** Manda un evento del anfitrión a sus visores (según su ámbito, como el de verdad). */
+  emit(channel: HostEventChannel, payload: unknown): void
   /** Para (cierra la escucha, las conexiones y guarda): el puerto queda libre. */
   stop(): Promise<void>
 }
@@ -78,8 +85,10 @@ export async function startRemoteHost(options: RemoteHostOptions): Promise<Remot
   mkdirSync(options.userData, { recursive: true })
   const listeners = new Set<HostEmit>()
   let viewers = 0
+  const machineId = options.machineId ?? randomUUID()
   const remote: RemoteHost = {
-    machineId: options.machineId ?? randomUUID(),
+    machineId,
+    identity: { machineId, name: options.name ?? 'torre', ...(options.icon ? { icon: options.icon } : {}) },
     port: 0,
     network: null as unknown as HostNetwork,
     server: null as unknown as HostServer,
@@ -87,6 +96,9 @@ export async function startRemoteHost(options: RemoteHostOptions): Promise<Remot
     streams: [],
     welcomes: 0,
     createCode: () => remote.network.createPairCode().display,
+    emit: (channel, payload) => {
+      for (const listener of [...listeners]) listener(channel, payload as never)
+    },
     stop: async () => {
       await remote.network.close()
       await remote.server.close()
@@ -109,7 +121,7 @@ export async function startRemoteHost(options: RemoteHostOptions): Promise<Remot
   }
   remote.server = new HostServer({
     host: target,
-    identity: { machineId: remote.machineId, name: options.name ?? 'torre' },
+    identity: remote.identity,
     authenticate: () => null,
     describe: async () => ({ platform: 'win32', hostVersion: '9.9.9', claudeVersion: null }),
     timings: { helloTimeoutMs: 2000, closeGraceMs: 200 },

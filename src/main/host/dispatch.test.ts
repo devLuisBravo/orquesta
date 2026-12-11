@@ -204,6 +204,9 @@ describe('ámbitos', () => {
     expect(eventScope(HOST_EVENT.agentUpdate)).toBe('view')
     expect(eventScope(HOST_EVENT.agentAlert)).toBe('view')
     expect(eventScope(HOST_EVENT.rateLimits)).toBe('view')
+    // El nombre de este equipo, solo a sus visores locales; su icono, a todos (como el del `welcome`).
+    expect(eventScope(HOST_EVENT.machineRenamed)).toBe('local')
+    expect(eventScope(HOST_EVENT.machineIconChanged)).toBe('view')
     // Uno que no está en la tabla (p. ej. de una versión más nueva): solo al visor local.
     expect(eventScope('evento:nuevo' as HostEventChannel)).toBe('local')
   })

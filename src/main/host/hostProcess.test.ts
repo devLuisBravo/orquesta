@@ -663,6 +663,56 @@ describe('createHostProcess (anfitrión y pipe de verdad)', () => {
     await proc.stop(0, 'fin del test')
   })
 
+  it('`machine:set-icon` (solo local): guarda el icono, lo avisa y el saludo siguiente lo dice; null lo restablece', async () => {
+    const userData = join(base, 'userdata')
+    const proc = createHostProcess(
+      { userDataDir: userData, appVersion: '9.9.9', runtime: 'node', execPath: process.execPath },
+      {
+        createHost: (options) => {
+          th = createTestHost(base, { canHoldRequests: options.canHoldRequests, setMachineIcon: options.setMachineIcon })
+          return th.host
+        },
+        startLocalHostServer: async (options) => {
+          local = await startLocalHostServer({ ...options, timings: { closeGraceMs: 200 } })
+          return local
+        },
+        exit: vi.fn<(code: number) => void>()
+      }
+    )
+    await proc.run()
+    const server = local as unknown as LocalHostServer
+    const token = (await readLocalToken(userData)) ?? ''
+    client = await PipeClient.open(server.endpoint, token)
+    const { machineId } = server.identity
+    expect(client.messages.find((m) => m.t === 'welcome')).not.toHaveProperty('machineIcon')
+
+    const res = await client.invoke(HOST_LOCAL_INVOKE.machineSetIcon, ['nas'])
+    expect(res).toMatchObject({ t: 'res', ok: true, value: { machineId, icon: 'nas' } })
+    // El aviso sale antes que la respuesta.
+    const changed = client.messages.findIndex((m) => m.t === 'ev' && m.ch === HOST_EVENT.machineIconChanged)
+    expect(changed).toBeGreaterThanOrEqual(0)
+    expect(changed).toBeLessThan(client.messages.indexOf(res))
+    expect(client.messages[changed]).toMatchObject({ p: { machineId, icon: 'nas' } })
+    expect(JSON.parse(await fs.readFile(join(userData, HOST_CONFIG_FILE), 'utf8'))).toMatchObject({ machineId, icon: 'nas' })
+    const again = await PipeClient.open(server.endpoint, token)
+    expect(again.messages.find((m) => m.t === 'welcome')).toMatchObject({ machineIcon: 'nas' })
+    again.socket.destroy()
+
+    // Restablecer: fuera de host.json y del saludo.
+    expect(await client.invoke(HOST_LOCAL_INVOKE.machineSetIcon, [null])).toMatchObject({
+      t: 'res',
+      ok: true,
+      value: { machineId, icon: null }
+    })
+    expect(JSON.parse(await fs.readFile(join(userData, HOST_CONFIG_FILE), 'utf8'))).not.toHaveProperty('icon')
+    const third = await PipeClient.open(server.endpoint, token)
+    expect(third.messages.find((m) => m.t === 'welcome')).not.toHaveProperty('machineIcon')
+    third.socket.destroy()
+    // Uno que no existe, no.
+    expect(await client.invoke(HOST_LOCAL_INVOKE.machineSetIcon, ['robot'])).toMatchObject({ t: 'res', ok: false })
+    await proc.stop(0, 'fin del test')
+  })
+
   it('`host:status` y `host:stop` con `forUpdate`: el siguiente anfitrión reanuda el agente vivo con `--resume`', async () => {
     const userData = join(base, 'userdata')
     const cleanups: (() => Promise<unknown>)[] = []

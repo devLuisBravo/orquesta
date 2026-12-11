@@ -1,7 +1,10 @@
 // Las otras máquinas de este visor: `<userData>/machines.json` = `{ version: 1, localCollapsed, machines: [...] }`,
 // en el orden de la lista, cada una `{ machineId, name, address, port, deviceId, tokenEnc, addedAt, lastSeenAt,
-// disconnectedAt, collapsed, hiddenSpaces }` (fechas en ISO). `localCollapsed`: la máquina de esta ventana, plegada
-// en la columna izquierda.
+// disconnectedAt, collapsed, hiddenSpaces, icon?, hostIcon? }` (fechas en ISO). `localCollapsed`: la máquina de esta
+// ventana, plegada en la columna izquierda.
+// - `icon`: el icono que le puso el usuario en este visor (manda sobre el de la máquina); `hostIcon`: el último que
+//   eligió su dueño, para enseñarlo sin conexión. Sin la clave, ninguno. Uno que no se conoce (de una versión más
+//   nueva) cuenta como ninguno y se deja en el archivo mientras no se cambie.
 //
 // - Token de dispositivo: cifrado con `safeStorage` de Electron (DPAPI en Windows) y en base64 (`tokenEnc`). El
 //   cifrador se inyecta (`TokenCipher`; `safeStorageCipher` adapta el de Electron), así los tests no necesitan
@@ -22,7 +25,9 @@
 import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
+import { isMachineIconId, MACHINE_ICON_INVALID_MESSAGE, parseMachineIcon } from '@shared/machineIcons'
 import { DEVICE_ID_PATTERN } from '@shared/protocol'
+import type { MachineIconId } from '@shared/types'
 import { writeFileAtomic } from '../store/appStore'
 import { parseMachineAddress } from './machineAddress'
 import { MACHINE_ID_PATTERN } from './pairClient'
@@ -91,6 +96,13 @@ export interface MachineRecord {
   collapsed: boolean
   /** Spaces de esa máquina que no se enseñan aquí (ids). */
   hiddenSpaces: string[]
+  /** Icono que le puso el usuario en este visor; null = el de la máquina (`hostIcon` o el de su tipo). */
+  icon: MachineIconId | null
+  /**
+   * Último icono que eligió su dueño en esa máquina (de su `welcome` o `machine:icon-changed`), para enseñarlo
+   * mientras no se conecta; null si ninguno o no se sabe.
+   */
+  hostIcon: MachineIconId | null
 }
 
 /** Lo que hace falta para guardar una máquina recién emparejada (`pairOverTcp`). */
@@ -110,7 +122,13 @@ export interface MachinePatch {
   port?: number
   collapsed?: boolean
   hiddenSpaces?: string[]
+  /** null: sin icono propio (vuelve el de la máquina). */
+  icon?: MachineIconId | null
+  hostIcon?: MachineIconId | null
 }
+
+/** Claves de icono de cada máquina en el archivo. */
+const ICON_KEYS = ['icon', 'hostIcon'] as const
 
 /** No hay token que dar: sin cifrado, sin esa máquina o sin poder descifrarlo. */
 export class MachineTokenError extends Error {
@@ -201,6 +219,15 @@ function cleanHiddenSpaces(ids: readonly string[]): string[] {
 
 function validPort(port: unknown): port is number {
   return typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535
+}
+
+/**
+ * Lo que se escribe en una clave de icono: el icono; sin él, nada (`undefined` no llega al JSON), salvo que en el
+ * archivo hubiera uno que no se conoce (de una versión más nueva), que se deja como estaba.
+ */
+function iconToSave(icon: MachineIconId | null, previous: unknown): unknown {
+  if (icon !== null) return icon
+  return previous !== undefined && previous !== null && !isMachineIconId(previous) ? previous : undefined
 }
 
 function copyRecord(record: MachineRecord): MachineRecord {
@@ -322,7 +349,9 @@ export class MachinesStore {
             lastSeenAt: null,
             disconnectedAt: null,
             collapsed: false,
-            hiddenSpaces: []
+            hiddenSpaces: [],
+            icon: null,
+            hostIcon: null
           }
         }
     await this.commit(machine.machineId, previous, next)
@@ -360,10 +389,14 @@ export class MachinesStore {
     return token
   }
 
-  /** Cambia nombre, dirección, plegado o spaces ocultos. Lanza si no existe, si algo no vale o si no se puede guardar. */
+  /**
+   * Cambia nombre, dirección, plegado, spaces ocultos o iconos. Lanza si no existe, si algo no vale o si no se puede
+   * guardar.
+   */
   async update(machineId: string, patch: MachinePatch): Promise<MachineRecord> {
     const previous = this.require(machineId)
     const record = copyRecord(previous.record)
+    let raw = previous.raw
     if (patch.name !== undefined) record.name = cleanMachineName(patch.name, record.address)
     if (patch.address !== undefined) {
       const address = normalizeHost(patch.address)
@@ -379,7 +412,16 @@ export class MachinesStore {
       if (!Array.isArray(patch.hiddenSpaces)) throw new Error('Spaces ocultos no válidos.')
       record.hiddenSpaces = cleanHiddenSpaces(patch.hiddenSpaces)
     }
-    await this.commit(machineId, previous, { ...previous, record })
+    for (const key of ICON_KEYS) {
+      const icon = patch[key]
+      if (icon === undefined) continue
+      if (icon !== null && !isMachineIconId(icon)) throw new Error(MACHINE_ICON_INVALID_MESSAGE)
+      record[key] = icon
+      // Cambiado a propósito: ya no se conserva lo que hubiera en el archivo (p. ej. uno de una versión más nueva).
+      const { [key]: _old, ...rest } = raw
+      raw = rest
+    }
+    await this.commit(machineId, previous, { ...previous, raw, record })
     return copyRecord(record)
   }
 
@@ -553,7 +595,9 @@ export class MachinesStore {
         lastSeenAt: msFromIso(data.lastSeenAt),
         disconnectedAt: msFromIso(data.disconnectedAt),
         collapsed: data.collapsed,
-        hiddenSpaces: cleanHiddenSpaces(data.hiddenSpaces)
+        hiddenSpaces: cleanHiddenSpaces(data.hiddenSpaces),
+        icon: parseMachineIcon(data['icon']),
+        hostIcon: parseMachineIcon(data['hostIcon'])
       }
     }
   }
@@ -581,7 +625,9 @@ export class MachinesStore {
       lastSeenAt: isoFromMs(record.lastSeenAt),
       disconnectedAt: isoFromMs(record.disconnectedAt),
       collapsed: record.collapsed,
-      hiddenSpaces: record.hiddenSpaces
+      hiddenSpaces: record.hiddenSpaces,
+      icon: iconToSave(record.icon, raw['icon']),
+      hostIcon: iconToSave(record.hostIcon, raw['hostIcon'])
     }))
     const file = { ...this.fileExtra, version: MACHINES_FILE_VERSION, localCollapsed: this.localCollapsedValue, machines }
     return `${JSON.stringify(file, null, 2)}\n`

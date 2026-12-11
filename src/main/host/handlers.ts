@@ -11,6 +11,8 @@ import type {
   HostSettings,
   HostStatus,
   HostStopOptions,
+  MachineIconChoice,
+  MachineIconId,
   MachineIdentity,
   MachineKind,
   Project,
@@ -87,6 +89,11 @@ export interface HostHandlerDeps {
    * anfitrión aparte; sin él, `machine:rename` responde con `MACHINE_RENAME_UNAVAILABLE_MESSAGE`.
    */
   renameMachine?(name: string): Promise<MachineIdentity>
+  /**
+   * Cambia (o, con null, quita) el icono de esta máquina (`host.json` y el `welcome`) y lo avisa a todos sus visores.
+   * Solo en el anfitrión aparte; sin él, `machine:set-icon` responde con `MACHINE_ICON_UNAVAILABLE_MESSAGE`.
+   */
+  setMachineIcon?(icon: MachineIconId | null): Promise<MachineIconChoice>
   /** Explorador de carpetas con handles opacos (`fsBrowse.ts`), para elegir una carpeta desde otra máquina. */
   folders: Pick<FolderBrowser, 'browse' | 'resolve'>
 }
@@ -94,6 +101,7 @@ export interface HostHandlerDeps {
 export const HOST_STOP_UNAVAILABLE_MESSAGE = 'Este equipo no se puede parar desde aquí.'
 export const AUTOSTART_UNAVAILABLE_MESSAGE = 'El arranque con el sistema no está disponible en este anfitrión.'
 export const MACHINE_RENAME_UNAVAILABLE_MESSAGE = 'El nombre de este equipo no se puede cambiar ahora.'
+export const MACHINE_ICON_UNAVAILABLE_MESSAGE = 'El icono de este equipo no se puede cambiar ahora.'
 
 const NOT_A_REPO_MESSAGE = 'Esa carpeta no es un repo de ninguno de tus spaces.'
 
@@ -399,6 +407,12 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
       const renameMachine = deps.renameMachine
       if (!renameMachine) throw new Error(MACHINE_RENAME_UNAVAILABLE_MESSAGE)
       return renameMachine(name)
+    },
+    // El icono de «Este equipo» (las remotas pueden ponerle uno suyo en su `machines.json`).
+    [HOST_LOCAL_INVOKE.machineSetIcon]: (icon) => {
+      const setMachineIcon = deps.setMachineIcon
+      if (!setMachineIcon) throw new Error(MACHINE_ICON_UNAVAILABLE_MESSAGE)
+      return setMachineIcon(icon)
     }
   }
 

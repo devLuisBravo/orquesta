@@ -67,6 +67,7 @@ export type RemoteMachinesApi = Pick<
   | 'pairNew'
   | 'repair'
   | 'rename'
+  | 'setIcon'
   | 'disconnect'
   | 'reconnect'
   | 'remove'
@@ -243,11 +244,15 @@ export function registerClientIpc(deps: ClientIpcDeps, host: LocalHost): void {
   handleClient(INVOKE.thisMachineRename, getWindow, async (name) => {
     await callHost(host, HOST_LOCAL_INVOKE.machineRename, [name])
   })
+  // El icono nuevo, igual: con `machine:icon-changed` (antes que esta respuesta).
+  handleClient(INVOKE.thisMachineSetIcon, getWindow, async (icon) => {
+    await callHost(host, HOST_LOCAL_INVOKE.machineSetIcon, [icon])
+  })
 }
 
 /**
- * Las otras máquinas (`machines:*`): emparejar, volver a emparejar, renombrar, desconectar, reconectar, quitar,
- * plegar y ocultar spaces, y los equipos de Tailscale del asistente. Los tokens no salen de main.
+ * Las otras máquinas (`machines:*`): emparejar, volver a emparejar, renombrar, cambiar su icono, desconectar,
+ * reconectar, quitar, plegar y ocultar spaces, y los equipos de Tailscale del asistente. Los tokens no salen de main.
  */
 export function registerMachinesIpc(deps: Pick<ClientIpcDeps, 'getWindow' | 'remotes'>): void {
   const { getWindow } = deps
@@ -255,6 +260,7 @@ export function registerMachinesIpc(deps: Pick<ClientIpcDeps, 'getWindow' | 'rem
   handleClient(INVOKE.machinesPair, getWindow, (address, code) => remotesOf(deps).pairNew(address, code))
   handleClient(INVOKE.machinesRepair, getWindow, (machineId, code) => remotesOf(deps).repair(machineId, code))
   handleClient(INVOKE.machinesRename, getWindow, (machineId, name) => remotesOf(deps).rename(machineId, name))
+  handleClient(INVOKE.machinesSetIcon, getWindow, (machineId, icon) => remotesOf(deps).setIcon(machineId, icon))
   handleClient(INVOKE.machinesDisconnect, getWindow, (machineId) => remotesOf(deps).disconnect(machineId))
   handleClient(INVOKE.machinesReconnect, getWindow, (machineId) => remotesOf(deps).reconnect(machineId))
   handleClient(INVOKE.machinesRemove, getWindow, (machineId) => remotesOf(deps).remove(machineId))

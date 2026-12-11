@@ -12,6 +12,9 @@
 // - `tcp` de `host.lock`: dónde escucha por Tailscale ahora (la primera IP y el puerto), o null.
 // - `autostart` de `host.json`: `{ enabled }`, si el anfitrión arranca con el sistema (sin la clave, sin decidir).
 //   La clave Run de Windows la pone el visor; aquí solo se guarda, para que el anfitrión no se apague solo.
+// - `icon` de `host.json`: el icono que eligió el dueño de la máquina (un id de `MACHINE_ICONS`). Sin la clave, el de
+//   su tipo; uno que no se conoce (de una versión más nueva) cuenta como ninguno, pero no se toca hasta que se elija
+//   otro o se restablezca.
 //
 // El exclusivo de verdad es el bind del endpoint (`localEndpoint.ts`): el lock solo informa.
 
@@ -21,8 +24,9 @@ import { connect } from 'node:net'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { isMachineIconId, MACHINE_ICON_INVALID_MESSAGE, parseMachineIcon } from '@shared/machineIcons'
 import { DEFAULT_LISTEN_PORT, MACHINE_NAME_MAX } from '@shared/types'
-import type { HostAutostart, ListenConfig, ListenPatch } from '@shared/types'
+import type { HostAutostart, ListenConfig, ListenPatch, MachineIconChoice, MachineIconId } from '@shared/types'
 import { writeFileAtomic } from '../store/appStore'
 
 export const HOST_LOCK_FILE = 'host.lock'
@@ -53,6 +57,13 @@ export interface HostIdentity {
   machineId: string
   /** Nombre visible de la máquina (al crearlo, el del sistema). */
   name: string
+  /** Icono que eligió su dueño (`icon` de `host.json`); sin él, ninguno (va el de su tipo). */
+  icon?: MachineIconId
+}
+
+/** La identidad con el icono, si hay uno elegido. */
+function identityOf(machineId: string, name: string, icon: MachineIconId | null): HostIdentity {
+  return icon ? { machineId, name, icon } : { machineId, name }
 }
 
 export async function writeHostLock(userDataDir: string, lock: HostLock): Promise<void> {
@@ -231,7 +242,9 @@ export async function ensureHostIdentity(userDataDir: string, systemName: string
   }
   const machineId = MachineIdSchema.safeParse(data['machineId']).success ? (data['machineId'] as string) : null
   const rawName = typeof data['name'] === 'string' ? data['name'].trim().slice(0, MACHINE_NAME_MAX) : ''
-  if (machineId && rawName) return { machineId, name: rawName }
+  // Un icono que no se conoce no se borra (puede ser de una versión más nueva): solo no se usa.
+  const icon = parseMachineIcon(data['icon'])
+  if (machineId && rawName) return identityOf(machineId, rawName, icon)
 
   const next = {
     ...data,
@@ -240,7 +253,7 @@ export async function ensureHostIdentity(userDataDir: string, systemName: string
     listen: data['listen'] ?? { enabled: false }
   }
   await writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`)
-  return { machineId: next.machineId, name: next.name }
+  return identityOf(next.machineId, next.name, icon)
 }
 
 // ── Escucha por Tailscale (`listen` de `host.json`) ─────────────────────────────────────────────────────────
@@ -371,4 +384,35 @@ async function writeMachineName(userDataDir: string, machineId: string, name: st
     `${JSON.stringify({ ...data, machineId: id, name }, null, 2)}\n`
   )
   return { machineId: id, name }
+}
+
+// ── Icono de la máquina (`icon` de `host.json`, «Este equipo») ────────────────────────────────────────────────
+
+/**
+ * Cambia el icono de la máquina en `host.json` (atómico, en la misma cola que el nombre, la escucha y el arranque).
+ * null quita la clave: vuelve el de su tipo. Como con el nombre, el resto de `host.json` se queda como estaba y, si le
+ * faltara el `machineId`, se escribe el de esta máquina.
+ */
+export function updateMachineIcon(
+  userDataDir: string,
+  machineId: string,
+  icon: MachineIconId | null
+): Promise<MachineIconChoice> {
+  if (icon !== null && !isMachineIconId(icon)) return Promise.reject(new Error(MACHINE_ICON_INVALID_MESSAGE))
+  return serializeConfigWrite(() => writeMachineIcon(userDataDir, machineId, icon))
+}
+
+async function writeMachineIcon(
+  userDataDir: string,
+  machineId: string,
+  icon: MachineIconId | null
+): Promise<MachineIconChoice> {
+  const data = await readHostConfig(userDataDir)
+  if (data === null) throw new Error(`${HOST_CONFIG_FILE} no se entiende; no se cambia el icono.`)
+  const id = MachineIdSchema.safeParse(data['machineId']).success ? (data['machineId'] as string) : machineId
+  const { icon: _previous, ...rest } = data
+  const next = icon === null ? { ...rest, machineId: id } : { ...data, machineId: id, icon }
+  await fs.mkdir(userDataDir, { recursive: true })
+  await writeFileAtomic(join(userDataDir, HOST_CONFIG_FILE), `${JSON.stringify(next, null, 2)}\n`)
+  return { machineId: id, icon }
 }

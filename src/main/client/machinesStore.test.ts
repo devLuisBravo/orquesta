@@ -87,9 +87,14 @@ describe('MachinesStore: tokens', () => {
       lastSeenAt: null,
       disconnectedAt: null,
       collapsed: false,
-      hiddenSpaces: []
+      hiddenSpaces: [],
+      icon: null,
+      hostIcon: null
     })
     expect(store.readToken(m.machineId)).toBe(TOKEN)
+    // Sin iconos, sin sus claves en el archivo.
+    expect(fileJson().machines[0]).not.toHaveProperty('icon')
+    expect(fileJson().machines[0]).not.toHaveProperty('hostIcon')
 
     const text = fileText()
     expect(text).not.toContain(TOKEN)
@@ -132,10 +137,11 @@ describe('MachinesStore: tokens', () => {
     const store = await open()
     const m = machine()
     await store.add(m)
-    await store.update(m.machineId, { name: 'Mi VPS', collapsed: true, hiddenSpaces: ['s1'] })
+    await store.update(m.machineId, { name: 'Mi VPS', collapsed: true, hiddenSpaces: ['s1'], icon: 'nas', hostIcon: 'cloud' })
     await store.setDisconnected(m.machineId, true)
     const again = await store.add({ ...m, token: 'nuevo_' + 'y'.repeat(40), address: '100.64.0.9', port: 47200, name: 'otro nombre' })
     expect(again).toMatchObject({ name: 'Mi VPS', collapsed: true, hiddenSpaces: ['s1'], address: '100.64.0.9', port: 47200, disconnectedAt: null })
+    expect(again).toMatchObject({ icon: 'nas', hostIcon: 'cloud' })
     expect(store.list()).toHaveLength(1)
     expect(store.readToken(m.machineId)).toBe('nuevo_' + 'y'.repeat(40))
 
@@ -225,6 +231,64 @@ describe('MachinesStore: cambios y validación', () => {
     const saved = fileJson()
     expect(saved['futuro']).toEqual({ a: 1 })
     expect(saved.machines[0]).toMatchObject({ icono: 'servidor', name: 'cambiado' })
+  })
+
+  it('iconos: el propio de este visor y el último de su dueño; se guardan, se leen y null quita la clave', async () => {
+    const store = await open()
+    const m = machine()
+    await store.add(m)
+    const changes: unknown[] = []
+    store.onChange((machines) => changes.push(machines[0]))
+    expect(await store.update(m.machineId, { icon: 'tower', hostIcon: 'nas' })).toMatchObject({ icon: 'tower', hostIcon: 'nas' })
+    expect(changes).toHaveLength(1)
+    expect(fileJson().machines[0]).toMatchObject({ icon: 'tower', hostIcon: 'nas' })
+    expect((await open()).get(m.machineId)).toMatchObject({ icon: 'tower', hostIcon: 'nas' })
+
+    // Solo lo pedido: el otro se queda.
+    await store.update(m.machineId, { icon: null })
+    expect(store.get(m.machineId)).toMatchObject({ icon: null, hostIcon: 'nas' })
+    expect(fileJson().machines[0]).not.toHaveProperty('icon')
+    expect(fileJson().machines[0]).toMatchObject({ hostIcon: 'nas' })
+    await store.update(m.machineId, { hostIcon: null })
+    expect(fileJson().machines[0]).not.toHaveProperty('hostIcon')
+    expect((await open()).get(m.machineId)).toMatchObject({ icon: null, hostIcon: null })
+  })
+
+  it('un icono que no es del catálogo no se guarda (y no cambia nada más)', async () => {
+    const store = await open()
+    const m = machine()
+    await store.add(m)
+    for (const patch of [{ icon: 'robot' }, { hostIcon: 'robot' }, { icon: 42 }, { name: 'otro', icon: '' }]) {
+      await expect(store.update(m.machineId, patch as never)).rejects.toThrow('Ese icono no existe.')
+    }
+    expect(store.get(m.machineId)).toMatchObject({ name: 'vps', icon: null, hostIcon: null })
+  })
+
+  it('iconos raros en el archivo: cuentan como ninguno, sin perder la máquina; se dejan hasta que se cambian', async () => {
+    const store = await open()
+    const m = machine()
+    await store.add(m)
+    const data = fileJson()
+    data.machines[0]['icon'] = 'robot'
+    data.machines[0]['hostIcon'] = { id: 7 }
+    writeFileSync(join(dir, MACHINES_FILE), JSON.stringify(data))
+
+    const again = await open()
+    expect(again.get(m.machineId)).toMatchObject({ icon: null, hostIcon: null })
+    // Otro cambio los deja como estaban (pueden ser de una versión más nueva).
+    await again.update(m.machineId, { name: 'cambiado' })
+    expect(fileJson().machines[0]).toMatchObject({ name: 'cambiado', icon: 'robot', hostIcon: { id: 7 } })
+    // Elegir uno los sustituye; restablecer lo quita del todo.
+    await again.update(m.machineId, { icon: 'nas' })
+    expect(fileJson().machines[0]).toMatchObject({ icon: 'nas', hostIcon: { id: 7 } })
+    await again.update(m.machineId, { icon: null, hostIcon: null })
+    expect(fileJson().machines[0]).not.toHaveProperty('icon')
+    expect(fileJson().machines[0]).not.toHaveProperty('hostIcon')
+    // Un `null` escrito a mano también es «ninguno».
+    const nulls = fileJson()
+    nulls.machines[0]['icon'] = null
+    writeFileSync(join(dir, MACHINES_FILE), JSON.stringify(nulls))
+    expect((await open()).get(m.machineId)).toMatchObject({ icon: null })
   })
 
   it('la máquina de esta ventana plegada: se guarda en el archivo, avisa y se lee al volver a abrir', async () => {
