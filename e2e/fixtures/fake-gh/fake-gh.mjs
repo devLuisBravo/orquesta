@@ -1,0 +1,187 @@
+#!/usr/bin/env node
+// GitHub CLI (`gh`) falsa para los tests: sin red y sin credenciales (nunca imprime un token, ni enmascarado de
+// verdad). Responde a `--version`, `auth status` (con `--json hosts` o en texto), `config get user` y
+// `auth login --web`. Se usa con `ORQUESTA_GH_CLI=<ruta a este archivo>` (el anfitrión la ejecuta en modo Node).
+//
+// «No instalada»: `ORQUESTA_GH_CLI` apuntando a un archivo que no existe; `fake-winget.mjs` la «instala» copiando
+// este script ahí.
+//
+// El estado sale del JSON cuya ruta llega en ORQUESTA_FAKE_GH_STATE (y `auth login` lo reescribe):
+//   { "version": "2.106.1",
+//     "login": "cuenta" | null,          // cuenta de github.com; null o ausente = sin sesión
+//     "source": "keyring",               // tokenSource: keyring | oauth_token | GH_TOKEN
+//     "check": "ok" | "invalid" | "offline" | "timeout" | "refresh-expired" | "hang",
+//                                        // cómo sale la comprobación con la API; "hang" se queda colgada
+//     "legacy": true,                    // como una versión sin `--json` (sale `unknown flag: --json`)
+//     "device": { "code": "FAKE-1234", "url": "https://github.com/login/device", "loginAs": "cuenta",
+//                 "exitCode": 0 },       // lo de `auth login`: código, página, la cuenta que queda y cómo sale
+//     "fail": true | "mensaje" }         // cualquier orden sale con 1 (y ese mensaje)
+// Sin variable: versión 2.106.1-fake con sesión de `fake-user`; `auth login` funciona pero no guarda nada.
+// Con `--fail` en los argumentos, sale con 1.
+//
+// `auth login` imprime en stderr, como la de verdad, `! First copy your one-time code: CÓDIGO` y
+// `Press Enter to open URL in your browser... `; espera una línea (o el fin) de la entrada; con `device.exitCode`
+// distinto de 0 sale así; si no, apunta en el estado `login` (= `device.loginAs` o `fake-user`), `loginArgs` y
+// `loginCount`, y termina con `✓ Logged in as CUENTA`.
+import { readFileSync, writeFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+
+const HOST = 'github.com'
+const MASKED_TOKEN = 'gho_************************************'
+const args = process.argv.slice(2)
+const stateFile = process.env.ORQUESTA_FAKE_GH_STATE
+
+function fail(message, code = 1) {
+  process.stderr.write(`${message}\n`)
+  process.exit(code)
+}
+
+let state = { version: '2.106.1-fake', login: 'fake-user', check: 'ok', source: 'keyring' }
+if (stateFile) {
+  try {
+    state = JSON.parse(readFileSync(stateFile, 'utf8'))
+  } catch (e) {
+    fail(`fake-gh: no se pudo leer el estado: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+const save = () => {
+  if (stateFile) writeFileSync(stateFile, JSON.stringify(state, null, 2))
+}
+
+if (args.includes('--fail') || state.fail) fail(typeof state.fail === 'string' ? state.fail : 'fake-gh: fallo pedido')
+
+const version = state.version ?? '2.106.1'
+const login = typeof state.login === 'string' && state.login ? state.login : null
+const source = state.source ?? 'keyring'
+const has = (flag) => args.includes(flag)
+const valueOf = (flag) => {
+  const i = args.indexOf(flag)
+  return i >= 0 ? args[i + 1] : undefined
+}
+const FLAGS_WITH_VALUE = ['--hostname', '-h', '--host', '--json', '--git-protocol', '-p']
+const positional = args.filter((a, i) => !a.startsWith('-') && !FLAGS_WITH_VALUE.includes(args[i - 1]))
+const [cmd, sub] = positional
+
+// ---------- gh --version ----------
+if (has('--version') || cmd === 'version') {
+  process.stdout.write(`gh version ${version} (2026-12-04)\nhttps://github.com/cli/cli/releases/tag/v${version}\n`)
+  process.exit(0)
+}
+
+// ---------- gh config get user --host github.com ----------
+if (cmd === 'config' && sub === 'get') {
+  const key = positional[2]
+  if (key === 'user' && login && (valueOf('--host') ?? valueOf('-h')) === HOST) {
+    process.stdout.write(`${login}\n`)
+    process.exit(0)
+  }
+  fail(`could not find key "${key}"`)
+}
+
+// ---------- gh auth status ----------
+if (cmd === 'auth' && sub === 'status') {
+  if (has('--show-token') || has('-t')) fail('fake-gh: --show-token no está permitido en los tests')
+  const json = has('--json')
+  if (json && state.legacy) fail('unknown flag: --json\n\nUsage:  gh auth status [flags]\n')
+  const hostname = valueOf('--hostname') ?? valueOf('-h')
+  if (!login || (hostname && hostname !== HOST)) {
+    process.stderr.write(
+      hostname && login
+        ? `You are not logged into any accounts on ${hostname}\n`
+        : 'You are not logged into any GitHub hosts. To log in, run: gh auth login\n'
+    )
+    if (json) {
+      process.stdout.write('{"hosts":{}}\n')
+      process.exit(0)
+    }
+    process.exit(1)
+  }
+  const check = state.check ?? 'ok'
+  if (check === 'hang') {
+    // Como una red colgada: hasta que la maten.
+    setInterval(() => undefined, 60_000)
+  } else {
+    const entry = { state: 'success', active: true, host: HOST, login, tokenSource: source, gitProtocol: 'https' }
+    const API = 'Get "https://api.github.com/"'
+    const failures = {
+      invalid: { state: 'error', error: 'HTTP 401: Bad credentials (https://api.github.com/)' },
+      offline: { state: 'error', error: `${API}: dial tcp: lookup api.github.com: no such host` },
+      timeout: { state: 'timeout', error: `${API}: context deadline exceeded (Client.Timeout exceeded while awaiting headers)` },
+      'refresh-expired': {
+        state: 'refresh_expired',
+        error: 'refresh token for github.com was rejected; the stored credential was removed',
+        tokenSource: ''
+      }
+    }
+    if (failures[check]) Object.assign(entry, failures[check])
+    if (check === 'ok') entry.scopes = 'gist, read:org, repo, workflow'
+    if (json) {
+      process.stdout.write(`${JSON.stringify({ hosts: { [HOST]: [entry] } })}\n`)
+      process.exit(0)
+    }
+    const lines = [HOST]
+    if (entry.state === 'success') {
+      lines.push(
+        `  ✓ Logged in to ${HOST} account ${login} (${source})`,
+        '  - Active account: true',
+        '  - Git operations protocol: https',
+        `  - Token: ${MASKED_TOKEN}`,
+        "  - Token scopes: 'gist', 'read:org', 'repo', 'workflow'"
+      )
+    } else if (entry.state === 'timeout') {
+      lines.push(`  X Timeout trying to log in to ${HOST} account ${login} (${source})`, '  - Active account: true')
+    } else if (entry.state === 'refresh_expired') {
+      lines.push(`  X Refresh token for ${HOST} account ${login} was rejected`, '  - Active account: true')
+    } else {
+      lines.push(
+        `  X Failed to log in to ${HOST} account ${login} (${source})`,
+        '  - Active account: true',
+        `  - The token in ${source} is invalid.`,
+        `  - To re-authenticate, run: gh auth login -h ${HOST}`,
+        `  - To forget about this account, run: gh auth logout -h ${HOST} -u ${login}`
+      )
+    }
+    if (entry.error) lines.push(`  - Error: ${entry.error}`)
+    const text = `${lines.join('\n')}\n\n`
+    if (entry.state === 'success') {
+      process.stdout.write(text)
+      process.exit(0)
+    }
+    process.stderr.write(text)
+    process.exit(1)
+  }
+} else if (cmd === 'auth' && sub === 'login') {
+  // ---------- gh auth login --web ----------
+  if (!has('--web') && !has('-w')) fail('fake-gh: solo se admite `auth login --web`')
+  const device = state.device ?? {}
+  const code = device.code ?? 'FAKE-1234'
+  const url = device.url ?? 'https://github.com/login/device'
+  const tty = process.stderr.isTTY === true
+  const bold = (s) => (tty ? `\x1b[1m${s}\x1b[0m` : s)
+  process.stderr.write(`\n${tty ? '\x1b[33m!\x1b[0m' : '!'} First copy your one-time code: ${bold(code)}\n`)
+  process.stderr.write(`${bold('Press Enter')} to open ${url} in your browser... `)
+  await new Promise((resolve) => {
+    const rl = createInterface({ input: process.stdin })
+    rl.once('line', () => {
+      rl.close()
+      resolve()
+    })
+    rl.once('close', resolve)
+  })
+  process.stderr.write('\n')
+  if (typeof device.exitCode === 'number' && device.exitCode !== 0) {
+    fail('error: authorization was denied by the user (fake)', device.exitCode)
+  }
+  const account = device.loginAs ?? 'fake-user'
+  state.login = account
+  state.check = 'ok'
+  state.loginArgs = args
+  state.loginCount = (state.loginCount ?? 0) + 1
+  save()
+  const ok = tty ? '\x1b[32m✓\x1b[0m' : '✓'
+  process.stderr.write(`${ok} Authentication complete.\n- gh config set -h ${HOST} git_protocol https\n`)
+  process.stderr.write(`${ok} Configured git protocol\n${ok} Logged in as ${bold(account)}\n`)
+  process.exit(0)
+} else {
+  fail(`fake-gh: comando no soportado: ${args.join(' ')}`)
+}
