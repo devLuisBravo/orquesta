@@ -3,12 +3,13 @@ import { useStore } from '@renderer/state/store'
 import {
   APP_SETTINGS_LABELS,
   APP_SETTINGS_SECTIONS,
-  appSettingsSubtitle,
+  appSettingsAlert,
   type AppSettingsSection
 } from '@renderer/lib/appSettings'
 import { CloseIcon } from '../icons'
 import { useDialogFocus } from '../dialogs/useDialogFocus'
 import { iconButton, navItemClass } from '../settings/ui'
+import { Tooltip } from '../ui/Tooltip'
 import { sessionCountText } from '@renderer/lib/account'
 import { AccountsSection } from './AccountsSection'
 import { AgentDefaultsSection } from './AgentDefaultsSection'
@@ -18,7 +19,10 @@ import { ShortcutsSection } from './ShortcutsSection'
 import { SoundThemeSection } from './SoundThemeSection'
 import { useAgentDefaultsDraft, type AgentDefaultsDraft } from './useAgentDefaultsDraft'
 
-/** Ajustes de la app (engranaje de la cabecera): modal grande con el menú de secciones a la izquierda. */
+/**
+ * Ajustes de la app (engranaje de la cabecera): modal grande (hasta 1180 × 800, sin pasar del 92 % del ancho ni del
+ * 90 % del alto de la ventana) con el menú de secciones a la izquierda.
+ */
 export function AppSettingsModal(): React.JSX.Element | null {
   const open = useStore((s) => s.appSettingsOpen)
   if (!open) return null
@@ -66,7 +70,7 @@ function AppSettingsModalContent(): React.JSX.Element {
         aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={onKeyDown}
-        className="floating flex h-full max-h-[640px] w-full max-w-[960px] flex-col overflow-hidden rounded-lg border border-line bg-panel outline-none"
+        className="floating flex h-full max-h-[min(800px,90vh)] w-full max-w-[min(1180px,92vw)] flex-col overflow-hidden rounded-lg border border-line bg-panel outline-none"
       >
         <div className="accent-hairline flex h-11 shrink-0 items-center gap-3 border-b border-line pr-2.5 pl-4">
           <h1 id={titleId} className="text-[13px] font-medium tracking-wide whitespace-nowrap text-fg">
@@ -104,13 +108,9 @@ function SectionNav({
   draft: AgentDefaultsDraft
   onSelect(section: AppSettingsSection): void
 }): React.JSX.Element {
-  const appVersion = useStore((s) => s.appInfo?.appVersion ?? null)
-  const orchestrate = useStore((s) => s.hostSettings.agentDefaults.orchestrate)
-  const soundEnabled = useStore((s) => s.clientPrefs.soundEnabled)
-  const theme = useStore((s) => s.clientPrefs.theme)
   const accounts = useStore((s) => sessionCountText(s.accounts))
   const accountsWarn = useStore((s) => s.accounts !== null && !s.accounts.accounts.some((a) => a.auth?.loggedIn === true))
-  const summary = { appVersion, orchestrate, agentsDirty: draft.dirty, soundEnabled, theme, accounts, accountsWarn }
+  const summary = { agentsDirty: draft.dirty, accounts, accountsWarn }
 
   return (
     <nav
@@ -120,20 +120,26 @@ function SectionNav({
       <ul className="flex flex-col gap-1">
         {APP_SETTINGS_SECTIONS.map((id) => {
           const active = id === section
-          const sub = appSettingsSubtitle(id, summary)
+          // Lo pendiente (cambios sin guardar, ninguna cuenta con sesión): un punto con el texto en su tooltip.
+          const alert = appSettingsAlert(id, summary)
           return (
             <li key={id}>
-              <button
-                type="button"
-                aria-current={active ? 'page' : undefined}
-                onClick={() => onSelect(id)}
-                className={`${navItemClass(active)} flex-col items-start gap-0.5`}
-              >
-                <span>{APP_SETTINGS_LABELS[id]}</span>
-                <span className={`w-full truncate text-[11px] ${sub.tone === 'warn' ? 'text-warn' : 'text-dim'}`}>
-                  {sub.text}
-                </span>
-              </button>
+              <Tooltip content={alert} side="right">
+                <button
+                  type="button"
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => onSelect(id)}
+                  className={`${navItemClass(active)} items-center gap-2`}
+                >
+                  <span className="min-w-0 truncate">{APP_SETTINGS_LABELS[id]}</span>
+                  {alert && (
+                    <>
+                      <span aria-hidden="true" className="ml-auto size-1.5 shrink-0 rounded-full bg-warn" />
+                      <span className="sr-only">({alert})</span>
+                    </>
+                  )}
+                </button>
+              </Tooltip>
             </li>
           )
         })}

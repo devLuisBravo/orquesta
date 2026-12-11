@@ -231,7 +231,7 @@ function PopoverHeader({
         {record.branch && (
           <span className="flex min-w-0 items-center gap-1 text-dim" title={record.branch}>
             <BranchIcon className="size-3 shrink-0" />
-            <span className="max-w-[160px] truncate">{record.branch}</span>
+            <span className="max-w-[160px] truncate font-mono">{record.branch}</span>
           </span>
         )}
         {account && <AccountChip name={account.name} title={accountChipTitle(account)} />}

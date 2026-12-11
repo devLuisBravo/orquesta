@@ -9,7 +9,7 @@ import {
 } from '@renderer/lib/settings/mcpForm'
 import { useSettingsStore } from '@renderer/state/settingsStore'
 import { PlusIcon } from '../icons'
-import { Modal } from '../dialogs/Modal'
+import { Modal, modalBody, modalForm } from '../dialogs/Modal'
 import { CodeTextarea } from './CodeTextarea'
 import { PencilIcon, TrashIcon } from './icons'
 import { RawFileEditor } from './RawFileEditor'
@@ -52,14 +52,23 @@ export function McpSection({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <SectionHeader title="MCP" subtitle=".mcp.json · servidores MCP del proyecto (se versiona)">
+      <SectionHeader
+        title="MCP"
+        subtitle={
+          <>
+            <span className="font-mono">.mcp.json</span> · servidores MCP del proyecto (se versiona)
+          </>
+        }
+      >
         <Segmented label="Vista" value={mode} onChange={setMode} options={VIEW_MODES} />
       </SectionHeader>
       <div className={mode === 'form' ? 'min-h-0 flex-1 overflow-y-auto px-6 py-6' : 'hidden'}>
         <div className="flex max-w-4xl flex-col gap-5">
           <Notice>Claude te pedirá aprobar los servidores del proyecto la primera vez.</Notice>
           {mcp.error && (
-            <Notice tone="error">.mcp.json: {mcp.error} Corrígelo en la vista «JSON / texto crudo».</Notice>
+            <Notice tone="error">
+              <code>.mcp.json</code>: {mcp.error} Corrígelo en la vista «JSON / texto crudo».
+            </Notice>
           )}
           <div className="flex items-center gap-2">
             <span className="section-label flex-1">Servidores</span>
@@ -75,7 +84,15 @@ export function McpSection({
             </button>
           </div>
           {mcp.servers.length === 0 ? (
-            <p className="text-dim">{mcp.exists ? 'No hay servidores.' : 'No existe .mcp.json: se creará al añadir uno.'}</p>
+            <p className="text-dim">
+              {mcp.exists ? (
+                'No hay servidores.'
+              ) : (
+                <>
+                  No existe <code>.mcp.json</code>: se creará al añadir uno.
+                </>
+              )}
+            </p>
           ) : (
             <ul className={`overflow-hidden ${cardClass}`}>
               {mcp.servers.map((server) => {
@@ -177,87 +194,109 @@ function McpFormDialog({
   }
 
   return (
-    <Modal title={editing ? 'Editar servidor MCP' : 'Nuevo servidor MCP'} subtitle=".mcp.json" onClose={onClose} width="w-[580px]">
+    <Modal
+      title={editing ? 'Editar servidor MCP' : 'Nuevo servidor MCP'}
+      subtitle={<span className="font-mono">.mcp.json</span>}
+      onClose={onClose}
+      width="w-[580px]"
+    >
       <form
-        className="flex flex-col gap-4 px-5 py-5"
+        className={modalForm}
         onSubmit={(e) => {
           e.preventDefault()
           void submit()
         }}
       >
-        <div className="grid grid-cols-2 gap-4">
-          <Field label="Nombre">
-            <input
-              autoFocus
-              className={inputClass}
-              value={values.name}
-              placeholder="github"
-              onChange={(e) => update({ name: e.target.value })}
-            />
-          </Field>
-          <Field label="Tipo">
-            <select
-              className={inputClass}
-              value={values.type}
-              onChange={(e) => update({ type: e.target.value === 'http' ? 'http' : 'stdio' })}
+        <div className={`flex flex-col gap-4 px-5 py-5 ${modalBody}`}>
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Nombre">
+              <input
+                autoFocus
+                className={inputClass}
+                value={values.name}
+                placeholder="github"
+                onChange={(e) => update({ name: e.target.value })}
+              />
+            </Field>
+            <Field label="Tipo">
+              <select
+                className={inputClass}
+                value={values.type}
+                onChange={(e) => update({ type: e.target.value === 'http' ? 'http' : 'stdio' })}
+              >
+                <option value="stdio">stdio (comando local)</option>
+                <option value="http">http (remoto)</option>
+              </select>
+            </Field>
+          </div>
+          {values.type === 'stdio' ? (
+            <>
+              <Field label="Comando">
+                <input
+                  className={`${inputClass} font-mono`}
+                  value={values.command}
+                  placeholder="npx"
+                  onChange={(e) => update({ command: e.target.value })}
+                />
+              </Field>
+              <Field label="Argumentos" help="Uno por línea.">
+                <CodeTextarea
+                  ariaLabel="Argumentos"
+                  value={values.args}
+                  onChange={(args) => update({ args })}
+                  placeholder={'-y\n@modelcontextprotocol/server-github'}
+                  minRows={3}
+                />
+              </Field>
+              <Field
+              label="Variables de entorno"
+              help={
+                <>
+                  <code>CLAVE=valor</code>, una por línea. Se guardan en <code>.mcp.json</code>, que se versiona: usa{' '}
+                  <code>{'${VAR}'}</code> para secretos.
+                </>
+              }
             >
-              <option value="stdio">stdio (comando local)</option>
-              <option value="http">http (remoto)</option>
-            </select>
-          </Field>
+                <CodeTextarea
+                  ariaLabel="Variables de entorno"
+                  value={values.env}
+                  onChange={(env) => update({ env })}
+                  placeholder="GITHUB_TOKEN=${GITHUB_TOKEN}"
+                  minRows={3}
+                />
+              </Field>
+            </>
+          ) : (
+            <>
+              <Field label="URL">
+                <input
+                  className={`${inputClass} font-mono`}
+                  value={values.url}
+                  placeholder="https://…/mcp"
+                  onChange={(e) => update({ url: e.target.value })}
+                />
+              </Field>
+              <Field
+                label="Cabeceras"
+                help={
+                  <>
+                    <code>Nombre: valor</code>, una por línea. Para secretos, usa <code>{'${VAR}'}</code>.
+                  </>
+                }
+              >
+                <CodeTextarea
+                  ariaLabel="Cabeceras"
+                  value={values.headers}
+                  onChange={(headers) => update({ headers })}
+                  placeholder="Authorization: Bearer ${API_TOKEN}"
+                  minRows={3}
+                />
+              </Field>
+            </>
+          )}
+          <ErrorList errors={errors} />
         </div>
-        {values.type === 'stdio' ? (
-          <>
-            <Field label="Comando">
-              <input
-                className={inputClass}
-                value={values.command}
-                placeholder="npx"
-                onChange={(e) => update({ command: e.target.value })}
-              />
-            </Field>
-            <Field label="Argumentos" help="Uno por línea.">
-              <CodeTextarea
-                ariaLabel="Argumentos"
-                value={values.args}
-                onChange={(args) => update({ args })}
-                placeholder={'-y\n@modelcontextprotocol/server-github'}
-                minRows={3}
-              />
-            </Field>
-            <Field label="Variables de entorno" help="CLAVE=valor, una por línea. Se guardan en .mcp.json, que se versiona: usa ${VAR} para secretos.">
-              <CodeTextarea
-                ariaLabel="Variables de entorno"
-                value={values.env}
-                onChange={(env) => update({ env })}
-                placeholder="GITHUB_TOKEN=${GITHUB_TOKEN}"
-                minRows={3}
-              />
-            </Field>
-          </>
-        ) : (
-          <>
-            <Field label="URL">
-              <input
-                className={inputClass}
-                value={values.url}
-                placeholder="https://…/mcp"
-                onChange={(e) => update({ url: e.target.value })}
-              />
-            </Field>
-            <Field label="Cabeceras" help="Nombre: valor, una por línea. Para secretos, usa ${VAR}.">
-              <CodeTextarea
-                ariaLabel="Cabeceras"
-                value={values.headers}
-                onChange={(headers) => update({ headers })}
-                placeholder="Authorization: Bearer ${API_TOKEN}"
-                minRows={3}
-              />
-            </Field>
-          </>
-        )}
-        <ErrorList errors={errors} />
-        <div className="flex justify-end gap-2 border-t border-line pt-4">
+        <div className="flex justify-end gap-2 border-t border-line px-5 py-3.5">
           <button type="button" className={buttonClass.ghost} onClick={onClose}>
             Cancelar
           </button>

@@ -5,7 +5,7 @@ import { apiFor, errorMessage } from '@renderer/lib/api'
 import { findAgent, recordKey } from '@renderer/lib/machines'
 import { isAlive } from '@renderer/lib/format'
 import { buttonClass, cardClass } from '../settings/ui'
-import { Modal } from './Modal'
+import { Modal, modalBody } from './Modal'
 
 type StatusState =
   | { phase: 'idle' }
@@ -80,11 +80,11 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
   return (
     <Modal
       title={`Eliminar "${record.title}"`}
-      subtitle={worktreePath ?? undefined}
+      subtitle={worktreePath === null ? undefined : <span className="font-mono">{worktreePath}</span>}
       onClose={closeDelete}
       width="w-[520px]"
     >
-      <div className="flex flex-col gap-4 px-5 py-5 text-muted">
+      <div className={`flex flex-col gap-4 px-5 py-5 text-muted ${modalBody}`}>
         <p>Eliminar &quot;{record.title}&quot; de Orquesta. Su conversación sigue en Claude Code.</p>
         {alive && (
           <p className={`px-3.5 py-2.5 ${cardClass}`}>
@@ -150,7 +150,8 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
               </div>
             )}
             <span className="text-[11px] text-dim">
-              La rama{ready?.branch ? ` ${ready.branch}` : ''} se conserva: solo se borra la carpeta del worktree.
+              La rama{ready?.branch ? <> <span className="font-mono">{ready.branch}</span></> : ''} se conserva: solo se
+              borra la carpeta del worktree.
             </span>
           </div>
         )}

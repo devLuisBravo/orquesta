@@ -4,7 +4,7 @@ import { useStore } from '@renderer/state/store'
 import { errorMessage } from '@renderer/lib/api'
 import { spaceKey } from '@renderer/lib/machines'
 import { buttonClass, inputClass } from '../settings/ui'
-import { Modal } from './Modal'
+import { Modal, modalBody, modalForm } from './Modal'
 
 const fieldClass = inputClass
 
@@ -38,12 +38,13 @@ export function NewProjectDialog({ onClose }: { onClose(): void }): React.JSX.El
   return (
     <Modal title="Nuevo repositorio" subtitle={`En ${space.name}`} onClose={onClose} width="w-[420px]">
       <form
+        className={modalForm}
         onSubmit={(e) => {
           e.preventDefault()
           void submit()
         }}
       >
-        <div className="flex flex-col gap-2.5 px-5 py-5">
+        <div className={`flex flex-col gap-2.5 px-5 py-5 ${modalBody}`}>
           <label className="flex flex-col gap-1.5">
             <span className="text-[11px] text-muted">Nombre de la carpeta</span>
             <input
@@ -59,7 +60,7 @@ export function NewProjectDialog({ onClose }: { onClose(): void }): React.JSX.El
               spellCheck={false}
             />
           </label>
-          <p className="truncate text-[11px] text-dim select-text" title={`${base}${trimmed}`}>
+          <p className="truncate font-mono text-[11px] text-dim select-text" title={`${base}${trimmed}`}>
             {base}
             <span className="text-muted">{trimmed || '…'}</span>
           </p>

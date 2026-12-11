@@ -286,7 +286,7 @@ function StopRow(): React.JSX.Element {
     <div className="flex flex-col gap-1.5">
       <SettingRow
         title="Parar este equipo"
-        help="Cerrar la ventana no para los agentes: siguen en segundo plano. Esto cierra el anfitrión, sus agentes y servidores (quedan «de la última vez» para reanudarlos) y sale de Orquesta. Hazlo antes de bajar de versión."
+        tip="Cerrar la ventana no para los agentes: siguen en segundo plano. Esto cierra el anfitrión, sus agentes y servidores (quedan «de la última vez» para reanudarlos) y sale de Orquesta. Hazlo antes de bajar de versión."
       >
         <button type="button" className={buttonClass.danger} disabled={stopping} onClick={() => void stop()}>
           {stopping ? 'Parando…' : 'Parar este equipo'}

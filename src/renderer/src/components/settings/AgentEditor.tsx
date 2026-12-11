@@ -127,7 +127,9 @@ function ParsedAgentForm(
   if (!props.snap.exists) {
     return (
       <div className="px-6 py-5">
-        <Notice tone="warn">{props.snap.relPath} ya no existe.</Notice>
+        <Notice tone="warn">
+          <code>{props.snap.relPath}</code> ya no existe.
+        </Notice>
       </div>
     )
   }
@@ -238,7 +240,14 @@ function AgentForm({
           {isNew && <Notice>Agente nuevo: revisa los campos y guarda para crearlo.</Notice>}
           <Card title="Identidad" help="Cómo se llama, dónde vive y cuándo se usa.">
             <div className="grid grid-cols-2 gap-4">
-              <Field label="Nombre" help="Lo que usa --agent y el orquestador para llamarlo. Sin «:».">
+              <Field
+                label="Nombre"
+                help={
+                  <>
+                    Lo que usa <code>--agent</code> y el orquestador para llamarlo. Sin «:».
+                  </>
+                }
+              >
                 <input
                   className={inputClass}
                   value={values.name}
@@ -248,7 +257,7 @@ function AgentForm({
               </Field>
               {fixedFile ? (
                 <Field label="Archivo">
-                  <input className={inputClass} value={`.claude/agents/${fixedFile}.md`} disabled />
+                  <input className={`${inputClass} font-mono`} value={`.claude/agents/${fixedFile}.md`} disabled />
                 </Field>
               ) : (
                 <Field
@@ -256,16 +265,16 @@ function AgentForm({
                   help={isNew && !fileTouched ? 'Sale del nombre; puedes cambiarlo.' : 'Si lo cambias, el archivo se renombra.'}
                 >
                   <div className="flex items-center gap-1">
-                    <span className="shrink-0 text-dim">.claude/agents/</span>
+                    <span className="shrink-0 font-mono text-dim">.claude/agents/</span>
                     <input
-                      className={inputClass}
+                      className={`${inputClass} font-mono`}
                       value={file}
                       onChange={(e) => {
                         setFileTouched(true)
                         setFileName(e.target.value)
                       }}
                     />
-                    <span className="shrink-0 text-dim">.md</span>
+                    <span className="shrink-0 font-mono text-dim">.md</span>
                   </div>
                 </Field>
               )}

@@ -45,7 +45,7 @@ function HistoryCard({
               title={record.worktree ? `${where}\n${record.worktree.path}` : where}
             >
               <BranchIcon className="size-3 shrink-0" />
-              <span className="truncate">{where}</span>
+              <span className={`truncate ${record.branch ? 'font-mono' : ''}`}>{where}</span>
             </span>
           )}
           <span className="ml-auto shrink-0" title="Creado">

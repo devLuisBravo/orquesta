@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { APP_SETTINGS_LABELS, APP_SETTINGS_SECTIONS, appSettingsSubtitle, type AppSettingsSummary } from './appSettings'
+import {
+  APP_SETTINGS_LABELS,
+  APP_SETTINGS_SECTIONS,
+  appSettingsAlert,
+  type AppSettingsSummary
+} from './appSettings'
 
 const base: AppSettingsSummary = {
-  appVersion: '1.0.7',
-  orchestrate: true,
   agentsDirty: false,
-  soundEnabled: false,
-  theme: 'dark',
   accounts: '2 de 3 con sesión',
   accountsWarn: false
 }
@@ -24,43 +25,16 @@ describe('secciones de los ajustes de la app', () => {
   })
 })
 
-describe('appSettingsSubtitle: Máquinas', () => {
-  it('este equipo y sus dispositivos', () => {
-    expect(appSettingsSubtitle('machines', base)).toEqual({ text: 'Este equipo y dispositivos', tone: 'normal' })
-  })
-})
-
-describe('appSettingsSubtitle', () => {
-  it('General: la versión', () => {
-    expect(appSettingsSubtitle('general', base)).toEqual({ text: 'Versión 1.0.7', tone: 'normal' })
-    expect(appSettingsSubtitle('general', { ...base, appVersion: null }).text).toBe('Versiones y actualizaciones')
+describe('appSettingsAlert', () => {
+  it('sin nada pendiente, ninguna sección avisa', () => {
+    for (const section of APP_SETTINGS_SECTIONS) expect(appSettingsAlert(section, base)).toBeNull()
   })
 
-  it('Nuevos agentes: orquestador o cambios sin guardar', () => {
-    expect(appSettingsSubtitle('agents', base).text).toBe('Con orquestador')
-    expect(appSettingsSubtitle('agents', { ...base, orchestrate: false }).text).toBe('Sin orquestador')
-    expect(appSettingsSubtitle('agents', { ...base, agentsDirty: true })).toEqual({
-      text: 'Cambios sin guardar',
-      tone: 'warn'
-    })
+  it('Nuevos agentes: cambios sin guardar', () => {
+    expect(appSettingsAlert('agents', { ...base, agentsDirty: true })).toBe('Cambios sin guardar')
   })
 
-  it('Cuentas: cuántas tienen sesión; aviso si ninguna', () => {
-    expect(appSettingsSubtitle('accounts', base)).toEqual({ text: '2 de 3 con sesión', tone: 'normal' })
-    expect(appSettingsSubtitle('accounts', { ...base, accounts: 'Sin sesión', accountsWarn: true })).toEqual({
-      text: 'Sin sesión',
-      tone: 'warn'
-    })
-  })
-
-  it('Sonido y tema', () => {
-    expect(appSettingsSubtitle('sound', base).text).toBe('Silenciado · Oscuro')
-    expect(appSettingsSubtitle('sound', { ...base, soundEnabled: true, theme: 'system' }).text).toBe(
-      'Con sonido · Sistema'
-    )
-  })
-
-  it('Atajos', () => {
-    expect(appSettingsSubtitle('shortcuts', base).text).toBe('Teclado')
+  it('Cuentas: ninguna con sesión', () => {
+    expect(appSettingsAlert('accounts', { ...base, accounts: 'Sin sesión', accountsWarn: true })).toBe('Sin sesión')
   })
 })

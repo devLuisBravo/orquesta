@@ -25,7 +25,7 @@ import { hasSession, newAgentAccount, planLabel } from '@renderer/lib/account'
 import { BranchIcon, ChevronIcon } from '../icons'
 import { ColorSwatches } from '../AgentColorPicker'
 import { buttonClass, cardClass, inputClass } from '../settings/ui'
-import { Modal } from './Modal'
+import { Modal, modalBody, modalForm } from './Modal'
 
 const CUSTOM_MODEL = '__custom__'
 
@@ -51,13 +51,16 @@ function KindOption({
   disabled,
   onSelect,
   title,
-  hint
+  hint,
+  hintTitle
 }: {
   checked: boolean
   disabled?: boolean
   onSelect(): void
   title: string
-  hint: string
+  hint: React.ReactNode
+  /** El texto de `hint` (tooltip si se corta). */
+  hintTitle: string
 }): React.JSX.Element {
   return (
     <label
@@ -77,7 +80,7 @@ function KindOption({
       />
       <span className="flex min-w-0 flex-col">
         <span className="text-fg">{title}</span>
-        <span className="truncate text-[11px] text-dim" title={hint}>
+        <span className="truncate text-[11px] text-dim" title={hintTitle}>
           {hint}
         </span>
       </span>
@@ -223,14 +226,23 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
   const base = inspection?.worktreeBase
 
   return (
-    <Modal title="Nuevo agente" subtitle={`${projectName} · ${projectPath}`} onClose={closeNewAgent}>
+    <Modal
+      title="Nuevo agente"
+      subtitle={
+        <>
+          {projectName} · <span className="font-mono">{projectPath}</span>
+        </>
+      }
+      onClose={closeNewAgent}
+    >
       <form
+        className={modalForm}
         onSubmit={(e) => {
           e.preventDefault()
           void launch()
         }}
       >
-        <div className="flex flex-col gap-5 px-5 py-5">
+        <div className={`flex flex-col gap-5 px-5 py-5 ${modalBody}`}>
           <Field label="Título">
             <input
               autoFocus
@@ -302,6 +314,15 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                     onSelect={() => setKind('orchestrator')}
                     title="Orquestador"
                     hint={
+                      inspection.orchestrator ? (
+                        <code>--agent {inspection.orchestrator.agentName}</code>
+                      ) : (
+                        <>
+                          Sin <code>.claude/agents/orquestador.md</code>
+                        </>
+                      )
+                    }
+                    hintTitle={
                       inspection.orchestrator
                         ? `--agent ${inspection.orchestrator.agentName}`
                         : 'Sin .claude/agents/orquestador.md'
@@ -312,6 +333,7 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                     onSelect={() => setKind('claude')}
                     title="Claude normal"
                     hint="Sesión estándar"
+                    hintTitle="Sesión estándar"
                   />
                 </div>
               </div>
@@ -366,20 +388,22 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                   >
                     <div className="flex items-center gap-1.5">
                       <BranchIcon className="size-3 shrink-0" />
-                      <span className="truncate text-fg">{worktreeBranch(slug)}</span>
-                      <span className="truncate text-dim">en .claude/worktrees/{slug}</span>
+                      <span className="truncate font-mono text-fg">{worktreeBranch(slug)}</span>
+                      <span className="truncate text-dim">
+                        en <code>.claude/worktrees/{slug}</code>
+                      </span>
                     </div>
                     {base && (
                       <div>
-                        Rama base: <span className="text-fg">{base.ref ?? 'HEAD'}</span>{' '}
+                        Rama base: <span className="font-mono text-fg">{base.ref ?? 'HEAD'}</span>{' '}
                         <span className="text-dim">
-                          (worktree.baseRef = {base.mode}, {BASE_SOURCE_LABELS[base.modeSource]})
+                          (<code>worktree.baseRef = {base.mode}</code>, {BASE_SOURCE_LABELS[base.modeSource]})
                         </span>
                       </div>
                     )}
                     {base?.fellBackToLocal && (
                       <div className="text-warn">
-                        No se pudo resolver origin/HEAD: saldrá de la rama local actual.
+                        No se pudo resolver <code>origin/HEAD</code>: saldrá de la rama local actual.
                       </div>
                     )}
                   </div>
@@ -435,7 +459,7 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                       <div className="col-span-2">
                         <Field label="ID del modelo">
                           <input
-                            className={fieldClass}
+                            className={`${fieldClass} font-mono`}
                             value={customModel}
                             onChange={(e) => setCustomModel(e.target.value)}
                             placeholder="p. ej. claude-opus-5-5"

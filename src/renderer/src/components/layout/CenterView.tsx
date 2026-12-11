@@ -192,16 +192,16 @@ Clic para renombrar`}
       {record.branch && (
         <span className="hidden min-w-0 items-center gap-1 text-[11px] text-dim @md:flex" title={record.branch}>
           <BranchIcon className="size-3 shrink-0" />
-          <span className="truncate">{record.branch}</span>
+          <span className="truncate font-mono">{record.branch}</span>
         </span>
       )}
       {runtime.model && (
-        <span className="hidden min-w-0 truncate text-[11px] text-dim @lg:inline" title={runtime.model}>
+        <span className="hidden min-w-0 truncate font-mono text-[11px] text-dim @lg:inline" title={runtime.model}>
           {runtime.model}
         </span>
       )}
       {runtime.contextPercent !== null && (
-        <span className="hidden shrink-0 text-[11px] text-dim @xs:inline" title={CONTEXT_TOOLTIP}>
+        <span className="hidden shrink-0 text-[11px] text-dim tabular-nums @xs:inline" title={CONTEXT_TOOLTIP}>
           ctx {Math.round(clampPercent(runtime.contextPercent))}%
         </span>
       )}

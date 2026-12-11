@@ -14,7 +14,7 @@ import {
 import { scopeFileName } from '@renderer/lib/settings/sections'
 import { useSettingsStore } from '@renderer/state/settingsStore'
 import { PlusIcon } from '../icons'
-import { Modal } from '../dialogs/Modal'
+import { Modal, modalBody, modalForm } from '../dialogs/Modal'
 import { CodeTextarea } from './CodeTextarea'
 import { PauseIcon, PencilIcon, PlayIcon, TrashIcon } from './icons'
 import { SCOPE_OPTIONS } from './LimitsSection'
@@ -69,11 +69,13 @@ export function HooksSection({
           <Notice>Los hooks de Orquesta no aparecen aquí: van aparte, en la sesión, y no tocan los archivos del repo.</Notice>
           {settingsError && (
             <Notice tone="error">
-              {file}: {settingsError} Corrígelo en la vista «JSON / texto crudo».
+              <code>{file}</code>: {settingsError} Corrígelo en la vista «JSON / texto crudo».
             </Notice>
           )}
           <div className="flex items-center gap-2">
-            <span className="section-label flex-1">Activos en {file}</span>
+            <span className="section-label flex-1">
+              Activos en <span className="font-mono normal-case tracking-normal">{file}</span>
+            </span>
             <button
               type="button"
               className={smallButton}
@@ -97,7 +99,10 @@ export function HooksSection({
                       key={`${entry.groupIndex}-${entry.hookIndex}`}
                       className="flex items-center gap-3 border-b border-line/70 px-4 py-2 last:border-b-0 hover:bg-hover/50"
                     >
-                      <span className="w-28 shrink-0 truncate text-[11px] text-dim" title={entry.matcher}>
+                      <span
+                        className={`w-28 shrink-0 truncate text-[11px] text-dim ${entry.matcher ? 'font-mono' : ''}`}
+                        title={entry.matcher}
+                      >
                         {entry.matcher || 'todos'}
                       </span>
                       <span className="min-w-0 flex-1 truncate font-mono text-fg select-text" title={hookSummary(entry.hook)}>
@@ -166,7 +171,9 @@ export function HooksSection({
                   <span className="w-36 shrink-0 truncate text-[11px] text-dim">
                     {d.event} · {d.scope === 'shared' ? 'compartido' : 'solo yo'}
                   </span>
-                  <span className="w-24 shrink-0 truncate text-[11px] text-dim">{d.matcher || 'todos'}</span>
+                  <span className={`w-24 shrink-0 truncate text-[11px] text-dim ${d.matcher ? 'font-mono' : ''}`}>
+                    {d.matcher || 'todos'}
+                  </span>
                   <span className="min-w-0 flex-1 truncate font-mono text-muted select-text">{hookSummary(d.hook)}</span>
                   <button
                     type="button"
@@ -258,67 +265,69 @@ function HookFormDialog({
   return (
     <Modal
       title={editing ? 'Editar hook' : 'Nuevo hook'}
-      subtitle={`.claude/${scopeFileName(editing?.scope ?? scope)}`}
+      subtitle={<span className="font-mono">.claude/{scopeFileName(editing?.scope ?? scope)}</span>}
       onClose={onClose}
       width="w-[560px]"
     >
       <form
-        className="flex flex-col gap-4 px-5 py-5"
+        className={modalForm}
         onSubmit={(e) => {
           e.preventDefault()
           void submit()
         }}
       >
-        <div className="grid grid-cols-2 gap-4">
-          <Field label="Evento">
-            <select
-              className={inputClass}
-              value={values.event}
-              disabled={editing !== null}
-              onChange={(e) => update({ event: e.target.value })}
-            >
-              {HOOK_EVENT_NAMES.map((ev) => (
-                <option key={ev} value={ev}>
-                  {ev}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Matcher" help="Herramienta o patrón (Edit|Write). Vacío = todos.">
-            <input
-              className={inputClass}
-              value={values.matcher}
-              placeholder="Edit|Write"
-              onChange={(e) => update({ matcher: e.target.value })}
+        <div className={`flex flex-col gap-4 px-5 py-5 ${modalBody}`}>
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Evento">
+              <select
+                className={inputClass}
+                value={values.event}
+                disabled={editing !== null}
+                onChange={(e) => update({ event: e.target.value })}
+              >
+                {HOOK_EVENT_NAMES.map((ev) => (
+                  <option key={ev} value={ev}>
+                    {ev}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Matcher" help="Herramienta o patrón (Edit|Write). Vacío = todos.">
+              <input
+                className={`${inputClass} font-mono`}
+                value={values.matcher}
+                placeholder="Edit|Write"
+                onChange={(e) => update({ matcher: e.target.value })}
+              />
+            </Field>
+          </div>
+          <Field label="Comando" help="Se ejecuta en la shell; recibe el evento en JSON por la entrada estándar.">
+            <CodeTextarea
+              ariaLabel="Comando"
+              value={values.command}
+              onChange={(command) => update({ command })}
+              minRows={3}
             />
           </Field>
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Timeout (segundos)" help="Vacío = el de Claude Code.">
+              <input
+                type="number"
+                min={1}
+                step={1}
+                className={inputClass}
+                value={values.timeout}
+                onChange={(e) => update({ timeout: e.target.value })}
+              />
+            </Field>
+            <label className="flex items-center gap-2 self-center text-muted">
+              <input type="checkbox" checked={values.async} onChange={(e) => update({ async: e.target.checked })} />
+              async (no espera a que termine)
+            </label>
+          </div>
+          <ErrorList errors={errors} />
         </div>
-        <Field label="Comando" help="Se ejecuta en la shell; recibe el evento en JSON por la entrada estándar.">
-          <CodeTextarea
-            ariaLabel="Comando"
-            value={values.command}
-            onChange={(command) => update({ command })}
-            minRows={3}
-          />
-        </Field>
-        <div className="grid grid-cols-2 gap-4">
-          <Field label="Timeout (segundos)" help="Vacío = el de Claude Code.">
-            <input
-              type="number"
-              min={1}
-              step={1}
-              className={inputClass}
-              value={values.timeout}
-              onChange={(e) => update({ timeout: e.target.value })}
-            />
-          </Field>
-          <label className="flex items-center gap-2 self-center text-muted">
-            <input type="checkbox" checked={values.async} onChange={(e) => update({ async: e.target.checked })} />
-            async (no espera a que termine)
-          </label>
-        </div>
-        <ErrorList errors={errors} />
-        <div className="flex justify-end gap-2 border-t border-line pt-4">
+        <div className="flex justify-end gap-2 border-t border-line px-5 py-3.5">
           <button type="button" className={buttonClass.ghost} onClick={onClose}>
             Cancelar
           </button>

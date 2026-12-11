@@ -172,7 +172,7 @@ export function AgentCard({
             {record.branch && (
               <span className="flex min-w-0 items-center gap-1" title={record.branch}>
                 <BranchIcon className="size-3 shrink-0" />
-                <span className="truncate">{record.branch}</span>
+                <span className="truncate font-mono">{record.branch}</span>
               </span>
             )}
             {account && <AccountChip name={account.name} size="xs" title={account.title} className="ml-auto" />}
@@ -182,13 +182,13 @@ export function AgentCard({
           {showModelRow && (
             <span className="mt-1.5 flex items-center gap-2 pl-4 text-[11px] text-dim">
               {runtime.model && (
-                <span className="min-w-0 truncate text-muted" title={runtime.model}>
+                <span className="min-w-0 truncate font-mono text-muted" title={runtime.model}>
                   {runtime.model}
                 </span>
               )}
               <EffortBars level={effort} showLabel />
               {runtime.tokens && (
-                <span className="ml-auto shrink-0 text-muted" title={tokensTooltip(runtime.tokens)}>
+                <span className="ml-auto shrink-0 text-muted tabular-nums" title={tokensTooltip(runtime.tokens)}>
                   {formatTokens(visibleTokens(runtime.tokens), 'tokens')}
                 </span>
               )}

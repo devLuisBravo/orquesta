@@ -90,7 +90,14 @@ export function AgentDefaultsSection({ draft }: { draft: AgentDefaultsDraft }): 
 
         <Card title="Agente" help="Modelo, esfuerzo, permisos y aislamiento.">
           <div className="grid grid-cols-2 gap-4">
-            <FieldGroup label="Modelo" help="El modelo del agente (--model).">
+            <FieldGroup
+              label="Modelo"
+              help={
+                <>
+                  El modelo del agente (<code>--model</code>).
+                </>
+              }
+            >
               <ModelPicker
                 ariaLabel="Modelo"
                 aliases={MODEL_ALIASES}
@@ -99,7 +106,14 @@ export function AgentDefaultsSection({ draft }: { draft: AgentDefaultsDraft }): 
                 defaultLabel="El de Claude Code"
               />
             </FieldGroup>
-            <Field label="Esfuerzo" help="Cuánto piensa antes de responder (--effort).">
+            <Field
+              label="Esfuerzo"
+              help={
+                <>
+                  Cuánto piensa antes de responder (<code>--effort</code>).
+                </>
+              }
+            >
               <EffortSelect
                 value={form.effort}
                 onChange={(effort) => update({ effort: effort as EffortLevel | '' })}
@@ -108,7 +122,14 @@ export function AgentDefaultsSection({ draft }: { draft: AgentDefaultsDraft }): 
             </Field>
           </div>
 
-          <Field label="Permisos" help="Cómo pide permiso antes de actuar (--permission-mode).">
+          <Field
+            label="Permisos"
+            help={
+              <>
+                Cómo pide permiso antes de actuar (<code>--permission-mode</code>).
+              </>
+            }
+          >
             <select
               className={inputClass}
               value={form.permissionMode}
@@ -166,13 +187,20 @@ export function AgentDefaultsSection({ draft }: { draft: AgentDefaultsDraft }): 
               <span className="text-fg">Modo orquestador</span>
               <span className="text-[11px] leading-snug text-dim">
                 El agente reparte el trabajo entre subagentes con estas instrucciones. Con el orquestador del repo
-                (--agent), mandan las suyas.
+                (<code>--agent</code>), mandan las suyas.
               </span>
             </span>
           </label>
 
           <fieldset disabled={!form.orchestrate} className="flex flex-col gap-4 p-4 disabled:opacity-50">
-            <Field label="Instrucciones" help="Se añaden al prompt de sistema del agente (--append-system-prompt).">
+            <Field
+              label="Instrucciones"
+              help={
+                <>
+                  Se añaden al prompt de sistema del agente (<code>--append-system-prompt</code>).
+                </>
+              }
+            >
               <CodeTextarea
                 ariaLabel="Instrucciones del orquestador"
                 value={form.instructions}

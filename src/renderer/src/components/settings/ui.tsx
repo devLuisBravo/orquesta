@@ -138,7 +138,8 @@ export function SectionHeader({
 }): React.JSX.Element {
   return (
     <div className={`relative flex flex-wrap items-center gap-x-4 gap-y-3 px-6 py-4 ${headerGradient}`}>
-      <div className="min-w-[16rem] flex-1">
+      {/* Base `auto`: si el subtítulo no cabe junto a los controles, estos bajan a otra fila antes de cortarlo. */}
+      <div className="min-w-[16rem] flex-[1_1_auto]">
         <h2 className="text-[14px] font-medium tracking-wide text-fg">{title}</h2>
         {subtitle && <div className="mt-1 truncate text-[11px] text-dim select-text">{subtitle}</div>}
       </div>
@@ -334,7 +335,7 @@ export function ModelPicker({
       {!known && (
         <input
           aria-label={`${ariaLabel}: ID del modelo`}
-          className={inputClass}
+          className={`${inputClass} font-mono`}
           value={value}
           placeholder="claude-…"
           onChange={(e) => onChange(e.target.value)}

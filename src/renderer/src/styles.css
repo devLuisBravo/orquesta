@@ -1,6 +1,9 @@
 @import 'tailwindcss';
 
 @theme {
+  /* Interfaz en la sans del sistema; monoespaciada solo para lo que es código: terminales, rutas, ramas, comandos,
+     diffs y editores de archivos (`font-mono`, y `code`, `kbd`, `pre` por la base de Tailwind). */
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
 
   /* Superficies y texto */
@@ -113,7 +116,7 @@ body {
   overflow: hidden;
   background: var(--color-bg);
   color: var(--color-fg);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 12px;
   -webkit-font-smoothing: antialiased;
   user-select: none;
@@ -195,6 +198,14 @@ textarea {
     border-radius: 2px;
     background: var(--color-accent);
     box-shadow: 0 0 6px color-mix(in srgb, var(--color-accent) 60%, transparent);
+  }
+
+  /* Tooltip propio (`components/ui/Tooltip.tsx`): capa sobre todo, sin transiciones. */
+  .tooltip {
+    border: 1px solid color-mix(in srgb, var(--color-fg) 14%, transparent);
+    background: var(--color-hover);
+    color: var(--color-fg);
+    box-shadow: 0 6px 18px var(--shade);
   }
 
   /* Línea fina de acento que se desvanece hacia los lados (bajo la cabecera). */

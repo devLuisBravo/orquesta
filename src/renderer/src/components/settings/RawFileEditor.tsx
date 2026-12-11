@@ -70,7 +70,7 @@ function RawInner({
     <>
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-6 py-5">
         <div className="text-[11px] text-dim select-text">
-          {snap.relPath}
+          <span className="font-mono">{snap.relPath}</span>
           {!snap.exists && ' · no existe: se creará al guardar'}
         </div>
         <CodeTextarea

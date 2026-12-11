@@ -23,7 +23,14 @@ export function AgentsSection({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <SectionHeader title="Agentes" subtitle=".claude/agents/*.md · subagentes del proyecto">
+      <SectionHeader
+        title="Agentes"
+        subtitle={
+          <>
+            <span className="font-mono">.claude/agents/*.md</span> · subagentes del proyecto
+          </>
+        }
+      >
         <button type="button" className={smallButton} onClick={() => setSelected({ kind: 'new' })}>
           <span className="flex items-center gap-1">
             <PlusIcon className="h-3 w-3" /> Nuevo agente

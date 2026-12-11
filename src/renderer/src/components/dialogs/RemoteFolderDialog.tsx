@@ -4,7 +4,7 @@ import { useStore, type FolderPicker } from '@renderer/state/store'
 import { errorMessage, machineApi } from '@renderer/lib/api'
 import { spaceKey } from '@renderer/lib/machines'
 import { BranchIcon, FolderIcon } from '@renderer/components/icons'
-import { buttonClass, Modal } from './Modal'
+import { buttonClass, Modal, modalBody } from './Modal'
 
 /** Explorador de carpetas de otra máquina, abierto desde el store (`folderPicker`). */
 export function RemoteFolderDialog(): React.JSX.Element | null {
@@ -102,7 +102,7 @@ function FolderBrowserDialog({ picker }: { picker: FolderPicker }): React.JSX.El
 
   return (
     <Modal title={title} subtitle={subtitle} onClose={closeFolderPicker} width="w-[560px]">
-      <div className="flex flex-col gap-2.5 px-4 py-4">
+      <div className={`flex flex-col gap-2.5 px-4 py-4 ${modalBody}`}>
         <div className="flex items-center gap-2">
           <button
             type="button"

@@ -48,7 +48,15 @@ export function SkillsSection({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <SectionHeader title="Skills" subtitle=".claude/skills/<nombre>/SKILL.md · instrucciones que Claude carga cuando hacen falta">
+      <SectionHeader
+        title="Skills"
+        subtitle={
+          <>
+            <span className="font-mono">.claude/skills/&lt;nombre&gt;/SKILL.md</span> · instrucciones que Claude carga
+            cuando hacen falta
+          </>
+        }
+      >
         <button type="button" className={smallButton} onClick={() => setSelected({ kind: 'new' })}>
           <span className="flex items-center gap-1">
             <PlusIcon className="h-3 w-3" /> Nueva skill
@@ -143,7 +151,9 @@ function ParsedSkillForm(
   if (!props.snap.exists) {
     return (
       <div className="px-6 py-5">
-        <Notice tone="warn">{props.snap.relPath} ya no existe.</Notice>
+        <Notice tone="warn">
+          <code>{props.snap.relPath}</code> ya no existe.
+        </Notice>
       </div>
     )
   }
@@ -242,9 +252,12 @@ function SkillForm({
           <Card title="Skill" help="Nombre, carpeta y cuándo la carga Claude.">
             <Field
               label="Nombre"
-              help={`Minúsculas, números y guiones. Carpeta: .claude/skills/${values.name.trim() || '…'}/${
-                !isNew && values.name.trim() !== skill.dir ? ' (se renombra)' : ''
-              }`}
+              help={
+                <>
+                  Minúsculas, números y guiones. Carpeta: <code>.claude/skills/{values.name.trim() || '…'}/</code>
+                  {!isNew && values.name.trim() !== skill.dir ? ' (se renombra)' : ''}
+                </>
+              }
             >
               <input
                 className={inputClass}
@@ -262,7 +275,14 @@ function SkillForm({
               />
             </Field>
           </Card>
-          <Card title="Instrucciones" help="El contenido de SKILL.md.">
+          <Card
+            title="Instrucciones"
+            help={
+              <>
+                El contenido de <code>SKILL.md</code>.
+              </>
+            }
+          >
             <Field label="Instrucciones (cuerpo)">
               <CodeTextarea
                 ariaLabel="Instrucciones de la skill"
@@ -274,7 +294,8 @@ function SkillForm({
           </Card>
           {skill && !skill.onlySkillMd && (
             <p className="text-[11px] text-dim">
-              No se puede borrar desde aquí: la carpeta tiene más archivos que SKILL.md. Bórrala a mano si quieres.
+              No se puede borrar desde aquí: la carpeta tiene más archivos que <code>SKILL.md</code>. Bórrala a mano si
+              quieres.
             </p>
           )}
           <ErrorList errors={errors} />

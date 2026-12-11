@@ -17,7 +17,7 @@ function ChangeDiff({ change }: { change: ConfigFileChange }): React.JSX.Element
   return (
     <section className={`overflow-hidden ${cardClass}`}>
       <header className={`flex items-center gap-2 border-b border-line/70 px-3.5 py-2 ${headerGradient}`}>
-        <span className="min-w-0 flex-1 truncate text-fg select-text">{change.relPath}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-fg select-text">{change.relPath}</span>
         <span className="text-[11px] text-dim">{changeActionLabel(change.action)}</span>
         <span className="text-[11px] text-status-done">+{stats.added}</span>
         <span className="text-[11px] text-danger">−{stats.removed}</span>
@@ -68,11 +68,15 @@ export function SavePreviewDialog(): React.JSX.Element | null {
   return (
     <Modal
       title={save.title}
-      subtitle={preview && preview.changes.length > 0 ? preview.changes.map((c) => c.relPath).join(' · ') : undefined}
+      subtitle={
+        preview && preview.changes.length > 0 ? (
+          <span className="font-mono">{preview.changes.map((c) => c.relPath).join(' · ')}</span>
+        ) : undefined
+      }
       onClose={() => finishSave('cancelled')}
       width="w-[900px]"
     >
-      <div className="flex max-h-[62vh] flex-col gap-4 overflow-y-auto px-5 py-5">
+      <div className="flex max-h-[62vh] min-h-0 flex-col gap-4 overflow-y-auto px-5 py-5">
         {save.phase === 'previewing' && <span className="text-dim">Preparando la vista previa…</span>}
         {save.error && (
           <Notice tone="error">

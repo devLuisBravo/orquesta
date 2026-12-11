@@ -101,7 +101,7 @@ function LimitsForm({
     return (
       <div className="px-6 py-5">
         <Notice tone="error">
-          {snap.relPath}: {parsed.error} Corrígelo en la vista «JSON / texto crudo».
+          <code>{snap.relPath}</code>: {parsed.error} Corrígelo en la vista «JSON / texto crudo».
         </Notice>
       </div>
     )
@@ -127,7 +127,11 @@ function LimitsForm({
     <>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
         <div className="flex max-w-xl flex-col gap-6">
-          {!snap.exists && <Notice>{snap.relPath} no existe: se creará al guardar.</Notice>}
+          {!snap.exists && (
+            <Notice>
+              <code>{snap.relPath}</code> no existe: se creará al guardar.
+            </Notice>
+          )}
           <Card title="Subagentes" help="Cuántos, hasta qué profundidad y con qué modelo.">
             <NumberSetting
               label="Subagentes a la vez"

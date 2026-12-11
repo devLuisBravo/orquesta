@@ -273,7 +273,7 @@ export function PairCodeDialog({ onClose }: { onClose(): void }): React.JSX.Elem
           onKeyDown(e)
           e.stopPropagation()
         }}
-        className="floating flex w-[420px] max-w-[92vw] flex-col rounded-lg border border-line bg-panel outline-none"
+        className="floating flex max-h-[84vh] w-[420px] max-w-[92vw] flex-col rounded-lg border border-line bg-panel outline-none"
       >
         <div className="accent-hairline flex items-center gap-3 border-b border-line py-3 pr-2.5 pl-4">
           <h2 id={titleId} className="flex-1 truncate text-[13px] font-medium tracking-wide text-fg">
@@ -289,7 +289,7 @@ export function PairCodeDialog({ onClose }: { onClose(): void }): React.JSX.Elem
             <CloseIcon />
           </button>
         </div>
-        <div className="flex min-h-[120px] flex-col gap-2.5 px-4 py-4">{body}</div>
+        <div className="flex min-h-[120px] flex-col gap-2.5 overflow-y-auto px-4 py-4">{body}</div>
         <div className="flex items-center gap-2 border-t border-line px-4 py-2.5">{footer}</div>
       </div>
     </div>,

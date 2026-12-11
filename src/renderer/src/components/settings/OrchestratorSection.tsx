@@ -38,7 +38,12 @@ export function OrchestratorSection({
     <div className="flex min-h-0 flex-1 flex-col">
       <SectionHeader
         title="Orquestador"
-        subtitle={`.claude/agents/${ORCHESTRATOR_FILE}.md · el agente principal que planifica y reparte en subagentes`}
+        subtitle={
+          <>
+            <span className="font-mono">.claude/agents/{ORCHESTRATOR_FILE}.md</span> · el agente principal que planifica
+            y reparte en subagentes
+          </>
+        }
       />
       {exists ? (
         <>

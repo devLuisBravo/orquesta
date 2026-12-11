@@ -3,7 +3,7 @@ import { agentsOfProject, useStore } from '@renderer/state/store'
 import { useSettingsStore } from '@renderer/state/settingsStore'
 import { isAlive } from '@renderer/lib/format'
 import { agentKey, machineKey, type ProjectRef } from '@renderer/lib/machines'
-import { Modal } from '../dialogs/Modal'
+import { Modal, modalBody } from '../dialogs/Modal'
 import { buttonClass } from './ui'
 
 /**
@@ -37,7 +37,7 @@ function RestartAgentsContent({ project }: { project: ProjectRef }): React.JSX.E
 
   return (
     <Modal title="Reiniciar los agentes de este proyecto" onClose={() => !busy && close()} width="w-[460px]">
-      <div className="flex flex-col gap-4 px-5 py-5 text-muted">
+      <div className={`flex flex-col gap-4 px-5 py-5 text-muted ${modalBody}`}>
         <p>
           Algunos cambios solo se aplican al arrancar. Reinicia los agentes para que los vean: se cierran y se
           reanudan con la misma conversación.

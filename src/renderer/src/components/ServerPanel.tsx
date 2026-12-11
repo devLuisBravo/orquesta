@@ -82,7 +82,7 @@ function ServerItem({
         {runtime.port !== null && <span className="shrink-0 text-muted">:{runtime.port}</span>}
         <span className={`ml-auto shrink-0 text-[11px] ${style.text}`}>{style.label}</span>
       </div>
-      <div className="mt-0.5 truncate pl-4 text-[11px] text-dim" title={config.command}>
+      <div className="mt-0.5 truncate pl-4 font-mono text-[11px] text-dim" title={config.command}>
         {config.cwd ? `${config.cwd} · ` : ''}
         {config.command}
       </div>

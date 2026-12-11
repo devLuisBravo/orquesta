@@ -308,7 +308,8 @@ export function AccountWizard({
           )}
         </div>
         <p className="mt-2 text-[11px] leading-snug text-dim">
-          Las skills, el CLAUDE.md y los ajustes de cada repositorio valen para todas las cuentas que trabajen en él.
+          Las skills, el <code>CLAUDE.md</code> y los ajustes de cada repositorio valen para todas las cuentas que
+          trabajen en él.
         </p>
       </>
     )
