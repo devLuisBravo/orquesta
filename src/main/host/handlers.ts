@@ -109,6 +109,16 @@ export const HOST_STOP_UNAVAILABLE_MESSAGE = 'Este equipo no se puede parar desd
 export const AUTOSTART_UNAVAILABLE_MESSAGE = 'El arranque con el sistema no está disponible en este anfitrión.'
 export const MACHINE_RENAME_UNAVAILABLE_MESSAGE = 'El nombre de este equipo no se puede cambiar ahora.'
 export const MACHINE_ICON_UNAVAILABLE_MESSAGE = 'El icono de este equipo no se puede cambiar ahora.'
+export const CONFIG_LEVELS_UNAVAILABLE_MESSAGE = 'Los ajustes por nivel todavía no están disponibles en este equipo.'
+
+/**
+ * TODO(cascada, paso final de `docs/plan-cascada-ajustes.md`): los canales de niveles y cascada responden esto hasta
+ * que se cableen aquí y en `createHost.ts` con `config/levels.ts` (A) y `cascade/` y el store (B). El anfitrión aún no
+ * anuncia `CAP_CONFIG_LEVELS` en el `welcome` (`hostServer.ts`), así que la interfaz no los llama.
+ */
+const configLevelsUnavailable = (): never => {
+  throw new Error(CONFIG_LEVELS_UNAVAILABLE_MESSAGE)
+}
 
 const NOT_A_REPO_MESSAGE = 'Esa carpeta no es un repo de ninguno de tus spaces.'
 
@@ -376,6 +386,18 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
       config.apply(await requireRepo(store, projectPath), edit, baseHashes),
     [HOST_INVOKE.configWatch]: async (projectPath) =>
       configWatcher.watch(projectPath === null ? null : await requireRepo(store, projectPath)),
+
+    // Ajustes por nivel y cascada: sin cablear todavía (ver `configLevelsUnavailable`).
+    [HOST_INVOKE.configLevelOverview]: configLevelsUnavailable,
+    [HOST_INVOKE.configLevelRead]: configLevelsUnavailable,
+    [HOST_INVOKE.configLevelPreview]: configLevelsUnavailable,
+    [HOST_INVOKE.configLevelApply]: configLevelsUnavailable,
+    [HOST_INVOKE.configLevelWatch]: configLevelsUnavailable,
+    [HOST_INVOKE.cascadeView]: configLevelsUnavailable,
+    [HOST_INVOKE.cascadeSetOptOut]: configLevelsUnavailable,
+    [HOST_INVOKE.cascadeApproveMcp]: configLevelsUnavailable,
+    [HOST_INVOKE.agentDefaultsGetLevel]: configLevelsUnavailable,
+    [HOST_INVOKE.agentDefaultsSetLevel]: configLevelsUnavailable,
 
     [HOST_INVOKE.serversList]: () => servers.list(),
     [HOST_INVOKE.serverSave]: (input) => servers.save(input),

@@ -28,6 +28,13 @@ export const PROTOCOL = 1
 /** Versión más antigua con la que todavía se entiende. */
 export const MIN_PROTOCOL = 1
 
+/**
+ * Capacidad `config-levels` (`welcome.caps`): ajustes por nivel (equipo, space y repo) y su cascada, con los canales
+ * `config:level-*`, `cascade:*` y `agent-defaults:*-level` (`@shared/cascade`). Sin ella, la interfaz solo ofrece los
+ * ajustes del repo (`config:*`). Va por capacidad y no subiendo `PROTOCOL`: todo es aditivo.
+ */
+export const CAP_CONFIG_LEVELS = 'config-levels'
+
 /** Quién se conecta: la ventana de escritorio o (más adelante) la web móvil. */
 export type ClientKind = 'desktop' | 'web'
 
@@ -152,7 +159,7 @@ export interface WelcomeMessage {
   now: number
   /** Ámbito de esta conexión. */
   scope: ConnectionScope
-  /** Capacidades opcionales (aditivas). Hoy, ninguna. */
+  /** Capacidades opcionales (aditivas), p. ej. `CAP_CONFIG_LEVELS`. Un visor ignora las que no conoce. */
   caps: string[]
 }
 

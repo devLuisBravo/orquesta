@@ -444,6 +444,8 @@ export class MachineRouter {
     const platform: Platform | null = welcome?.platform ?? null
     const hostIcon = this.hostIconOf(entry)
     const remote = machine.remote
+    // Solo con alguna (aditivo: sin el campo, ninguna). Un anfitrión antiguo puede no mandar `caps` bien formado.
+    const caps = Array.isArray(welcome?.caps) ? welcome.caps.filter((c) => typeof c === 'string') : []
     return {
       machineId: machine.machineId,
       name: entry.renamed ?? machine.name,
@@ -456,6 +458,7 @@ export class MachineRouter {
       lastSeenAt: machine.lastSeenAt,
       hostVersion: welcome?.hostVersion ?? null,
       claudeVersion: welcome?.claudeVersion ?? null,
+      ...(caps.length > 0 ? { hostCaps: caps } : {}),
       collapsed: machine.collapsed,
       remote
     }

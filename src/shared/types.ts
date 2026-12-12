@@ -138,6 +138,28 @@ export interface AgentDefaults {
   summary: boolean
 }
 
+/** Los campos de `AgentDefaults`, en el orden del formulario (lo comprueba `cascade.test.ts`). */
+export const AGENT_DEFAULTS_KEYS = [
+  'model',
+  'effort',
+  'permissionMode',
+  'isolation',
+  'orchestrate',
+  'instructions',
+  'maxConcurrentSubagents',
+  'maxSpawnDepth',
+  'subagentModel',
+  'summary'
+] as const satisfies readonly (keyof AgentDefaults)[]
+export type AgentDefaultsKey = (typeof AGENT_DEFAULTS_KEYS)[number]
+
+/**
+ * «Nuevos agentes» de un space o un repo: solo los campos que ese nivel cambia (el resto se hereda). Los guarda
+ * `orquesta.json` por nivel; la fusión, en `resolveAgentDefaults` (`@shared/cascade`). `null` es un valor (= el de
+ * Claude Code), no «heredar»: para volver a heredar, el campo se quita.
+ */
+export type AgentDefaultsPatch = Partial<AgentDefaults>
+
 /** Lo que se añade al prompt de sistema para tener el resumen ejecutivo al terminar. */
 export const SUMMARY_INSTRUCTION = `Cuando termines y le devuelvas el turno al usuario, acaba siempre tu mensaje con una sola línea aparte que empiece por «Resumen:». En 2 o 3 frases cortas (entre 30 y 60 palabras) cuenta lo concreto: qué has hecho y con qué resultado (qué cambió, qué encontraste o qué falló) y qué necesitas ahora de él (una decisión, una prueba, una respuesta) o que no necesitas nada. Sin adornos ni generalidades: el usuario tiene TDAH, la leerá de un vistazo y tiene que poder contestar sin leer el resto del mensaje.`
 
@@ -506,6 +528,11 @@ export interface MachineInfo {
   /** Versiones de Orquesta y de `claude` en esa máquina (de su último `welcome`); null mientras no se sepan. */
   hostVersion: string | null
   claudeVersion: string | null
+  /**
+   * Capacidades opcionales de su anfitrión (`caps` de su último `welcome`, p. ej. `CAP_CONFIG_LEVELS`). Sin el campo,
+   * ninguna (o no se sabe todavía): la interfaz ofrece solo lo de siempre.
+   */
+  hostCaps?: string[]
   /** Plegada en la columna izquierda (`machines.json` del visor). */
   collapsed: boolean
   /** Lo guardado de una remota (`machines.json`, sin nada del token); null en la de esta ventana. */

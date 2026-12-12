@@ -24,6 +24,16 @@
 // por el mismo camino que las demás.
 
 import type {
+  AgentDefaultsChange,
+  AgentDefaultsView,
+  CascadeSection,
+  CascadeView,
+  ConfigLevel,
+  InheritingLevel,
+  LevelConfigOverview,
+  UpperLevel
+} from './cascade'
+import type {
   ConfigChangedEvent,
   ConfigEdit,
   ConfigFileRef,
@@ -195,6 +205,38 @@ export const HOST_INVOKE = {
   configApply: 'config:apply',
   /** Vigila los archivos de configuración de un proyecto (uno a la vez; null = ninguno). */
   configWatch: 'config:watch',
+  // Ajustes por nivel y cascada (`@shared/cascade`): los mismos archivos en el equipo, un space o un repo. El renderer
+  // manda el nivel (id del space o ruta del repo) y main resuelve la raíz. Solo con `CAP_CONFIG_LEVELS` en el
+  // `welcome`; un anfitrión anterior responde «Canal desconocido» y la interfaz se queda con `config:*` (el repo), que
+  // siguen siendo el nivel repo para los visores antiguos.
+  /** Qué archivos de configuración tiene ese nivel, con su resumen. */
+  configLevelOverview: 'config:level-overview',
+  configLevelRead: 'config:level-read',
+  /** Como `config:preview`, en ese nivel. Lo que el nivel no tiene (`CLAUDE.local.md` o «Solo yo» fuera del repo), error. */
+  configLevelPreview: 'config:level-preview',
+  /** Como `config:apply`, en ese nivel. */
+  configLevelApply: 'config:level-apply',
+  /**
+   * Vigila los archivos de un nivel y los de los niveles de encima (los cambios llegan en `config:changed` con
+   * `level`). Uno a la vez, compartido con `config:watch`: manda la última llamada; null = ninguno.
+   */
+  configLevelWatch: 'config:level-watch',
+  /** Lo heredado en ese nivel y de dónde sale cada cosa: la misma resolución que al lanzar un agente. */
+  cascadeView: 'cascade:view',
+  /** «No usar aquí» (true) o volver a usar (false) un elemento heredado en un space o un repo. Devuelve la vista nueva. */
+  cascadeSetOptOut: 'cascade:set-opt-out',
+  /**
+   * Aprueba un servidor MCP del equipo o de un space con la huella que se vio (si el archivo cambió desde entonces,
+   * falla). Solo los aprobados se pasan a los agentes. Devuelve la vista nueva.
+   */
+  cascadeApproveMcp: 'cascade:approve-mcp',
+  /** «Nuevos agentes» en ese nivel: lo propio, lo resuelto y de dónde sale cada campo. */
+  agentDefaultsGetLevel: 'agent-defaults:get-level',
+  /**
+   * Fija o quita (vuelve a heredar) campos de «Nuevos agentes» en ese nivel. En el equipo es `agentDefaults` de los
+   * ajustes del anfitrión, y quitar un campo lo devuelve al de fábrica.
+   */
+  agentDefaultsSetLevel: 'agent-defaults:set-level',
   /** Cuentas de Claude (sin rutas), la global, las fijadas por space y repo, y avisos. */
   accountsList: 'accounts:list',
   /** Vuelve a comprobar la sesión de todas las cuentas (`claude auth status` con la carpeta de cada una). */
@@ -560,6 +602,22 @@ export interface HostInvokeContract {
     result: ProjectConfigOverview
   }
   [HOST_INVOKE.configWatch]: { args: [projectPath: string | null]; result: void }
+  [HOST_INVOKE.configLevelOverview]: { args: [level: ConfigLevel]; result: LevelConfigOverview }
+  [HOST_INVOKE.configLevelRead]: { args: [level: ConfigLevel, ref: ConfigFileRef]; result: ConfigFileSnapshot }
+  [HOST_INVOKE.configLevelPreview]: { args: [level: ConfigLevel, edit: ConfigEdit]; result: ConfigPreview }
+  [HOST_INVOKE.configLevelApply]: {
+    args: [level: ConfigLevel, edit: ConfigEdit, baseHashes: Record<string, string | null>]
+    result: LevelConfigOverview
+  }
+  [HOST_INVOKE.configLevelWatch]: { args: [level: ConfigLevel | null]; result: void }
+  [HOST_INVOKE.cascadeView]: { args: [level: ConfigLevel]; result: CascadeView }
+  [HOST_INVOKE.cascadeSetOptOut]: {
+    args: [level: InheritingLevel, section: CascadeSection, name: string, off: boolean]
+    result: CascadeView
+  }
+  [HOST_INVOKE.cascadeApproveMcp]: { args: [level: UpperLevel, name: string, fingerprint: string]; result: CascadeView }
+  [HOST_INVOKE.agentDefaultsGetLevel]: { args: [level: ConfigLevel]; result: AgentDefaultsView }
+  [HOST_INVOKE.agentDefaultsSetLevel]: { args: [level: ConfigLevel, change: AgentDefaultsChange]; result: AgentDefaultsView }
   [HOST_INVOKE.accountsList]: { args: []; result: AccountsState }
   [HOST_INVOKE.accountsRefresh]: { args: []; result: AccountsState }
   [HOST_INVOKE.accountCreate]: { args: [name: string, cols: number, rows: number]; result: AccountCreateResult }
@@ -951,7 +1009,31 @@ export interface MachineApi {
   folders: OrquestaApi['folders']
   /** Sin `onFocusRequest`: es del visor (notificaciones del sistema). */
   agents: Omit<OrquestaApi['agents'], 'onFocusRequest'>
+  /** Ajustes del repo (el nivel repo, como siempre). Sus cambios, también los de otros niveles, en `onChanged`. */
   config: OrquestaApi['config']
+  /**
+   * Ajustes por nivel: equipo, space y repo (`@shared/cascade`). Solo si su anfitrión anuncia `CAP_CONFIG_LEVELS`
+   * (`hasConfigLevels(machine.hostCaps)`); si no, cada llamada falla con «Canal desconocido». Los cambios en disco
+   * llegan por `config.onChanged`, con `level`.
+   */
+  configLevels: {
+    overview(level: ConfigLevel): Promise<LevelConfigOverview>
+    read(level: ConfigLevel, ref: ConfigFileRef): Promise<ConfigFileSnapshot>
+    preview(level: ConfigLevel, edit: ConfigEdit): Promise<ConfigPreview>
+    apply(level: ConfigLevel, edit: ConfigEdit, baseHashes: Record<string, string | null>): Promise<LevelConfigOverview>
+    watch(level: ConfigLevel | null): Promise<void>
+  }
+  /** Lo heredado en cada nivel, «No usar aquí» y la aprobación de los MCP del equipo y de los spaces. */
+  cascade: {
+    view(level: ConfigLevel): Promise<CascadeView>
+    setOptOut(level: InheritingLevel, section: CascadeSection, name: string, off: boolean): Promise<CascadeView>
+    approveMcp(level: UpperLevel, name: string, fingerprint: string): Promise<CascadeView>
+  }
+  /** «Nuevos agentes» por nivel (equipo, space y repo). */
+  agentDefaults: {
+    get(level: ConfigLevel): Promise<AgentDefaultsView>
+    set(level: ConfigLevel, change: AgentDefaultsChange): Promise<AgentDefaultsView>
+  }
   servers: OrquestaApi['servers']
   procs: OrquestaApi['procs']
   /** Dispositivos emparejados con esa máquina (Ajustes → Máquinas, con su selector). */

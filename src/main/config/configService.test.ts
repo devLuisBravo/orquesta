@@ -398,7 +398,7 @@ describe('hooks', () => {
     expect(disabled).toEqual([
       {
         id: disabledId,
-        projectPath: repo,
+        level: { kind: 'repo', projectPath: repo },
         scope: 'shared',
         event: 'PreToolUse',
         matcher: 'Bash',

@@ -295,27 +295,61 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
   it('disabledHooks: opcional, se descartan uno a uno los no válidos y hacen ida y vuelta', async () => {
     const good: DisabledHook = {
       id: 'cccccccc-2222-4333-8444-555555555555',
-      projectPath: 'C:\\dev\\a',
+      level: { kind: 'repo', projectPath: 'C:\\dev\\a' },
       scope: 'local',
       event: 'PreToolUse',
       matcher: 'Bash',
       hook: { type: 'command', command: 'echo hola', extra: [1, { a: null }] },
       disabledAt: '2026-12-03T10:00:00.000Z'
     }
-    const bad = [{ ...good, id: 'no-uuid' }, { ...good, id: 'dddddddd-2222-4333-8444-555555555555', scope: 'user' }, 7]
-    const data = { version: 1, spaces: [], activeSpaceId: null, agents: [], disabledHooks: [good, ...bad] }
+    const ofSpace: DisabledHook = {
+      ...good,
+      id: 'eeeeeeee-2222-4333-8444-555555555555',
+      level: { kind: 'space', spaceId: 'ffffffff-2222-4333-8444-555555555555' },
+      scope: 'shared'
+    }
+    const bad = [
+      { ...good, id: 'no-uuid' },
+      { ...good, id: 'dddddddd-2222-4333-8444-555555555555', scope: 'user' },
+      { ...good, id: 'abababab-2222-4333-8444-555555555555', level: { kind: 'space', spaceId: 'no-uuid' } },
+      7
+    ]
+    const data = { version: 1, spaces: [], activeSpaceId: null, agents: [], disabledHooks: [good, ofSpace, ...bad] }
     await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(data), 'utf8')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const a = new AppStore(dir)
     await a.load()
     warn.mockRestore()
-    expect(a.getDisabledHooks()).toEqual([good])
+    expect(a.getDisabledHooks()).toEqual([good, ofSpace])
     a.setDisabledHooks([])
     await a.flush()
     const b = new AppStore(dir)
     await b.load()
     expect(b.getDisabledHooks()).toEqual([])
     expect(b.getSpacesState().spaces).toEqual([])
+  })
+
+  it('disabledHooks anteriores a los niveles (`projectPath`): pasan al nivel repo y se guardan así', async () => {
+    const legacy = {
+      id: 'cccccccc-2222-4333-8444-555555555555',
+      projectPath: 'C:\\dev\\a',
+      scope: 'local',
+      event: 'PreToolUse',
+      matcher: 'Bash',
+      hook: { type: 'command', command: 'echo hola' },
+      disabledAt: '2026-12-03T10:00:00.000Z'
+    }
+    const data = { version: 1, spaces: [], activeSpaceId: null, agents: [], disabledHooks: [legacy] }
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(data), 'utf8')
+    const a = new AppStore(dir)
+    await a.load()
+    const { projectPath, ...rest } = legacy
+    const migrated: DisabledHook = { ...rest, scope: 'local', level: { kind: 'repo', projectPath } }
+    expect(a.getDisabledHooks()).toEqual([migrated])
+    a.setDisabledHooks(a.getDisabledHooks())
+    await a.flush()
+    const saved = JSON.parse(await fs.readFile(join(dir, STORE_FILE), 'utf8')) as { disabledHooks: unknown[] }
+    expect(saved.disabledHooks).toEqual([migrated])
   })
 })
 

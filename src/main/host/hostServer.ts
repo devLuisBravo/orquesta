@@ -613,6 +613,7 @@ export class HostServer {
       claudeVersion: description.claudeVersion,
       now: Date.now(),
       scope,
+      // TODO(cascada): `[CAP_CONFIG_LEVELS]` cuando los canales de niveles estén cableados (ver `handlers.ts`).
       caps: []
     })
     this.countViewers()

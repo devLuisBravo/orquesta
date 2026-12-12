@@ -1,5 +1,8 @@
 // Fase 4: ajustes del proyecto. Tipos, constantes y plantillas compartidas (sin Node ni DOM).
 // Formatos comprobados en https://code.claude.com/docs (settings, env-vars, sub-agents, skills, hooks, mcp, memory).
+// Los mismos archivos existen en tres niveles (equipo, space y repo): ver `cascade.ts`.
+
+import type { ConfigLevel } from './cascade'
 
 /** Valor JSON (lo que se puede guardar en settings, `.mcp.json` o el frontmatter). */
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
@@ -82,7 +85,11 @@ export interface HookEntry {
 /** Hook desactivado: se quitó del archivo y su copia se guarda en `orquesta.json`. */
 export interface DisabledHook {
   id: string
-  projectPath: string
+  /**
+   * Nivel del settings del que se quitó. Los guardados antes de los niveles solo tenían `projectPath`: el store los
+   * migra a `{ kind: 'repo', projectPath }` al cargar.
+   */
+  level: ConfigLevel
   scope: SettingsScope
   event: string
   matcher: string
@@ -91,8 +98,11 @@ export interface DisabledHook {
   disabledAt: string
 }
 
-export interface ProjectConfigOverview {
-  projectPath: string
+/**
+ * Qué archivos de configuración hay en una raíz (repo, space o equipo), con su resumen. En el space y el equipo solo
+ * hay `CLAUDE.md` y el settings `shared` (`LEVEL_CLAUDE_MD_FILES` y `LEVEL_SETTINGS_SCOPES` de `cascade.ts`).
+ */
+export interface ConfigOverview {
   claudeMd: { file: ClaudeMdFile; exists: boolean }[]
   settings: { scope: SettingsScope; exists: boolean; error: string | null }[]
   /** `.claude/agents/orquestador.md`, si existe. */
@@ -102,7 +112,13 @@ export interface ProjectConfigOverview {
   skills: SkillSummary[]
   mcp: { exists: boolean; error: string | null; servers: McpServerSummary[] }
   hooks: HookEntry[]
+  /** Los desactivados de este nivel. */
   disabledHooks: DisabledHook[]
+}
+
+/** Resumen de un repo (`config:overview`). El de cualquier nivel es `LevelConfigOverview` (`cascade.ts`). */
+export interface ProjectConfigOverview extends ConfigOverview {
+  projectPath: string
 }
 
 // ── Cambios ──
@@ -196,8 +212,15 @@ export interface ConfigPreview {
 
 /** Archivos de configuración de un proyecto que cambiaron en disco (fuera de la app o por ella). */
 export interface ConfigChangedEvent {
+  /** El repo; '' si el cambio es del space o del equipo (un visor anterior a los niveles lo ignora). */
   projectPath: string
+  /** Relativas a la raíz del nivel. */
   relPaths: string[]
+  /**
+   * Nivel de los archivos que cambiaron (aditivo: un anfitrión anterior no lo manda y entonces es el repo
+   * `projectPath`). Con `config:level-watch` llegan también los de los niveles de encima del vigilado.
+   */
+  level?: ConfigLevel
 }
 
 // ── Valores de los formularios (documentados) ──

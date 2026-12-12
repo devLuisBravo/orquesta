@@ -325,6 +325,20 @@ describe('MachineRouter', () => {
     expect(other.info(REMOTE)).toMatchObject({ icon: 'desktop', hostIcon: null })
   })
 
+  it('las capacidades del welcome llegan en hostCaps; sin ninguna, no va el campo', async () => {
+    const { router } = setup()
+    const connection = new FakeConnection(REMOTE)
+    router.add(fromRemoteMachine(fakeRemote(connection)))
+    await flush()
+    expect(router.info(REMOTE)).not.toHaveProperty('hostCaps')
+    if (connection.welcome) connection.welcome = { ...connection.welcome, caps: ['config-levels', 'otra'] }
+    router.refresh()
+    expect(router.info(REMOTE)?.hostCaps).toEqual(['config-levels', 'otra'])
+    connection.welcome = null
+    router.refresh()
+    expect(router.info(REMOTE)).not.toHaveProperty('hostCaps')
+  })
+
   it('un tipo que no se conoce (anfitrión más nuevo) no deja sin icono', async () => {
     const { router } = setup()
     router.add(fromRemoteMachine(fakeRemote(new FakeConnection(REMOTE, 'tablet'))))

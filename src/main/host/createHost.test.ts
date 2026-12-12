@@ -9,6 +9,7 @@ import { SESSION_SETTINGS_FILE } from '../hooks/sessionSettings'
 import { RESUME_ON_START_COLS, RESUME_ON_START_ROWS } from './createHost'
 import type { Host, HostOptions } from './createHost'
 import { SCOPE_DENIED_MESSAGE } from './dispatch'
+import { CONFIG_LEVELS_UNAVAILABLE_MESSAGE } from './handlers'
 import type { GithubOptions } from './github'
 import { agentOutput, createTestHost, FAKE_CLAUDE, FAKE_GH, fakeGithubClient, launchAgent } from './testing'
 import type { FakePty } from './testing'
@@ -65,6 +66,20 @@ describe('createHost', () => {
   it('si la detección del tipo falla, null', async () => {
     const { host } = setup({ system: { machineKind: () => Promise.reject(new Error('sin CIM')) } })
     expect(value(await host.dispatch(HOST_INVOKE.hostMachineKind, [], 'full'))).toBeNull()
+  })
+
+  it('los ajustes por nivel aún no están cableados: responden con un error claro', async () => {
+    const { host } = setup()
+    await host.start()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    for (const [channel, args] of [
+      [HOST_INVOKE.configLevelOverview, [{ kind: 'machine' }]],
+      [HOST_INVOKE.cascadeView, [{ kind: 'machine' }]],
+      [HOST_INVOKE.agentDefaultsGetLevel, [{ kind: 'machine' }]]
+    ] as const) {
+      expect(await host.dispatch(channel, args, 'full')).toEqual({ ok: false, error: CONFIG_LEVELS_UNAVAILABLE_MESSAGE })
+    }
+    error.mockRestore()
   })
 
   it('exige una carpeta de datos absoluta', () => {

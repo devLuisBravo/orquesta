@@ -102,6 +102,10 @@ function message(error: unknown): string {
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null)
 
+/** ¿Hook desactivado de los settings de ese repo? (Por ahora el servicio solo trabaja con el nivel repo.) */
+const disabledInRepo = (h: DisabledHook, repo: string): boolean =>
+  h.level.kind === 'repo' && samePath(h.level.projectPath, repo)
+
 /** Lo que va acumulando una vista previa: lecturas (huellas), cambios, operaciones y mensajes. */
 class PlanBuilder {
   readonly baseHashes: Record<string, string | null> = {}
@@ -349,7 +353,7 @@ export class ConfigService {
           if (edit.kind === 'hookDisable') {
             b.addDisabled = {
               id: this.newId(),
-              projectPath: b.repo,
+              level: { kind: 'repo', projectPath: b.repo },
               scope: edit.scope,
               event: edit.event,
               matcher: removed.matcher,
@@ -364,7 +368,7 @@ export class ConfigService {
       case 'hookEnable': {
         const disabled = this.deps
           .getDisabledHooks()
-          .find((h) => h.id === edit.disabledId && samePath(h.projectPath, b.repo))
+          .find((h) => h.id === edit.disabledId && disabledInRepo(h, b.repo))
         if (!disabled) return void b.errors.push('Ese hook desactivado ya no existe: recarga los ajustes.')
         const f = await b.read({ kind: 'settings', scope: disabled.scope })
         const loaded = loadJsonObject(f.exists ? f.content : null, f.relPath)
@@ -495,7 +499,7 @@ export class ConfigService {
       hooks,
       disabledHooks: this.deps
         .getDisabledHooks()
-        .filter((h) => samePath(h.projectPath, repo))
+        .filter((h) => disabledInRepo(h, repo))
         .map((h) => structuredClone(h))
     }
   }

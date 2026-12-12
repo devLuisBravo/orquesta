@@ -11,6 +11,7 @@ import {
   AgentDefaultsSchema,
   AgentRecordSchema,
   ClientPrefsSchema,
+  ConfigLevelSchema,
   DevServerConfigSchema,
   HostSettingsSchema,
   IdSchema,
@@ -216,16 +217,26 @@ export function normalizeRateLimits(raw: unknown): RateLimits | null {
   return parsed.success ? parsed.data : null
 }
 
-export const DisabledHookSchema: z.ZodType<DisabledHook> = z.object({
+const disabledHookFields = {
   id: IdSchema,
-  projectPath: PathSchema,
   scope: z.enum(SETTINGS_SCOPES),
   // Puede ser un evento más nuevo que la lista documentada.
   event: z.string().regex(/^[A-Za-z]{1,64}$/),
   matcher: z.string(),
   hook: z.record(z.string(), JsonValueSchema),
   disabledAt: z.string()
-})
+}
+
+/**
+ * Hook desactivado guardado, con el nivel de su settings. Los anteriores a los niveles traen `projectPath` (siempre de
+ * un repo) en lugar de `level`: se migran a `{ kind: 'repo', projectPath }` y se guardan así con el siguiente cambio.
+ */
+export const DisabledHookSchema: z.ZodType<DisabledHook> = z.union([
+  z.object({ ...disabledHookFields, level: ConfigLevelSchema }),
+  z
+    .object({ ...disabledHookFields, projectPath: PathSchema })
+    .transform(({ projectPath, ...rest }) => ({ ...rest, level: { kind: 'repo' as const, projectPath } }))
+])
 
 /** Hooks desactivados que validan; el resto se descarta uno a uno. */
 export function normalizeDisabledHooks(raw: unknown[] | undefined): { hooks: DisabledHook[]; dropped: number } {

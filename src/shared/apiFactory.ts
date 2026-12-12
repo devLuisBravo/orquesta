@@ -130,6 +130,22 @@ export function createMachineApi(machineId: string, transport: MachineTransport)
       watch: (projectPath) => invoke(HOST_INVOKE.configWatch, projectPath),
       onChanged: (listener) => on(HOST_EVENT.configChanged, listener)
     },
+    configLevels: {
+      overview: (level) => invoke(HOST_INVOKE.configLevelOverview, level),
+      read: (level, ref) => invoke(HOST_INVOKE.configLevelRead, level, ref),
+      preview: (level, edit) => invoke(HOST_INVOKE.configLevelPreview, level, edit),
+      apply: (level, edit, baseHashes) => invoke(HOST_INVOKE.configLevelApply, level, edit, baseHashes),
+      watch: (level) => invoke(HOST_INVOKE.configLevelWatch, level)
+    },
+    cascade: {
+      view: (level) => invoke(HOST_INVOKE.cascadeView, level),
+      setOptOut: (level, section, name, off) => invoke(HOST_INVOKE.cascadeSetOptOut, level, section, name, off),
+      approveMcp: (level, name, fingerprint) => invoke(HOST_INVOKE.cascadeApproveMcp, level, name, fingerprint)
+    },
+    agentDefaults: {
+      get: (level) => invoke(HOST_INVOKE.agentDefaultsGetLevel, level),
+      set: (level, change) => invoke(HOST_INVOKE.agentDefaultsSetLevel, level, change)
+    },
     servers: {
       list: () => invoke(HOST_INVOKE.serversList),
       save: (input) => invoke(HOST_INVOKE.serverSave, input),

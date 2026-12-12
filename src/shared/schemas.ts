@@ -3,6 +3,14 @@
 
 import { z } from 'zod'
 import {
+  CASCADE_SECTIONS,
+  FINGERPRINT_PATTERN,
+  type AgentDefaultsChange,
+  type ConfigLevel,
+  type InheritingLevel,
+  type UpperLevel
+} from './cascade'
+import {
   CLAUDE_MD_FILES,
   HOOK_EVENT_NAMES,
   SETTINGS_SCOPES,
@@ -34,9 +42,11 @@ import {
   ACCOUNT_NAME_MAX,
   ACCOUNT_PROVIDERS,
   AGENT_COLORS,
+  AGENT_DEFAULTS_KEYS,
   APP_THEMES,
   ISOLATION_MODES,
   type AgentDefaults,
+  type AgentDefaultsPatch,
   AGENT_STATUSES,
   EFFORT_LEVELS,
   FOLDER_HANDLE_PATTERN,
@@ -200,8 +210,7 @@ export const AccountRecordSchema: z.ZodType<AccountRecord> = z.object({
   createdAt: z.string()
 })
 
-/** Predeterminados de los agentes nuevos (orquestador global). */
-export const AgentDefaultsSchema: z.ZodType<AgentDefaults> = z.object({
+const agentDefaultsShape = {
   model: ModelSchema.nullable(),
   effort: EffortSchema.nullable(),
   permissionMode: PermissionModeSchema.nullable(),
@@ -212,7 +221,22 @@ export const AgentDefaultsSchema: z.ZodType<AgentDefaults> = z.object({
   maxSpawnDepth: z.int().min(1).max(10).nullable(),
   subagentModel: ModelSchema.nullable(),
   summary: z.boolean()
-})
+}
+
+/** Predeterminados de los agentes nuevos (los del equipo, `HostSettings.agentDefaults`). */
+export const AgentDefaultsSchema: z.ZodType<AgentDefaults> = z.object(agentDefaultsShape)
+
+/** «Nuevos agentes» de un space o un repo: solo los campos que cambia (una clave desconocida se rechaza). */
+export const AgentDefaultsPatchSchema: z.ZodType<AgentDefaultsPatch> = z.object(agentDefaultsShape).partial().strict()
+
+/** `agent-defaults:set-level`: campos que se fijan y campos que vuelven a heredarse (nunca el mismo en los dos). */
+export const AgentDefaultsChangeSchema: z.ZodType<AgentDefaultsChange> = z
+  .object({
+    set: AgentDefaultsPatchSchema,
+    unset: z.array(z.enum(AGENT_DEFAULTS_KEYS)).max(AGENT_DEFAULTS_KEYS.length)
+  })
+  .strict()
+  .refine((c) => !c.unset.some((key) => Object.hasOwn(c.set, key)), 'Un campo no puede fijarse y quitarse a la vez.')
 
 const VoiceLanguageSchema = z.string().regex(/^[A-Za-z][A-Za-z -]{1,39}$/).nullable()
 
@@ -514,6 +538,33 @@ const BaseHashesSchema = z
   .record(z.string().min(1).max(1024), z.string().regex(/^[0-9a-f]{64}$/).nullable())
   .refine((r) => Object.keys(r).length <= 10, 'Demasiados archivos')
 
+// ── Ajustes en cascada (`./cascade`) ──
+
+const MachineLevelSchema = z.object({ kind: z.literal('machine') }).strict()
+const SpaceLevelSchema = z.object({ kind: z.literal('space'), spaceId: IdSchema }).strict()
+// La ruta del repo se comprueba en main contra los repos de los spaces (`requireRepo`), como en `config:*`.
+const RepoLevelSchema = z.object({ kind: z.literal('repo'), projectPath: PathSchema }).strict()
+
+/** Un nivel de ajustes: equipo, space (por id) o repo (por su ruta registrada). Lo usan los canales y el store. */
+export const ConfigLevelSchema: z.ZodType<ConfigLevel> = z.discriminatedUnion('kind', [
+  MachineLevelSchema,
+  SpaceLevelSchema,
+  RepoLevelSchema
+])
+/** Equipo o space: los niveles que se heredan (aprobación de sus MCP). */
+export const UpperLevelSchema: z.ZodType<UpperLevel> = z.discriminatedUnion('kind', [MachineLevelSchema, SpaceLevelSchema])
+/** Space o repo: los niveles que heredan («No usar aquí»). */
+export const InheritingLevelSchema: z.ZodType<InheritingLevel> = z.discriminatedUnion('kind', [
+  SpaceLevelSchema,
+  RepoLevelSchema
+])
+
+export const CascadeSectionSchema = z.enum(CASCADE_SECTIONS)
+/** sha256 en hex (huella de un servidor MCP o de un hook; ver `canonicalJson`). */
+export const FingerprintSchema = z.string().regex(FINGERPRINT_PATTERN, 'Huella no válida')
+/** Nombre de un elemento heredado (`cascadeItemName`, servidor MCP o huella de hook). */
+export const CascadeItemNameSchema = singleLine(500).refine((s) => s.trim().length > 0, 'Nombre no válido')
+
 type ArgSchemas<K extends keyof InvokeContract> = {
   [C in K]: z.ZodType<InvokeContract[C]['args']>
 }
@@ -597,6 +648,21 @@ export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.configPreview]: z.tuple([PathSchema, ConfigEditSchema]),
   [HOST_INVOKE.configApply]: z.tuple([PathSchema, ConfigEditSchema, BaseHashesSchema]),
   [HOST_INVOKE.configWatch]: z.tuple([PathSchema.nullable()]),
+  // Ajustes por nivel: lo que el nivel no admite (p. ej. `CLAUDE.local.md` fuera de un repo) lo rechaza main
+  // (`levelRefError` / `levelEditError`) con el motivo exacto.
+  [HOST_INVOKE.configLevelOverview]: z.tuple([ConfigLevelSchema]),
+  [HOST_INVOKE.configLevelRead]: z.tuple([ConfigLevelSchema, ConfigFileRefSchema]),
+  [HOST_INVOKE.configLevelPreview]: z.tuple([ConfigLevelSchema, ConfigEditSchema]),
+  [HOST_INVOKE.configLevelApply]: z.tuple([ConfigLevelSchema, ConfigEditSchema, BaseHashesSchema]),
+  [HOST_INVOKE.configLevelWatch]: z.tuple([ConfigLevelSchema.nullable()]),
+  [HOST_INVOKE.cascadeView]: z.tuple([ConfigLevelSchema]),
+  // Un hook se identifica por su huella; el resto, por nombre.
+  [HOST_INVOKE.cascadeSetOptOut]: z
+    .tuple([InheritingLevelSchema, CascadeSectionSchema, CascadeItemNameSchema, z.boolean()])
+    .refine(([, section, name]) => section !== 'hooks' || FINGERPRINT_PATTERN.test(name), 'Huella de hook no válida'),
+  [HOST_INVOKE.cascadeApproveMcp]: z.tuple([UpperLevelSchema, McpNameSchema, FingerprintSchema]),
+  [HOST_INVOKE.agentDefaultsGetLevel]: z.tuple([ConfigLevelSchema]),
+  [HOST_INVOKE.agentDefaultsSetLevel]: z.tuple([ConfigLevelSchema, AgentDefaultsChangeSchema]),
   [HOST_INVOKE.accountsList]: z.tuple([]),
   [HOST_INVOKE.accountsRefresh]: z.tuple([]),
   [HOST_INVOKE.accountCreate]: z.tuple([AccountNameSchema, TermSizeSchema, TermSizeSchema]),

@@ -34,6 +34,9 @@ function every<K extends string>(channels: Record<string, K>, scope: HostScope):
  * Ámbito mínimo de cada canal con respuesta. Hoy lo del renderer pide `full` y lo de `HOST_LOCAL_INVOKE`,
  * `local`: un canal nuevo hereda el de su constante. Con la web móvil esta tabla se escribirá canal a canal,
  * para que uno sin clasificar no compile.
+ * Los ajustes por nivel y la cascada (`config:level-*`, `cascade:*`, `agent-defaults:*-level`) piden `full`, como
+ * `config:*`: leen y escriben la configuración de los repos, de los spaces y del equipo, también desde otra máquina
+ * emparejada de escritorio (los ajustes del equipo viven en su anfitrión). Lo comprueba `dispatch.test.ts`.
  */
 export const INVOKE_SCOPES: Record<HostDispatchChannel, HostScope> = {
   ...every(HOST_INVOKE, 'full'),
@@ -59,6 +62,7 @@ export const EVENT_SCOPES: Record<HostEventChannel, HostScope> = {
   [HOST_EVENT.serverUpdate]: 'full',
   [HOST_EVENT.serverRemoved]: 'full',
   [HOST_EVENT.setupUpdate]: 'full',
+  // Archivos de configuración de cualquier nivel (repo, space o equipo).
   [HOST_EVENT.configChanged]: 'full',
   [HOST_EVENT.accountsChanged]: 'full',
   [HOST_EVENT.listenChanged]: 'local',
