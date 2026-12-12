@@ -1,9 +1,18 @@
-// Vigila los archivos de configuración de Claude Code de un proyecto (uno a la vez) y avisa en lotes.
+// Vigila los archivos de configuración de Claude Code y avisa en lotes: los de un repo (`config:watch`) o los de un
+// nivel y los de encima (`config:level-watch`: el repo, su space y el equipo). Un solo objetivo a la vez, compartido
+// por los dos canales (manda la última llamada), y un chokidar por raíz: al pasar de un repo a otro del mismo space,
+// los del space y el equipo siguen en marcha. Si la carpeta del space es también un repo, la raíz es una y avisa en
+// los dos niveles.
 
 import { relative, sep } from 'node:path'
 import { watch } from 'chokidar'
 import type { FSWatcher } from 'chokidar'
+import { CONFIG_LEVEL_KINDS, LEVEL_CLAUDE_MD_FILES, LEVEL_SETTINGS_SCOPES, sameLevel } from '@shared/cascade'
+import type { ConfigLevel, ConfigLevelKind } from '@shared/cascade'
 import type { ConfigChangedEvent } from '@shared/config'
+import { normalizePath, samePath } from '../spaces/scanRepos'
+import { AGENTS_DIR, configRelPath, repoConfigRoot, SKILLS_DIR } from './paths'
+import type { ConfigRoot } from './paths'
 
 export interface ConfigWatcherDeps {
   emit(event: ConfigChangedEvent): void
@@ -11,63 +20,134 @@ export interface ConfigWatcherDeps {
   debounceMs?: number
 }
 
-const ROOT_FILES = new Set(['CLAUDE.md', 'CLAUDE.local.md', '.mcp.json', '.claude'])
-const CLAUDE_DIR_ENTRIES = new Set(['CLAUDE.md', 'settings.json', 'settings.local.json', 'agents', 'skills'])
+/** Lo que se lee en un nivel: archivos de la raíz y entradas de `.claude/`, sacados de lo que el nivel tiene. */
+function watchedNames(kind: ConfigLevelKind): { root: Set<string>; claudeDir: Set<string> } {
+  const root = new Set(['.claude'])
+  const claudeDir = new Set<string>()
+  const relPaths = [
+    ...LEVEL_CLAUDE_MD_FILES[kind].map((file) => configRelPath({ kind: 'claudeMd', file })),
+    ...LEVEL_SETTINGS_SCOPES[kind].map((scope) => configRelPath({ kind: 'settings', scope })),
+    configRelPath({ kind: 'mcp' }),
+    AGENTS_DIR,
+    SKILLS_DIR
+  ]
+  for (const rel of relPaths) {
+    const [first, second] = rel.split('/') as [string, string | undefined]
+    if (second === undefined) root.add(first)
+    else claudeDir.add(second)
+  }
+  return { root, claudeDir }
+}
+
+const WATCHED = Object.fromEntries(CONFIG_LEVEL_KINDS.map((kind) => [kind, watchedNames(kind)])) as Record<
+  ConfigLevelKind,
+  ReturnType<typeof watchedNames>
+>
 
 /**
- * ¿Se vigila esta ruta relativa (con `/`)? Solo lo que lee la app: CLAUDE.md, settings, `.mcp.json`,
- * `.claude/agents/*.md` (sin recursión) y `.claude/skills/<dir>/*` (profundidad 1). Fuera los temporales
- * de las escrituras atómicas y todo lo demás (worktrees incluidos), para no recorrer el repo.
+ * ¿Se vigila esta ruta relativa (con `/`) en ese nivel? Solo lo que lee la app: CLAUDE.md, settings, `.mcp.json`,
+ * `.claude/agents/*.md` (sin recursión) y `.claude/skills/<dir>/*` (profundidad 1). En el space y el equipo, sin
+ * `CLAUDE.local.md`, `.claude/CLAUDE.md` ni `settings.local.json`. Fuera los temporales de las escrituras atómicas y
+ * todo lo demás (worktrees y, en un space, sus repos), para no recorrer la carpeta.
  */
-export function isWatchedRelPath(rel: string): boolean {
+export function isWatchedRelPath(rel: string, kind: ConfigLevelKind = 'repo'): boolean {
   if (rel === '') return true
   if (rel.includes('.tmp-')) return false
+  const { root, claudeDir } = WATCHED[kind]
   const parts = rel.split('/')
   const [first, second, third] = parts
-  if (parts.length === 1) return ROOT_FILES.has(first as string)
+  if (parts.length === 1) return root.has(first as string)
   if (first !== '.claude') return false
-  if (parts.length === 2) return CLAUDE_DIR_ENTRIES.has(second as string)
+  if (parts.length === 2) return claudeDir.has(second as string)
   if (second === 'agents') return parts.length === 3 && (third as string).toLowerCase().endsWith('.md')
   if (second === 'skills') return parts.length <= 4
   return false
 }
 
+/** El aviso de un nivel: en el space y el equipo, `projectPath: ''` (un visor anterior a los niveles lo ignora). */
+function changedEvent(level: ConfigLevel, relPaths: string[]): ConfigChangedEvent {
+  return { projectPath: level.kind === 'repo' ? level.projectPath : '', relPaths, level: structuredClone(level) }
+}
+
+/** Una raíz vigilada: su chokidar y los niveles que viven en ella (dos si la carpeta del space es un repo). */
+interface WatchedRoot {
+  key: string
+  dir: string
+  levels: ConfigLevel[]
+  /** Los tipos de nivel con los que arrancó el filtro de chokidar: si cambian, se rearranca. */
+  kinds: string
+  watcher: FSWatcher
+  ready: Promise<void>
+  pending: Set<string>
+  timer: NodeJS.Timeout | null
+}
+
+type RootList = readonly ConfigRoot[] | null
+
+const kindsOf = (levels: readonly ConfigLevel[]): string => [...new Set(levels.map((l) => l.kind))].sort().join(',')
+
+/** Agrupa por carpeta (sin mayúsculas en Windows), sin niveles repetidos. */
+function groupByDir(roots: readonly ConfigRoot[]): Map<string, { dir: string; levels: ConfigLevel[] }> {
+  const out = new Map<string, { dir: string; levels: ConfigLevel[] }>()
+  for (const { dir, level } of roots) {
+    const key = normalizePath(dir)
+    const entry = out.get(key) ?? { dir, levels: [] }
+    if (!entry.levels.some((l) => sameLevel(l, level, samePath))) entry.levels.push(structuredClone(level))
+    out.set(key, entry)
+  }
+  return out
+}
+
 export class ConfigWatcher {
-  private watcher: FSWatcher | null = null
-  private projectPath: string | null = null
-  private pending = new Set<string>()
-  private timer: NodeJS.Timeout | null = null
-  private readyPromise: Promise<void> = Promise.resolve()
+  private readonly roots = new Map<string, WatchedRoot>()
   private readonly debounceMs: number
+  private queue: Promise<void> = Promise.resolve()
 
   constructor(private readonly deps: ConfigWatcherDeps) {
     this.debounceMs = deps.debounceMs ?? 200
   }
 
-  get current(): string | null {
-    return this.projectPath
+  /** Lo vigilado ahora: una entrada por nivel. */
+  get watched(): ConfigRoot[] {
+    return [...this.roots.values()].flatMap((r) => r.levels.map((level) => ({ dir: r.dir, level: structuredClone(level) })))
   }
 
-  /** Resuelve cuando chokidar ha terminado el recorrido inicial (para los tests). */
-  ready(): Promise<void> {
-    return this.readyPromise
+  /** Resuelve cuando chokidar ha terminado el recorrido inicial de todas las raíces (para los tests). */
+  async ready(): Promise<void> {
+    await Promise.all([...this.roots.values()].map((r) => r.ready))
+  }
+
+  /** Solo un repo (`config:watch`), sin los niveles de encima; null = nada. */
+  watch(projectPath: string | null): Promise<void> {
+    return this.watchRoots(projectPath === null ? null : [repoConfigRoot(projectPath)])
   }
 
   /**
-   * Cambia de proyecto (null = ninguno). Las llamadas van en cola: un `watch(B)` que llega mientras
-   * `watch(A)` aún espera a cerrar el anterior no arranca un segundo chokidar huérfano.
+   * Vigila estas raíces y deja las demás (`config:level-watch`: el nivel y los de encima); null o [] = nada. Las que
+   * ya se vigilaban siguen con su chokidar. Las llamadas van en cola, en el orden en que llegan (también si la lista
+   * aún se está resolviendo): un `watch(B)` que llega mientras `watch(A)` cierra lo anterior no arranca un chokidar
+   * huérfano, y siempre manda la última. Si la lista falla, la llamada falla y queda lo de antes.
    */
-  watch(projectPath: string | null): Promise<void> {
+  watchRoots(roots: RootList | Promise<RootList>): Promise<void> {
+    const pending = Promise.resolve(roots)
+    // Que un rechazo mientras espera su turno no salga como «sin capturar»: lo recibe quien llamó.
+    pending.catch(() => undefined)
     return this.enqueue(async () => {
-      if (projectPath !== null && projectPath === this.projectPath && this.watcher) return
-      await this.closeNow()
-      if (projectPath === null) return
-      this.projectPath = projectPath
-      this.start(projectPath)
+      const wanted = groupByDir((await pending) ?? [])
+      for (const [key, current] of [...this.roots]) {
+        const next = wanted.get(key)
+        if (next && kindsOf(next.levels) === current.kinds) {
+          current.levels = next.levels
+          continue
+        }
+        this.roots.delete(key)
+        await this.closeRoot(current)
+      }
+      for (const [key, next] of wanted) {
+        if (!this.roots.has(key)) this.roots.set(key, this.start(key, next.dir, next.levels))
+      }
     })
   }
-
-  private queue: Promise<void> = Promise.resolve()
 
   private enqueue(fn: () => Promise<void>): Promise<void> {
     const run = this.queue.then(fn)
@@ -75,51 +155,67 @@ export class ConfigWatcher {
     return run
   }
 
-  private start(root: string): void {
-    const watcher = watch(root, {
+  private start(key: string, dir: string, levels: ConfigLevel[]): WatchedRoot {
+    const kinds = [...new Set(levels.map((l) => l.kind))]
+    const watcher = watch(dir, {
       ignoreInitial: true,
       followSymlinks: false,
       depth: 3,
       ignored: (path: string) => {
-        const rel = relative(root, path)
+        const rel = relative(dir, path)
         if (rel.startsWith('..')) return true
-        return !isWatchedRelPath(rel.split(sep).join('/'))
+        const relPath = rel.split(sep).join('/')
+        return !kinds.some((kind) => isWatchedRelPath(relPath, kind))
       }
     })
-    this.watcher = watcher
-    this.readyPromise = new Promise<void>((resolve) => watcher.once('ready', () => resolve()))
+    const root: WatchedRoot = {
+      key,
+      dir,
+      levels,
+      kinds: kindsOf(levels),
+      watcher,
+      ready: new Promise<void>((resolve) => watcher.once('ready', () => resolve())),
+      pending: new Set(),
+      timer: null
+    }
     watcher.on('all', (_event, path) => {
-      const rel = relative(root, path).split(sep).join('/')
-      if (rel === '' || this.watcher !== watcher) return
-      this.push(root, [rel])
+      const rel = relative(dir, path).split(sep).join('/')
+      if (rel === '' || this.roots.get(key) !== root) return
+      this.push(root, rel)
     })
     watcher.on('error', (error) => console.warn('[config] Error vigilando la configuración:', error))
+    return root
   }
 
-  private push(projectPath: string, relPaths: string[]): void {
-    if (projectPath !== this.projectPath) return
-    for (const r of relPaths) this.pending.add(r)
-    if (this.timer) return
-    this.timer = setTimeout(() => {
-      this.timer = null
-      const list = [...this.pending].sort()
-      this.pending.clear()
-      if (list.length > 0 && this.projectPath === projectPath) this.deps.emit({ projectPath, relPaths: list })
+  private push(root: WatchedRoot, rel: string): void {
+    root.pending.add(rel)
+    if (root.timer) return
+    root.timer = setTimeout(() => {
+      root.timer = null
+      const list = [...root.pending].sort()
+      root.pending.clear()
+      if (this.roots.get(root.key) !== root) return
+      // Un aviso por nivel, con lo que ese nivel lee.
+      for (const level of root.levels) {
+        const relPaths = list.filter((rel) => isWatchedRelPath(rel, level.kind))
+        if (relPaths.length > 0) this.deps.emit(changedEvent(level, relPaths))
+      }
     }, this.debounceMs)
   }
 
   /** Deja de vigilar (al salir de la app). */
   close(): Promise<void> {
-    return this.enqueue(() => this.closeNow())
+    return this.enqueue(async () => {
+      const all = [...this.roots.values()]
+      this.roots.clear()
+      await Promise.all(all.map((root) => this.closeRoot(root)))
+    })
   }
 
-  private async closeNow(): Promise<void> {
-    if (this.timer) clearTimeout(this.timer)
-    this.timer = null
-    this.pending.clear()
-    const w = this.watcher
-    this.watcher = null
-    this.projectPath = null
-    if (w) await w.close()
+  private async closeRoot(root: WatchedRoot): Promise<void> {
+    if (root.timer) clearTimeout(root.timer)
+    root.timer = null
+    root.pending.clear()
+    await root.watcher.close()
   }
 }
