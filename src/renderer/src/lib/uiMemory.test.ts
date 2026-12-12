@@ -50,6 +50,15 @@ describe('parseSavedUi', () => {
     })
   })
 
+  it('recuerda las columnas plegadas solo si es true', () => {
+    const both = parseSavedUi('{"leftCollapsed":true,"rightCollapsed":true}')
+    expect(both?.leftCollapsed).toBe(true)
+    expect(both?.rightCollapsed).toBe(true)
+    const none = parseSavedUi('{"leftCollapsed":"sí","rightCollapsed":false}')
+    expect(none).not.toHaveProperty('leftCollapsed')
+    expect(none).not.toHaveProperty('rightCollapsed')
+  })
+
   it('pone valores por defecto si faltan', () => {
     expect(parseSavedUi('{"rightTab":"otra","centerMode":"kanban"}')).toEqual({
       selectedProject: null,

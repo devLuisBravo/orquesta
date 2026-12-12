@@ -35,7 +35,7 @@ import {
   type Attention
 } from '@renderer/lib/sidebar'
 import type { TooltipSide } from '@renderer/lib/tooltip'
-import { ChevronIcon, CloseIcon, FolderIcon, PlusIcon } from '../icons'
+import { ChevronIcon, CloseIcon, FolderIcon, PanelLeftIcon, PlusIcon } from '../icons'
 import { MachineIcon } from '../ui/MachineIcon'
 import { Tooltip } from '../ui/Tooltip'
 import { Popover } from '../Popover'
@@ -476,6 +476,8 @@ export function LeftSidebar(): React.JSX.Element {
   const removeExternalProject = useStore((s) => s.removeExternalProject)
   const openAppSettings = useStore((s) => s.openAppSettings)
   const projectUsedAt = useStore((s) => s.projectUsedAt)
+  const collapsed = useStore((s) => s.leftCollapsed)
+  const setCollapsed = useStore((s) => s.setLeftCollapsed)
   const summaries = useStore(
     useShallow((s) =>
       groupSummaries(
@@ -536,9 +538,42 @@ export function LeftSidebar(): React.JSX.Element {
   // Siempre el árbol máquina → spaces, también con una sola. Mientras llega la lista de máquinas, los spaces solos.
   const groups = groupByMachine(sortedSpaces, (s) => s.machineId, machines, true)
 
+  if (collapsed) {
+    // Plegada: una franja con el botón de desplegar.
+    return (
+      <aside className="surface flex w-10 shrink-0 flex-col items-center border-r border-line bg-panel pt-1.5">
+        <Tooltip content="Desplegar panel" side={TIP_SIDE}>
+          <button
+            type="button"
+            aria-label="Desplegar panel izquierdo"
+            onClick={() => setCollapsed(false)}
+            className="flex size-7 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg"
+          >
+            <PanelLeftIcon className="size-3.5" />
+          </button>
+        </Tooltip>
+      </aside>
+    )
+  }
+
   return (
     <aside className="surface flex w-60 shrink-0 flex-col overflow-hidden border-r border-line bg-panel">
-      <nav aria-label="Máquinas y spaces" className="max-h-[42%] shrink-0 overflow-y-auto pt-2 pb-2">
+      <BlockHeader
+        label="Máquinas"
+        action={
+          <Tooltip content="Plegar panel" side={TIP_SIDE}>
+            <button
+              type="button"
+              aria-label="Plegar panel izquierdo"
+              onClick={() => setCollapsed(true)}
+              className="-mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg"
+            >
+              <PanelLeftIcon className="size-3.5" />
+            </button>
+          </Tooltip>
+        }
+      />
+      <nav aria-label="Máquinas y spaces" className="max-h-[42%] shrink-0 overflow-y-auto pb-2">
         {groups.length === 0 ? (
           sortedSpaces.length === 0 ? (
             <div className="px-1.5">{emptySpaces}</div>

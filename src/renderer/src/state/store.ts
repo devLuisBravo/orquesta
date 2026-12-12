@@ -196,6 +196,10 @@ interface OrquestaState {
   terminalEpoch: Record<string, number>
   /** Pestaña del panel derecho. */
   rightTab: RightTab
+  /** Columna izquierda plegada a una franja. */
+  leftCollapsed: boolean
+  /** Panel derecho plegado a una franja con sus iconos. */
+  rightCollapsed: boolean
   /**
    * Qué se ve en el centro: las terminales (rejilla del proyecto) o la vista «Agentes» (tarjetas de todos
    * los agentes vivos). Mostrar algo en un panel (un agente, un servidor, una tarea, los ajustes) vuelve a
@@ -353,6 +357,8 @@ interface OrquestaState {
   openNewAgent(project: ProjectRef): void
   closeNewAgent(): void
   setRightTab(tab: RightTab): void
+  setLeftCollapsed(collapsed: boolean): void
+  setRightCollapsed(collapsed: boolean): void
   setCenterMode(mode: CenterMode): void
 
   /** Dormidos y archivados de una máquina (sin ella, la de esta ventana). */
@@ -807,6 +813,8 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     paneMemory: {},
     terminalEpoch: {},
     rightTab: savedUi?.rightTab ?? 'agents',
+    leftCollapsed: savedUi?.leftCollapsed ?? false,
+    rightCollapsed: savedUi?.rightCollapsed ?? false,
     centerMode: savedUi?.centerMode ?? 'terminals',
     history: [],
     historyLoaded: {},
@@ -1483,6 +1491,14 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
 
     setRightTab(tab) {
       set({ rightTab: tab })
+    },
+
+    setLeftCollapsed(collapsed) {
+      if (get().leftCollapsed !== collapsed) set({ leftCollapsed: collapsed })
+    },
+
+    setRightCollapsed(collapsed) {
+      if (get().rightCollapsed !== collapsed) set({ rightCollapsed: collapsed })
     },
 
     setCenterMode(mode) {
@@ -2168,7 +2184,9 @@ export function connectUiMemory(): () => void {
       rightTab: state.rightTab,
       centerMode: state.centerMode,
       layouts: savedLayouts(state),
-      projectUsedAt: trimUsedAt(state.projectUsedAt)
+      projectUsedAt: trimUsedAt(state.projectUsedAt),
+      ...(state.leftCollapsed ? { leftCollapsed: true } : {}),
+      ...(state.rightCollapsed ? { rightCollapsed: true } : {})
     }
     try {
       localStorage.setItem(UI_STORAGE_KEY, JSON.stringify(ui))
@@ -2181,6 +2199,8 @@ export function connectUiMemory(): () => void {
     if (
       state.selectedProject === prev.selectedProject &&
       state.rightTab === prev.rightTab &&
+      state.leftCollapsed === prev.leftCollapsed &&
+      state.rightCollapsed === prev.rightCollapsed &&
       state.centerMode === prev.centerMode &&
       state.paneLayouts === prev.paneLayouts &&
       state.paneMemory === prev.paneMemory &&
@@ -2199,3 +2219,7 @@ export function connectUiMemory(): () => void {
     }
   }
 }
+
+// Solo en desarrollo: un cambio en este archivo recarga la página entera. El estado y las conexiones con el
+// proceso principal viven en este store, y un reemplazo en caliente dejaría la interfaz sin datos.
+if (import.meta.hot) import.meta.hot.accept(() => window.location.reload())

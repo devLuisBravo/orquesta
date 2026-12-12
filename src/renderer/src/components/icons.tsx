@@ -83,6 +83,26 @@ export function ChevronIcon({ className }: IconProps): React.JSX.Element {
   )
 }
 
+/** Ventana con una columna a la izquierda: plegar y desplegar la columna izquierda. */
+export function PanelLeftIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <rect x="2" y="3" width="12" height="10" rx="1.5" />
+      <path d="M6 3v10" />
+    </svg>
+  )
+}
+
+/** Ventana con una columna a la derecha: plegar y desplegar el panel derecho. */
+export function PanelRightIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <rect x="2" y="3" width="12" height="10" rx="1.5" />
+      <path d="M10 3v10" />
+    </svg>
+  )
+}
+
 export function FolderIcon({ className }: IconProps): React.JSX.Element {
   return (
     <svg {...base} className={className}>

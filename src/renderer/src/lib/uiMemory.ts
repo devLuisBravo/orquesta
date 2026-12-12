@@ -37,6 +37,10 @@ export interface SavedUi {
   layouts: Record<string, SavedLayout>
   /** Último uso de cada proyecto (epoch ms). Clave: `projectKey`. */
   projectUsedAt: UsedAt
+  /** Columna izquierda plegada. Solo se guarda si es true. */
+  leftCollapsed?: boolean
+  /** Panel derecho plegado. Solo se guarda si es true. */
+  rightCollapsed?: boolean
 }
 
 /** v1: como `SavedUi` pero sin máquinas (ruta seleccionada, claves por ruta y paneles con el id suelto). */
@@ -120,7 +124,12 @@ function parseProjectRef(value: unknown): ProjectRef | null {
 export function parseSavedUi(raw: string | null): SavedUi | null {
   const data = parseJsonObject(raw)
   if (!data) return null
-  return { selectedProject: parseProjectRef(data.selectedProject), ...parseCommon(data) }
+  return {
+    selectedProject: parseProjectRef(data.selectedProject),
+    ...parseCommon(data),
+    ...(data.leftCollapsed === true ? { leftCollapsed: true } : {}),
+    ...(data.rightCollapsed === true ? { rightCollapsed: true } : {})
+  }
 }
 
 /** Lo guardado en v1, validado; null si no hay o no vale. */

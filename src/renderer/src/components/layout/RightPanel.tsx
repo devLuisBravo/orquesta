@@ -7,7 +7,7 @@ import { useNow } from '@renderer/lib/clock'
 import { conversationGone } from '@renderer/lib/history'
 import { agentKey, findAgent, isMachineOffline, machineKey, showMachineGroups } from '@renderer/lib/machines'
 import type { RightTab } from '@renderer/lib/uiMemory'
-import { GearIcon, RobotIcon, ServerIcon } from '../icons'
+import { GearIcon, PanelRightIcon, RobotIcon, ServerIcon } from '../icons'
 import { NewAgentButton } from '../NewAgentButton'
 import { AgentCard } from '../AgentCard'
 import { ProjectHistory } from '../ProjectHistory'
@@ -88,6 +88,8 @@ const AgentCardItem = memo(function AgentCardItem({
 export function RightPanel(): React.JSX.Element {
   const tab = useStore((s) => s.rightTab)
   const setTab = useStore((s) => s.setRightTab)
+  const collapsed = useStore((s) => s.rightCollapsed)
+  const setCollapsed = useStore((s) => s.setRightCollapsed)
   const selected = useStore((s) => s.selectedProject)
   const selectedProjectPath = selected?.path ?? null
   const projects = useStore((s) => s.projects)
@@ -120,39 +122,83 @@ export function RightPanel(): React.JSX.Element {
   const local = selected?.machineId === localMachineId
   const projectKey = selected ? machineKey(selected.machineId, selected.path) : null
 
+  if (collapsed) {
+    // Plegado: una franja con el botón de desplegar y las pestañas (al pulsar una, se despliega en ella).
+    return (
+      <aside className="surface flex w-10 shrink-0 flex-col items-center gap-1 border-l border-line bg-panel pt-1.5">
+        <Tooltip content="Desplegar panel" side="left">
+          <button
+            type="button"
+            aria-label="Desplegar panel derecho"
+            onClick={() => setCollapsed(false)}
+            className="flex size-7 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg"
+          >
+            <PanelRightIcon className="size-3.5" />
+          </button>
+        </Tooltip>
+        <div className="my-1 h-px w-5 bg-line" aria-hidden />
+        {TABS.map((t) => (
+          <Tooltip key={t.id} content={t.label} side="left">
+            <button
+              type="button"
+              aria-label={t.label}
+              onClick={() => {
+                setTab(t.id)
+                setCollapsed(false)
+              }}
+              className={`flex size-7 items-center justify-center rounded-md hover:bg-hover ${
+                tab === t.id ? 'text-fg' : 'text-muted hover:text-fg'
+              }`}
+            >
+              <t.Icon className="size-3.5" />
+            </button>
+          </Tooltip>
+        ))}
+      </aside>
+    )
+  }
+
   return (
     <aside className="surface flex w-72 shrink-0 flex-col border-l border-line bg-panel">
-      {/* «Repositorio · space / repo», como los títulos de la columna izquierda; si no cabe, entero en el tooltip. */}
-      <div className="shrink-0 px-3.5 pt-1.5 pb-1">
-        <h2 className="flex h-7 min-w-0 items-center gap-1 text-[12px] font-normal">
-          <span className="shrink-0 text-muted">Repositorio</span>
-          <span className="shrink-0 text-dim" aria-hidden>
-            ·
-          </span>
-          {projectName ? (
-            <Tooltip
-              content={
-                <span className="flex flex-col gap-0.5">
-                  <span>{space ? `${space.name} / ${projectName}` : projectName}</span>
-                  {selectedProjectPath && <span className="font-mono text-[11px]">{selectedProjectPath}</span>}
+      {/* «space / repo», como los títulos de la columna izquierda; si no cabe, entero en el tooltip. */}
+      <div className="shrink-0 pt-1.5 pr-1.5 pb-1 pl-3.5">
+        <div className="flex h-7 min-w-0 items-center gap-1">
+          <h2 className="flex min-w-0 flex-1 items-center text-[12px] font-normal">
+            {projectName ? (
+              <Tooltip
+                content={
+                  <span className="flex flex-col gap-0.5">
+                    <span>{space ? `${space.name} / ${projectName}` : projectName}</span>
+                    {selectedProjectPath && <span className="font-mono text-[11px]">{selectedProjectPath}</span>}
+                  </span>
+                }
+                maxWidth={480}
+              >
+                <span className="flex min-w-0 items-center">
+                  {space && (
+                    <>
+                      <span className="min-w-0 shrink-[3] truncate text-dim">{space.name}</span>
+                      <span className="shrink-0 px-1 text-dim">/</span>
+                    </>
+                  )}
+                  <span className="min-w-0 truncate font-medium text-fg">{projectName}</span>
                 </span>
-              }
-              maxWidth={480}
+              </Tooltip>
+            ) : (
+              <span className="min-w-0 truncate text-dim">Ningún repositorio seleccionado</span>
+            )}
+          </h2>
+          <Tooltip content="Plegar panel" side="left">
+            <button
+              type="button"
+              aria-label="Plegar panel derecho"
+              onClick={() => setCollapsed(true)}
+              className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg"
             >
-              <span className="flex min-w-0 items-center">
-                {space && (
-                  <>
-                    <span className="min-w-0 shrink-[3] truncate text-dim">{space.name}</span>
-                    <span className="shrink-0 px-1 text-dim">/</span>
-                  </>
-                )}
-                <span className="min-w-0 truncate font-medium text-fg">{projectName}</span>
-              </span>
-            </Tooltip>
-          ) : (
-            <span className="min-w-0 truncate text-dim">Ninguno seleccionado</span>
-          )}
-        </h2>
+              <PanelRightIcon className="size-3.5" />
+            </button>
+          </Tooltip>
+        </div>
         {machine && (
           <div className="pb-1">
             <RepoMachine machine={machine} now={now} />
