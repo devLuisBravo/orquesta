@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { ConfigLevel } from '@shared/cascade'
 import type { ConfigFileSnapshot, JsonValue } from '@shared/config'
 import { KNOWN_TOOLS, SUBAGENT_FRONTMATTER_COLORS, SUBAGENT_MEMORY_SCOPES } from '@shared/config'
 import {
@@ -39,7 +40,7 @@ export interface AgentTemplate {
 }
 
 interface AgentEditorProps {
-  projectPath: string
+  level: ConfigLevel
   /** Archivo existente (sin `.md`); null = nuevo desde `template`. */
   file: string | null
   template?: AgentTemplate
@@ -98,14 +99,14 @@ export function AgentEditor(props: AgentEditorProps): React.JSX.Element {
         <AgentFileForm {...props} file={file} />
       </div>
       <div className={mode === 'raw' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-        <RawFileEditor projectPath={props.projectPath} fileRef={{ kind: 'agent', file }} />
+        <RawFileEditor level={props.level} fileRef={{ kind: 'agent', file }} />
       </div>
     </div>
   )
 }
 
 function AgentFileForm(props: AgentEditorProps & { file: string }): React.JSX.Element {
-  const state = useConfigFile(props.projectPath, { kind: 'agent', file: props.file })
+  const state = useConfigFile(props.level, { kind: 'agent', file: props.file })
   if (!state.snap) return <Loading error={state.error} />
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -155,7 +156,7 @@ function ParsedAgentForm(
 }
 
 function AgentForm({
-  projectPath,
+  level,
   fixedFile,
   takenFiles,
   currentFile,
@@ -207,7 +208,7 @@ function AgentForm({
     if (problems.length > 0) return
     const renamed = currentFile !== null && currentFile !== file
     const outcome = await requestSave(
-      projectPath,
+      level,
       {
         kind: 'agentSave',
         file,
@@ -224,7 +225,7 @@ function AgentForm({
   async function remove(): Promise<void> {
     if (currentFile === null) return
     const outcome = await requestSave(
-      projectPath,
+      level,
       { kind: 'delete', ref: { kind: 'agent', file: currentFile } },
       { title: `Borrar ${relPath ?? `${currentFile}.md`}`, confirmLabel: 'Borrar', danger: true }
     )

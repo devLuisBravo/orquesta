@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { AgentStatus, SetupTaskInfo } from '@shared/types'
 import { selectedLayout, useStore } from '@renderer/state/store'
-import { isSameProject, useSettingsStore } from '@renderer/state/settingsStore'
+import { useSettingsStore } from '@renderer/state/settingsStore'
+import { settingsVisible, targetKey } from '@renderer/lib/settings/levels'
 import { agentKey, findAgent, serverKey, type MachineAgent, type MachineServer } from '@renderer/lib/machines'
 import { errorBanner, isAlive } from '@renderer/lib/format'
 import { STATE_STYLE, seenState, stateLabel, type VisibleState } from '@renderer/lib/agentState'
@@ -480,12 +481,14 @@ export function CenterView(): React.JSX.Element {
   const focusPane = useStore((s) => s.focusPane)
   const terminalEpoch = useStore((s) => s.terminalEpoch)
   const settingsFor = useSettingsStore((s) => s.openFor)
+  const settingsWindows = useStore((s) => s.windowsOf(settingsFor?.machineId ?? s.localMachineId))
   const agentsMode = useStore((s) => s.centerMode === 'agents')
 
   const setupList = Object.values(setupTasks)
   const viewedSetup =
     centerProc?.kind === 'setup' ? (setupList.find((t) => t.id === centerProc.id) ?? null) : null
-  const showSettings = selected !== null && isSameProject(settingsFor, selected)
+  // Los ajustes se ven mientras siga seleccionado el repo desde el que se abrieron (los de la máquina, sin repo, también).
+  const showSettings = settingsVisible(settingsFor, selected, settingsWindows)
   const covered = agentsMode || viewedSetup !== null || showSettings
   const mountedServers = servers.filter((s) => openedServerKeys.includes(serverKey(s)))
 
@@ -571,11 +574,11 @@ export function CenterView(): React.JSX.Element {
           />
         ))}
 
-        {showSettings && !viewedSetup && (
+        {showSettings && settingsFor && !viewedSetup && (
           <div className="absolute inset-0 z-20 bg-bg">
             <SettingsView
-              key={`${selected.machineId}:${selected.path}`}
-              project={selected}
+              key={targetKey(settingsFor.machineId, settingsFor.level)}
+              target={settingsFor}
               onClose={() => useSettingsStore.getState().close()}
             />
           </div>

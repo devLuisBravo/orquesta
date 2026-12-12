@@ -1,6 +1,8 @@
 import { useState } from 'react'
-import type { HookEntry, ProjectConfigOverview, SettingsScope } from '@shared/config'
+import type { CascadeView, ConfigLevel } from '@shared/cascade'
+import type { ConfigOverview, HookEntry, SettingsScope } from '@shared/config'
 import { HOOK_EVENT_NAMES } from '@shared/config'
+import { inheritedIn, inheritedKey, inheritedState, type InheritedOf } from '@renderer/lib/settings/inherited'
 import {
   buildCommandHook,
   emptyHookForm,
@@ -19,7 +21,8 @@ import { Switch } from '../appSettings/parts'
 import { Tooltip } from '../ui/Tooltip'
 import { CodeTextarea } from './CodeTextarea'
 import { PauseIcon, PencilIcon, PlayIcon, TrashIcon } from './icons'
-import { SCOPE_OPTIONS, ScopeFile } from './LimitsSection'
+import { InheritedActions, InheritedNote } from './Inherited'
+import { levelScopeOptions, ScopeFile } from './LimitsSection'
 import { RawFileEditor } from './RawFileEditor'
 import {
   buttonClass,
@@ -41,22 +44,37 @@ import {
 const HOOKS_HELP =
   'Comandos que Claude ejecuta en momentos concretos de la sesión. Los hooks de Orquesta no aparecen aquí: van aparte, en la sesión, y no tocan los archivos del repo.'
 
-type FormTarget = { kind: 'add' } | { kind: 'edit'; entry: HookEntry }
+/** Añadir, editar o «Cambiar solo aquí» (una copia del heredado, que deja de usarse aquí al guardarla). */
+type FormTarget = { kind: 'add' } | { kind: 'edit'; entry: HookEntry } | { kind: 'copy'; item: InheritedOf<'hooks'> }
+
+const HOOKS_LEVEL_HELP: Record<ConfigLevel['kind'], string> = {
+  repo: HOOKS_HELP,
+  space:
+    'Comandos que Claude ejecuta en momentos concretos de la sesión, en todos los repos de este space. Se suman a los de cada repo.',
+  machine:
+    'Comandos que Claude ejecuta en momentos concretos de la sesión, en todos los agentes de esta máquina. Se suman a los de cada space y cada repo.'
+}
 
 export function HooksSection({
-  projectPath,
-  overview
+  level,
+  overview,
+  cascade
 }: {
-  projectPath: string
-  overview: ProjectConfigOverview
+  level: ConfigLevel
+  overview: ConfigOverview
+  cascade: CascadeView | null
 }): React.JSX.Element {
   const requestSave = useSettingsStore((s) => s.requestSave)
-  const [scope, setScope] = useState<SettingsScope>('shared')
+  const scopeOptions = levelScopeOptions(level.kind)
+  const [pickedScope, setScope] = useState<SettingsScope>('shared')
+  const scope = scopeOptions.some((o) => o.value === pickedScope) ? pickedScope : 'shared'
   const [mode, setMode] = useState<ViewMode>('form')
   const [form, setForm] = useState<FormTarget | null>(null)
   const settingsError = overview.settings.find((s) => s.scope === scope)?.error ?? null
   const hooks = overview.hooks.filter((h) => h.scope === scope)
   const groups = groupByEvent(hooks)
+  const inherited = inheritedIn(cascade, 'hooks')
+  const inheritedGroups = groupByEvent(inherited.map((item) => ({ event: item.hook.event, item })))
   const disabled = overview.disabledHooks
   const file = `.claude/${scopeFileName(scope)}`
 
@@ -66,8 +84,8 @@ export function HooksSection({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <SectionHeader title="Hooks" tip={HOOKS_HELP} subtitle={<ScopeFile scope={scope} />}>
-        <Segmented label="Ámbito" value={scope} onChange={setScope} options={SCOPE_OPTIONS} />
+      <SectionHeader title="Hooks" tip={HOOKS_LEVEL_HELP[level.kind]} subtitle={<ScopeFile scope={scope} />}>
+        {scopeOptions.length > 1 && <Segmented label="Ámbito" value={scope} onChange={setScope} options={scopeOptions} />}
         <Segmented label="Vista" value={mode} onChange={setMode} options={VIEW_MODES} />
       </SectionHeader>
       <div className={mode === 'form' ? 'min-h-0 flex-1 overflow-y-auto px-6 py-6' : 'hidden'}>
@@ -140,7 +158,7 @@ export function HooksSection({
                               className={iconButton}
                               onClick={() =>
                                 void requestSave(
-                                  projectPath,
+                                  level,
                                   { kind: 'hookDisable', ...locate(entry) },
                                   { title: `Desactivar hook de ${entry.event}`, confirmLabel: 'Desactivar' }
                                 )
@@ -156,7 +174,7 @@ export function HooksSection({
                               className={`${iconButton} hover:text-danger`}
                               onClick={() =>
                                 void requestSave(
-                                  projectPath,
+                                  level,
                                   { kind: 'hookDelete', ...locate(entry) },
                                   { title: `Borrar hook de ${entry.event}`, confirmLabel: 'Borrar', danger: true }
                                 )
@@ -177,6 +195,56 @@ export function HooksSection({
               </ul>
             </section>
           ))}
+
+          {inheritedGroups.length > 0 && (
+            <>
+              <div className="mt-2">
+                <GroupTitle
+                  title="Heredados"
+                  tip="De los niveles de encima: se suman a los de aquí. Se editan en su nivel; aquí puedes dejar de usarlos o cambiarlos solo aquí."
+                />
+              </div>
+              {inheritedGroups.map((group) => (
+                <section
+                  key={group.event}
+                  aria-label={`${group.event} (heredados)`}
+                  className={`overflow-hidden opacity-80 ${cardClass}`}
+                >
+                  <h3 className={`border-b border-line/70 px-4 py-2 font-mono text-muted ${headerGradient}`}>{group.event}</h3>
+                  <ul>
+                    {group.items.map(({ item }) => {
+                      const struck = inheritedState(item) !== 'used'
+                      return (
+                        <li
+                          key={inheritedKey(item)}
+                          className="flex items-center gap-3 border-b border-line/70 px-4 py-2 last:border-b-0 hover:bg-hover/50"
+                        >
+                          <span
+                            className={`w-24 shrink-0 truncate text-[11px] text-dim ${item.hook.matcher ? 'font-mono' : ''}`}
+                          >
+                            {item.hook.matcher || 'todos'}
+                          </span>
+                          <Tooltip content={<span className="font-mono">{hookSummary(item.hook.hook)}</span>} maxWidth={420}>
+                            <span
+                              className={`min-w-0 flex-1 truncate font-mono text-muted select-text ${struck ? 'line-through decoration-dim' : ''}`}
+                            >
+                              {hookSummary(item.hook.hook)}
+                            </span>
+                          </Tooltip>
+                          <InheritedNote item={item} level={level} />
+                          <InheritedActions
+                            item={item}
+                            level={level}
+                            onCopyHere={() => setForm({ kind: 'copy', item })}
+                          />
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </section>
+              ))}
+            </>
+          )}
 
           <div className="mt-2">
             <GroupTitle
@@ -206,7 +274,7 @@ export function HooksSection({
                       className={iconButton}
                       onClick={() =>
                         void requestSave(
-                          projectPath,
+                          level,
                           { kind: 'hookEnable', disabledId: d.id },
                           { title: `Reactivar hook de ${d.event}`, confirmLabel: 'Reactivar' }
                         )
@@ -222,11 +290,11 @@ export function HooksSection({
         </div>
       </div>
       <div className={mode === 'raw' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-        <RawFileEditor key={scope} projectPath={projectPath} fileRef={{ kind: 'settings', scope }} json />
+        <RawFileEditor key={scope} level={level} fileRef={{ kind: 'settings', scope }} json />
       </div>
       {form && (
         <HookFormDialog
-          projectPath={projectPath}
+          level={level}
           scope={scope}
           target={form}
           onClose={() => setForm(null)}
@@ -245,19 +313,23 @@ function HookFlags({ hook }: { hook: Record<string, unknown> }): React.JSX.Eleme
 }
 
 function HookFormDialog({
-  projectPath,
+  level,
   scope,
   target,
   onClose
 }: {
-  projectPath: string
+  level: ConfigLevel
   scope: SettingsScope
   target: FormTarget
   onClose(): void
 }): React.JSX.Element {
   const requestSave = useSettingsStore((s) => s.requestSave)
+  const setOptOut = useSettingsStore((s) => s.setOptOut)
   const editing = target.kind === 'edit' ? target.entry : null
-  const [values, setValues] = useState<HookFormValues>(() => (editing ? hookFormFromEntry(editing) : emptyHookForm()))
+  const copying = target.kind === 'copy' ? target.item : null
+  const [values, setValues] = useState<HookFormValues>(() =>
+    editing ? hookFormFromEntry(editing) : copying ? hookFormFromEntry(copying.hook) : emptyHookForm()
+  )
   const [errors, setErrors] = useState<string[]>([])
 
   function update(patch: Partial<HookFormValues>): void {
@@ -270,7 +342,7 @@ function HookFormDialog({
     if (problems.length > 0) return
     const hook = buildCommandHook(values, editing?.hook)
     const outcome = await requestSave(
-      projectPath,
+      level,
       editing
         ? {
             kind: 'hookUpdate',
@@ -284,12 +356,16 @@ function HookFormDialog({
         : { kind: 'hookAdd', scope, event: values.event, matcher: values.matcher.trim(), hook },
       { title: editing ? `Guardar hook de ${editing.event}` : `Añadir hook a ${values.event}` }
     )
+    // La copia manda aquí: el heredado deja de usarse en este nivel (si no, se ejecutarían los dos).
+    if (outcome === 'applied' && copying && level.kind !== 'machine') {
+      await setOptOut(level, 'hooks', copying.name, true)
+    }
     if (outcome !== 'cancelled') onClose()
   }
 
   return (
     <Modal
-      title={editing ? 'Editar hook' : 'Nuevo hook'}
+      title={editing ? 'Editar hook' : copying ? 'Cambiar solo aquí' : 'Nuevo hook'}
       subtitle={<span className="font-mono">.claude/{scopeFileName(editing?.scope ?? scope)}</span>}
       onClose={onClose}
       width="w-[560px]"

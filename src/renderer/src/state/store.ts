@@ -40,6 +40,7 @@ import type { AppSettingsSection } from '@renderer/lib/appSettings'
 import { agentDefaults, launchRequest, renamedTitle } from '@renderer/lib/newAgent'
 import { agentColor } from '@renderer/lib/agentColors'
 import { useSettingsStore } from './settingsStore'
+import { isRepoTarget, machineLevels, repoTarget } from '@renderer/lib/settings/levels'
 import { EMPTY_LAYOUT, focusedPane, samePane, type Pane, type PaneLayout } from '@renderer/lib/panes'
 import {
   loadSavedUi,
@@ -604,11 +605,14 @@ function syncPanes(state: OrquestaState): Patch {
   return patch
 }
 
-/** Si los ajustes de ese proyecto están abiertos en el centro, vuelve a las terminales. */
+/** Si los ajustes de ese proyecto (o abiertos desde él) están en el centro, vuelve a las terminales. */
 function closeSettingsOf(project: ProjectRef): void {
   const settings = useSettingsStore.getState()
+  const target = settings.openFor
+  if (!target) return
   const windows = useStore.getState().windowsOf(project.machineId)
-  if (settings.openFor !== null && sameProject(settings.openFor, project, windows)) settings.close()
+  const context = target.context && sameProject(target.context, project, windows)
+  if (context || isRepoTarget(target, project, windows)) settings.close()
 }
 
 /**
@@ -1293,10 +1297,18 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         const records = agentsOfProject(state.agents, project, windows).map((a) => a.record)
         // Colores de todos los agentes vivos (de este proyecto y de los demás): el nuevo no repite ninguno si puede.
         const liveColors = state.agents.filter((a) => isAlive(a.runtime.status)).map((a) => agentColor(a.record))
-        const defaults = agentDefaults(inspection, records, state.hostSettings.agentDefaults, liveColors)
+        // Con la cascada, lo que vale en este repo lo resuelve main: aquí solo hace falta para el aislamiento.
+        const cascade = machineLevels(state.machines, project.machineId)
+        const view = cascade
+          ? await machineApi(project.machineId)
+              .agentDefaults.get({ kind: 'repo', projectPath: project.path })
+              .catch(() => null)
+          : null
+        const prefs = view?.resolved ?? state.hostSettings.agentDefaults
+        const defaults = agentDefaults(inspection, records, prefs, liveColors)
         const size = getLastTerminalSize()
         await get().launchAgent(project.machineId, {
-          ...launchRequest(project.path, defaults),
+          ...launchRequest(project.path, defaults, cascade),
           ...(size ? { cols: size.cols, rows: size.rows } : {})
         })
       } catch (err) {
@@ -1650,7 +1662,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
           return
         }
         case 'project-settings':
-          if (project) useSettingsStore.getState().open(project)
+          if (project) useSettingsStore.getState().open(repoTarget(project, machineLevels(state.machines, project.machineId)))
           return
         case 'close-agent': {
           // En la vista «Agentes», el de la tarjeta (o el minimodal) con el foco; pide confirmación con su nombre.

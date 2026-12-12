@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ConfigLevel } from '@shared/cascade'
 import type { ConfigFileRef, ConfigFileSnapshot } from '@shared/config'
 import { errorMessage, localMachineId, machineApi } from '@renderer/lib/api'
+import { levelConfigApi } from '@renderer/lib/settings/levels'
 import { useSettingsStore } from '@renderer/state/settingsStore'
 
 export interface ConfigFileState {
@@ -27,22 +29,23 @@ interface InnerState {
 }
 
 /**
- * Lee un archivo de configuración (en la máquina de la vista de ajustes abierta) y lo vuelve a leer cuando main
- * avisa de cambios. Si llega una
- * versión distinta y el editor tiene cambios sin guardar, no la aplica: la deja en `external`.
- * Monta el componente con `key` del archivo para que el estado no se mezcle entre archivos.
+ * Lee un archivo de configuración de un nivel (en la máquina de la vista de ajustes abierta) y lo vuelve a leer
+ * cuando main avisa de cambios. Si llega una versión distinta y el editor tiene cambios sin guardar, no la aplica: la
+ * deja en `external`. Monta el componente con `key` del archivo para que el estado no se mezcle entre archivos.
  */
-export function useConfigFile(projectPath: string, fileRef: ConfigFileRef): ConfigFileState {
+export function useConfigFile(level: ConfigLevel, fileRef: ConfigFileRef): ConfigFileState {
   const refKey = JSON.stringify(fileRef)
+  const levelKey = JSON.stringify(level)
   const changeTick = useSettingsStore((s) => s.changeTick)
   const machineId = useSettingsStore((s) => s.openFor?.machineId) ?? localMachineId()
+  const levels = useSettingsStore((s) => s.openFor?.levels ?? false)
   const dirtyRef = useRef(false)
   const [state, setState] = useState<InnerState>({ snap: null, version: 0, error: null, external: null })
 
   useEffect(() => {
     let cancelled = false
-    machineApi(machineId)
-      .config.read(projectPath, JSON.parse(refKey) as ConfigFileRef)
+    levelConfigApi(machineApi(machineId), JSON.parse(levelKey) as ConfigLevel, levels)
+      .read(JSON.parse(refKey) as ConfigFileRef)
       .then((snap) => {
         if (cancelled) return
         setState((prev) => {
@@ -59,7 +62,7 @@ export function useConfigFile(projectPath: string, fileRef: ConfigFileRef): Conf
     return () => {
       cancelled = true
     }
-  }, [machineId, projectPath, refKey, changeTick])
+  }, [machineId, levelKey, levels, refKey, changeTick])
 
   const setDirty = useCallback((dirty: boolean) => {
     dirtyRef.current = dirty
@@ -67,13 +70,14 @@ export function useConfigFile(projectPath: string, fileRef: ConfigFileRef): Conf
 
   const reload = useCallback(async () => {
     try {
-      const snap = await machineApi(machineId).config.read(projectPath, JSON.parse(refKey) as ConfigFileRef)
+      const api = levelConfigApi(machineApi(machineId), JSON.parse(levelKey) as ConfigLevel, levels)
+      const snap = await api.read(JSON.parse(refKey) as ConfigFileRef)
       dirtyRef.current = false
       setState((prev) => ({ snap, version: prev.version + 1, error: null, external: null }))
     } catch (err) {
       setState((prev) => ({ ...prev, error: errorMessage(err) }))
     }
-  }, [machineId, projectPath, refKey])
+  }, [machineId, levelKey, levels, refKey])
 
   const keepMine = useCallback(() => setState((prev) => ({ ...prev, external: null })), [])
 

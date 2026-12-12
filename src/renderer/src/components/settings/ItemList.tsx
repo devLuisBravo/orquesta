@@ -1,3 +1,4 @@
+import { Tooltip } from '../ui/Tooltip'
 import { navItemClass } from './ui'
 
 export interface ListItem {
@@ -5,6 +6,11 @@ export interface ListItem {
   title: string
   detail?: string
   error?: boolean
+  /**
+   * Heredado de un nivel de encima: atenuado, con `detail` («heredado del space self») discreto y la explicación en
+   * `tip`. `struck`: no se usa aquí (lo sustituye uno de abajo o «No usar aquí»), tachado.
+   */
+  inherited?: { tip: string; struck: boolean }
 }
 
 /**
@@ -35,21 +41,35 @@ export function ItemList({
         <ul className="flex flex-col gap-1">
           {items.map((item) => {
             const active = item.id === selected
-            return (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  aria-current={active ? 'true' : undefined}
-                  onClick={() => onSelect(item.id)}
-                  className={`${navItemClass(active)} flex-col items-start gap-0.5`}
+            const inherited = item.inherited
+            const button = (
+              <button
+                type="button"
+                aria-current={active ? 'true' : undefined}
+                onClick={() => onSelect(item.id)}
+                className={`${navItemClass(active)} flex-col items-start gap-0.5`}
+              >
+                <span
+                  className={`w-full truncate ${inherited ? 'text-muted' : ''} ${inherited?.struck ? 'line-through decoration-dim' : ''}`}
                 >
-                  <span className="w-full truncate">{item.title}</span>
-                  {item.detail && (
-                    <span className={`w-full truncate text-[11px] ${item.error ? 'text-danger' : 'text-dim'}`}>
-                      {item.detail}
-                    </span>
-                  )}
-                </button>
+                  {item.title}
+                </span>
+                {item.detail && (
+                  <span className={`w-full truncate text-[11px] ${item.error ? 'text-danger' : 'text-dim'}`}>
+                    {item.detail}
+                  </span>
+                )}
+              </button>
+            )
+            return (
+              <li key={item.id} className={inherited && !active ? 'opacity-75' : undefined}>
+                {inherited ? (
+                  <Tooltip content={inherited.tip} side="right">
+                    {button}
+                  </Tooltip>
+                ) : (
+                  button
+                )}
               </li>
             )
           })}

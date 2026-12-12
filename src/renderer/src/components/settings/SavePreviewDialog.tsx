@@ -91,8 +91,9 @@ export function SavePreviewDialog(): React.JSX.Element | null {
         {preview && (
           <>
             <ErrorList errors={preview.errors} />
+            {/* En la máquina y en un space siempre hay aviso («los agentes abiertos no lo ven»): va discreto. */}
             {preview.warnings.length > 0 && (
-              <Notice tone="warn">
+              <Notice tone={save.level.kind === 'repo' ? 'warn' : 'info'}>
                 <ul className="flex flex-col gap-0.5">
                   {preview.warnings.map((w) => (
                     <li key={w}>{w}</li>

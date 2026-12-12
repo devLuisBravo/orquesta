@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { ConfigLevel } from '@shared/cascade'
 import type { ConfigFileRef, ConfigFileSnapshot } from '@shared/config'
 import { fromEditorText, parseJsonObject, toEditorText } from '@renderer/lib/settings/text'
 import { useSettingsStore } from '@renderer/state/settingsStore'
@@ -8,22 +9,22 @@ import { ExternalChangeBanner, Loading, Notice, SaveBar } from './ui'
 
 /** Vista «JSON / texto crudo»: edita el archivo completo y lo guarda con `{kind:'text'}`. */
 export function RawFileEditor({
-  projectPath,
+  level,
   fileRef,
   json = false
 }: {
-  projectPath: string
+  level: ConfigLevel
   fileRef: ConfigFileRef
   json?: boolean
 }): React.JSX.Element {
-  const file = useConfigFile(projectPath, fileRef)
+  const file = useConfigFile(level, fileRef)
   if (!file.snap) return <Loading error={file.error} />
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {file.external && <ExternalChangeBanner onReload={() => void file.reload()} onKeep={file.keepMine} />}
       <RawInner
         key={file.version}
-        projectPath={projectPath}
+        level={level}
         snap={file.snap}
         json={json}
         onDirty={file.setDirty}
@@ -34,13 +35,13 @@ export function RawFileEditor({
 }
 
 function RawInner({
-  projectPath,
+  level,
   snap,
   json,
   onDirty,
   onReload
 }: {
-  projectPath: string
+  level: ConfigLevel
   snap: ConfigFileSnapshot
   json: boolean
   onDirty(dirty: boolean): void
@@ -59,7 +60,7 @@ function RawInner({
 
   async function save(): Promise<void> {
     const outcome = await requestSave(
-      projectPath,
+      level,
       { kind: 'text', ref: snap.ref, content: fromEditorText(draft, initial.meta) },
       { title: `Guardar ${snap.relPath}` }
     )

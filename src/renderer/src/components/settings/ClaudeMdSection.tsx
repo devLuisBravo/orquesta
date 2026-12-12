@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
-import type { ClaudeMdFile, ConfigFileSnapshot, ProjectConfigOverview } from '@shared/config'
-import { mainClaudeMdFile } from '@renderer/lib/settings/sections'
+import type { CascadeView, ConfigLevel } from '@shared/cascade'
+import type { ClaudeMdFile, ConfigFileSnapshot, ConfigOverview } from '@shared/config'
+import { levelHasClaudeMd, mainClaudeMdFile } from '@renderer/lib/settings/sections'
 import { fromEditorText, toEditorText } from '@renderer/lib/settings/text'
 import { useSettingsStore } from '@renderer/state/settingsStore'
 import { CodeTextarea } from './CodeTextarea'
+import { InheritedClaudeMd } from './Inherited'
 import { MarkdownPreview } from './MarkdownPreview'
 import { useConfigFile } from './useConfigFile'
 import { cardClass, ExternalChangeBanner, Loading, SaveBar, SectionHeader, Segmented } from './ui'
@@ -11,38 +13,62 @@ import { cardClass, ExternalChangeBanner, Loading, SaveBar, SectionHeader, Segme
 type Which = 'main' | 'local'
 type Layout = 'edit' | 'split' | 'preview'
 
+/** Qué es el CLAUDE.md de cada nivel (tooltip y subtítulo). */
+const MAIN_TIP: Record<ConfigLevel['kind'], { tip: string; subtitle: string }> = {
+  repo: {
+    tip: 'Instrucciones del proyecto que Claude carga en cada sesión. Se versiona: las ve todo el equipo.',
+    subtitle: 'Se versiona'
+  },
+  space: {
+    tip: 'Instrucciones para todos los repos de este space. Claude Code lo lee antes que el CLAUDE.md de cada repo, que manda si dicen otra cosa.',
+    subtitle: 'En la carpeta del space'
+  },
+  machine: {
+    tip: 'Instrucciones para todos los agentes de esta máquina. Orquesta las añade al lanzarlos; mandan las del space y las del repo si dicen otra cosa.',
+    subtitle: 'Para todos los agentes de esta máquina'
+  }
+}
+
 export function ClaudeMdSection({
-  projectPath,
-  overview
+  level,
+  overview,
+  cascade
 }: {
-  projectPath: string
-  overview: ProjectConfigOverview
+  level: ConfigLevel
+  overview: ConfigOverview
+  cascade: CascadeView | null
 }): React.JSX.Element {
   const [which, setWhich] = useState<Which>('main')
   const [layout, setLayout] = useState<Layout>('split')
-  const mainFile = mainClaudeMdFile(overview)
-  const file: ClaudeMdFile = which === 'main' ? mainFile : 'CLAUDE.local.md'
+  const mainFile = level.kind === 'repo' ? mainClaudeMdFile(overview) : 'CLAUDE.md'
+  // CLAUDE.local.md solo existe en un repo (lo personal no se hereda).
+  const hasLocal = levelHasClaudeMd(level.kind, 'CLAUDE.local.md')
+  const current: Which = hasLocal ? which : 'main'
+  const file: ClaudeMdFile = current === 'main' ? mainFile : 'CLAUDE.local.md'
+  const main = MAIN_TIP[level.kind]
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <SectionHeader
         title="CLAUDE.md"
         tip={
-          which === 'main'
-            ? 'Instrucciones del proyecto que Claude carga en cada sesión. Se versiona: las ve todo el equipo.'
+          current === 'main'
+            ? main.tip
             : 'Instrucciones solo tuyas para este proyecto, además de las de CLAUDE.md. No se versiona.'
         }
-        subtitle={which === 'main' ? 'Se versiona' : 'Solo tuyo: no se versiona'}
+        subtitle={current === 'main' ? main.subtitle : 'Solo tuyo: no se versiona'}
       >
-        <Segmented
-          label="Archivo"
-          value={which}
-          onChange={setWhich}
-          options={[
-            { value: 'main', label: mainFile, mono: true },
-            { value: 'local', label: 'CLAUDE.local.md', mono: true }
-          ]}
-        />
+        {hasLocal && (
+          <Segmented
+            label="Archivo"
+            value={current}
+            onChange={setWhich}
+            options={[
+              { value: 'main', label: mainFile, mono: true },
+              { value: 'local', label: 'CLAUDE.local.md', mono: true }
+            ]}
+          />
+        )}
         <Segmented
           label="Vista"
           value={layout}
@@ -54,28 +80,29 @@ export function ClaudeMdSection({
           ]}
         />
       </SectionHeader>
-      <ClaudeMdEditor key={file} projectPath={projectPath} file={file} layout={layout} />
+      {current === 'main' && <InheritedClaudeMd cascade={cascade} />}
+      <ClaudeMdEditor key={file} level={level} file={file} layout={layout} />
     </div>
   )
 }
 
 function ClaudeMdEditor({
-  projectPath,
+  level,
   file,
   layout
 }: {
-  projectPath: string
+  level: ConfigLevel
   file: ClaudeMdFile
   layout: Layout
 }): React.JSX.Element {
-  const state = useConfigFile(projectPath, { kind: 'claudeMd', file })
+  const state = useConfigFile(level, { kind: 'claudeMd', file })
   if (!state.snap) return <Loading error={state.error} />
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {state.external && <ExternalChangeBanner onReload={() => void state.reload()} onKeep={state.keepMine} />}
       <ClaudeMdInner
         key={state.version}
-        projectPath={projectPath}
+        level={level}
         snap={state.snap}
         layout={layout}
         onDirty={state.setDirty}
@@ -86,13 +113,13 @@ function ClaudeMdEditor({
 }
 
 function ClaudeMdInner({
-  projectPath,
+  level,
   snap,
   layout,
   onDirty,
   onReload
 }: {
-  projectPath: string
+  level: ConfigLevel
   snap: ConfigFileSnapshot
   layout: Layout
   onDirty(dirty: boolean): void
@@ -107,7 +134,7 @@ function ClaudeMdInner({
 
   async function save(): Promise<void> {
     const outcome = await requestSave(
-      projectPath,
+      level,
       { kind: 'text', ref: snap.ref, content: fromEditorText(draft, initial.meta) },
       { title: snap.exists ? `Guardar ${snap.relPath}` : `Crear ${snap.relPath}` }
     )

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { LEVEL_SETTINGS_SCOPES, type ConfigLevel, type ConfigLevelKind } from '@shared/cascade'
 import type { ConfigFileSnapshot, SettingsScope } from '@shared/config'
 import { SUBAGENT_MODELS } from '@shared/config'
 import {
@@ -54,6 +55,11 @@ export const SCOPE_OPTIONS: SegmentOption<SettingsScope>[] = [
   }
 ]
 
+/** Los ámbitos de un nivel: fuera del repo, solo el compartido (no hay «Solo yo»). */
+export function levelScopeOptions(kind: ConfigLevelKind): SegmentOption<SettingsScope>[] {
+  return SCOPE_OPTIONS.filter((o) => LEVEL_SETTINGS_SCOPES[kind].includes(o.value))
+}
+
 /** El archivo del ámbito, en mono (subtítulo de Límites y Hooks). */
 export function ScopeFile({ scope }: { scope: SettingsScope }): React.JSX.Element {
   return <span className="font-mono">.claude/{scopeFileName(scope)}</span>
@@ -61,7 +67,8 @@ export function ScopeFile({ scope }: { scope: SettingsScope }): React.JSX.Elemen
 
 const SESSION_MODELS = SUBAGENT_MODELS.filter((m) => m !== 'inherit')
 
-export function LimitsSection({ projectPath }: { projectPath: string }): React.JSX.Element {
+/** «Límites y modelo»: el settings del repo (en el space y la máquina, lo mismo va en «Nuevos agentes»). */
+export function LimitsSection({ level }: { level: ConfigLevel }): React.JSX.Element {
   const [scope, setScope] = useState<SettingsScope>('shared')
   const [mode, setMode] = useState<ViewMode>('form')
   return (
@@ -71,28 +78,28 @@ export function LimitsSection({ projectPath }: { projectPath: string }): React.J
         tip="Subagentes y modelo de las sesiones de Claude de este proyecto."
         subtitle={<ScopeFile scope={scope} />}
       >
-        <Segmented label="Ámbito" value={scope} onChange={setScope} options={SCOPE_OPTIONS} />
+        <Segmented label="Ámbito" value={scope} onChange={setScope} options={levelScopeOptions(level.kind)} />
         <Segmented label="Vista" value={mode} onChange={setMode} options={VIEW_MODES} />
       </SectionHeader>
       <div className={mode === 'form' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-        <LimitsEditor key={scope} projectPath={projectPath} scope={scope} />
+        <LimitsEditor key={scope} level={level} scope={scope} />
       </div>
       <div className={mode === 'raw' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-        <RawFileEditor key={scope} projectPath={projectPath} fileRef={{ kind: 'settings', scope }} json />
+        <RawFileEditor key={scope} level={level} fileRef={{ kind: 'settings', scope }} json />
       </div>
     </div>
   )
 }
 
-function LimitsEditor({ projectPath, scope }: { projectPath: string; scope: SettingsScope }): React.JSX.Element {
-  const file = useConfigFile(projectPath, { kind: 'settings', scope })
+function LimitsEditor({ level, scope }: { level: ConfigLevel; scope: SettingsScope }): React.JSX.Element {
+  const file = useConfigFile(level, { kind: 'settings', scope })
   if (!file.snap) return <Loading error={file.error} />
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {file.external && <ExternalChangeBanner onReload={() => void file.reload()} onKeep={file.keepMine} />}
       <LimitsForm
         key={file.version}
-        projectPath={projectPath}
+        level={level}
         scope={scope}
         snap={file.snap}
         onDirty={file.setDirty}
@@ -103,13 +110,13 @@ function LimitsEditor({ projectPath, scope }: { projectPath: string; scope: Sett
 }
 
 function LimitsForm({
-  projectPath,
+  level,
   scope,
   snap,
   onDirty,
   onReload
 }: {
-  projectPath: string
+  level: ConfigLevel
   scope: SettingsScope
   snap: ConfigFileSnapshot
   onDirty(dirty: boolean): void
@@ -143,7 +150,7 @@ function LimitsForm({
     setErrors(problems)
     if (problems.length > 0) return
     const outcome = await requestSave(
-      projectPath,
+      level,
       { kind: 'settingsSet', scope, changes: limitsChanges(initial, values) },
       { title: `Guardar ${snap.relPath}` }
     )

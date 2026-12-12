@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react'
-import type { ConfigFileSnapshot, ProjectConfigOverview, SkillSummary } from '@shared/config'
+import type { CascadeView, ConfigLevel } from '@shared/cascade'
+import type { ConfigFileSnapshot, ConfigOverview, SkillSummary } from '@shared/config'
 import { SKILL_TEMPLATE } from '@shared/config'
+import {
+  inheritedIn,
+  inheritedKey,
+  inheritedLabel,
+  inheritedState,
+  inheritedTip
+} from '@renderer/lib/settings/inherited'
 import { sameValues } from '@renderer/lib/settings/agentForm'
 import { bodyForFile, parseMarkdownDoc } from '@renderer/lib/settings/frontmatter'
 import {
@@ -15,7 +23,8 @@ import { PlusIcon } from '../icons'
 import { Block } from '../appSettings/parts'
 import { Tooltip } from '../ui/Tooltip'
 import { CodeTextarea } from './CodeTextarea'
-import { ItemList } from './ItemList'
+import { InheritedFilePanel } from './Inherited'
+import { ItemList, type ListItem } from './ItemList'
 import { RawFileEditor } from './RawFileEditor'
 import { useConfigFile } from './useConfigFile'
 import {
@@ -33,25 +42,50 @@ import {
   type ViewMode
 } from './ui'
 
-type Selection = { kind: 'dir'; dir: string } | { kind: 'new' } | null
+type Selection = { kind: 'dir'; dir: string } | { kind: 'new' } | { kind: 'inherited'; key: string } | null
+
+const SKILLS_TIP: Record<ConfigLevel['kind'], string> = {
+  repo: 'Instrucciones que Claude carga cuando hacen falta: una carpeta por skill, con su SKILL.md.',
+  space: 'Skills para todos los repos de este space: una carpeta por skill, con su SKILL.md. Un repo con una del mismo nombre usa la suya.',
+  machine: 'Skills para todos los agentes de esta máquina: una carpeta por skill, con su SKILL.md. Un space o un repo con una del mismo nombre usa la suya.'
+}
 
 export function SkillsSection({
-  projectPath,
-  overview
+  level,
+  overview,
+  cascade
 }: {
-  projectPath: string
-  overview: ProjectConfigOverview
+  level: ConfigLevel
+  overview: ConfigOverview
+  cascade: CascadeView | null
 }): React.JSX.Element {
   const [selected, setSelected] = useState<Selection>(null)
   const skills = overview.skills
+  const inherited = inheritedIn(cascade, 'skills')
   const takenDirs = skills.map((s) => s.dir)
   const current = selected?.kind === 'dir' ? skills.find((s) => s.dir === selected.dir) : undefined
+  const currentInherited =
+    selected?.kind === 'inherited' ? inherited.find((i) => inheritedKey(i) === selected.key) : undefined
+  const items: ListItem[] = [
+    ...skills.map((s) => ({
+      id: s.dir,
+      title: s.name ?? s.dir,
+      detail: s.error ?? s.description ?? s.relPath,
+      error: s.error !== null
+    })),
+    ...inherited.map((i) => ({
+      id: inheritedKey(i),
+      title: i.skill.name ?? i.skill.dir,
+      detail: inheritedState(i) === 'optedOut' ? 'no se usa aquí' : inheritedLabel(i),
+      inherited: { tip: inheritedTip(i, level.kind), struck: inheritedState(i) !== 'used' }
+    }))
+  ]
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <SectionHeader
         title="Skills"
-        tip="Instrucciones que Claude carga cuando hacen falta: una carpeta por skill, con su SKILL.md."
+        tip={SKILLS_TIP[level.kind]}
         subtitle={<span className="font-mono">.claude/skills/&lt;nombre&gt;/SKILL.md</span>}
       >
         <button type="button" className={smallButton} onClick={() => setSelected({ kind: 'new' })}>
@@ -64,22 +98,19 @@ export function SkillsSection({
       <div className="@container flex min-h-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1 flex-col @2xl:flex-row">
           <ItemList
-            label="Skills del proyecto"
+            label={level.kind === 'repo' ? 'Skills del proyecto' : 'Skills de este nivel'}
             empty="Aún no hay skills."
-            selected={current?.dir ?? null}
-            onSelect={(dir) => setSelected({ kind: 'dir', dir })}
-            items={skills.map((s) => ({
-              id: s.dir,
-              title: s.name ?? s.dir,
-              detail: s.error ?? s.description ?? s.relPath,
-              error: s.error !== null
-            }))}
+            selected={current?.dir ?? (currentInherited ? inheritedKey(currentInherited) : null)}
+            onSelect={(id) =>
+              setSelected(skills.some((s) => s.dir === id) ? { kind: 'dir', dir: id } : { kind: 'inherited', key: id })
+            }
+            items={items}
           />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {selected?.kind === 'new' ? (
               <SkillForm
                 key="new"
-                projectPath={projectPath}
+                level={level}
                 skill={null}
                 takenDirs={takenDirs}
                 original={{}}
@@ -91,11 +122,18 @@ export function SkillsSection({
             ) : current ? (
               <SkillEditor
                 key={current.dir}
-                projectPath={projectPath}
+                level={level}
                 skill={current}
                 takenDirs={takenDirs}
                 onSaved={(dir) => setSelected({ kind: 'dir', dir })}
                 onDeleted={() => setSelected(null)}
+              />
+            ) : currentInherited ? (
+              <InheritedFilePanel
+                key={inheritedKey(currentInherited)}
+                item={currentInherited}
+                level={level}
+                onCopied={(dir) => setSelected({ kind: 'dir', dir })}
               />
             ) : (
               <p className="px-6 py-6 text-dim">Elige una skill de la lista o crea una nueva.</p>
@@ -108,7 +146,7 @@ export function SkillsSection({
 }
 
 interface SkillEditorProps {
-  projectPath: string
+  level: ConfigLevel
   skill: SkillSummary
   takenDirs: string[]
   onSaved(dir: string): void
@@ -117,7 +155,7 @@ interface SkillEditorProps {
 
 function SkillEditor(props: SkillEditorProps): React.JSX.Element {
   const [mode, setMode] = useState<ViewMode>('form')
-  const { projectPath, skill } = props
+  const { level, skill } = props
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center justify-end gap-2 px-6 pt-4">
@@ -127,14 +165,14 @@ function SkillEditor(props: SkillEditorProps): React.JSX.Element {
         <SkillFileForm {...props} />
       </div>
       <div className={mode === 'raw' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-        <RawFileEditor projectPath={projectPath} fileRef={{ kind: 'skill', dir: skill.dir }} />
+        <RawFileEditor level={level} fileRef={{ kind: 'skill', dir: skill.dir }} />
       </div>
     </div>
   )
 }
 
 function SkillFileForm(props: SkillEditorProps): React.JSX.Element {
-  const state = useConfigFile(props.projectPath, { kind: 'skill', dir: props.skill.dir })
+  const state = useConfigFile(props.level, { kind: 'skill', dir: props.skill.dir })
   if (!state.snap) return <Loading error={state.error} />
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -175,7 +213,7 @@ function ParsedSkillForm(
 }
 
 function SkillForm({
-  projectPath,
+  level,
   skill,
   takenDirs,
   original,
@@ -187,7 +225,7 @@ function SkillForm({
   onDirty,
   onReload
 }: {
-  projectPath: string
+  level: ConfigLevel
   skill: SkillSummary | null
   takenDirs: string[]
   original: Record<string, unknown>
@@ -220,7 +258,7 @@ function SkillForm({
     const dir = values.name.trim()
     const renamed = currentDir !== null && currentDir !== dir
     const outcome = await requestSave(
-      projectPath,
+      level,
       {
         kind: 'skillSave',
         dir,
@@ -237,7 +275,7 @@ function SkillForm({
   async function remove(): Promise<void> {
     if (!skill) return
     const outcome = await requestSave(
-      projectPath,
+      level,
       { kind: 'delete', ref: { kind: 'skill', dir: skill.dir } },
       { title: `Borrar la skill ${skill.dir}`, confirmLabel: 'Borrar', danger: true }
     )

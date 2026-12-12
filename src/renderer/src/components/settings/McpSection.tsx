@@ -1,5 +1,7 @@
 import { useState } from 'react'
-import type { McpServerSummary, ProjectConfigOverview } from '@shared/config'
+import type { CascadeView, ConfigLevel } from '@shared/cascade'
+import type { ConfigOverview, McpServerSummary } from '@shared/config'
+import { copyMcpEdit, inheritedIn, inheritedKey, inheritedState } from '@renderer/lib/settings/inherited'
 import {
   buildMcpServer,
   emptyMcpForm,
@@ -12,6 +14,8 @@ import { PlusIcon } from '../icons'
 import { Modal, modalBody, modalForm } from '../dialogs/Modal'
 import { Tooltip } from '../ui/Tooltip'
 import { CodeTextarea } from './CodeTextarea'
+import { CheckIcon } from '../icons'
+import { InheritedActions, InheritedNote } from './Inherited'
 import { PencilIcon, TrashIcon } from './icons'
 import { RawFileEditor } from './RawFileEditor'
 import {
@@ -39,28 +43,50 @@ const KIND_LABEL: Record<McpServerSummary['kind'], string> = {
   unknown: '¿?'
 }
 
+const MCP_LEVEL_TIP: Record<Exclude<ConfigLevel['kind'], 'repo'>, string> = {
+  space:
+    'Servidores MCP para todos los repos de este space. Orquesta pasa a sus agentes los aprobados; uno cambiado fuera de la app queda pendiente. Un repo con uno del mismo nombre usa el suyo.',
+  machine:
+    'Servidores MCP para todos los agentes de esta máquina. Orquesta pasa los aprobados; uno cambiado fuera de la app queda pendiente. Un space o un repo con uno del mismo nombre usa el suyo.'
+}
+
 export function McpSection({
-  projectPath,
-  overview
+  level,
+  overview,
+  cascade
 }: {
-  projectPath: string
-  overview: ProjectConfigOverview
+  level: ConfigLevel
+  overview: ConfigOverview
+  cascade: CascadeView | null
 }): React.JSX.Element {
   const requestSave = useSettingsStore((s) => s.requestSave)
+  const approveMcp = useSettingsStore((s) => s.approveMcp)
   const [mode, setMode] = useState<ViewMode>('form')
   const [form, setForm] = useState<FormTarget | null>(null)
   const { mcp } = overview
   const names = mcp.servers.map((s) => s.name)
+  const inherited = inheritedIn(cascade, 'mcp')
+  // Aprobación de Orquesta de los propios (solo en la máquina y en un space: en el repo los aprueba Claude Code).
+  const approval = (name: string): { fingerprint: string; approved: boolean } | null =>
+    cascade?.ownMcp.find((m) => m.name === name) ?? null
+
+  async function copyHere(item: (typeof inherited)[number]): Promise<void> {
+    await requestSave(level, copyMcpEdit(item), { title: `Copiar el servidor ${item.server.name} a este nivel`, confirmLabel: 'Copiar' })
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <SectionHeader
         title="MCP"
         tip={
-          <>
-            Servidores MCP del proyecto. <span className="font-mono">.mcp.json</span> se versiona: los ve todo el
-            equipo. Claude te pedirá aprobar los servidores del proyecto la primera vez.
-          </>
+          level.kind === 'repo' ? (
+            <>
+              Servidores MCP del proyecto. <span className="font-mono">.mcp.json</span> se versiona: los ve todo el
+              equipo. Claude te pedirá aprobar los servidores del proyecto la primera vez.
+            </>
+          ) : (
+            MCP_LEVEL_TIP[level.kind]
+          )
         }
         subtitle={<span className="font-mono">.mcp.json</span>}
       >
@@ -85,7 +111,7 @@ export function McpSection({
               </span>
             </button>
           </GroupTitle>
-          {mcp.servers.length === 0 ? (
+          {mcp.servers.length === 0 && inherited.length === 0 ? (
             <p className="text-dim">
               {mcp.exists ? (
                 'No hay servidores.'
@@ -99,6 +125,7 @@ export function McpSection({
             <ul className={`overflow-hidden ${cardClass}`}>
               {mcp.servers.map((server) => {
                 const values = mcpFormFromConfig(server.name, server.config)
+                const own = approval(server.name)
                 return (
                   <li
                     key={server.name}
@@ -109,6 +136,20 @@ export function McpSection({
                     <Tooltip content={<span className="font-mono">{server.summary}</span>} maxWidth={420}>
                       <span className="min-w-0 flex-1 truncate font-mono text-muted select-text">{server.summary}</span>
                     </Tooltip>
+                    {own && !own.approved && level.kind !== 'repo' && (
+                      <Tooltip content="Cambió fuera de la app: no se pasa a los agentes hasta que lo apruebes.">
+                        <button
+                          type="button"
+                          aria-label={`Aprobar ${server.name}`}
+                          className={`${smallButton} shrink-0 text-warn`}
+                          onClick={() => void approveMcp(level, server.name, own.fingerprint)}
+                        >
+                          <span className="flex items-center gap-1">
+                            <CheckIcon className="size-3" /> Aprobar
+                          </span>
+                        </button>
+                      </Tooltip>
+                    )}
                     {values ? (
                       <Tooltip content="Editar">
                         <button
@@ -132,7 +173,7 @@ export function McpSection({
                         className={`${iconButton} hover:text-danger`}
                         onClick={() =>
                           void requestSave(
-                            projectPath,
+                            level,
                             { kind: 'mcpSet', name: server.name, server: null },
                             { title: `Borrar el servidor ${server.name}`, confirmLabel: 'Borrar', danger: true }
                           )
@@ -144,27 +185,46 @@ export function McpSection({
                   </li>
                 )
               })}
+              {inherited.map((item) => {
+                const struck = inheritedState(item) !== 'used'
+                return (
+                  <li
+                    key={inheritedKey(item)}
+                    className="flex items-center gap-3 border-b border-line/70 px-4 py-2 opacity-80 last:border-b-0 hover:bg-hover/50"
+                  >
+                    <span
+                      className={`w-36 shrink-0 truncate font-mono text-muted ${struck ? 'line-through decoration-dim' : ''}`}
+                    >
+                      {item.server.name}
+                    </span>
+                    <span className="w-24 shrink-0 text-[11px] text-dim">{KIND_LABEL[item.server.kind]}</span>
+                    <Tooltip content={<span className="font-mono">{item.server.summary}</span>} maxWidth={420}>
+                      <span className="min-w-0 flex-1 truncate font-mono text-dim select-text">{item.server.summary}</span>
+                    </Tooltip>
+                    <InheritedNote item={item} level={level} />
+                    <InheritedActions item={item} level={level} onCopyHere={() => void copyHere(item)} />
+                  </li>
+                )
+              })}
             </ul>
           )}
         </div>
       </div>
       <div className={mode === 'raw' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-        <RawFileEditor projectPath={projectPath} fileRef={{ kind: 'mcp' }} json />
+        <RawFileEditor level={level} fileRef={{ kind: 'mcp' }} json />
       </div>
-      {form && (
-        <McpFormDialog projectPath={projectPath} target={form} takenNames={names} onClose={() => setForm(null)} />
-      )}
+      {form && <McpFormDialog level={level} target={form} takenNames={names} onClose={() => setForm(null)} />}
     </div>
   )
 }
 
 function McpFormDialog({
-  projectPath,
+  level,
   target,
   takenNames,
   onClose
 }: {
-  projectPath: string
+  level: ConfigLevel
   target: FormTarget
   takenNames: string[]
   onClose(): void
@@ -187,7 +247,7 @@ function McpFormDialog({
     if (problems.length > 0) return
     const name = values.name.trim()
     const outcome = await requestSave(
-      projectPath,
+      level,
       {
         kind: 'mcpSet',
         name,

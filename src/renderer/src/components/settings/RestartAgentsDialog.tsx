@@ -1,27 +1,31 @@
 import { useState } from 'react'
-import { agentsOfProject, useStore } from '@renderer/state/store'
+import { levelKey, type ConfigLevel } from '@shared/cascade'
+import { useStore } from '@renderer/state/store'
 import { useSettingsStore } from '@renderer/state/settingsStore'
 import { isAlive } from '@renderer/lib/format'
-import { agentKey, machineKey, type ProjectRef } from '@renderer/lib/machines'
+import { agentKey } from '@renderer/lib/machines'
+import { agentsAtLevel } from '@renderer/lib/settings/levels'
 import { Modal, modalBody } from '../dialogs/Modal'
 import { buttonClass } from './ui'
 
 /**
- * Tras guardar una configuración con avisos, ofrece reiniciar los agentes vivos del proyecto para que la
- * vean. Reiniciar conserva la conversación (cierra y reanuda).
+ * Tras guardar una configuración con avisos, ofrece reiniciar los agentes vivos del repo (o de los repos del space)
+ * para que la vean. Reiniciar conserva la conversación (cierra y reanuda).
  */
 export function RestartAgentsDialog(): React.JSX.Element | null {
-  const project = useSettingsStore((s) => s.restartOfferFor)
-  if (!project) return null
-  return <RestartAgentsContent key={machineKey(project.machineId, project.path)} project={project} />
+  const offer = useSettingsStore((s) => s.restartOfferFor)
+  if (!offer) return null
+  return <RestartAgentsContent key={`${offer.machineId}|${levelKey(offer.level)}`} machineId={offer.machineId} level={offer.level} />
 }
 
-function RestartAgentsContent({ project }: { project: ProjectRef }): React.JSX.Element | null {
+function RestartAgentsContent({ machineId, level }: { machineId: string; level: ConfigLevel }): React.JSX.Element | null {
   const allAgents = useStore((s) => s.agents)
-  const windows = useStore((s) => s.windowsOf(project.machineId))
+  const spaces = useStore((s) => s.spaces)
+  const windows = useStore((s) => s.windowsOf(machineId))
   const restartAgents = useStore((s) => s.restartAgents)
   const close = useSettingsStore((s) => s.closeRestartOffer)
-  const live = agentsOfProject(allAgents, project, windows).filter((a) => isAlive(a.runtime.status))
+  const own = spaces.filter((sp) => sp.machineId === machineId)
+  const live = agentsAtLevel(allAgents, machineId, level, own, windows).filter((a) => isAlive(a.runtime.status))
   const [selected, setSelected] = useState<string[]>(() => live.map(agentKey))
   const [busy, setBusy] = useState(false)
 
@@ -37,7 +41,7 @@ function RestartAgentsContent({ project }: { project: ProjectRef }): React.JSX.E
 
   return (
     <Modal
-      title="Reiniciar los agentes de este proyecto"
+      title={level.kind === 'space' ? 'Reiniciar los agentes de este space' : 'Reiniciar los agentes de este proyecto'}
       tip="Se cierran y se reanudan con la misma conversación."
       onClose={() => !busy && close()}
       width="w-[460px]"
