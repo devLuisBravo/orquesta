@@ -15,11 +15,10 @@ const base: AppSettingsSummary = {
 describe('secciones de los ajustes de la app', () => {
   it('en orden y con nombre', () => {
     expect(APP_SETTINGS_SECTIONS.map((s) => APP_SETTINGS_LABELS[s])).toEqual([
-      'Perfil',
       'General',
       'Máquinas',
       'Nuevos agentes',
-      'Cuentas',
+      'Cuentas de IA',
       'Sonido y tema',
       'Atajos'
     ])
@@ -35,7 +34,7 @@ describe('appSettingsAlert', () => {
     expect(appSettingsAlert('agents', { ...base, agentsDirty: true })).toBe('Cambios sin guardar')
   })
 
-  it('Cuentas: ninguna con sesión', () => {
+  it('Cuentas de IA: ninguna con sesión', () => {
     expect(appSettingsAlert('accounts', { ...base, accounts: 'Sin sesión', accountsWarn: true })).toBe('Sin sesión')
   })
 })

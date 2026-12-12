@@ -5,7 +5,6 @@
 //   el navegador de este equipo (solo https de github.com), Enter a su terminal y `github:changed` con la sesión. La
 //   `gh` falsa ejecuta el `GH_BROWSER` que le pone el anfitrión (no abre nada en el anfitrión).
 // - No instalada: `install-gh` con la winget falsa y `github:changed` con GitHub CLI instalada.
-// - El alias del perfil (`client.json` del visor).
 import { expect, test } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
@@ -173,24 +172,4 @@ test('GitHub: no instalada → «Instalar» con la winget falsa → instalada (y
     install: { id: info.id, status: 'exited', exitCode: 0 },
     login: null
   })
-})
-
-test('perfil: el alias se guarda en client.json (recortado) y se quita', async () => {
-  const page = await start()
-  expect(await page.evaluate(() => (globalThis as unknown as Bridge).orquesta.profile.get())).toEqual({ alias: null })
-  expect(await page.evaluate(() => (globalThis as unknown as Bridge).orquesta.profile.set('  Luis  '))).toEqual({ alias: 'Luis' })
-  const tooLong = await page.evaluate(async () => {
-    try {
-      await (globalThis as unknown as Bridge).orquesta.profile.set('x'.repeat(41))
-      return null
-    } catch (error) {
-      return error instanceof Error ? error.message : String(error)
-    }
-  })
-  expect(tooLong).toMatch(/demasiado largo/)
-  expect(await page.evaluate(() => (globalThis as unknown as Bridge).orquesta.profile.get())).toEqual({ alias: 'Luis' })
-  await expect
-    .poll(() => (JSON.parse(readFileSync(join(env.userData, 'client.json'), 'utf8')) as { profile?: unknown }).profile)
-    .toEqual({ alias: 'Luis' })
-  expect(await page.evaluate(() => (globalThis as unknown as Bridge).orquesta.profile.set(null))).toEqual({ alias: null })
 })

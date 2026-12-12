@@ -1,14 +1,13 @@
 // Ajustes de la app (modal del engranaje): secciones, en orden, y lo que pide atención en cada una (en el menú).
 
-export const APP_SETTINGS_SECTIONS = ['profile', 'general', 'machines', 'agents', 'accounts', 'sound', 'shortcuts'] as const
+export const APP_SETTINGS_SECTIONS = ['general', 'machines', 'agents', 'accounts', 'sound', 'shortcuts'] as const
 export type AppSettingsSection = (typeof APP_SETTINGS_SECTIONS)[number]
 
 export const APP_SETTINGS_LABELS: Record<AppSettingsSection, string> = {
-  profile: 'Perfil',
   general: 'General',
   machines: 'Máquinas',
   agents: 'Nuevos agentes',
-  accounts: 'Cuentas',
+  accounts: 'Cuentas de IA',
   sound: 'Sonido y tema',
   shortcuts: 'Atajos'
 }

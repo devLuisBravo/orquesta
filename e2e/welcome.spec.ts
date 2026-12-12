@@ -1,9 +1,9 @@
-// La bienvenida y Ajustes → Perfil por la interfaz, con la `gh` falsa del perfil (instalada y sin sesión), el
+// La bienvenida y Ajustes → General por la interfaz, con la `gh` falsa del perfil (instalada y sin sesión), el
 // `claude` falso (con sesión) y el Tailscale falso:
 // - Bienvenida a pantalla completa (sin columnas) → «Conectar GitHub» → el código de la `gh` falsa → «Abrir GitHub»
 //   (la página, apuntada en vez de abierta) → «Conectado como @fake-user» → «Elegir carpeta» (el diálogo nativo,
 //   sustituido) no la cierra → «Empezar».
-// - Perfil: el alias se guarda al salir del campo y se ve al volver a abrir los ajustes.
+// - General: el resumen (GitHub, cuentas de IA y máquinas) y las versiones de las herramientas falsas.
 import { expect, test } from '@playwright/test'
 import type { ElectronApplication } from '@playwright/test'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -78,45 +78,37 @@ test('bienvenida: Conectar GitHub con el código de la gh falsa, elegir la carpe
   await expect(page.getByRole('button', { name: /repo-e2e/ })).toBeVisible()
 })
 
-test('perfil: el alias se guarda y se ve al volver a abrir los ajustes', async () => {
+test('ajustes de la app: General, la primera, con el resumen y las versiones', async () => {
   const env = createEnv()
   const launched = await launch(env, tailscaleEnv(env, 'fake-host'))
   app = launched.app
   const page = launched.page
 
-  const gear = page.getByRole('banner').getByRole('button', { name: 'Ajustes de la app' })
-  await gear.click()
+  await page.getByRole('banner').getByRole('button', { name: 'Ajustes de la app' }).click()
   const settings = page.getByRole('dialog', { name: 'Ajustes de la app' })
-  // «Perfil», la primera del menú.
+  // «General», la primera del menú y la que sale al abrir; sin «Perfil» ni alias.
   const nav = settings.getByRole('navigation', { name: 'Secciones de los ajustes de la app' })
-  await expect(nav.getByRole('button').first()).toHaveText('Perfil')
-  await nav.getByRole('button', { name: 'Perfil', exact: true }).click()
-  await expect(settings.getByRole('heading', { name: 'Perfil', exact: true })).toBeVisible()
+  await expect(nav.getByRole('button').first()).toHaveText('General')
+  await expect(nav.getByRole('button', { name: 'Perfil', exact: true })).toHaveCount(0)
+  await expect(settings.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
+  await expect(settings.getByRole('textbox', { name: 'Alias' })).toHaveCount(0)
 
-  // GitHub de este equipo (sin sesión), las cuentas y las máquinas, con sus enlaces.
-  await expect(settings.getByText('Sin conectar', { exact: true })).toBeVisible()
-  await expect(settings.getByRole('button', { name: 'Conectar GitHub', exact: true })).toBeVisible()
+  // Arriba, GitHub de este equipo (sin sesión), las cuentas de IA y las máquinas, con sus enlaces.
+  const summary = settings.getByRole('region', { name: 'Resumen' })
+  await expect(summary.getByText('Sin conectar', { exact: true })).toBeVisible()
+  await expect(summary.getByRole('button', { name: 'Conectar GitHub', exact: true })).toBeVisible()
   await expect(
-    settings.getByRole('list', { name: 'Cuentas de Claude' }).getByRole('listitem', { name: 'Principal' })
+    summary.getByRole('list', { name: 'Cuentas de IA' }).getByRole('listitem', { name: 'Principal' })
   ).toContainText('Conectada')
-  await expect(settings.getByRole('list', { name: 'Máquinas' }).getByText('Este equipo', { exact: true })).toBeVisible()
+  await expect(summary.getByRole('list', { name: 'Máquinas' }).getByText('Este equipo', { exact: true })).toBeVisible()
 
-  const alias = settings.getByRole('textbox', { name: 'Alias' })
-  await expect(alias).toBeEnabled()
-  await expect(alias).toHaveValue('')
-  await alias.fill('  Luis  ')
-  await alias.press('Enter')
-  await expect
-    .poll(() => (JSON.parse(readFileSync(join(env.userData, 'client.json'), 'utf8')) as { profile?: unknown }).profile)
-    .toEqual({ alias: 'Luis' })
-
-  await settings.getByRole('button', { name: 'Cerrar ajustes' }).click()
-  await expect(settings).toBeHidden()
-  await gear.click()
-  await expect(settings.getByRole('heading', { name: 'Perfil', exact: true })).toBeVisible()
-  await expect(settings.getByRole('textbox', { name: 'Alias' })).toHaveValue('Luis')
+  // Versiones: el `claude`, la `gh` y el Tailscale falsos.
+  const version = (name: string) => settings.locator('dt', { hasText: name }).locator('xpath=following-sibling::dd[1]')
+  await expect(version('Claude Code')).toHaveText('9.9.9')
+  await expect(version('GitHub CLI')).toHaveText('2.106.1')
+  await expect(version('Tailscale')).toHaveText('1.80.0')
 
   // «Ver cuentas» lleva a la sección.
-  await settings.getByRole('button', { name: 'Ver cuentas', exact: true }).click()
-  await expect(settings.getByRole('heading', { name: 'Cuentas', exact: true })).toBeVisible()
+  await summary.getByRole('button', { name: 'Ver cuentas', exact: true }).click()
+  await expect(settings.getByRole('heading', { name: 'Cuentas de IA', exact: true })).toBeVisible()
 })

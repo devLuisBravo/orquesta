@@ -5,6 +5,7 @@ import {
   accountKind,
   accountSubtitle,
   accountTooltip,
+  accountWord,
   agentAccount,
   authOverrideText,
   findAccount,
@@ -118,6 +119,22 @@ describe('consultas', () => {
       tone: 'pending'
     })
     expect(sessionView(account(P, 'P', { auth: OFF, login: { ...running, status: 'exited' } })).tone).toBe('off')
+  })
+
+  it('el estado en una palabra (resumen de Ajustes → General), con el detalle en el tooltip', () => {
+    const running: SetupTaskInfo = { id: 't', task: 'login', status: 'running', exitCode: null, accountId: P }
+    expect(accountWord(account(P, 'P'))).toEqual({
+      word: 'Conectada',
+      tone: 'on',
+      tip: 'Sesión iniciada\nClaude · plan Max · luis@ejemplo.com'
+    })
+    expect(accountWord(account(P, 'P', { auth: OFF }))).toMatchObject({ word: 'Desconectada', tone: 'off' })
+    expect(accountWord(account(P, 'P', { auth: UNKNOWN }))).toMatchObject({ word: 'Desconocida', tone: 'unknown' })
+    expect(accountWord(account(P, 'P', { auth: null }))).toMatchObject({ word: 'Comprobando…', tone: 'pending' })
+    expect(accountWord(account(P, 'P', { auth: OFF, login: running }))).toMatchObject({
+      word: 'Conectando…',
+      tone: 'pending'
+    })
   })
 
   it('subtítulo del menú: cuántas tienen sesión', () => {
@@ -274,7 +291,7 @@ describe('footerRows', () => {
     ])
     expect(rows[0]?.limits).toBe(limits)
     expect(rows[0]?.title).toBe('Principal (Claude · plan Max)\nluis@ejemplo.com\nMétodo: claude.ai\nPlan: max')
-    expect(rows[1]?.title).toBe('Cliente · sin sesión\nInicia sesión en Ajustes → Cuentas')
+    expect(rows[1]?.title).toBe('Cliente · sin sesión\nInicia sesión en Ajustes → Cuentas de IA')
     expect(rows[1]?.noData).toMatch(/Sin sesión/)
     expect(rows[2]?.noData).toBe('Consultando los límites…')
   })

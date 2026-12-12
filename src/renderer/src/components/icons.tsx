@@ -321,3 +321,44 @@ export function NetworkIcon({ className }: IconProps): React.JSX.Element {
     </svg>
   )
 }
+
+/** Dos deslizadores: ajustes generales. */
+export function SlidersIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M13.5 4.75H8M8 11.25H2.5" />
+      <circle cx="5" cy="4.75" r="2" />
+      <circle cx="11" cy="11.25" r="2" />
+    </svg>
+  )
+}
+
+/** Persona: cuentas. */
+export function UserIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <circle cx="8" cy="5" r="2.75" />
+      <path d="M3 13.5c0-2.6 2.25-4.5 5-4.5s5 1.9 5 4.5" />
+    </svg>
+  )
+}
+
+/** Altavoz con ondas: sonido. */
+export function SpeakerIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M2.5 6.25h2.25L8 3.5v9L4.75 9.75H2.5z" />
+      <path d="M10.5 6a2.75 2.75 0 0 1 0 4M12.25 4.25a5.25 5.25 0 0 1 0 7.5" />
+    </svg>
+  )
+}
+
+/** Teclado: atajos. */
+export function KeyboardIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <rect x="1.75" y="4" width="12.5" height="8" rx="1.5" />
+      <path d="M4.25 6.75h.01M6.75 6.75h.01M9.25 6.75h.01M11.75 6.75h.01M5.5 9.5h5" />
+    </svg>
+  )
+}

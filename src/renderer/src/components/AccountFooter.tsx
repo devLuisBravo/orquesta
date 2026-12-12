@@ -145,10 +145,12 @@ export function AccountFooter(): React.JSX.Element {
   const providerOf = (id: string): AccountProvider =>
     (shown.kind === 'rows' ? shown.state.accounts.find((a) => a.id === id)?.provider : undefined) ?? 'claude'
   const label = machine ? `Cuentas · ${machine.name}` : 'Cuentas'
-  // El título abre Ajustes de la app → Cuentas.
+  // El título abre Ajustes de la app → Cuentas de IA.
   const title = (
     <Tooltip
-      content={machine ? `Cuentas de ${machine.name}\nAjustes de la app → Cuentas` : 'Ajustes de la app → Cuentas'}
+      content={
+        machine ? `Cuentas de ${machine.name}\nAjustes de la app → Cuentas de IA` : 'Ajustes de la app → Cuentas de IA'
+      }
       side={TIP_SIDE}
     >
       <button

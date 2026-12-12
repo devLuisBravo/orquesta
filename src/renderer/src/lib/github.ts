@@ -1,4 +1,4 @@
-// GitHub en la interfaz (bienvenida y Ajustes → Perfil): qué se enseña de la `gh` de una máquina según su estado y sus
+// GitHub en la interfaz (bienvenida y Ajustes → General): qué se enseña de la `gh` de una máquina según su estado y sus
 // tareas (instalar, iniciar sesión). Nunca hay tokens: solo la cuenta. Sin React ni store. Funciones puras.
 import { GITHUB_DEVICE_URL, type GithubDeviceEvent, type GithubStatus } from '@shared/github'
 import type { SetupTaskInfo } from '@shared/types'

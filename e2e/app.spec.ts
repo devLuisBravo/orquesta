@@ -278,10 +278,10 @@ test('12. cuentas: añadir «Trabajo» en Ajustes, verla abajo y al crear un age
   const block = page.getByRole('region', { name: 'Cuentas' })
   await expect(block.getByText('Principal', { exact: true })).toBeVisible()
 
-  // El título del bloque abre Ajustes de la app → Cuentas.
+  // El título del bloque abre Ajustes de la app → Cuentas de IA.
   await block.getByRole('button', { name: 'Cuentas', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Ajustes de la app' })
-  await expect(settings.getByRole('heading', { name: 'Cuentas', exact: true })).toBeVisible()
+  await expect(settings.getByRole('heading', { name: 'Cuentas de IA', exact: true })).toBeVisible()
   await expect(settings.getByRole('listitem', { name: 'Principal' }).getByText('Sesión iniciada')).toBeVisible()
 
   // Asistente: el nombre es obligatorio.

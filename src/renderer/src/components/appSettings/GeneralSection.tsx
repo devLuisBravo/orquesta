@@ -1,28 +1,69 @@
+import { Fragment, useEffect, useState } from 'react'
+import type { GithubStatus } from '@shared/github'
+import type { TailscaleResult } from '@shared/types'
+import { getApi } from '@renderer/lib/api'
 import { useStore } from '@renderer/state/store'
 import { useUpdateStore } from '@renderer/state/updateStore'
 import { isInstalling, updateStatusText } from '@renderer/lib/updateInstall'
+import { versionRows, type VersionState } from '@renderer/lib/versions'
 import { VOICE_LANGUAGE_OPTIONS, voiceLanguageFromValue, voiceLanguageValue } from '@renderer/lib/voiceLanguage'
 import { UpdateActions } from '../UpdateBanner'
 import { smallButton } from '../settings/ui'
 import { Tooltip } from '../ui/Tooltip'
 import { Block, rowSelect, SectionFrame, SettingRow, Switch } from './parts'
+import { SummaryCard } from './SummaryCard'
 
 const updatePrimary =
   'rounded border border-accent bg-accent px-2.5 py-1 font-medium text-bg hover:bg-accent/85 disabled:cursor-default disabled:opacity-80 tabular-nums'
 const updateSecondary = smallButton
 
+const VERSION_CLASS: Record<VersionState, string> = {
+  version: 'text-fg tabular-nums',
+  installed: 'text-muted',
+  missing: 'text-dim',
+  pending: 'text-dim'
+}
+
+/** GitHub CLI y Tailscale de este equipo, preguntados al abrir la sección (null mientras no se sepa). */
+function useToolStatus(): { github: GithubStatus | null; tailscale: TailscaleResult | null } {
+  const [github, setGithub] = useState<GithubStatus | null>(null)
+  const [tailscale, setTailscale] = useState<TailscaleResult | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    const api = getApi()
+    // Al instalar `gh` (p. ej. con «Conectar GitHub» de arriba) llega el estado nuevo, con su versión.
+    const offChanged = api.github.onChanged((next) => alive && setGithub(next))
+    api.github
+      .status()
+      .then((next) => alive && setGithub(next))
+      .catch(() => undefined)
+    api.thisMachine
+      .tailscale()
+      .then((next) => alive && setTailscale(next))
+      .catch(() => undefined)
+    return () => {
+      alive = false
+      offChanged()
+    }
+  }, [])
+
+  return { github, tailscale }
+}
+
+/** Orquesta, la herramienta de cada proveedor de IA, GitHub CLI y Tailscale de este equipo. */
 function VersionsCard(): React.JSX.Element {
   const appInfo = useStore((s) => s.appInfo)
-  const claudeVersion = appInfo?.claudeVersion?.split(' ')[0] ?? null
+  const { github, tailscale } = useToolStatus()
   return (
     <Block title="Versiones">
       <dl className="grid grid-cols-[148px_1fr] gap-x-4 gap-y-1.5 select-text">
-        <dt className="text-muted">Orquesta</dt>
-        <dd className="text-fg tabular-nums">{appInfo?.appVersion ?? '—'}</dd>
-        <dt className="text-muted">Claude Code</dt>
-        <dd className={claudeVersion ? 'text-fg tabular-nums' : 'text-warn'}>
-          {claudeVersion ?? (appInfo ? 'no encontrado' : '—')}
-        </dd>
+        {versionRows({ appInfo, github, tailscale }).map((row) => (
+          <Fragment key={row.id}>
+            <dt className="text-muted">{row.name}</dt>
+            <dd className={VERSION_CLASS[row.state]}>{row.text}</dd>
+          </Fragment>
+        ))}
       </dl>
     </Block>
   )
@@ -108,6 +149,7 @@ function VoiceLanguageCard(): React.JSX.Element {
 export function GeneralSection(): React.JSX.Element {
   return (
     <SectionFrame title="General">
+      <SummaryCard />
       <VersionsCard />
       <UpdatesCard />
       <VoiceLanguageCard />

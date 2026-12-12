@@ -1,4 +1,4 @@
-// GitHub de una máquina en la interfaz (bienvenida y Ajustes → Perfil): el estado en una línea, su botón y, mientras
+// GitHub de una máquina en la interfaz (bienvenida y Ajustes → General): el estado en una línea, su botón y, mientras
 // se instala `gh` o se inicia sesión, la terminal de la tarea (allí se contestan las preguntas de `gh`) y el código de
 // un solo uso con «Copiar» y «Abrir GitHub». `gh` no abre el navegador por su cuenta: lo abre este equipo con «Abrir
 // GitHub». Nunca se muestran ni se piden tokens, y no se ofrece cerrar sesión.
@@ -225,9 +225,9 @@ export function GithubTaskPanel({
 }
 
 /**
- * GitHub de una máquina en versión compacta (Ajustes → Perfil): estado y botón en una fila (con `label` delante, p. ej.
- * la máquina) y, debajo y a todo el ancho, lo de la tarea en marcha. `online` false: una remota sin conexión (no se le
- * pregunta).
+ * GitHub de una máquina en versión compacta (Ajustes → General): estado y botón en una fila (con `label` delante,
+ * p. ej. la máquina) y, debajo y a todo el ancho, lo de la tarea en marcha. `online` false: una remota sin conexión (no
+ * se le pregunta).
  */
 export function GithubConnect({
   machineId,

@@ -6,7 +6,7 @@ import {
   appSettingsAlert,
   type AppSettingsSection
 } from '@renderer/lib/appSettings'
-import { CloseIcon } from '../icons'
+import { CloseIcon, KeyboardIcon, MonitorIcon, RobotSmallIcon, SlidersIcon, SpeakerIcon, UserIcon } from '../icons'
 import { useDialogFocus } from '../dialogs/useDialogFocus'
 import { iconButton, navItemClass } from '../settings/ui'
 import { HelpTip, Tooltip } from '../ui/Tooltip'
@@ -15,10 +15,19 @@ import { AccountsSection } from './AccountsSection'
 import { AgentDefaultsSection } from './AgentDefaultsSection'
 import { GeneralSection } from './GeneralSection'
 import { MachinesSection } from './MachinesSection'
-import { ProfileSection } from './ProfileSection'
 import { ShortcutsSection } from './ShortcutsSection'
 import { SoundThemeSection } from './SoundThemeSection'
 import { useAgentDefaultsDraft, type AgentDefaultsDraft } from './useAgentDefaultsDraft'
+
+/** El icono de cada sección en el menú, para distinguirlas de un vistazo. */
+const SECTION_ICONS: Record<AppSettingsSection, (props: { className?: string }) => React.JSX.Element> = {
+  general: SlidersIcon,
+  machines: MonitorIcon,
+  agents: RobotSmallIcon,
+  accounts: UserIcon,
+  sound: SpeakerIcon,
+  shortcuts: KeyboardIcon
+}
 
 /**
  * Ajustes de la app (engranaje de la cabecera): modal grande (hasta 1180 × 800, sin pasar del 92 % del ancho ni del
@@ -124,6 +133,7 @@ function SectionNav({
           const active = id === section
           // Lo pendiente (cambios sin guardar, ninguna cuenta con sesión): un punto con el texto en su tooltip.
           const alert = appSettingsAlert(id, summary)
+          const Icon = SECTION_ICONS[id]
           return (
             <li key={id}>
               <Tooltip content={alert} side="right">
@@ -133,6 +143,7 @@ function SectionNav({
                   onClick={() => onSelect(id)}
                   className={`${navItemClass(active)} items-center gap-2`}
                 >
+                  <Icon className="size-3.5 shrink-0" />
                   <span className="min-w-0 truncate">{APP_SETTINGS_LABELS[id]}</span>
                   {alert && (
                     <>
@@ -152,8 +163,6 @@ function SectionNav({
 
 function SectionBody({ section, draft }: { section: AppSettingsSection; draft: AgentDefaultsDraft }): React.JSX.Element {
   switch (section) {
-    case 'profile':
-      return <ProfileSection />
     case 'general':
       return <GeneralSection />
     case 'machines':

@@ -16,6 +16,7 @@ import {
   loginFailureMessage,
   normalizeIp,
   parseStatus,
+  parseStatusVersion,
   parseWhois
 } from './tailscale'
 import type { ExecFileFn, LoginChild, SpawnFn } from './tailscale'
@@ -106,6 +107,19 @@ describe('parseStatus', () => {
   })
 })
 
+describe('parseStatusVersion', () => {
+  it('la versión corta de la larga del servicio', () => {
+    expect(parseStatusVersion(fixture('tailscale-status.json'))).toBe('1.80.2')
+    expect(parseStatusVersion({ Version: '1.76.6-t3b9b5d3c4-g8a1b2c3d4' })).toBe('1.76.6')
+    expect(parseStatusVersion({ Version: ' 1.80.0-fake ' })).toBe('1.80.0')
+  })
+  it('sin versión o con una que no se reconoce: null', () => {
+    for (const json of [null, {}, { Version: '' }, { Version: 'dev' }, { Version: 7 }, []]) {
+      expect(parseStatusVersion(json), JSON.stringify(json)).toBeNull()
+    }
+  })
+})
+
 describe('parseWhois', () => {
   it('parsea el ejemplo', () => {
     expect(parseWhois(fixture('tailscale-whois.json'))).toEqual({
@@ -190,6 +204,14 @@ describe('createTailscale (execFile falso)', () => {
     expect((await st('Starting')).kind).toBe('error')
     expect((await st('NoState')).kind).toBe('error')
     expect((await st('Running')).kind).toBe('running')
+  })
+  it('con la versión, si viene (en cualquier estado que responda)', async () => {
+    const st = (s: string) =>
+      createTailscale({ ...found, execFile: ok({ BackendState: s, Version: '1.80.2-t1234abcd' }) }).status()
+    expect(await st('Stopped')).toEqual({ kind: 'stopped', version: '1.80.2' })
+    expect(await st('NeedsLogin')).toEqual({ kind: 'needs-login', machineAuth: false, version: '1.80.2' })
+    expect(await st('Starting')).toMatchObject({ kind: 'error', version: '1.80.2' })
+    expect(await st('Running')).toMatchObject({ kind: 'running', version: '1.80.2' })
   })
   it('llama sin shell, con timeout y los argumentos esperados', async () => {
     const calls: Array<{ file: string; args: string[]; timeout: number }> = []
@@ -399,6 +421,7 @@ describe('con el tailscale falso de verdad', () => {
     expect(r.status.self?.tailscaleIPs).toEqual(['127.0.0.1'])
     expect(listenAddresses(r.status)).toEqual(['127.0.0.1'])
     expect(r.status.self?.dnsName).toBe('fake-host.fake.ts.net')
+    expect(r.version).toBe('1.80.0')
   })
 
   it('estado configurado desde el archivo', async () => {

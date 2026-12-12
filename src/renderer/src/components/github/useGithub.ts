@@ -29,7 +29,7 @@ function useTask(machineId: string, task: GithubSetupTask): SetupTaskInfo | null
 
 /**
  * GitHub de una máquina (su `gh`): el estado, sus tareas con terminal y el código del inicio de sesión. Al montarse
- * recupera lo que ya esté en marcha (`github.tasks()`), así que la bienvenida y el Perfil enseñan lo mismo. Con
+ * recupera lo que ya esté en marcha (`github.tasks()`), así que la bienvenida y Ajustes → General enseñan lo mismo. Con
  * `enabled` false (una remota sin conexión) no pregunta nada.
  */
 export function useGithub(machineId: string, enabled = true): GithubController {

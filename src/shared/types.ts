@@ -190,8 +190,8 @@ export const DEFAULT_CLIENT_PREFS: ClientPrefs = {
 export const PROFILE_ALIAS_MAX = 40
 
 /**
- * «Perfil» de Ajustes de la app: lo que el visor guarda de quien lo usa, en su `client.json`. Sin cuenta de Orquesta
- * ni servidor.
+ * Perfil de quien usa el visor, en su `client.json`. Sin cuenta de Orquesta ni servidor. Ya no se muestra en la
+ * interfaz (Ajustes no tiene «Perfil»), pero se conserva para no romper `client.json`.
  */
 export interface ClientProfile {
   /** Cómo quiere que se le llame (recortado, hasta `PROFILE_ALIAS_MAX` caracteres); null = sin alias. */
@@ -665,13 +665,16 @@ export interface TailscaleStatus {
   tailnetName: string
 }
 
-/** Tailscale de una máquina, listo para la interfaz (canal `tailscale:status`). */
+/**
+ * Tailscale de una máquina, listo para la interfaz (canal `tailscale:status`). `version`: la de Tailscale (`1.80.2`),
+ * si respondió y se pudo leer.
+ */
 export type TailscaleResult =
   | { kind: 'not-installed' }
-  | { kind: 'error'; message: string }
-  | { kind: 'needs-login'; machineAuth: boolean }
-  | { kind: 'stopped' }
-  | { kind: 'running'; status: TailscaleStatus }
+  | { kind: 'error'; message: string; version?: string }
+  | { kind: 'needs-login'; machineAuth: boolean; version?: string }
+  | { kind: 'stopped'; version?: string }
+  | { kind: 'running'; status: TailscaleStatus; version?: string }
 
 /**
  * «Iniciar sesión» en Tailscale (`tailscale up` en el anfitrión, canal de ámbito `local` `tailscale:login`):

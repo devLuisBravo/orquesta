@@ -95,6 +95,23 @@ export function sessionView(info: Pick<AccountInfo, 'auth' | 'login'>): SessionV
   return { text: 'No se pudo comprobar la sesión', tone: 'unknown' }
 }
 
+/** El estado de una cuenta en una palabra (con el detalle para su tooltip), para el resumen de Ajustes → General. */
+export interface AccountWord {
+  word: string
+  tone: SessionTone
+  tip: string
+}
+
+/** «Conectada», «Desconectada», «Comprobando…», «Conectando…» o «Desconocida», con «Claude · plan Max · correo». */
+export function accountWord(info: Pick<AccountInfo, 'auth' | 'login'>): AccountWord {
+  const about = accountSubtitle(info)
+  if (isLoggingIn(info)) return { word: 'Conectando…', tone: 'pending', tip: `Iniciando sesión…\n${about}` }
+  if (info.auth === null) return { word: 'Comprobando…', tone: 'pending', tip: about }
+  if (info.auth.loggedIn === true) return { word: 'Conectada', tone: 'on', tip: `Sesión iniciada\n${about}` }
+  if (info.auth.loggedIn === false) return { word: 'Desconectada', tone: 'off', tip: `Sin sesión\n${about}` }
+  return { word: 'Desconocida', tone: 'unknown', tip: `No se pudo comprobar la sesión\n${about}` }
+}
+
 /** «2 de 3 con sesión» (subtítulo de «Cuentas» en el menú de los ajustes). */
 export function sessionCountText(state: AccountsState | null): string {
   if (!state) return 'Cargando…'
@@ -316,7 +333,7 @@ export function footerRows(state: AccountsState | null, claudeFound: boolean | n
     const rowState = loggedIn === false ? 'off' : account.auth === null ? 'pending' : 'on'
     const title =
       rowState === 'off'
-        ? `${account.name} · sin sesión\nInicia sesión en Ajustes → Cuentas`
+        ? `${account.name} · sin sesión\nInicia sesión en Ajustes → Cuentas de IA`
         : rowState === 'pending'
           ? `${account.name} · comprobando la sesión…`
           : account.auth && loggedIn === true

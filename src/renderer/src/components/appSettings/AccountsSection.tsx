@@ -574,7 +574,7 @@ function RemoteInstallCard({ machineId, machineName }: { machineId: string; mach
 }
 
 /**
- * Ajustes de la app → Cuentas: las cuentas de Claude, su sesión y sus límites, y la cuenta global. Con varias
+ * Ajustes de la app → Cuentas de IA: las cuentas de Claude, su sesión y sus límites, y la cuenta global. Con varias
  * máquinas, las de la elegida (cada máquina tiene sus cuentas y su Claude Code).
  */
 export function AccountsSection(): React.JSX.Element {
@@ -600,7 +600,7 @@ export function AccountsSection(): React.JSX.Element {
 
   return (
     <SectionFrame
-      title="Cuentas"
+      title="Cuentas de IA"
       subtitle="Cada agente usa una, fija desde que se crea."
       actions={
         <button

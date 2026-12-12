@@ -3,7 +3,7 @@
 // externo (execFile, exists, entorno, plataforma) se inyecta para poder probarlo.
 //
 // Campos del JSON comprobados en el código fuente oficial:
-// - `tailscale status --json` = `ipnstate.Status` (ipn/ipnstate/ipnstate.go): BackendState,
+// - `tailscale status --json` = `ipnstate.Status` (ipn/ipnstate/ipnstate.go): Version, BackendState,
 //   TailscaleIPs, Self (*PeerStatus), Peer (mapa clave de nodo → PeerStatus), User (mapa UserID →
 //   tailcfg.UserProfile), MagicDNSSuffix, CurrentTailnet (Name, MagicDNSSuffix). PeerStatus: ID,
 //   HostName, DNSName (con punto final), OS, UserID, TailscaleIPs, Online. PeerStatus no trae el login:
@@ -151,6 +151,15 @@ export function parseStatus(json: unknown): TailscaleStatus | null {
     magicDnsSuffix: stripDot(str(r.MagicDNSSuffix) || str(tailnet?.MagicDNSSuffix)),
     tailnetName: str(tailnet?.Name)
   }
+}
+
+/**
+ * La versión de `tailscale status --json` (`Version`, la larga del servicio: `1.80.2-t1234abcd-g5678`) en corto:
+ * `1.80.2`. Null si no viene o no se reconoce.
+ */
+export function parseStatusVersion(json: unknown): string | null {
+  const version = /^\d+(?:\.\d+)+/.exec(str(rec(json)?.Version).trim())
+  return version ? version[0] : null
 }
 
 /** Convierte la salida de `tailscale whois --json`. Nunca lanza. */
@@ -464,19 +473,30 @@ export function createTailscale(opts: TailscaleOptions = {}): TailscaleClient {
       }
       const status = parseStatus(json)
       if (!status) return { kind: 'error', message: 'Tailscale devolvió una respuesta que no se entiende.' }
+      // La versión, para Ajustes → General → Versiones (solo si se pudo leer).
+      const parsed = parseStatusVersion(json)
+      const version = parsed ? { version: parsed } : {}
       switch (status.backendState) {
         case 'Running':
-          return { kind: 'running', status }
+          return { kind: 'running', status, ...version }
         case 'NeedsLogin':
-          return { kind: 'needs-login', machineAuth: false }
+          return { kind: 'needs-login', machineAuth: false, ...version }
         case 'NeedsMachineAuth':
-          return { kind: 'needs-login', machineAuth: true }
+          return { kind: 'needs-login', machineAuth: true, ...version }
         case 'Stopped':
-          return { kind: 'stopped' }
+          return { kind: 'stopped', ...version }
         case 'Starting':
-          return { kind: 'error', message: 'Tailscale se está iniciando. Vuelve a comprobarlo en unos segundos.' }
+          return {
+            kind: 'error',
+            message: 'Tailscale se está iniciando. Vuelve a comprobarlo en unos segundos.',
+            ...version
+          }
         default:
-          return { kind: 'error', message: `Tailscale está en un estado inesperado (${status.backendState}).` }
+          return {
+            kind: 'error',
+            message: `Tailscale está en un estado inesperado (${status.backendState}).`,
+            ...version
+          }
       }
     },
     async whois(ip) {

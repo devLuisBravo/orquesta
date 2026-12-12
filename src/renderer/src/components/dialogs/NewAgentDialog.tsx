@@ -297,7 +297,7 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                   ? 'Elegida para este agente.'
                   : resolvedAccount
                     ? `Preseleccionada: ${resolvedAccount.origin}${resolvedAccount.note ? ` ${resolvedAccount.note}` : ''}.`
-                    : 'Ninguna cuenta tiene la sesión iniciada: inicia sesión en Ajustes → Cuentas.'}{' '}
+                    : 'Ninguna cuenta tiene la sesión iniciada: inicia sesión en Ajustes → Cuentas de IA.'}{' '}
                 Queda fija: no se cambia después.
               </span>
             </div>

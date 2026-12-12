@@ -376,7 +376,7 @@ export const CLIENT_INVOKE = {
    * máquina). Solo https de github.com (`githubHttpsUrl`): lo que llega de otra máquina nunca abre otra cosa.
    */
   githubOpenDevice: 'github:open-device',
-  /** «Perfil» de Ajustes de la app: lo guarda este visor en `client.json` (hoy, el alias). */
+  /** Perfil de este visor en `client.json` (hoy, el alias; ya sin interfaz, pero se sigue leyendo). */
   profileGet: 'profile:get',
   /** Cambia el alias (recortado; vacío o null lo quita). Devuelve el perfil guardado. */
   profileSet: 'profile:set'
@@ -736,7 +736,7 @@ export interface OrquestaApi {
     get(): Promise<ClientPrefs>
     set(patch: Partial<ClientPrefs>): Promise<ClientPrefs>
   }
-  /** «Perfil» de Ajustes de la app, de este visor (`client.json`): el alias. */
+  /** Perfil de este visor (`client.json`): el alias. Ya no se muestra ni se edita en la interfaz. */
   profile: {
     get(): Promise<ClientProfile>
     /** Recortado y hasta `PROFILE_ALIAS_MAX` caracteres (si no, falla); vacío o null lo quita. */

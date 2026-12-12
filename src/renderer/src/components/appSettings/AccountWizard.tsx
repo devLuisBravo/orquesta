@@ -462,9 +462,9 @@ export function AccountWizard({
             <span className="flex items-center gap-1.5 text-[11px] text-dim">
               {adding ? 'Cuenta añadida' : 'Sesión iniciada de nuevo'}
               <HelpTip label="Más información: dónde usarla">
-                Ya aparece en Ajustes → Cuentas y abajo a la izquierda. Para que un agente la use, elígela en «Nuevo
-                agente con opciones…» o ponla por defecto en un repositorio (sus Ajustes) o en un space (su ⋯ en la
-                columna izquierda).
+                Ya aparece en Ajustes → Cuentas de IA y abajo a la izquierda. Para que un agente la use, elígela en
+                «Nuevo agente con opciones…» o ponla por defecto en un repositorio (sus Ajustes) o en un space (su ⋯ en
+                la columna izquierda).
               </HelpTip>
             </span>
             <span className="flex items-center gap-2 text-[13px]">

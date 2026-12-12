@@ -45,6 +45,7 @@ export function tailscaleEnv(
     file,
     JSON.stringify({
       status: {
+        Version: '1.80.0-fake',
         BackendState: 'Running',
         TailscaleIPs: [ip],
         MagicDNSSuffix: 'fake.ts.net',
