@@ -122,6 +122,23 @@ export function mergeSettings(base: JsonObject, over: JsonObject, top = true): J
  * clave entera que el repo fija se quita; una lista se deja si en el repo también es una lista (se suman); un objeto,
  * campo a campo (así `env` va variable a variable). Sin `hooks`: se suman aparte (`hooksObject`).
  */
+/** Modos que Claude Code no acepta desde un repo: tampoco se heredan de la máquina ni del space (irían en `--settings`). */
+const UNSAFE_DEFAULT_MODES: ReadonlySet<string> = new Set(['auto', 'bypassPermissions'])
+
+/** Quita de lo heredado un `permissions.defaultMode` que subiría los permisos (`auto` o `bypassPermissions`). */
+export function withoutUnsafeModes(settings: JsonObject): JsonObject {
+  const permissions = settings['permissions']
+  if (!isObject(permissions)) return settings
+  const mode = permissions['defaultMode']
+  if (typeof mode !== 'string' || !UNSAFE_DEFAULT_MODES.has(mode)) return settings
+  const rest: JsonObject = { ...permissions }
+  delete rest['defaultMode']
+  const out: JsonObject = { ...settings }
+  if (Object.keys(rest).length > 0) out['permissions'] = rest
+  else delete out['permissions']
+  return out
+}
+
 export function withoutRepoDefined(inherited: JsonObject, repo: JsonObject, top = true): JsonObject {
   const out: JsonObject = {}
   for (const [key, value] of Object.entries(inherited)) {
@@ -394,7 +411,7 @@ export function resolveCascade(input: CascadeInput): ResolvedCascade {
   // Settings: equipo y space fundidos (gana el space), sin lo que define el repo; después, los hooks heredados.
   const upperSettings = uppers.reduce<JsonObject>((acc, u) => mergeSettings(acc, mergedSettings(u.files)), {})
   const repoSettings = mergedSettings(repoFiles)
-  const settings = withoutRepoDefined(upperSettings, repoSettings)
+  const settings = withoutRepoDefined(withoutUnsafeModes(upperSettings), repoSettings)
   if (usedHooks.length > 0) settings['hooks'] = hooksObject(usedHooks)
 
   // Un `CLAUDE.md` por encima (o en el prompt) apaga el `AGENTS.md` del repo: se pide que se lean los dos (§1.1).

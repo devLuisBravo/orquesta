@@ -14,6 +14,7 @@ import {
   resolveCascade,
   sha256Hex,
   withoutRepoDefined,
+  withoutUnsafeModes,
   type CascadeInput,
   type LevelSnapshot
 } from './resolve'
@@ -116,6 +117,18 @@ describe('withoutRepoDefined', () => {
 
   it('un objeto que el repo pisa con otro tipo se quita', () => {
     expect(withoutRepoDefined({ env: { A: '1' }, list: [1] }, { env: 'raro', list: { x: 1 } })).toEqual({})
+  })
+})
+
+describe('withoutUnsafeModes', () => {
+  it('quita auto y bypassPermissions de lo heredado y deja el resto', () => {
+    expect(withoutUnsafeModes({ permissions: { defaultMode: 'bypassPermissions', allow: ['Edit'] } })).toEqual({
+      permissions: { allow: ['Edit'] }
+    })
+    expect(withoutUnsafeModes({ model: 'opus', permissions: { defaultMode: 'auto' } })).toEqual({ model: 'opus' })
+    expect(withoutUnsafeModes({ permissions: { defaultMode: 'acceptEdits' } })).toEqual({
+      permissions: { defaultMode: 'acceptEdits' }
+    })
   })
 })
 
