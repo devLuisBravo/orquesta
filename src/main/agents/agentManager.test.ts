@@ -738,6 +738,14 @@ describe('AgentManager: reanudar y cierre de la app (Fase 5)', () => {
   }
   const RESUME = { claudePath: 'C:\\x\\claude.exe', env: { Path: 'C:\\x', CLAUDECODE: '1' }, session: SESSION }
 
+  it('lanzar y reanudar desactivan la vista de agentes (segundo plano), aunque el entorno diga 0', () => {
+    const { manager, ptys } = setup()
+    manager.launch({ ...PLAN, env: { ...PLAN.env, CLAUDE_CODE_DISABLE_AGENT_VIEW: '0' } })
+    manager.resume(PLAIN, { ...RESUME, env: { ...RESUME.env, CLAUDE_CODE_DISABLE_AGENT_VIEW: '0' }, worktreeExists: false })
+    expect((ptys[0] as FakePty).options.env['CLAUDE_CODE_DISABLE_AGENT_VIEW']).toBe('1')
+    expect((ptys[1] as FakePty).options.env['CLAUDE_CODE_DISABLE_AGENT_VIEW']).toBe('1')
+  })
+
   it('argumentos y entorno: --worktree, --resume de la última sesión, permisos y settings; sin --session-id', () => {
     const { manager, ptys, persisted } = setup()
     const info = manager.resume(STORED, { ...RESUME, worktreeExists: true, cols: 90, rows: 20 })

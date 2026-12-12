@@ -971,6 +971,9 @@ export class AgentManager {
   private ptyEnv(base: Env, session: AgentSessionHooks | null, id: string, extra?: Env): Env {
     // Lo del modo orquestador va después del filtro: sustituye a lo heredado, pero un `env` del repo manda.
     const env = mergeEnv(buildPtyEnv(base), extra ?? {})
+    // Orquesta es el gestor de agentes: una sesión pasada a segundo plano escapa a su PTY y no se puede reanudar.
+    // Va al final para mandar sobre el `env` del repo y el `extra`. https://code.claude.com/docs/en/env-vars
+    env['CLAUDE_CODE_DISABLE_AGENT_VIEW'] = '1'
     if (session) {
       env['ORQUESTA_TOKEN'] = session.token
       env['ORQUESTA_PORT'] = String(session.port)
