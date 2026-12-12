@@ -1,5 +1,6 @@
 // Salud de una máquina en la interfaz (icono de la columna izquierda, tarjeta al pasar el ratón y detalle): tono,
-// filas de la tarjeta, cifras en español y la gráfica de los últimos minutos. Lo que no se pudo medir sale como «—».
+// anillos de CPU, GPU, RAM y disco, cifras en español y la gráfica de los últimos minutos. Lo que no se pudo medir sale
+// como «—».
 
 import { HEALTH_HISTORY_MS, worstLevel } from '@shared/health'
 import type {
@@ -139,49 +140,49 @@ export function alertLevel(alerts: readonly HealthAlert[], metric: HealthMetric,
   return worstLevel(alerts.filter((a) => a.metric === metric && (target === undefined || a.target === target)))
 }
 
-export type HealthRowId = 'cpu' | 'gpu' | 'ram' | 'disk' | 'net'
+export type GaugeId = 'cpu' | 'gpu' | 'ram' | 'disk'
 
-export interface HealthRow {
-  id: HealthRowId
+/** Un anillo de la tarjeta y del detalle: CPU, GPU, RAM o disco. */
+export interface HealthGauge {
+  id: GaugeId
   label: string
-  /** Relleno de la barra (0–100); null sin dato (barra vacía). */
+  /** Relleno del anillo (0–100); null sin dato (solo la pista y «—»). */
   percent: number | null
-  value: string
-  /** Temperatura o lo que acompaña al valor; null si nada. */
-  extra: string | null
+  /** El nivel del propio valor: RAM y disco. En la CPU y la GPU lo que avisa es la temperatura (`tempTone`). */
   tone: HealthTone
-  /** Detalle para el tooltip de la fila. */
+  /** Debajo del anillo: la temperatura («51 °C») o «reposo» (GPU dormida); null si no se sabe. */
+  temp: string | null
+  tempTone: HealthTone
+  /** Debajo del anillo en el detalle, donde no hay temperatura: «15,8 / 31,8 GB», «157 GB libres». */
+  detail: string | null
+  /** Lo que mide, para el tooltip. */
   tip: string
 }
 
-/** Las cinco filas de la tarjeta: CPU, GPU, RAM, Disco y Red. */
-export function cardRows(health: MachineHealth): HealthRow[] {
-  const { cpu, memory, net, alerts } = health
+/** Los cuatro anillos: CPU, GPU (la más ocupada), RAM y disco (el más lleno, en % usado). */
+export function healthGauges(health: MachineHealth): HealthGauge[] {
+  const { cpu, memory, alerts } = health
   const gpu = primaryGpu(health.gpus)
   const disk = fullestDisk(health.disks)
-  const cpuTone = alertLevel(alerts, 'cpu-temp') ?? 'ok'
-  const gpuTone = gpu ? (alertLevel(alerts, 'gpu-temp') ?? 'ok') : 'ok'
-  const ramTone = alertLevel(alerts, 'ram') ?? 'ok'
-  const diskTone = alertLevel(alerts, 'disk') ?? 'ok'
-  const link = net.adapter?.linkBps ?? null
-  const traffic = net.rxRate !== null && net.txRate !== null ? net.rxRate + net.txRate : null
   return [
     {
       id: 'cpu',
       label: 'CPU',
       percent: cpu.usage,
-      value: formatPercent(cpu.usage),
-      extra: cpu.temp === null ? null : formatTemp(cpu.temp),
-      tone: cpuTone,
+      tone: 'ok',
+      temp: cpu.temp === null ? null : formatTemp(cpu.temp),
+      tempTone: alertLevel(alerts, 'cpu-temp') ?? 'ok',
+      detail: null,
       tip: [cpu.model, cpu.cores ? `${cpu.cores} hilos` : null].filter(Boolean).join(' · ') || 'Procesador'
     },
     {
       id: 'gpu',
       label: 'GPU',
       percent: gpu?.usage ?? null,
-      value: gpu ? formatPercent(gpu.usage) : NO_VALUE,
-      extra: gpu ? (gpu.temp !== null ? formatTemp(gpu.temp) : gpu.sleeping ? 'reposo' : null) : null,
-      tone: gpuTone,
+      tone: 'ok',
+      temp: gpu ? (gpu.temp !== null ? formatTemp(gpu.temp) : gpu.sleeping ? 'reposo' : null) : null,
+      tempTone: gpu ? (alertLevel(alerts, 'gpu-temp', gpu.name) ?? 'ok') : 'ok',
+      detail: null,
       tip: gpu
         ? health.gpus.length > 1
           ? `${gpu.name} (la más ocupada de ${health.gpus.length})`
@@ -192,39 +193,65 @@ export function cardRows(health: MachineHealth): HealthRow[] {
       id: 'ram',
       label: 'RAM',
       percent: memory ? percentOf(memory.used, memory.total) : null,
-      value: memory ? formatUsedOfTotal(memory.used, memory.total) : NO_VALUE,
-      extra: null,
-      tone: ramTone,
-      tip: 'Memoria en uso'
+      tone: alertLevel(alerts, 'ram') ?? 'ok',
+      temp: null,
+      tempTone: 'ok',
+      detail: memory ? formatUsedOfTotal(memory.used, memory.total) : null,
+      tip: memory ? `Memoria en uso: ${formatUsedOfTotal(memory.used, memory.total)}` : 'Sin datos de la memoria'
     },
     {
       id: 'disk',
       label: 'Disco',
       percent: disk ? percentOf(disk.total - disk.free, disk.total) : null,
-      value: disk ? `${formatBytes(disk.free)} libres` : NO_VALUE,
-      extra: disk && health.disks.length > 1 ? disk.name : null,
-      tone: diskTone,
+      tone: alertLevel(alerts, 'disk') ?? 'ok',
+      temp: null,
+      tempTone: 'ok',
+      detail: disk ? `${formatBytes(disk.free)} libres` : null,
       tip: disk
         ? `${disk.name}: ${formatBytes(disk.free)} libres de ${formatBytes(disk.total)}${
             health.disks.length > 1 ? ' (el más lleno)' : ''
           }`
         : 'Sin datos del disco'
-    },
-    {
-      id: 'net',
-      label: 'Red',
-      // Lo que se usa del enlace (bajada y subida juntas).
-      percent: traffic !== null && link ? Math.min(100, ((traffic * 8) / link) * 100) : null,
-      value: traffic === null ? NO_VALUE : `↓ ${formatRate(net.rxRate)}  ↑ ${formatRate(net.txRate)}`,
-      extra: net.latencyMs === null ? null : `${INTEGER.format(net.latencyMs)} ms`,
-      tone: 'ok',
-      tip: net.adapter
-        ? [net.adapter.name, net.adapter.kind ? NET_KIND_LABEL[net.adapter.kind] : null, link ? formatLinkSpeed(link) : null]
-            .filter(Boolean)
-            .join(' · ')
-        : 'Sin datos de la red'
     }
   ]
+}
+
+const TONE_WORD: Record<HealthTone, string | null> = { ok: null, warn: 'aviso', critical: 'alerta grave' }
+
+/** Lo que lee un lector de pantalla de un anillo: «CPU: 26 %, 51 °C», «RAM: 92 %, aviso». */
+export function gaugeAriaLabel(gauge: HealthGauge): string {
+  const parts = [formatPercent(gauge.percent)]
+  if (gauge.temp) parts.push(gauge.temp)
+  if (gauge.detail) parts.push(gauge.detail)
+  const level = TONE_WORD[gauge.tone] ?? TONE_WORD[gauge.tempTone]
+  if (level) parts.push(level)
+  return `${gauge.label}: ${parts.join(', ')}`
+}
+
+/** El adaptador de red en una línea: «Wi-Fi · 144 Mb/s · 12 ms»; null sin datos. */
+export function netSummary(net: MachineHealth['net']): string | null {
+  const link = net.adapter?.linkBps ?? null
+  const parts = [
+    net.adapter?.name ?? null,
+    net.adapter?.kind && NET_KIND_LABEL[net.adapter.kind] !== net.adapter.name ? NET_KIND_LABEL[net.adapter.kind] : null,
+    link ? formatLinkSpeed(link) : null,
+    net.latencyMs === null ? null : `${INTEGER.format(net.latencyMs)} ms`
+  ].filter(Boolean)
+  return parts.length > 0 ? parts.join(' · ') : null
+}
+
+/** Una cifra con su unidad, por separado (la cifra grande y la unidad pequeña): «26 %» → 26 y %. */
+export function splitUnit(text: string): { value: string; unit: string } {
+  const space = text.lastIndexOf(' ')
+  return space <= 0 ? { value: text, unit: '' } : { value: text.slice(0, space), unit: text.slice(space + 1) }
+}
+
+/** «hace 40 s», «hace 3 min». */
+export function formatAgo(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000))
+  if (seconds < 5) return 'ahora'
+  if (seconds < 60) return `hace ${seconds} s`
+  return `hace ${Math.round(seconds / 60)} min`
 }
 
 const METRIC_LABEL: Record<HealthMetric, string> = {
@@ -279,6 +306,47 @@ export function sparkPath(points: readonly { at: number; value: number | null }[
     lastAt = at
   }
   return parts.join(' ')
+}
+
+/**
+ * Relleno bajo la línea de `sparkPath` (`d`): un polígono cerrado hasta la base por cada tramo seguido. Un punto suelto
+ * no tiene área.
+ */
+export function sparkArea(points: readonly { at: number; value: number | null }[], options: SparkOptions): string {
+  const { from, to, width, height, max, gapMs } = options
+  const span = Math.max(1, to - from)
+  const top = Math.max(max, Number.EPSILON)
+  const parts: string[] = []
+  let run: [number, number][] = []
+  let lastAt: number | null = null
+  const close = (): void => {
+    if (run.length > 1) {
+      const [x0] = run[0] as [number, number]
+      const [x1] = run[run.length - 1] as [number, number]
+      const line = run.map(([x, y]) => `L${round(x)} ${round(y)}`).join(' ')
+      parts.push(`M${round(x0)} ${round(height)} ${line} L${round(x1)} ${round(height)} Z`)
+    }
+    run = []
+  }
+  for (const { at, value } of points) {
+    if (value === null || !Number.isFinite(value) || at < from || at > to) {
+      close()
+      lastAt = null
+      continue
+    }
+    if (lastAt !== null && at - lastAt > gapMs) close()
+    run.push([((at - from) / span) * width, height - (Math.min(Math.max(value, 0), top) / top) * height])
+    lastAt = at
+  }
+  close()
+  return parts.join(' ')
+}
+
+/** El punto más cercano a `at` (para el cursor sobre la gráfica); null si el más cercano está a más de `maxMs`. */
+export function nearestPoint<T extends { at: number }>(points: readonly T[], at: number, maxMs: number): T | null {
+  let best: T | null = null
+  for (const point of points) if (!best || Math.abs(point.at - at) < Math.abs(best.at - at)) best = point
+  return best && Math.abs(best.at - at) <= maxMs ? best : null
 }
 
 function round(n: number): string {
