@@ -2,7 +2,14 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { configRelPath, joinInside, OUTSIDE_REPO_MESSAGE, resolveConfigPath } from './paths'
+import {
+  configRelPath,
+  joinInside,
+  MISSING_ROOT_MESSAGE,
+  OUTSIDE_ROOT_MESSAGE,
+  repoConfigRoot,
+  resolveConfigPath
+} from './paths'
 
 let tmp: string
 let repo: string
@@ -43,11 +50,11 @@ describe('configRelPath', () => {
 
 describe('joinInside', () => {
   it('no deja salir con .., rutas absolutas ni vacías', () => {
-    expect(() => joinInside(repo, '../x')).toThrow(OUTSIDE_REPO_MESSAGE)
-    expect(() => joinInside(repo, '.claude/../../x')).toThrow(OUTSIDE_REPO_MESSAGE)
-    expect(() => joinInside(repo, 'C:\\Windows\\x')).toThrow(OUTSIDE_REPO_MESSAGE)
-    expect(() => joinInside(repo, '/etc/passwd')).toThrow(OUTSIDE_REPO_MESSAGE)
-    expect(() => joinInside(repo, '')).toThrow(OUTSIDE_REPO_MESSAGE)
+    expect(() => joinInside(repo, '../x')).toThrow(OUTSIDE_ROOT_MESSAGE)
+    expect(() => joinInside(repo, '.claude/../../x')).toThrow(OUTSIDE_ROOT_MESSAGE)
+    expect(() => joinInside(repo, 'C:\\Windows\\x')).toThrow(OUTSIDE_ROOT_MESSAGE)
+    expect(() => joinInside(repo, '/etc/passwd')).toThrow(OUTSIDE_ROOT_MESSAGE)
+    expect(() => joinInside(repo, '')).toThrow(OUTSIDE_ROOT_MESSAGE)
     expect(joinInside(repo, '.claude/settings.json')).toBe(join(repo, '.claude', 'settings.json'))
   })
 })
@@ -61,14 +68,14 @@ describe('resolveConfigPath', () => {
 
   it('rechaza .claude como junction o enlace a otra carpeta', async () => {
     await linkDir(outside, join(repo, '.claude'))
-    await expect(resolveConfigPath(repo, { kind: 'settings', scope: 'shared' })).rejects.toThrow(OUTSIDE_REPO_MESSAGE)
-    await expect(resolveConfigPath(repo, { kind: 'agent', file: 'x' })).rejects.toThrow(OUTSIDE_REPO_MESSAGE)
+    await expect(resolveConfigPath(repo, { kind: 'settings', scope: 'shared' })).rejects.toThrow(OUTSIDE_ROOT_MESSAGE)
+    await expect(resolveConfigPath(repo, { kind: 'agent', file: 'x' })).rejects.toThrow(OUTSIDE_ROOT_MESSAGE)
   })
 
   it('rechaza .claude/agents como junction aunque .claude sea real', async () => {
     await fs.mkdir(join(repo, '.claude'))
     await linkDir(outside, join(repo, '.claude', 'agents'))
-    await expect(resolveConfigPath(repo, { kind: 'agent', file: 'x' })).rejects.toThrow(OUTSIDE_REPO_MESSAGE)
+    await expect(resolveConfigPath(repo, { kind: 'agent', file: 'x' })).rejects.toThrow(OUTSIDE_ROOT_MESSAGE)
     // El resto de .claude sigue valiendo.
     await expect(resolveConfigPath(repo, { kind: 'settings', scope: 'shared' })).resolves.toBeTruthy()
   })
@@ -77,7 +84,7 @@ describe('resolveConfigPath', () => {
     await fs.mkdir(join(outside, 'gone'))
     await linkDir(join(outside, 'gone'), join(repo, '.claude'))
     await fs.rmdir(join(outside, 'gone'))
-    await expect(resolveConfigPath(repo, { kind: 'settings', scope: 'shared' })).rejects.toThrow(OUTSIDE_REPO_MESSAGE)
+    await expect(resolveConfigPath(repo, { kind: 'settings', scope: 'shared' })).rejects.toThrow(OUTSIDE_ROOT_MESSAGE)
   })
 
   it('acepta un enlace que apunta dentro del propio repo', async () => {
@@ -91,5 +98,17 @@ describe('resolveConfigPath', () => {
     await expect(
       resolveConfigPath(repo, { kind: 'settings', scope: 'shared' }, [join(repo, '.claude')])
     ).rejects.toThrow(/configuración de usuario/)
+  })
+})
+
+describe('raíces', () => {
+  it('la de un repo lleva su nivel con la misma ruta', () => {
+    expect(repoConfigRoot(repo)).toEqual({ dir: repo, level: { kind: 'repo', projectPath: repo } })
+  })
+
+  it('una raíz que no existe: error claro, sin crear nada', async () => {
+    const gone = join(tmp, 'gone')
+    await expect(resolveConfigPath(gone, { kind: 'claudeMd', file: 'CLAUDE.md' })).rejects.toThrow(MISSING_ROOT_MESSAGE)
+    await expect(fs.stat(gone)).rejects.toThrow()
   })
 })

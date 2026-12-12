@@ -1,4 +1,6 @@
-// Lectura, vista previa y escritura segura de los archivos de configuración de Claude Code de un repo.
+// Lectura, vista previa y escritura segura de los archivos de configuración de Claude Code de una raíz (`ConfigRoot`):
+// un repo, la carpeta de un space o la del equipo. Lo que hay en cada una lo dice su nivel (`LEVEL_CLAUDE_MD_FILES` y
+// `LEVEL_SETTINGS_SCOPES`); de nivel a raíz se pasa en `levels.ts`.
 // Nunca queda escrito un archivo inválido ni a medias: se valida el resultado completo y se escribe
 // con `writeFileAtomic` solo si los archivos no cambiaron desde la vista previa.
 
@@ -6,15 +8,16 @@ import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import type { Dirent } from 'node:fs'
 import { basename, dirname } from 'node:path'
+import { LEVEL_CLAUDE_MD_FILES, LEVEL_SETTINGS_SCOPES, levelEditError, levelRefError, sameLevel } from '@shared/cascade'
+import type { ConfigLevel } from '@shared/cascade'
 import {
-  CLAUDE_MD_FILES,
   ORCHESTRATOR_FILE,
-  SETTINGS_SCOPES,
   type AgentFileSummary,
   type ConfigEdit,
   type ConfigFileChange,
   type ConfigFileRef,
   type ConfigFileSnapshot,
+  type ConfigOverview,
   type ConfigPreview,
   type DisabledHook,
   type JsonValue,
@@ -29,7 +32,16 @@ import { loadJsonObject, setAtPath } from './jsonText'
 import { lineDiff } from './lineDiff'
 import { applyFrontmatterEdit } from './markdownEdit'
 import { applyMcpSet, listMcpServers } from './mcp'
-import { AGENTS_DIR, assertInsideRepo, joinInside, resolveConfigDir, resolveConfigPath, SKILLS_DIR } from './paths'
+import {
+  AGENTS_DIR,
+  assertInsideRoot,
+  joinInside,
+  repoConfigRoot,
+  resolveConfigDir,
+  resolveConfigPath,
+  SKILLS_DIR
+} from './paths'
+import type { ConfigRoot } from './paths'
 import {
   isPlainObject,
   parseFrontmatterData,
@@ -44,13 +56,16 @@ export const WARN_MODEL = 'El cambio de modelo se aplica en sesiones nuevas.'
 export const WARN_ENV = 'Las variables de entorno pueden necesitar una sesión nueva para que los agentes abiertos las vean.'
 export const WARN_MCP = 'Los cambios en .mcp.json pueden necesitar una sesión nueva para que los agentes abiertos los vean.'
 export const WARN_CLAUDE_MD = 'Los cambios en CLAUDE.md pueden necesitar una sesión nueva para que los agentes abiertos los vean.'
+/** En el space y el equipo, todo llega a los agentes al lanzarlos (`--settings`, `--add-dir`, `--mcp-config`). */
+export const WARN_INHERITED = 'Los agentes abiertos no ven este cambio: lo heredado les llega al lanzarlos o reanudarlos.'
 
 export interface ConfigServiceDeps {
   getDisabledHooks(): DisabledHook[]
   setDisabledHooks(list: DisabledHook[]): void
   /**
-   * Carpetas que nunca se tocan aunque estén dentro de un repo (`~/.claude`, `CLAUDE_CONFIG_DIR` y la carpeta
-   * de cada cuenta). Una función se consulta en cada operación (las cuentas cambian mientras la app está abierta).
+   * Carpetas que nunca se tocan aunque estén dentro de una raíz (`~/.claude`, `CLAUDE_CONFIG_DIR` y la carpeta
+   * de cada cuenta; p. ej., un space en la carpeta de usuario). Una función se consulta en cada operación (las
+   * cuentas cambian mientras la app está abierta).
    */
   forbiddenDirs?: readonly string[] | (() => readonly string[])
   newId?: () => string
@@ -102,9 +117,8 @@ function message(error: unknown): string {
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null)
 
-/** ¿Hook desactivado de los settings de ese repo? (Por ahora el servicio solo trabaja con el nivel repo.) */
-const disabledInRepo = (h: DisabledHook, repo: string): boolean =>
-  h.level.kind === 'repo' && samePath(h.level.projectPath, repo)
+/** ¿Hook desactivado de los settings de ese nivel? Las rutas de repo, sin mayúsculas en Windows. */
+const disabledAt = (h: DisabledHook, level: ConfigLevel): boolean => sameLevel(h.level, level, samePath)
 
 /** Lo que va acumulando una vista previa: lecturas (huellas), cambios, operaciones y mensajes. */
 class PlanBuilder {
@@ -117,12 +131,19 @@ class PlanBuilder {
   removeDisabledId: string | null = null
 
   constructor(
-    readonly repo: string,
+    readonly root: ConfigRoot,
     private readonly forbidden: readonly string[]
   ) {}
 
+  /** ¿Space o equipo? (Lo heredado por los repos.) */
+  get upper(): boolean {
+    return this.root.level.kind !== 'repo'
+  }
+
   async read(ref: ConfigFileRef): Promise<FileRead> {
-    const file = await readConfigFile(this.repo, ref, this.forbidden)
+    const levelError = levelRefError(this.root.level.kind, ref)
+    if (levelError) throw new Error(levelError)
+    const file = await readConfigFile(this.root.dir, ref, this.forbidden)
     this.baseHashes[file.relPath] = file.hash
     return file
   }
@@ -150,9 +171,9 @@ class PlanBuilder {
     for (const e of validateContent(file.ref, after)) this.errors.push(`${file.relPath}: ${e}`)
   }
 
-  /** Avisos de lo que no se recarga solo. */
+  /** Avisos de lo que no se recarga solo. En el space y el equipo, uno solo para todo (`build`). */
   warn(file: FileRead, after: string): void {
-    if (file.exists && file.content === after) return
+    if (this.upper || (file.exists && file.content === after)) return
     if (file.ref.kind === 'claudeMd') this.warnings.add(WARN_CLAUDE_MD)
     else if (file.ref.kind === 'mcp') this.warnings.add(WARN_MCP)
     else if (file.ref.kind === 'settings') {
@@ -174,6 +195,7 @@ class PlanBuilder {
   }
 
   build(): Plan {
+    if (this.upper && this.changes.length > 0) this.warnings.add(WARN_INHERITED)
     return {
       preview: {
         changes: this.changes,
@@ -203,8 +225,9 @@ export function validateContent(ref: ConfigFileRef, content: string): string[] {
   }
 }
 
-export async function readConfigFile(repo: string, ref: ConfigFileRef, forbidden: readonly string[] = []): Promise<FileRead> {
-  const { abs, relPath } = await resolveConfigPath(repo, ref, forbidden)
+/** Lee un archivo de la raíz `dir` (sin mirar su nivel: eso lo hacen `readAt` y la vista previa). */
+export async function readConfigFile(dir: string, ref: ConfigFileRef, forbidden: readonly string[] = []): Promise<FileRead> {
+  const { abs, relPath } = await resolveConfigPath(dir, ref, forbidden)
   try {
     const buf = await fs.readFile(abs)
     return { ref, relPath, abs, exists: true, content: buf.toString('utf8'), hash: sha256(buf) }
@@ -233,18 +256,39 @@ export class ConfigService {
     return typeof dirs === 'function' ? dirs() : (dirs ?? [])
   }
 
-  async read(repo: string, ref: ConfigFileRef): Promise<ConfigFileSnapshot> {
-    const f = await readConfigFile(repo, ref, this.forbidden)
+  // Lo de un repo (`config:*`): la raíz es el propio repo. Cualquier nivel, con los `…At` (`levels.ts`).
+
+  read(repo: string, ref: ConfigFileRef): Promise<ConfigFileSnapshot> {
+    return this.readAt(repoConfigRoot(repo), ref)
+  }
+
+  preview(repo: string, edit: ConfigEdit): Promise<ConfigPreview> {
+    return this.previewAt(repoConfigRoot(repo), edit)
+  }
+
+  async apply(repo: string, edit: ConfigEdit, baseHashes: Record<string, string | null>): Promise<ProjectConfigOverview> {
+    return { projectPath: repo, ...(await this.applyAt(repoConfigRoot(repo), edit, baseHashes)) }
+  }
+
+  async overview(repo: string): Promise<ProjectConfigOverview> {
+    return { projectPath: repo, ...(await this.overviewAt(repoConfigRoot(repo))) }
+  }
+
+  /** Un archivo de la raíz. Lo que su nivel no tiene (`CLAUDE.local.md` o «Solo yo» fuera del repo) es un error. */
+  async readAt(root: ConfigRoot, ref: ConfigFileRef): Promise<ConfigFileSnapshot> {
+    const levelError = levelRefError(root.level.kind, ref)
+    if (levelError) throw new Error(levelError)
+    const f = await readConfigFile(root.dir, ref, this.forbidden)
     return { ref, relPath: f.relPath, exists: f.exists, content: f.content, hash: f.hash }
   }
 
-  async preview(repo: string, edit: ConfigEdit): Promise<ConfigPreview> {
-    return (await this.plan(repo, edit)).preview
+  async previewAt(root: ConfigRoot, edit: ConfigEdit): Promise<ConfigPreview> {
+    return (await this.plan(root, edit)).preview
   }
 
-  apply(repo: string, edit: ConfigEdit, baseHashes: Record<string, string | null>): Promise<ProjectConfigOverview> {
+  applyAt(root: ConfigRoot, edit: ConfigEdit, baseHashes: Record<string, string | null>): Promise<ConfigOverview> {
     const run = this.queue.then(async () => {
-      const plan = await this.plan(repo, edit)
+      const plan = await this.plan(root, edit)
       for (const [relPath, hash] of Object.entries(plan.preview.baseHashes)) {
         if (!Object.hasOwn(baseHashes, relPath) || baseHashes[relPath] !== hash) {
           throw new Error(`El archivo ${relPath} cambió fuera de la app. Vuelve a cargarlo.`)
@@ -252,41 +296,41 @@ export class ConfigService {
       }
       const firstError = plan.preview.errors[0]
       if (firstError !== undefined) throw new Error(firstError)
-      await this.execute(repo, plan.ops)
+      await this.execute(root.dir, plan.ops)
       // El store, después de escribir: si la escritura falla, no queda una copia sin su cambio.
       if (plan.addDisabled) this.deps.setDisabledHooks([...this.deps.getDisabledHooks(), plan.addDisabled])
       if (plan.removeDisabledId) {
         const id = plan.removeDisabledId
         this.deps.setDisabledHooks(this.deps.getDisabledHooks().filter((h) => h.id !== id))
       }
-      return this.overview(repo)
+      return this.overviewAt(root)
     })
     this.queue = run.catch(() => undefined)
     return run
   }
 
-  private async execute(repo: string, ops: FileOp[]): Promise<void> {
+  private async execute(dir: string, ops: FileOp[]): Promise<void> {
     for (const op of ops) {
       switch (op.op) {
         case 'write':
-          await assertInsideRepo(repo, op.abs, this.forbidden)
+          await assertInsideRoot(dir, op.abs, this.forbidden)
           await fs.mkdir(dirname(op.abs), { recursive: true })
           // Tras crear las carpetas, se comprueba otra vez (por si alguna era un enlace).
-          await assertInsideRepo(repo, op.abs, this.forbidden)
+          await assertInsideRoot(dir, op.abs, this.forbidden)
           await writeFileAtomic(await writeTarget(op.abs), op.content)
           break
         case 'unlink':
-          await assertInsideRepo(repo, op.abs, this.forbidden)
+          await assertInsideRoot(dir, op.abs, this.forbidden)
           await fs.unlink(op.abs)
           break
         case 'renameDir':
-          await assertInsideRepo(repo, op.from, this.forbidden)
-          await assertInsideRepo(repo, op.to, this.forbidden)
+          await assertInsideRoot(dir, op.from, this.forbidden)
+          await assertInsideRoot(dir, op.to, this.forbidden)
           if (await pathExists(op.to)) throw new Error(`Ya existe ${basename(op.to)}.`)
           await renameWithRetry(op.from, op.to)
           break
         case 'rmdir':
-          await assertInsideRepo(repo, op.abs, this.forbidden)
+          await assertInsideRoot(dir, op.abs, this.forbidden)
           // No recursivo: si apareció algo más en la carpeta, falla en vez de borrarlo.
           await fs.rmdir(op.abs)
           break
@@ -294,8 +338,14 @@ export class ConfigService {
     }
   }
 
-  private async plan(repo: string, edit: ConfigEdit): Promise<Plan> {
-    const b = new PlanBuilder(repo, this.forbidden)
+  private async plan(root: ConfigRoot, edit: ConfigEdit): Promise<Plan> {
+    const b = new PlanBuilder(root, this.forbidden)
+    // Lo que el nivel no tiene ni se lee: el cambio entero no vale.
+    const levelError = levelEditError(root.level.kind, edit)
+    if (levelError) {
+      b.errors.push(levelError)
+      return b.build()
+    }
     try {
       await this.planEdit(b, edit)
     } catch (error) {
@@ -353,7 +403,7 @@ export class ConfigService {
           if (edit.kind === 'hookDisable') {
             b.addDisabled = {
               id: this.newId(),
-              level: { kind: 'repo', projectPath: b.repo },
+              level: structuredClone(b.root.level),
               scope: edit.scope,
               event: edit.event,
               matcher: removed.matcher,
@@ -368,7 +418,7 @@ export class ConfigService {
       case 'hookEnable': {
         const disabled = this.deps
           .getDisabledHooks()
-          .find((h) => h.id === edit.disabledId && disabledInRepo(h, b.repo))
+          .find((h) => h.id === edit.disabledId && disabledAt(h, b.root.level))
         if (!disabled) return void b.errors.push('Ese hook desactivado ya no existe: recarga los ajustes.')
         const f = await b.read({ kind: 'settings', scope: disabled.scope })
         const loaded = loadJsonObject(f.exists ? f.content : null, f.relPath)
@@ -449,16 +499,18 @@ export class ConfigService {
 
   // ── Resumen ──
 
-  async overview(repo: string): Promise<ProjectConfigOverview> {
+  /** Qué hay en la raíz: solo lo que existe en su nivel (fuera del repo, `CLAUDE.md` y el settings `shared`). */
+  async overviewAt(root: ConfigRoot): Promise<ConfigOverview> {
+    const { dir, level } = root
     const claudeMd = await Promise.all(
-      CLAUDE_MD_FILES.map(async (file) => ({ file, exists: await this.fileExists(repo, file) }))
+      LEVEL_CLAUDE_MD_FILES[level.kind].map(async (file) => ({ file, exists: await this.fileExists(dir, file) }))
     )
 
-    const settings: ProjectConfigOverview['settings'] = []
-    const hooks: ProjectConfigOverview['hooks'] = []
-    for (const scope of SETTINGS_SCOPES) {
+    const settings: ConfigOverview['settings'] = []
+    const hooks: ConfigOverview['hooks'] = []
+    for (const scope of LEVEL_SETTINGS_SCOPES[level.kind]) {
       try {
-        const f = await readConfigFile(repo, { kind: 'settings', scope }, this.forbidden)
+        const f = await readConfigFile(dir, { kind: 'settings', scope }, this.forbidden)
         const errors = f.exists ? validateSettingsText(f.content) : []
         settings.push({ scope, exists: f.exists, error: errors.length > 0 ? errors.slice(0, 3).join(' · ') : null })
         const parsed = f.exists ? parseJson(f.content) : null
@@ -468,12 +520,12 @@ export class ConfigService {
       }
     }
 
-    const { orchestrator, agents } = await this.listAgents(repo)
-    const skills = await this.listSkills(repo)
+    const { orchestrator, agents } = await this.listAgents(dir)
+    const skills = await this.listSkills(dir)
 
-    let mcp: ProjectConfigOverview['mcp']
+    let mcp: ConfigOverview['mcp']
     try {
-      const f = await readConfigFile(repo, { kind: 'mcp' }, this.forbidden)
+      const f = await readConfigFile(dir, { kind: 'mcp' }, this.forbidden)
       if (!f.exists) mcp = { exists: false, error: null, servers: [] }
       else {
         const errors = validateMcpText(f.content)
@@ -489,7 +541,6 @@ export class ConfigService {
     }
 
     return {
-      projectPath: repo,
       claudeMd,
       settings,
       orchestrator,
@@ -499,24 +550,24 @@ export class ConfigService {
       hooks,
       disabledHooks: this.deps
         .getDisabledHooks()
-        .filter((h) => disabledInRepo(h, repo))
+        .filter((h) => disabledAt(h, level))
         .map((h) => structuredClone(h))
     }
   }
 
-  /** Existe (aunque sea un enlace que sale del repo: al abrirlo, la lectura da el error). */
-  private async fileExists(repo: string, relPath: string): Promise<boolean> {
+  /** Existe (aunque sea un enlace que sale de la raíz: al abrirlo, la lectura da el error). */
+  private async fileExists(dir: string, relPath: string): Promise<boolean> {
     try {
-      return await pathExists(joinInside(repo, relPath))
+      return await pathExists(joinInside(dir, relPath))
     } catch {
       return false
     }
   }
 
-  private async listDir(repo: string, relDir: string): Promise<Dirent[]> {
+  private async listDir(root: string, relDir: string): Promise<Dirent[]> {
     let dir: string
     try {
-      dir = await resolveConfigDir(repo, relDir, this.forbidden)
+      dir = await resolveConfigDir(root, relDir, this.forbidden)
     } catch (error) {
       console.warn(`[config] ${relDir}: ${message(error)}`)
       return []
@@ -529,8 +580,8 @@ export class ConfigService {
     }
   }
 
-  private async listAgents(repo: string): Promise<{ orchestrator: AgentFileSummary | null; agents: AgentFileSummary[] }> {
-    const entries = (await this.listDir(repo, AGENTS_DIR))
+  private async listAgents(dir: string): Promise<{ orchestrator: AgentFileSummary | null; agents: AgentFileSummary[] }> {
+    const entries = (await this.listDir(dir, AGENTS_DIR))
       .filter((e) => (e.isFile() || e.isSymbolicLink()) && e.name.toLowerCase().endsWith('.md'))
       .sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }))
     let orchestrator: AgentFileSummary | null = null
@@ -543,7 +594,7 @@ export class ConfigService {
         summary.error = 'Nombre de archivo que la app no puede editar (solo letras, números, punto, guion y guion bajo).'
       } else {
         try {
-          const f = await readConfigFile(repo, { kind: 'agent', file }, this.forbidden)
+          const f = await readConfigFile(dir, { kind: 'agent', file }, this.forbidden)
           const parsed = parseFrontmatterData(f.content)
           if (parsed.ok && parsed.value.data) {
             summary.name = str(parsed.value.data['name'])
@@ -561,8 +612,8 @@ export class ConfigService {
     return { orchestrator, agents }
   }
 
-  private async listSkills(repo: string): Promise<SkillSummary[]> {
-    const entries = (await this.listDir(repo, SKILLS_DIR))
+  private async listSkills(root: string): Promise<SkillSummary[]> {
+    const entries = (await this.listDir(root, SKILLS_DIR))
       .filter((e) => e.isDirectory() || e.isSymbolicLink())
       .sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }))
     const skills: SkillSummary[] = []
@@ -570,7 +621,7 @@ export class ConfigService {
       const dir = entry.name
       const relPath = `${SKILLS_DIR}/${dir}/SKILL.md`
       if (!ConfigNameSchema.safeParse(dir).success) {
-        if (await this.fileExists(repo, relPath)) {
+        if (await this.fileExists(root, relPath)) {
           skills.push({
             dir,
             relPath,
@@ -583,7 +634,7 @@ export class ConfigService {
         continue
       }
       try {
-        const f = await readConfigFile(repo, { kind: 'skill', dir }, this.forbidden)
+        const f = await readConfigFile(root, { kind: 'skill', dir }, this.forbidden)
         if (!f.exists) continue
         const parsed = parseFrontmatterData(f.content)
         const data = parsed.ok ? parsed.value.data : null
@@ -606,8 +657,8 @@ export class ConfigService {
 
 /**
  * Dónde escribir: si el archivo es un enlace simbólico (p. ej. `CLAUDE.md -> AGENTS.md`), en su destino,
- * para no sustituir el enlace por un archivo normal. `assertInsideRepo` ya comprobó que el destino
- * real está dentro del repo.
+ * para no sustituir el enlace por un archivo normal. `assertInsideRoot` ya comprobó que el destino
+ * real está dentro de la raíz.
  */
 export async function writeTarget(abs: string): Promise<string> {
   const st = await fs.lstat(abs).catch(() => null)

@@ -2,8 +2,10 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LEVEL_SETTINGS_LOCAL_MESSAGE } from '@shared/cascade'
 import type { ConfigEdit, DisabledHook } from '@shared/config'
-import { ConfigService, WARN_ENV, WARN_MCP, WARN_MODEL, writeTarget } from './configService'
+import { ConfigService, WARN_ENV, WARN_INHERITED, WARN_MCP, WARN_MODEL, writeTarget } from './configService'
+import type { ConfigRoot } from './paths'
 
 let tmp: string
 let repo: string
@@ -527,14 +529,14 @@ describe('rutas que escapan', () => {
     await fs.mkdir(join(outside, 'agents'), { recursive: true })
     await fs.writeFile(join(outside, 'settings.json'), '{}')
     await fs.symlink(outside, p('.claude'), process.platform === 'win32' ? 'junction' : 'dir')
-    await expect(service.read(repo, { kind: 'settings', scope: 'shared' })).rejects.toThrow(/sale del repo/)
+    await expect(service.read(repo, { kind: 'settings', scope: 'shared' })).rejects.toThrow(/sale de su carpeta/)
     await expect(apply({ kind: 'agentSave', file: 'x', frontmatter: { name: 'x', description: 'd' }, body: '' })).rejects.toThrow(
-      /sale del repo/
+      /sale de su carpeta/
     )
     expect(await fs.readdir(join(outside, 'agents'))).toEqual([])
     expect(await fs.readFile(join(outside, 'settings.json'), 'utf8')).toBe('{}')
     const o = await service.overview(repo)
-    expect(o.settings[0]?.error).toMatch(/sale del repo/)
+    expect(o.settings[0]?.error).toMatch(/sale de su carpeta/)
     expect(o.agents).toEqual([])
   })
 })
@@ -558,7 +560,7 @@ describe('enlaces simbólicos de archivo dentro del repo', () => {
     await fs.writeFile(join(tmp, 'fuera.md'), 'x')
     await fs.symlink(join(tmp, 'fuera.md'), p('CLAUDE.local.md'), 'file')
     await expect(apply({ kind: 'text', ref: { kind: 'claudeMd', file: 'CLAUDE.local.md' }, content: 'y' })).rejects.toThrow(
-      /sale del repo/
+      /sale de su carpeta/
     )
     expect(await fs.readFile(join(tmp, 'fuera.md'), 'utf8')).toBe('x')
   })
@@ -647,5 +649,129 @@ describe('carpetas prohibidas dinámicas (cuentas)', () => {
     await expect(svc.read(repo, { kind: 'settings', scope: 'shared' })).rejects.toThrow(
       'Orquesta no toca la configuración de usuario de Claude Code.'
     )
+  })
+})
+
+describe('cualquier raíz: space y equipo', () => {
+  const SPACE_ID = '31111111-2222-4333-8444-555555555555'
+  let space: ConfigRoot
+  let machine: ConfigRoot
+  const at = (root: ConfigRoot, rel: string) => join(root.dir, ...rel.split('/'))
+  const writeAt = async (root: ConfigRoot, rel: string, content: string) => {
+    await fs.mkdir(join(at(root, rel), '..'), { recursive: true })
+    await fs.writeFile(at(root, rel), content, 'utf8')
+  }
+  const applyAt = async (root: ConfigRoot, edit: ConfigEdit) => {
+    const preview = await service.previewAt(root, edit)
+    return service.applyAt(root, edit, preview.baseHashes)
+  }
+
+  beforeEach(async () => {
+    space = { dir: join(tmp, 'space'), level: { kind: 'space', spaceId: SPACE_ID } }
+    machine = { dir: join(tmp, 'equipo'), level: { kind: 'machine' } }
+    await fs.mkdir(space.dir)
+    await fs.mkdir(machine.dir)
+  })
+
+  it('el resumen solo enseña lo que existe en el nivel: CLAUDE.md y el settings compartido', async () => {
+    await writeAt(space, 'CLAUDE.md', '# Space\n')
+    await writeAt(space, 'CLAUDE.local.md', 'no cuenta\n')
+    await writeAt(space, '.claude/settings.json', json({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 's' }] }] } }))
+    await writeAt(space, '.claude/settings.local.json', json({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'l' }] }] } }))
+    await writeAt(space, '.claude/agents/revisor.md', '---\nname: revisor\ndescription: Revisa\n---\n')
+    await writeAt(space, '.claude/skills/deploy/SKILL.md', '---\nname: deploy\ndescription: Despliega\n---\n')
+    await writeAt(space, '.mcp.json', json({ mcpServers: { a: { command: 'npx' } } }))
+    const o = await service.overviewAt(space)
+    expect(o).not.toHaveProperty('projectPath')
+    expect(o.claudeMd).toEqual([{ file: 'CLAUDE.md', exists: true }])
+    expect(o.settings).toEqual([{ scope: 'shared', exists: true, error: null }])
+    expect(o.hooks.map((h) => h.hook['command'])).toEqual(['s'])
+    expect(o.agents.map((a) => a.name)).toEqual(['revisor'])
+    expect(o.skills.map((sk) => sk.name)).toEqual(['deploy'])
+    expect(o.mcp.servers.map((m) => m.name)).toEqual(['a'])
+    // El equipo, sin nada: todo vacío y sin errores.
+    const m = await service.overviewAt(machine)
+    expect(m.claudeMd).toEqual([{ file: 'CLAUDE.md', exists: false }])
+    expect(m.settings).toEqual([{ scope: 'shared', exists: false, error: null }])
+  })
+
+  it('lo que el nivel no tiene no se lee ni se edita (levelRefError y levelEditError)', async () => {
+    await expect(service.readAt(space, { kind: 'claudeMd', file: 'CLAUDE.local.md' })).rejects.toThrow(/solo existe en un repo/)
+    await expect(service.readAt(machine, { kind: 'settings', scope: 'local' })).rejects.toThrow(LEVEL_SETTINGS_LOCAL_MESSAGE)
+    for (const edit of [
+      { kind: 'text', ref: { kind: 'claudeMd', file: '.claude/CLAUDE.md' }, content: 'x' },
+      { kind: 'text', ref: { kind: 'settings', scope: 'local' }, content: '{}' },
+      { kind: 'settingsSet', scope: 'local', changes: [{ path: ['model'], value: 'opus' }] },
+      { kind: 'hookAdd', scope: 'local', event: 'Stop', matcher: '', hook: { type: 'command', command: 'x' } }
+    ] satisfies ConfigEdit[]) {
+      const preview = await service.previewAt(machine, edit)
+      expect(preview.errors, edit.kind).toHaveLength(1)
+      expect(preview.changes).toEqual([])
+      await expect(service.applyAt(machine, edit, preview.baseHashes)).rejects.toThrow()
+    }
+    expect(await fs.readdir(machine.dir)).toEqual([])
+    // En el repo, los mismos sí valen.
+    const ok = await service.preview(repo, { kind: 'settingsSet', scope: 'local', changes: [{ path: ['model'], value: 'opus' }] })
+    expect(ok.errors).toEqual([])
+  })
+
+  it('escribe en la raíz del nivel, con un solo aviso: lo heredado llega al lanzar', async () => {
+    const edit: ConfigEdit = { kind: 'settingsSet', scope: 'shared', changes: [{ path: ['model'], value: 'opus' }] }
+    const preview = await service.previewAt(space, edit)
+    expect(preview.errors).toEqual([])
+    expect(preview.warnings).toEqual([WARN_INHERITED])
+    await service.applyAt(space, edit, preview.baseHashes)
+    expect(JSON.parse(await fs.readFile(at(space, '.claude/settings.json'), 'utf8'))).toEqual({ model: 'opus' })
+    expect(await exists('.claude/settings.json')).toBe(false)
+    // Agentes y skills, también con el aviso; sin cambios, ninguno.
+    const agent: ConfigEdit = { kind: 'agentSave', file: 'a', frontmatter: { name: 'a', description: 'd' }, body: '' }
+    expect((await service.previewAt(machine, agent)).warnings).toEqual([WARN_INHERITED])
+    await applyAt(machine, agent)
+    expect((await service.previewAt(machine, agent)).warnings).toEqual([])
+    expect((await service.overviewAt(machine)).agents.map((a) => a.file)).toEqual(['a'])
+  })
+
+  it('los hooks desactivados van con su nivel y no se mezclan entre niveles', async () => {
+    const hooks = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'x' }] }] } }
+    await writeAt(space, '.claude/settings.json', json(hooks))
+    await write('.claude/settings.json', json(hooks))
+    const o = await applyAt(space, { kind: 'hookDisable', scope: 'shared', event: 'Stop', groupIndex: 0, hookIndex: 0 })
+    expect(disabled.map((h) => h.level)).toEqual([{ kind: 'space', spaceId: SPACE_ID }])
+    expect(o.disabledHooks).toEqual(disabled)
+    expect((await service.overview(repo)).disabledHooks).toEqual([])
+    expect((await service.overviewAt(machine)).disabledHooks).toEqual([])
+    expect((await service.overviewAt({ ...space, level: { kind: 'space', spaceId: IDS[0] as string } })).disabledHooks).toEqual([])
+    // Reactivarlo desde otro nivel no vale; desde el suyo, sí.
+    const disabledId = disabled[0]?.id as string
+    await expect(apply({ kind: 'hookEnable', disabledId })).rejects.toThrow(/ya no existe/)
+    await expect(applyAt(machine, { kind: 'hookEnable', disabledId })).rejects.toThrow(/ya no existe/)
+    await applyAt(space, { kind: 'hookEnable', disabledId })
+    expect(JSON.parse(await fs.readFile(at(space, '.claude/settings.json'), 'utf8'))).toEqual(hooks)
+    expect(disabled).toEqual([])
+  })
+
+  it('un space en la carpeta de usuario: su .claude es el de la cuenta y no se toca', async () => {
+    const home: ConfigRoot = { dir: join(tmp, 'home'), level: { kind: 'space', spaceId: SPACE_ID } }
+    await writeAt(home, '.claude/settings.json', json({ theme: 'dark' }))
+    await writeAt(home, '.claude/agents/mio.md', '---\nname: mio\ndescription: d\n---\n')
+    const svc = new ConfigService({
+      getDisabledHooks: () => [],
+      setDisabledHooks: () => undefined,
+      forbiddenDirs: [join(home.dir, '.claude')]
+    })
+    await expect(svc.readAt(home, { kind: 'settings', scope: 'shared' })).rejects.toThrow(/configuración de usuario/)
+    const preview = await svc.previewAt(home, { kind: 'settingsSet', scope: 'shared', changes: [{ path: ['x'], value: 1 }] })
+    expect(preview.errors[0]).toMatch(/configuración de usuario/)
+    const o = await svc.overviewAt(home)
+    expect(o.settings[0]?.error).toMatch(/configuración de usuario/)
+    expect(o.agents).toEqual([])
+    // Su CLAUDE.md (fuera de .claude) sí es del space.
+    await svc.applyAt(home, { kind: 'text', ref: { kind: 'claudeMd', file: 'CLAUDE.md' }, content: '# Space\n' }, { 'CLAUDE.md': null })
+    expect(await fs.readFile(at(home, 'CLAUDE.md'), 'utf8')).toBe('# Space\n')
+  })
+
+  it('una raíz que ya no existe da un error claro', async () => {
+    const gone: ConfigRoot = { dir: join(tmp, 'borrado'), level: { kind: 'space', spaceId: SPACE_ID } }
+    await expect(service.readAt(gone, { kind: 'claudeMd', file: 'CLAUDE.md' })).rejects.toThrow('Esa carpeta ya no existe.')
   })
 })
