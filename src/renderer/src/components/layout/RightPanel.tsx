@@ -14,6 +14,7 @@ import { ProjectHistory } from '../ProjectHistory'
 import { ServerPanel } from '../ServerPanel'
 import { SettingsSectionList } from '../settings/SettingsSectionList'
 import { RepoAccountPicker } from '../accounts/RepoAccountPicker'
+import { machineLevels } from '@renderer/lib/settings/levels'
 import { NewAgentAccountLine } from '../accounts/NewAgentAccountLine'
 import { agentAccount, accountChipTitle } from '@renderer/lib/account'
 import { machineStatusText, machineTone } from '@renderer/lib/machineIcons'
@@ -120,6 +121,8 @@ export function RightPanel(): React.JSX.Element {
       : null
   const offline = isMachineOffline(machine ?? undefined)
   const local = selected?.machineId === localMachineId
+  // Con ajustes por nivel, la cuenta del repo va en su sección «Cuenta» (no encima de la lista).
+  const levels = selected ? machineLevels(machines, selected.machineId) : false
   const projectKey = selected ? machineKey(selected.machineId, selected.path) : null
 
   if (collapsed) {
@@ -242,7 +245,7 @@ export function RightPanel(): React.JSX.Element {
         {tab === 'settings' &&
           (selected ? (
             <>
-              {local && <RepoAccountPicker key={`account:${selected.path}`} projectPath={selected.path} />}
+              {local && !levels && <RepoAccountPicker key={`account:${selected.path}`} projectPath={selected.path} />}
               {offline ? (
                 <p className="p-3 text-dim">Sin conexión con esta máquina.</p>
               ) : (

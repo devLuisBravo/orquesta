@@ -2,6 +2,7 @@ import {
   DEFAULT_ORCHESTRATOR_INSTRUCTIONS,
   MODEL_ALIASES,
   PERMISSION_MODES,
+  type AgentDefaultsKey,
   type EffortLevel,
   type IsolationMode,
   type PermissionMode
@@ -9,8 +10,10 @@ import {
 import { SUBAGENT_MODELS } from '@shared/config'
 import { MAX_CONCURRENT_RANGE, MAX_DEPTH_RANGE } from '@renderer/lib/agentDefaults'
 import { PERMISSION_LABELS } from '@renderer/lib/format'
+import { RestartIcon } from '../icons'
 import { CodeTextarea } from '../settings/CodeTextarea'
-import { buttonClass, EffortSelect, ErrorList, inputBase, ModelPicker, Segmented, smallButton } from '../settings/ui'
+import { buttonClass, EffortSelect, ErrorList, iconButton, inputBase, ModelPicker, Segmented, smallButton } from '../settings/ui'
+import { Tooltip } from '../ui/Tooltip'
 import { Block, SectionFrame, SettingRow } from './parts'
 import type { AgentDefaultsDraft } from './useAgentDefaultsDraft'
 
@@ -45,8 +48,51 @@ function Controls({ disabled, children }: { disabled: boolean; children: React.R
   )
 }
 
-/** Ajustes de la app → Nuevos agentes: cómo nacen los agentes que se abren desde Orquesta, en cualquier proyecto. */
-export function AgentDefaultsSection({ draft }: { draft: AgentDefaultsDraft }): React.JSX.Element {
+/**
+ * Por nivel, junto a cada campo: de dónde sale si se hereda («del space self»), «↺» si se fija aquí, o por qué no se
+ * cambia (lo fija un settings.json). Nada sin niveles.
+ */
+function FieldOrigin({ draft, field }: { draft: AgentDefaultsDraft; field: AgentDefaultsKey }): React.JSX.Element | null {
+  const state = draft.field?.(field)
+  if (!state) return null
+  if (state.locked) {
+    return (
+      <Tooltip content={state.lockedTip}>
+        <span className="text-[11px] text-dim">{state.origin}</span>
+      </Tooltip>
+    )
+  }
+  if (state.resetTip) {
+    return (
+      <Tooltip content={state.resetTip}>
+        <button
+          type="button"
+          aria-label={state.resetTip}
+          className={iconButton}
+          onClick={() => draft.reset?.(field)}
+        >
+          <RestartIcon className="size-3.5" />
+        </button>
+      </Tooltip>
+    )
+  }
+  return state.origin ? <span className="text-[11px] text-dim">{state.origin}</span> : null
+}
+
+/** Lo fija un settings.json que manda: el control no se cambia aquí. */
+const isLocked = (draft: AgentDefaultsDraft, field: AgentDefaultsKey): boolean => draft.field?.(field).locked === true
+
+/**
+ * «Nuevos agentes»: cómo nacen los agentes que se abren desde Orquesta. En Ajustes de la app (anfitrión sin niveles),
+ * para cualquier proyecto; en los ajustes de la máquina, de un space o de un repo, con el origen de cada campo.
+ */
+export function AgentDefaultsSection({
+  draft,
+  subtitle = 'Se aplica a los agentes que abras desde ahora, en cualquier repositorio.'
+}: {
+  draft: AgentDefaultsDraft
+  subtitle?: React.ReactNode
+}): React.JSX.Element {
   const { form, update } = draft
   const off = !form.orchestrate
   // Con errores, el primero a la vista junto a «Guardar» (la lista completa queda al final del formulario).
@@ -65,18 +111,14 @@ export function AgentDefaultsSection({ draft }: { draft: AgentDefaultsDraft }): 
       <button type="button" className={buttonClass.ghost} disabled={!draft.dirty} onClick={draft.discard}>
         Descartar
       </button>
-      <button type="submit" form={FORM_ID} className={buttonClass.primary}>
-        Guardar
+      <button type="submit" form={FORM_ID} className={buttonClass.primary} disabled={draft.saving === true}>
+        {draft.saving ? 'Guardando…' : 'Guardar'}
       </button>
     </div>
   )
 
   return (
-    <SectionFrame
-      title="Nuevos agentes"
-      subtitle="Se aplica a los agentes que abras desde ahora, en cualquier repositorio."
-      footer={footer}
-    >
+    <SectionFrame title="Nuevos agentes" subtitle={subtitle} footer={footer}>
       <form
         id={FORM_ID}
         className="flex flex-col gap-4"
@@ -94,15 +136,18 @@ export function AgentDefaultsSection({ draft }: { draft: AgentDefaultsDraft }): 
               </>
             }
           >
-            <div className={FIELD}>
-              <ModelPicker
-                ariaLabel="Modelo"
-                aliases={MODEL_ALIASES}
-                value={form.model}
-                onChange={(model) => update({ model })}
-                defaultLabel="El de Claude Code"
-              />
-            </div>
+            <Controls disabled={isLocked(draft, 'model')}>
+              <div className={FIELD}>
+                <ModelPicker
+                  ariaLabel="Modelo"
+                  aliases={MODEL_ALIASES}
+                  value={form.model}
+                  onChange={(model) => update({ model })}
+                  defaultLabel="El de Claude Code"
+                />
+              </div>
+            </Controls>
+            <FieldOrigin draft={draft} field="model" />
           </SettingRow>
           <SettingRow
             title="Esfuerzo"
@@ -112,14 +157,17 @@ export function AgentDefaultsSection({ draft }: { draft: AgentDefaultsDraft }): 
               </>
             }
           >
-            <div className={FIELD}>
-              <EffortSelect
-                ariaLabel="Esfuerzo"
-                value={form.effort}
-                onChange={(effort) => update({ effort: effort as EffortLevel | '' })}
-                defaultLabel="El de Claude Code"
-              />
-            </div>
+            <Controls disabled={isLocked(draft, 'effort')}>
+              <div className={FIELD}>
+                <EffortSelect
+                  ariaLabel="Esfuerzo"
+                  value={form.effort}
+                  onChange={(effort) => update({ effort: effort as EffortLevel | '' })}
+                  defaultLabel="El de Claude Code"
+                />
+              </div>
+            </Controls>
+            <FieldOrigin draft={draft} field="effort" />
           </SettingRow>
           <SettingRow
             title="Permisos"
@@ -133,6 +181,7 @@ export function AgentDefaultsSection({ draft }: { draft: AgentDefaultsDraft }): 
               aria-label="Permisos"
               className={`${inputBase} ${FIELD}`}
               value={form.permissionMode}
+              disabled={isLocked(draft, 'permissionMode')}
               onChange={(e) => update({ permissionMode: e.target.value as PermissionMode | '' })}
             >
               <option value="">El de Claude Code (según los settings del repo)</option>
@@ -142,6 +191,7 @@ export function AgentDefaultsSection({ draft }: { draft: AgentDefaultsDraft }): 
                 </option>
               ))}
             </select>
+            <FieldOrigin draft={draft} field="permissionMode" />
           </SettingRow>
           <SettingRow title="Aislar en worktree" tip={ISOLATION_HELP}>
             <Segmented
@@ -150,6 +200,7 @@ export function AgentDefaultsSection({ draft }: { draft: AgentDefaultsDraft }): 
               value={form.isolation}
               onChange={(isolation) => update({ isolation })}
             />
+            <FieldOrigin draft={draft} field="isolation" />
           </SettingRow>
         </Block>
 
@@ -157,6 +208,7 @@ export function AgentDefaultsSection({ draft }: { draft: AgentDefaultsDraft }): 
           title="Resumen al terminar"
           tip="El agente acaba sus respuestas con una línea de resumen que ves en su tarjeta."
           toggle={{ checked: form.summary, onChange: (summary) => update({ summary }) }}
+          actions={<FieldOrigin draft={draft} field="summary" />}
         />
 
         <Block
@@ -169,6 +221,7 @@ export function AgentDefaultsSection({ draft }: { draft: AgentDefaultsDraft }): 
             </>
           }
           toggle={{ checked: form.orchestrate, onChange: (orchestrate) => update({ orchestrate }) }}
+          actions={<FieldOrigin draft={draft} field="orchestrate" />}
         >
           <SettingRow
             title="Instrucciones"
@@ -188,14 +241,17 @@ export function AgentDefaultsSection({ draft }: { draft: AgentDefaultsDraft }): 
                   onChange={(instructions) => update({ instructions })}
                   className="min-h-[150px]"
                 />
-                <button
-                  type="button"
-                  className={smallButton}
-                  disabled={form.instructions === DEFAULT_ORCHESTRATOR_INSTRUCTIONS}
-                  onClick={() => update({ instructions: DEFAULT_ORCHESTRATOR_INSTRUCTIONS })}
-                >
-                  Restaurar las de serie
-                </button>
+                <span className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    className={smallButton}
+                    disabled={form.instructions === DEFAULT_ORCHESTRATOR_INSTRUCTIONS}
+                    onClick={() => update({ instructions: DEFAULT_ORCHESTRATOR_INSTRUCTIONS })}
+                  >
+                    Restaurar las de serie
+                  </button>
+                  <FieldOrigin draft={draft} field="instructions" />
+                </span>
               </div>
             </Controls>
           </SettingRow>
@@ -214,6 +270,7 @@ export function AgentDefaultsSection({ draft }: { draft: AgentDefaultsDraft }): 
                   </option>
                 ))}
               </select>
+              <FieldOrigin draft={draft} field="maxConcurrentSubagents" />
             </Controls>
           </SettingRow>
           <SettingRow
@@ -235,6 +292,7 @@ export function AgentDefaultsSection({ draft }: { draft: AgentDefaultsDraft }): 
                   </option>
                 ))}
               </select>
+              <FieldOrigin draft={draft} field="maxSpawnDepth" />
             </Controls>
           </SettingRow>
           <SettingRow
@@ -252,6 +310,7 @@ export function AgentDefaultsSection({ draft }: { draft: AgentDefaultsDraft }): 
                   defaultLabel="Heredan el del agente"
                 />
               </div>
+              <FieldOrigin draft={draft} field="subagentModel" />
             </Controls>
           </SettingRow>
         </Block>

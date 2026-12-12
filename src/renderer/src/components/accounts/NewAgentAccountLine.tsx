@@ -1,5 +1,6 @@
 import { useStore } from '@renderer/state/store'
 import { newAgentAccount } from '@renderer/lib/account'
+import { machineLevels } from '@renderer/lib/settings/levels'
 import { Tooltip } from '../ui/Tooltip'
 import { AccountChip } from './AccountChip'
 
@@ -19,12 +20,14 @@ export function NewAgentAccountLine({
   const localMachineId = useStore((s) => s.localMachineId)
   const spaces = useStore((s) => s.spaces).filter((sp) => sp.machineId === localMachineId)
   const windows = useStore((s) => s.isWindows())
+  const levels = useStore((s) => machineLevels(s.machines, s.localMachineId))
   if (!accounts || !projectPath) return null
   const resolved = newAgentAccount(accounts, {
     projectPath,
     spaces,
     windows,
-    spaceName: (id) => spaces.find((s) => s.id === id)?.name ?? null
+    spaceName: (id) => spaces.find((s) => s.id === id)?.name ?? null,
+    levels
   })
   if (!resolved) {
     // Mientras se comprueban las sesiones (al arrancar) no se avisa.

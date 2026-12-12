@@ -3,6 +3,7 @@ import {
   APP_SETTINGS_LABELS,
   APP_SETTINGS_SECTIONS,
   appSettingsAlert,
+  appSettingsSections,
   type AppSettingsSummary
 } from './appSettings'
 
@@ -22,6 +23,12 @@ describe('secciones de los ajustes de la app', () => {
       'Sonido y tema',
       'Atajos'
     ])
+  })
+
+  it('con ajustes por nivel, «Nuevos agentes» pasa a los ajustes de la máquina', () => {
+    expect(appSettingsSections(false)).toEqual([...APP_SETTINGS_SECTIONS])
+    expect(appSettingsSections(true)).not.toContain('agents')
+    expect(appSettingsSections(true)).toHaveLength(APP_SETTINGS_SECTIONS.length - 1)
   })
 })
 

@@ -2,10 +2,11 @@ import { useId, useRef } from 'react'
 import { useStore } from '@renderer/state/store'
 import {
   APP_SETTINGS_LABELS,
-  APP_SETTINGS_SECTIONS,
   appSettingsAlert,
+  appSettingsSections,
   type AppSettingsSection
 } from '@renderer/lib/appSettings'
+import { machineLevels } from '@renderer/lib/settings/levels'
 import { CloseIcon, KeyboardIcon, MonitorIcon, RobotSmallIcon, SlidersIcon, SpeakerIcon, UserIcon } from '../icons'
 import { useDialogFocus } from '../dialogs/useDialogFocus'
 import { iconButton, navItemClass } from '../settings/ui'
@@ -40,7 +41,11 @@ export function AppSettingsModal(): React.JSX.Element | null {
 }
 
 function AppSettingsModalContent(): React.JSX.Element {
-  const section = useStore((s) => s.appSettingsSection)
+  // Con ajustes por nivel en esta máquina, «Nuevos agentes» va en los ajustes de la máquina (⚙ en la columna izquierda).
+  const levels = useStore((s) => machineLevels(s.machines, s.localMachineId))
+  const sections = appSettingsSections(levels)
+  const picked = useStore((s) => s.appSettingsSection)
+  const section = sections.includes(picked) ? picked : 'general'
   const openAppSettings = useStore((s) => s.openAppSettings)
   const closeAppSettings = useStore((s) => s.closeAppSettings)
   const askConfirm = useStore((s) => s.askConfirm)
@@ -100,7 +105,7 @@ function AppSettingsModalContent(): React.JSX.Element {
         </div>
 
         <div className="flex min-h-0 flex-1">
-          <SectionNav section={section} draft={draft} onSelect={(id) => openAppSettings(id)} />
+          <SectionNav sections={sections} section={section} draft={draft} onSelect={(id) => openAppSettings(id)} />
           <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
             <SectionBody section={section} draft={draft} />
           </main>
@@ -111,10 +116,12 @@ function AppSettingsModalContent(): React.JSX.Element {
 }
 
 function SectionNav({
+  sections,
   section,
   draft,
   onSelect
 }: {
+  sections: AppSettingsSection[]
   section: AppSettingsSection
   draft: AgentDefaultsDraft
   onSelect(section: AppSettingsSection): void
@@ -129,7 +136,7 @@ function SectionNav({
       className="w-52 shrink-0 overflow-y-auto border-r border-line bg-panel/40 px-2 py-3"
     >
       <ul className="flex flex-col gap-1">
-        {APP_SETTINGS_SECTIONS.map((id) => {
+        {sections.map((id) => {
           const active = id === section
           // Lo pendiente (cambios sin guardar, ninguna cuenta con sesión): un punto con el texto en su tooltip.
           const alert = appSettingsAlert(id, summary)

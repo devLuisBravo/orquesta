@@ -54,7 +54,7 @@ export function defaultWorktree(inspection: ProjectInspection | null, isolation:
 
 /**
  * Valores por defecto para un agente nuevo del proyecto. `agents` son los del proyecto en el store
- * (vivos y cerrados); `prefs`, los predeterminados de la app (Ajustes de la app → Nuevos agentes).
+ * (vivos y cerrados); `prefs`, los «Nuevos agentes» que tocan (con la cascada, los resueltos en ese repo).
  * `liveColors` son los colores de todos los agentes vivos (de este proyecto y de los demás): el color nuevo es
  * aleatorio entre los que no lleva ninguno y, si puede, tampoco uno de los cerrados del proyecto. Sin inspección
  * todavía: Claude normal y sin worktree.
@@ -78,14 +78,16 @@ export function agentDefaults(
   }
 }
 
-/** Petición de lanzamiento: modelo, esfuerzo y permisos solo si no son null. */
-export function launchRequest(projectPath: string, values: NewAgentValues): LaunchRequest {
+/**
+ * Petición de lanzamiento: modelo, esfuerzo y permisos solo si no son null. Con la cascada en main (`cascade`), ni
+ * eso ni el modo orquestador: lo que no se elige a mano lo resuelve main (y un valor de un settings del repo no se
+ * pasa como flag).
+ */
+export function launchRequest(projectPath: string, values: NewAgentValues, cascade = false): LaunchRequest {
+  const base = { projectPath, title: values.title, kind: values.kind, worktree: values.worktree, color: values.color }
+  if (cascade) return base
   return {
-    projectPath,
-    title: values.title,
-    kind: values.kind,
-    worktree: values.worktree,
-    color: values.color,
+    ...base,
     orchestrate: values.orchestrate,
     ...(values.model ? { model: values.model } : {}),
     ...(values.effort ? { effort: values.effort } : {}),

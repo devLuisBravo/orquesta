@@ -255,6 +255,8 @@ export interface NewAgentAccountInput {
   windows: boolean
   /** Elegida en el diálogo. */
   chosen?: string | null
+  /** Con ajustes por nivel, la del space se cambia en sus ajustes (no en su ⋯). */
+  levels?: boolean
 }
 
 /**
@@ -279,7 +281,9 @@ export function newAgentAccount(state: AccountsState, input: NewAgentAccountInpu
   const title = [
     `${long}${wanted ? ` (${wanted.name} no tiene sesión)` : ''}.`,
     choice.unverified ? 'No se pudo comprobar su sesión.' : null,
-    'Para los agentes nuevos se cambia en los Ajustes del repositorio, en el ⋯ del space (columna izquierda) o con «Nuevo agente con opciones…».'
+    input.levels
+      ? 'Para los agentes nuevos se cambia en los Ajustes del repositorio o del space, o con «Nuevo agente con opciones…».'
+      : 'Para los agentes nuevos se cambia en los Ajustes del repositorio, en el ⋯ del space (columna izquierda) o con «Nuevo agente con opciones…».'
   ]
     .filter(Boolean)
     .join(' ')
@@ -296,6 +300,52 @@ export function inheritRepoLabel(state: AccountsState, space: { id: string; name
 /** Primera opción del ⋯ de un space: «Heredar la global (Principal)». */
 export function inheritSpaceLabel(state: AccountsState): string {
   return `Heredar la global (${globalAccount(state)?.name ?? 'ninguna'})`
+}
+
+/** Cuenta de un nivel para sus agentes nuevos (sección «Cuenta» de sus ajustes). */
+export interface LevelAccount {
+  /** La fijada en ese nivel; null = hereda. En la máquina, la global. */
+  current: string | null
+  /** Primera opción del selector, «Heredar…»; null en la máquina (no hereda de nadie). */
+  inheritLabel: string | null
+  /** La que tendría un agente nuevo de ese nivel (la fijada o la heredada), sin mirar sesiones. */
+  effective: AccountInfo | null
+}
+
+/** La cuenta de la máquina (la global), de un space o de un repo, con la misma cascada que main. */
+export function levelAccount(
+  state: AccountsState,
+  level: { kind: 'machine' } | { kind: 'space'; spaceId: string } | { kind: 'repo'; projectPath: string },
+  ctx: { spaces: readonly (SpaceLike & { name: string })[]; windows: boolean }
+): LevelAccount {
+  switch (level.kind) {
+    case 'machine':
+      return { current: state.defaultAccountId, inheritLabel: null, effective: globalAccount(state) }
+    case 'space': {
+      const current = spaceAccountId(state, level.spaceId)
+      return {
+        current,
+        inheritLabel: inheritSpaceLabel(state),
+        effective: findAccount(state, current) ?? globalAccount(state)
+      }
+    }
+    case 'repo': {
+      const current = repoAccountId(state, level.projectPath, ctx.windows)
+      const space = repoSpace(ctx.spaces, level.projectPath, ctx.windows)
+      return {
+        current,
+        inheritLabel: inheritRepoLabel(state, space),
+        effective:
+          findAccount(state, current) ?? findAccount(state, spaceAccountId(state, space?.id)) ?? globalAccount(state)
+      }
+    }
+  }
+}
+
+/** Estado de la sección «Cuenta» en el índice: «Trabajo» o «heredada · Principal». */
+export function levelAccountStatus(account: LevelAccount): string {
+  const name = account.effective?.name ?? 'ninguna'
+  return account.current !== null || account.inheritLabel === null ? name : `heredada · ${name}`
 }
 
 /** Repos de un space con cuenta propia (no heredan la del space), por nombre de carpeta. */

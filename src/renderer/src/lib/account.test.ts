@@ -13,6 +13,8 @@ import {
   globalAccount,
   inheritRepoLabel,
   inheritSpaceLabel,
+  levelAccount,
+  levelAccountStatus,
   newAgentAccount,
   originLabel,
   planLabel,
@@ -261,6 +263,30 @@ describe('cascada de los agentes nuevos', () => {
     expect(inheritRepoLabel(state({ spaceAccounts: { s1: W } }), space)).toBe('Heredar del space «trabajo» (Trabajo)')
     expect(inheritRepoLabel(state({ defaultAccountId: W }), null)).toBe('Heredar (global: Trabajo)')
     expect(inheritSpaceLabel(state({ defaultAccountId: W }))).toBe('Heredar la global (Trabajo)')
+  })
+
+  it('cuenta de cada nivel (sección «Cuenta» de sus ajustes)', () => {
+    const ctx = { spaces: SPACES, windows: true }
+    const machine = levelAccount(state(), { kind: 'machine' }, ctx)
+    expect(machine).toMatchObject({ current: P, inheritLabel: null, effective: { id: P } })
+    expect(levelAccountStatus(machine)).toBe('Principal')
+    const space = levelAccount(state(), { kind: 'space', spaceId: 's1' }, ctx)
+    expect(space).toMatchObject({ current: null, inheritLabel: 'Heredar la global (Principal)', effective: { id: P } })
+    expect(levelAccountStatus(space)).toBe('heredada · Principal')
+    const repo = levelAccount(state({ spaceAccounts: { s1: W } }), { kind: 'repo', projectPath: 'C:/dev/trabajo/api' }, ctx)
+    expect(repo).toMatchObject({ current: null, inheritLabel: 'Heredar del space «trabajo» (Trabajo)', effective: { id: W } })
+    const own = levelAccount(
+      state({ repoAccounts: { 'C:/dev/trabajo/api': X } }),
+      { kind: 'repo', projectPath: 'c:\\dev\\trabajo\\api' },
+      ctx
+    )
+    expect(levelAccountStatus(own)).toBe('Cliente')
+  })
+
+  it('con ajustes por nivel, la ayuda no manda al ⋯ del space', () => {
+    const input = { projectPath: 'C:/dev/trabajo/api', spaces: SPACES, windows: true }
+    expect(newAgentAccount(state(), input)?.title).toContain('⋯ del space')
+    expect(newAgentAccount(state(), { ...input, levels: true })?.title).not.toContain('⋯')
   })
 
   it('repos de un space con cuenta propia', () => {

@@ -144,6 +144,17 @@ describe('launchRequest', () => {
       orchestrate: true
     })
   })
+
+  it('con la cascada en main, nada de «Nuevos agentes»: los resuelve main', () => {
+    const values = agentDefaults(inspection(), [], { ...NO_PREFS, model: 'sonnet', orchestrate: true }, [], () => 0)
+    expect(launchRequest('/repo', values, true)).toEqual({
+      projectPath: '/repo',
+      title: 'Agente 1',
+      kind: 'claude',
+      worktree: false,
+      color: 'violet'
+    })
+  })
 })
 
 describe('renamedTitle', () => {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import type { AgentDefaultsView } from '@shared/cascade'
 import {
   EFFORT_LEVELS,
   MODEL_ALIASES,
@@ -10,6 +11,8 @@ import { slugify, uniqueSlug, worktreeBranch } from '@shared/slug'
 import { agentsOfProject, useStore } from '@renderer/state/store'
 import { agentDefaults, AGENT_TITLE_MAX, defaultWorktree } from '@renderer/lib/newAgent'
 import { isolationToSave } from '@renderer/lib/agentDefaults'
+import { dialogLaunchFields, originText, saveAsDefaultChanges } from '@renderer/lib/levelDefaults'
+import { machineLevels } from '@renderer/lib/settings/levels'
 import { errorMessage, machineApi } from '@renderer/lib/api'
 import type { ProjectRef } from '@renderer/lib/machines'
 import { getLastTerminalSize } from '@renderer/lib/terminalBus'
@@ -21,7 +24,7 @@ import {
   PERMISSION_LABELS
 } from '@renderer/lib/format'
 import { agentColor } from '@renderer/lib/agentColors'
-import { hasSession, newAgentAccount, planLabel } from '@renderer/lib/account'
+import { hasSession, newAgentAccount, planLabel, repoSpace } from '@renderer/lib/account'
 import { BranchIcon, ChevronIcon } from '../icons'
 import { ColorSwatches } from '../AgentColorPicker'
 import { Switch } from '../appSettings/parts'
@@ -40,10 +43,22 @@ function modelChoiceOf(model: string | null): string {
   return (MODEL_ALIASES as readonly string[]).includes(model) ? model : CUSTOM_MODEL
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }): React.JSX.Element {
+function Field({
+  label,
+  hint,
+  children
+}: {
+  label: string
+  /** Discreto, tras la etiqueta: de dónde sale el valor («del space self»). */
+  hint?: string | null
+  children: React.ReactNode
+}): React.JSX.Element {
   return (
     <label className="flex flex-col gap-1.5">
-      <span className="text-[11px] text-muted">{label}</span>
+      <span className="flex min-w-0 items-baseline gap-1.5 text-[11px] text-muted">
+        {label}
+        {hint && <span className="min-w-0 truncate text-dim">· {hint}</span>}
+      </span>
       {children}
     </label>
   )
@@ -99,16 +114,17 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
   const project = useStore((s) => s.projects.find((p) => p.machineId === machineId && p.path === projectPath))
   const projectName = project?.name ?? baseName(projectPath)
 
-  const [inspection, setInspection] = useState<ProjectInspection | null>(null)
-  const [inspectError, setInspectError] = useState<string | null>(null)
-
   // Valores por defecto (los mismos que el lanzamiento con un clic), calculados al abrir.
   const [projectAgents] = useState(() => {
     const state = useStore.getState()
     return agentsOfProject(state.agents, target, state.windowsOf(machineId)).map((a) => a.record)
   })
-  // Predeterminados de la app al abrir (Ajustes de la app → Nuevos agentes).
-  const [prefs] = useState(() => useStore.getState().hostSettings.agentDefaults)
+  // Con ajustes por nivel, main resuelve «Nuevos agentes» (máquina → space → repo y el settings del repo): el diálogo
+  // parte de lo resuelto y solo manda lo que se cambie. Sin ellos, los de Ajustes de la app, como siempre.
+  const [levels] = useState(() => machineLevels(useStore.getState().machines, machineId))
+  const [levelView, setLevelView] = useState<AgentDefaultsView | null>(null)
+  // Predeterminados al abrir; con niveles, lo resuelto en cuanto llega.
+  const [prefs, setPrefs] = useState(() => useStore.getState().hostSettings.agentDefaults)
   // Colores de todos los agentes vivos (de este proyecto y de los demás), fijados al abrir para que el color aleatorio
   // no cambie.
   const [liveColors] = useState(() =>
@@ -120,8 +136,13 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
   const [initial] = useState(() => agentDefaults(null, projectAgents, prefs, liveColors))
   const [title, setTitle] = useState(initial.title)
   const [color, setColor] = useState<AgentColor>(initial.color)
-  const [kind, setKind] = useState<AgentKind>('claude')
-  const [worktree, setWorktree] = useState(false)
+  const [inspection, setInspection] = useState<ProjectInspection | null>(null)
+  const [inspectError, setInspectError] = useState<string | null>(null)
+  // Tipo y worktree: los elegidos o, si no, los de por defecto con el repo inspeccionado (y lo resuelto por niveles).
+  const [kindChoice, setKind] = useState<AgentKind | null>(null)
+  const kind: AgentKind = kindChoice ?? (inspection?.orchestrator ? 'orchestrator' : 'claude')
+  const [worktreeChoice, setWorktree] = useState<boolean | null>(null)
+  const worktree = worktreeChoice ?? (inspection ? defaultWorktree(inspection, prefs.isolation) : false)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [modelChoice, setModelChoice] = useState(() => modelChoiceOf(initial.model))
   const [customModel, setCustomModel] = useState(() => (modelChoiceOf(initial.model) === CUSTOM_MODEL ? (initial.model ?? '') : ''))
@@ -131,6 +152,8 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
   const [saveAsDefault, setSaveAsDefault] = useState(false)
   const [launching, setLaunching] = useState(false)
   const [launchError, setLaunchError] = useState<string | null>(null)
+  // Lanzado, pero sin guardar como predeterminado: queda el aviso y «Cerrar».
+  const [launched, setLaunched] = useState(false)
   // Cuenta (fija desde que se crea): por defecto, la que resuelve la cascada (repo > space > global). Las cuentas son
   // de esta máquina: en un repo de otra no se elige.
   const accountsState = useStore((s) => (machineId === s.localMachineId ? s.accounts : null))
@@ -154,11 +177,7 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
     machineApi(machineId)
       .projects.inspect(projectPath)
       .then((result) => {
-        if (cancelled) return
-        setInspection(result)
-        const defaults = agentDefaults(result, projectAgents, prefs)
-        setKind(defaults.kind)
-        setWorktree(defaults.worktree)
+        if (!cancelled) setInspection(result)
       })
       .catch((err: unknown) => {
         if (!cancelled) setInspectError(errorMessage(err))
@@ -166,7 +185,30 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
     return () => {
       cancelled = true
     }
-  }, [machineId, projectPath, projectAgents, prefs])
+  }, [machineId, projectPath])
+
+  // Con niveles: lo resuelto para este repo. Si falla, se queda con los de esta máquina (y main resuelve al lanzar).
+  useEffect(() => {
+    if (!levels) return
+    let cancelled = false
+    machineApi(machineId)
+      .agentDefaults.get({ kind: 'repo', projectPath })
+      .then((view) => {
+        if (cancelled) return
+        const resolved = view.resolved
+        setLevelView(view)
+        setPrefs(resolved)
+        setModelChoice(modelChoiceOf(resolved.model))
+        setCustomModel(modelChoiceOf(resolved.model) === CUSTOM_MODEL ? (resolved.model ?? '') : '')
+        setEffort(resolved.effort ?? '')
+        setPermissionMode(resolved.permissionMode ?? '')
+        setOrchestrate(resolved.orchestrate)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [levels, machineId, projectPath])
 
   const slug = useMemo(
     () => uniqueSlug(slugify(title), inspection?.takenWorktreeSlugs ?? []),
@@ -186,39 +228,78 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
     setLaunching(true)
     setLaunchError(null)
     const size = getLastTerminalSize()
+    const useWorktree = worktree && canWorktree
+    const chosen = {
+      model: model || null,
+      effort: effort || null,
+      permissionMode: permissionMode || null,
+      orchestrate
+    }
     try {
-      const useWorktree = worktree && canWorktree
       await launchAgent(machineId, {
         projectPath,
         title: title.trim(),
         kind,
         worktree: useWorktree,
         color,
-        orchestrate,
-        ...(model ? { model } : {}),
-        ...(effort ? { effort } : {}),
-        ...(permissionMode ? { permissionMode } : {}),
+        // Con niveles, solo lo cambiado respecto a lo resuelto; lo demás lo resuelve main.
+        ...(levels
+          ? dialogLaunchFields(prefs, chosen)
+          : {
+              orchestrate,
+              ...(model ? { model } : {}),
+              ...(effort ? { effort } : {}),
+              ...(permissionMode ? { permissionMode } : {})
+            }),
         ...(showAccount && accountValue ? { accountId: accountValue } : {}),
         ...(size ? { cols: size.cols, rows: size.rows } : {})
       })
-      if (saveAsDefault) {
-        const current = useStore.getState().hostSettings.agentDefaults
-        updateHostSettings({
-          agentDefaults: {
-            ...current,
-            model: model || null,
-            effort: effort || null,
-            permissionMode: permissionMode || null,
-            isolation: isolationToSave(defaultWorktree(inspection, current.isolation), useWorktree, current.isolation)
-          }
-        })
-      }
-      closeNewAgent()
     } catch (err) {
       setLaunchError(errorMessage(err))
       setLaunching(false)
+      return
     }
+    if (saveAsDefault && levels) {
+      // Cada campo cambiado, en el nivel del que salía (el repo, su space o la máquina).
+      const isolation = isolationToSave(defaultWorktree(inspection, prefs.isolation), useWorktree, prefs.isolation)
+      const space = repoSpace(spaces, projectPath, windows)
+      const view = levelView
+      try {
+        if (!view) throw new Error('No se pudieron leer los «Nuevos agentes» de este repo.')
+        const saves = saveAsDefaultChanges(
+          view,
+          { model: chosen.model, effort: chosen.effort, permissionMode: chosen.permissionMode, isolation },
+          space ? { kind: 'space', spaceId: space.id } : null
+        )
+        for (const { level, change } of saves) await machineApi(machineId).agentDefaults.set(level, change)
+      } catch (err) {
+        setLaunchError(`El agente ya está en marcha, pero no se guardó como predeterminado: ${errorMessage(err)}`)
+        setLaunched(true)
+        return
+      }
+      closeNewAgent()
+      return
+    }
+    if (saveAsDefault) {
+      const current = useStore.getState().hostSettings.agentDefaults
+      updateHostSettings({
+        agentDefaults: {
+          ...current,
+          model: model || null,
+          effort: effort || null,
+          permissionMode: permissionMode || null,
+          isolation: isolationToSave(defaultWorktree(inspection, current.isolation), useWorktree, current.isolation)
+        }
+      })
+    }
+    closeNewAgent()
   }
+
+  // Con niveles, de dónde sale cada valor mientras no se cambie («del space self»).
+  const hint = (key: 'model' | 'effort' | 'permissionMode', value: string | null): string | null =>
+    levelView && value === levelView.resolved[key] ? originText(levelView.origin[key], levelView.spaceName) : null
+  // Con niveles, «el de Claude Code» no se puede pedir si la cascada fija un valor (el diálogo no manda null).
+  const fixed = (key: 'model' | 'effort' | 'permissionMode'): boolean => levels && prefs[key] !== null
 
   const advancedSummary = [
     model ? `modelo ${model}` : null,
@@ -352,7 +433,9 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                   <HelpTip label="Más información: Modo orquestador">
                     {kind === 'orchestrator'
                       ? 'Con el orquestador del repo mandan sus instrucciones; se aplican tus límites de subagentes.'
-                      : 'Reparte el trabajo en subagentes con tus instrucciones (⚙ Ajustes de la app → Nuevos agentes).'}
+                      : levels
+                        ? 'Reparte el trabajo en subagentes con tus instrucciones («Nuevos agentes», en los ajustes de la máquina, del space o del repo).'
+                        : 'Reparte el trabajo en subagentes con tus instrucciones (⚙ Ajustes de la app → Nuevos agentes).'}
                   </HelpTip>
                 </span>
                 <span className="pl-[38px] text-[11px] text-dim">
@@ -433,13 +516,15 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
 
                 {showAdvanced && (
                   <div className="grid grid-cols-2 gap-4 pl-4">
-                    <Field label="Modelo">
+                    <Field label="Modelo" hint={hint('model', model || null)}>
                       <select
                         className={fieldClass}
                         value={modelChoice}
                         onChange={(e) => setModelChoice(e.target.value)}
                       >
-                        <option value="">El de Claude Code</option>
+                        <option value="" disabled={fixed('model')}>
+                          El de Claude Code
+                        </option>
                         {MODEL_ALIASES.map((alias) => (
                           <option key={alias} value={alias}>
                             {alias}
@@ -448,13 +533,15 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                         <option value={CUSTOM_MODEL}>Otro (ID completo)…</option>
                       </select>
                     </Field>
-                    <Field label="Esfuerzo">
+                    <Field label="Esfuerzo" hint={hint('effort', effort || null)}>
                       <select
                         className={fieldClass}
                         value={effort}
                         onChange={(e) => setEffort(e.target.value as EffortLevel | '')}
                       >
-                        <option value="">El de Claude Code</option>
+                        <option value="" disabled={fixed('effort')}>
+                          El de Claude Code
+                        </option>
                         {EFFORT_LEVELS.map((level) => (
                           <option key={level} value={level}>
                             {EFFORT_LABELS[level]}
@@ -476,13 +563,15 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                       </div>
                     )}
                     <div className="col-span-2">
-                      <Field label="Modo de permisos">
+                      <Field label="Modo de permisos" hint={hint('permissionMode', permissionMode || null)}>
                         <select
                           className={fieldClass}
                           value={permissionMode}
                           onChange={(e) => setPermissionMode(e.target.value as PermissionMode | '')}
                         >
-                          <option value="">Por defecto (según los settings del repo)</option>
+                          <option value="" disabled={fixed('permissionMode')}>
+                            Por defecto (según los settings del repo)
+                          </option>
                           {PERMISSION_MODES.map((mode) => (
                             <option key={mode} value={mode}>
                               {PERMISSION_LABELS[mode]}
@@ -505,7 +594,13 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3.5">
-          <Tooltip content="Guarda el modelo, el esfuerzo, los permisos y el aislamiento elegidos para los próximos agentes">
+          <Tooltip
+            content={
+              levels
+                ? 'Guarda lo que cambies de modelo, esfuerzo, permisos y aislamiento en el nivel del que salía (el repo, su space o la máquina)'
+                : 'Guarda el modelo, el esfuerzo, los permisos y el aislamiento elegidos para los próximos agentes'
+            }
+          >
             <label className="mr-auto flex items-center gap-1.5 text-[11px] text-muted">
               <input type="checkbox" checked={saveAsDefault} onChange={(e) => setSaveAsDefault(e.target.checked)} />
               Usar como predeterminado
@@ -514,9 +609,15 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
           <button type="button" className={buttonClass.ghost} onClick={closeNewAgent}>
             Cancelar
           </button>
-          <button type="submit" className={buttonClass.primary} disabled={!canLaunch}>
-            {launching ? 'Lanzando…' : 'Lanzar'}
-          </button>
+          {launched ? (
+            <button type="button" className={buttonClass.primary} onClick={closeNewAgent}>
+              Cerrar
+            </button>
+          ) : (
+            <button type="submit" className={buttonClass.primary} disabled={!canLaunch}>
+              {launching ? 'Lanzando…' : 'Lanzar'}
+            </button>
+          )}
         </div>
       </form>
     </Modal>

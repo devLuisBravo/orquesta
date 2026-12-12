@@ -12,6 +12,14 @@ export const APP_SETTINGS_LABELS: Record<AppSettingsSection, string> = {
   shortcuts: 'Atajos'
 }
 
+/**
+ * Las secciones que se ven. Con ajustes por nivel en esta máquina, «Nuevos agentes» vive en los ajustes de la máquina
+ * (con cambios por space y por repo) y sale de aquí; con un anfitrión anterior, se queda.
+ */
+export function appSettingsSections(levels: boolean): AppSettingsSection[] {
+  return APP_SETTINGS_SECTIONS.filter((id) => !(levels && id === 'agents'))
+}
+
 /** Lo que el menú necesita saber para marcar una sección. */
 export interface AppSettingsSummary {
   /** Hay cambios sin guardar en «Nuevos agentes». */
