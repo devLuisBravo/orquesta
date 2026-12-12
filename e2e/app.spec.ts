@@ -418,9 +418,9 @@ test('13. vista Agentes: tarjeta con su estado, minimodal, responder con texto y
   await page.keyboard.press('Escape')
   await expect(pop).toHaveCount(0)
 
-  // Termina con la vista Agentes delante: sigue «Terminado» (sin ver) aunque sea el agente del panel con foco…
+  // Termina con la vista Agentes delante: sigue «Listo» (sin ver) aunque sea el agente del panel con foco…
   await write('fake:done Resumen: tests en verde y PR listo\r')
-  await expect(card).toContainText('Terminado')
+  await expect(card).toContainText('Listo')
   await expect(field).toContainText('1 listo')
   // …y abrir su minimodal lo deja «Visto», con el resumen del hook Stop.
   await card.click()

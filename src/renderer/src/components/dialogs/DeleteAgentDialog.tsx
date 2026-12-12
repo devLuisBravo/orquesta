@@ -5,6 +5,8 @@ import { apiFor, errorMessage } from '@renderer/lib/api'
 import { findAgent, recordKey } from '@renderer/lib/machines'
 import { isAlive } from '@renderer/lib/format'
 import { buttonClass, cardClass } from '../settings/ui'
+import { PathText } from '../ui/OneLine'
+import { HelpTip } from '../ui/Tooltip'
 import { Modal, modalBody } from './Modal'
 
 type StatusState =
@@ -80,31 +82,31 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
   return (
     <Modal
       title={`Eliminar "${record.title}"`}
-      subtitle={worktreePath === null ? undefined : <span className="font-mono">{worktreePath}</span>}
+      subtitle={worktreePath === null ? undefined : <PathText path={worktreePath} />}
       onClose={closeDelete}
       width="w-[520px]"
     >
       <div className={`flex flex-col gap-4 px-5 py-5 text-muted ${modalBody}`}>
-        <p>Eliminar &quot;{record.title}&quot; de Orquesta. Su conversación sigue en Claude Code.</p>
+        <p>Se quita de Orquesta. Su conversación sigue en Claude Code.</p>
         {alive && (
-          <p className={`px-3.5 py-2.5 ${cardClass}`}>
-            {agentStatus === 'closing' ? 'Se está cerrando' : 'Está abierto'}: primero se cerrará (salida limpia; si no
-            responde, se termina el proceso) y después se eliminará.
+          <p className={`flex items-center gap-2 px-3.5 py-2.5 ${cardClass}`}>
+            <span>{agentStatus === 'closing' ? 'Se está cerrando' : 'Está abierto'}: primero se cerrará.</span>
+            <HelpTip label="Más información: cerrar antes de eliminar">
+              Salida limpia; si no responde, se termina el proceso. Después se eliminará.
+            </HelpTip>
           </p>
         )}
         {worktreePath !== null && (
-        <label className="flex items-start gap-2">
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            checked={removeToo}
-            disabled={busy}
-            onChange={(e) => void toggleRemove(e.target.checked)}
-          />
-          <span>
-            Borrar también su worktree (<code className="break-all text-fg select-text">{worktreePath}</code>)
-          </span>
-        </label>
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={removeToo}
+              disabled={busy}
+              onChange={(e) => void toggleRemove(e.target.checked)}
+            />
+            <span>Borrar también su worktree</span>
+          </label>
         )}
 
         {removeToo && (

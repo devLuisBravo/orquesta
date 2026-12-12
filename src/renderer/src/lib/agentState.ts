@@ -11,32 +11,72 @@ export type VisibleState =
   | 'waiting'
   | 'needs-input'
   | 'done'
-  /** Terminado y ya visto por el usuario: verde apagado, menos urgente que trabajando. */
+  /** Terminado y ya visto por el usuario: gris, menos urgente que trabajando. */
   | 'seen'
   | 'failed'
   | 'closing'
   | 'closed'
 
+/**
+ * Tono de un estado: el color del punto y de la palabra (clases `tone-*` de `styles.css`). Cerrándose y cerrado
+ * comparten el apagado.
+ */
+export type StateTone = 'needs' | 'error' | 'done' | 'work' | 'wait' | 'seen' | 'idle' | 'closed'
+
 export interface VisibleStateStyle {
-  /** Clases del punto: fondo (relleno) o borde (hueco, «esperando»). */
+  /** La palabra del estado, con mayúscula: la misma en tarjetas, cabeceras de panel, vista Agentes y minimodal. */
+  label: string
+  tone: StateTone
+  /** Clases del punto: fondo (relleno) o borde (aro: «esperando», hueco azul; cerrado, gris). */
   dot: string
   /** Color del texto de la etiqueta. */
   text: string
-  label: string
+  /**
+   * Color del contorno (variable CSS) de tarjetas, paneles y minimodal: solo lo que te quiere decir algo (te
+   * necesita, error y listo). null: borde neutro.
+   */
+  outline: string | null
 }
 
+/**
+ * Vocabulario único de los estados: punto + palabra. Te necesita (naranja), Error (rojo), Listo (verde: terminó
+ * y aún no lo has mirado), Trabajando (azul), Visto (gris: terminó y ya lo miraste). Los que no son ninguno de
+ * esos conservan su nombre: Esperando (azul hueco: volverá a trabajar solo), En espera (gris: nuevo o tras
+ * `/clear`), Cerrando… y Cerrado (aro gris, como los dormidos).
+ */
 export const STATE_STYLE: Record<VisibleState, VisibleStateStyle> = {
-  idle: { dot: 'bg-status-idle', text: 'text-muted', label: 'en espera' },
-  working: { dot: 'bg-status-working', text: 'text-status-working', label: 'trabajando' },
+  'needs-input': {
+    label: 'Te necesita',
+    tone: 'needs',
+    dot: 'bg-status-needs-input',
+    text: 'text-status-needs-input',
+    outline: 'var(--color-status-needs-input)'
+  },
+  failed: {
+    label: 'Error',
+    tone: 'error',
+    dot: 'bg-status-error',
+    text: 'text-status-error',
+    outline: 'var(--color-status-error)'
+  },
+  done: { label: 'Listo', tone: 'done', dot: 'bg-status-done', text: 'text-status-done', outline: 'var(--color-status-done)' },
+  working: { label: 'Trabajando', tone: 'work', dot: 'bg-status-working', text: 'text-status-working', outline: null },
   // Hueco: terminó su turno pero volverá a trabajar solo (tareas en segundo plano, programadas o /goal).
-  waiting: { dot: 'border-[1.5px] border-status-working', text: 'text-status-working', label: 'esperando' },
-  'needs-input': { dot: 'bg-status-needs-input', text: 'text-status-needs-input', label: 'te necesita' },
-  done: { dot: 'bg-status-done', text: 'text-status-done', label: 'terminado' },
-  seen: { dot: 'bg-status-done/40', text: 'text-status-done/60', label: 'visto' },
-  failed: { dot: 'bg-status-error', text: 'text-status-error', label: 'error' },
-  closing: { dot: 'bg-status-closing', text: 'text-muted', label: 'cerrando…' },
-  closed: { dot: 'bg-status-closed', text: 'text-dim', label: 'cerrado' }
+  waiting: {
+    label: 'Esperando',
+    tone: 'wait',
+    dot: 'border-[1.5px] border-status-working',
+    text: 'text-status-working',
+    outline: null
+  },
+  seen: { label: 'Visto', tone: 'seen', dot: 'bg-status-idle', text: 'text-muted', outline: null },
+  idle: { label: 'En espera', tone: 'idle', dot: 'bg-status-idle', text: 'text-muted', outline: null },
+  closing: { label: 'Cerrando…', tone: 'closed', dot: 'bg-status-closing', text: 'text-dim', outline: null },
+  closed: { label: 'Cerrado', tone: 'closed', dot: 'border-[1.5px] border-status-idle', text: 'text-dim', outline: null }
 }
+
+/** Dormido (en la lista de dormidos): aro gris, como un cerrado. */
+export const DORMANT_STYLE = { label: 'Dormido', dot: 'border-[1.5px] border-status-idle' } as const
 
 type RuntimeLike = Pick<AgentRuntimeState, 'status' | 'activity'>
 
@@ -118,8 +158,8 @@ export function seenAfterChange(
 }
 
 /**
- * Urgencia para el punto del proyecto: naranja > rojo > verde (sin ver) > azul > azul hueco > verde
- * apagado (visto) > gris > apagado.
+ * Urgencia para el punto del proyecto: naranja > rojo > verde (sin ver) > azul > azul hueco > gris (visto) >
+ * gris (en espera) > apagado.
  */
 const URGENCY: Record<VisibleState, number> = {
   'needs-input': 7,
@@ -218,8 +258,8 @@ export function stateElapsed(
 }
 
 /**
- * Etiqueta completa: «trabajando · 12m», «esperando · 2 subagentes · 12m», «terminado · 12m»,
- * «te necesita · 3m»; sin tiempo, la etiqueta del estado (y lo que espera, si espera).
+ * Etiqueta completa: «Trabajando · 12m», «Esperando · 2 subagentes · 12m», «Listo · 12m», «Te necesita · 3m»; sin
+ * tiempo, la palabra del estado (y lo que espera, si espera).
  */
 export function stateLabel(
   state: VisibleState,

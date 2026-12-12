@@ -11,11 +11,13 @@ import { findAgent, isMachineOffline } from '@renderer/lib/machines'
 import { AccountChip } from '../accounts/AccountChip'
 import { openAgentTerminal } from './openTerminal'
 import { useAgentAccountChip } from './useAgentAccountChip'
+import { Tooltip } from '../ui/Tooltip'
 
 /**
- * Tarjeta de un agente en la vista «Agentes»: título (y ✎ si hay borrador), punto y etiqueta del estado con
- * su tiempo (o, si pide algo, qué pide en breve), y repo (con el chip de la cuenta si hay más de una). Sin avatar. El estado se ve por el estilo
- * (`agent-tile tone-*`), nunca por la posición. Clic: minimodal; doble clic: su terminal.
+ * Tarjeta de un agente en la vista «Agentes»: título (y ✎ si hay borrador), punto y palabra del estado (la del
+ * vocabulario único) con su tiempo y, si pide algo, qué pide en breve, y repo (con el chip de la cuenta si hay más
+ * de una). Sin avatar. El estado se ve por el estilo (`agent-tile tone-*`: contorno de color solo en te necesita,
+ * error y listo), nunca por la posición. Clic: minimodal; doble clic: su terminal.
  * Memo y selectores estrechos: solo se repinta si cambia su agente, lo suyo de la vista o el reloj.
  */
 export const AgentTile = memo(function AgentTile({
@@ -40,54 +42,69 @@ export const AgentTile = memo(function AgentTile({
   const { record, runtime } = agent
   const state = seenState(runtime, seenSince)
   const request = runtime.status === 'running' ? (runtime.request ?? null) : null
-  const status = cardStatus(state, request?.kind ?? null)
+  const status = cardStatus(state)
   const elapsed = stateElapsed(state, runtime, now)
-  // Si pide algo, qué pide («Permiso · Ejecutar npm test») en lugar de la etiqueta del estado.
+  // Si pide algo, qué pide («Permiso: Ejecutar npm test») detrás de «Te necesita».
   const asks = request ? requestTileStatus(request) : null
   const detail = request ? requestTileTitle(request) : state === 'waiting' ? waitingDetail(runtime.waiting) : null
   const repo = baseName(record.projectPath)
 
   return (
-    <button
-      type="button"
-      data-card={id}
-      data-agent-id={id}
-      tabIndex={tabbable ? 0 : -1}
-      aria-haspopup="dialog"
-      aria-expanded={open}
-      title="Clic: resumen y responder · Doble clic: abrir su terminal"
-      onClick={(e) => {
-        // El segundo clic de un doble clic no cierra lo que abrió el primero (el doble clic va a la terminal).
-        if (e.detail > 1) return
-        useAgentsViewStore.getState().toggle(id)
-      }}
-      onDoubleClick={() => openAgentTerminal(id)}
-      onFocus={() => useAgentsViewStore.getState().select(id)}
-      className={`agent-tile tone-${status.tone}${open ? ' is-open' : ''}${offline ? ' opacity-55' : ''}`}
-    >
-      <span className="flex min-w-0 items-center gap-2">
-        <span className="agent-tile-name">{record.title}</span>
-        {draft && (
-          <span className="shrink-0 text-muted" title={`Tienes un borrador para ${record.title}`}>
-            ✎
-          </span>
-        )}
-        {offline && <span className="ml-auto shrink-0 text-[10px] text-dim">sin conexión</span>}
-      </span>
-      <span className="flex min-w-0 items-center gap-2 text-[11.5px]">
-        <span aria-hidden className={`agent-tile-dot tone-${status.tone}`} />
-        <span className={`agent-tile-verb tone-${status.tone} min-w-0 truncate`} title={detail ?? undefined}>
-          {asks ? asks.label : status.label}
-          {asks?.detail && <span className="font-normal text-muted"> · {asks.detail}</span>}
+    <Tooltip content={'Clic: resumen y responder\nDoble clic: abrir su terminal'}>
+      <button
+        type="button"
+        data-card={id}
+        data-agent-id={id}
+        tabIndex={tabbable ? 0 : -1}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={(e) => {
+          // El segundo clic de un doble clic no cierra lo que abrió el primero (el doble clic va a la terminal).
+          if (e.detail > 1) return
+          useAgentsViewStore.getState().toggle(id)
+        }}
+        onDoubleClick={() => openAgentTerminal(id)}
+        onFocus={() => useAgentsViewStore.getState().select(id)}
+        className={`agent-tile tone-${status.tone}${open ? ' is-open' : ''}${offline ? ' opacity-55' : ''}`}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="agent-tile-name">{record.title}</span>
+          {draft && (
+            <Tooltip content={`Tienes un borrador para ${record.title}`}>
+              <span className="shrink-0 text-muted">✎</span>
+            </Tooltip>
+          )}
+          {offline && <span className="ml-auto shrink-0 text-[10px] text-dim">sin conexión</span>}
         </span>
-        {elapsed && <span className="ml-auto shrink-0 text-[11px] text-dim tabular-nums">{elapsed}</span>}
-      </span>
-      <span className="flex min-w-0 items-center gap-2 text-[11px] text-dim">
-        <span className="min-w-0 flex-1 truncate" title={record.projectPath}>
-          {repo}
+        <span className="flex min-w-0 items-center gap-2 text-[11.5px]">
+          <span aria-hidden className={`agent-tile-dot tone-${status.tone}`} />
+          <Tooltip content={detail}>
+            <span className={`agent-tile-verb tone-${status.tone} min-w-0 truncate`}>
+              {status.label}
+              {asks && (
+                <span className="font-normal text-muted">
+                  {' · '}
+                  {asks.label}
+                  {asks.detail && `: ${asks.detail}`}
+                </span>
+              )}
+            </span>
+          </Tooltip>
+          {elapsed && <span className="ml-auto shrink-0 text-[11px] text-dim tabular-nums">{elapsed}</span>}
         </span>
-        {account && <AccountChip name={account.name} size="xs" title={accountChipTitle(account)} />}
-      </span>
-    </button>
+        <span className="flex min-w-0 items-center gap-2 text-[11px] text-dim">
+          <Tooltip content={record.projectPath}>
+            <span className="min-w-0 flex-1 truncate">{repo}</span>
+          </Tooltip>
+          {account && (
+            <Tooltip content={accountChipTitle(account)}>
+              <span className="inline-flex min-w-0 shrink-0">
+                <AccountChip name={account.name} size="xs" />
+              </span>
+            </Tooltip>
+          )}
+        </span>
+      </button>
+    </Tooltip>
   )
 })

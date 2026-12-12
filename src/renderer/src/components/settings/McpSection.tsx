@@ -10,6 +10,7 @@ import {
 import { useSettingsStore } from '@renderer/state/settingsStore'
 import { PlusIcon } from '../icons'
 import { Modal, modalBody, modalForm } from '../dialogs/Modal'
+import { Tooltip } from '../ui/Tooltip'
 import { CodeTextarea } from './CodeTextarea'
 import { PencilIcon, TrashIcon } from './icons'
 import { RawFileEditor } from './RawFileEditor'
@@ -18,6 +19,7 @@ import {
   cardClass,
   ErrorList,
   Field,
+  GroupTitle,
   iconButton,
   inputClass,
   Notice,
@@ -54,24 +56,24 @@ export function McpSection({
     <div className="flex min-h-0 flex-1 flex-col">
       <SectionHeader
         title="MCP"
-        subtitle={
+        tip={
           <>
-            <span className="font-mono">.mcp.json</span> · servidores MCP del proyecto (se versiona)
+            Servidores MCP del proyecto. <span className="font-mono">.mcp.json</span> se versiona: los ve todo el
+            equipo. Claude te pedirá aprobar los servidores del proyecto la primera vez.
           </>
         }
+        subtitle={<span className="font-mono">.mcp.json</span>}
       >
         <Segmented label="Vista" value={mode} onChange={setMode} options={VIEW_MODES} />
       </SectionHeader>
       <div className={mode === 'form' ? 'min-h-0 flex-1 overflow-y-auto px-6 py-6' : 'hidden'}>
         <div className="flex max-w-4xl flex-col gap-5">
-          <Notice>Claude te pedirá aprobar los servidores del proyecto la primera vez.</Notice>
           {mcp.error && (
             <Notice tone="error">
               <code>.mcp.json</code>: {mcp.error} Corrígelo en la vista «JSON / texto crudo».
             </Notice>
           )}
-          <div className="flex items-center gap-2">
-            <span className="section-label flex-1">Servidores</span>
+          <GroupTitle title="Servidores">
             <button
               type="button"
               className={smallButton}
@@ -82,7 +84,7 @@ export function McpSection({
                 <PlusIcon className="h-3 w-3" /> Añadir servidor
               </span>
             </button>
-          </div>
+          </GroupTitle>
           {mcp.servers.length === 0 ? (
             <p className="text-dim">
               {mcp.exists ? (
@@ -102,39 +104,43 @@ export function McpSection({
                     key={server.name}
                     className="flex items-center gap-3 border-b border-line/70 px-4 py-2 last:border-b-0 hover:bg-hover/50"
                   >
-                    <span className="w-40 shrink-0 truncate text-fg">{server.name}</span>
+                    <span className="w-36 shrink-0 truncate font-mono text-fg">{server.name}</span>
                     <span className="w-24 shrink-0 text-[11px] text-dim">{KIND_LABEL[server.kind]}</span>
-                    <span className="min-w-0 flex-1 truncate font-mono text-muted select-text" title={server.summary}>
-                      {server.summary}
-                    </span>
+                    <Tooltip content={<span className="font-mono">{server.summary}</span>} maxWidth={420}>
+                      <span className="min-w-0 flex-1 truncate font-mono text-muted select-text">{server.summary}</span>
+                    </Tooltip>
                     {values ? (
+                      <Tooltip content="Editar">
+                        <button
+                          type="button"
+                          aria-label={`Editar ${server.name}`}
+                          className={iconButton}
+                          onClick={() => setForm({ kind: 'edit', server, values })}
+                        >
+                          <PencilIcon />
+                        </button>
+                      </Tooltip>
+                    ) : (
+                      <Tooltip content="El formulario no sabe editarlo: se cambia en la vista «JSON / texto crudo».">
+                        <span className="shrink-0 text-[11px] text-dim">vista cruda</span>
+                      </Tooltip>
+                    )}
+                    <Tooltip content="Borrar">
                       <button
                         type="button"
-                        aria-label={`Editar ${server.name}`}
-                        title="Editar"
-                        className={iconButton}
-                        onClick={() => setForm({ kind: 'edit', server, values })}
+                        aria-label={`Borrar ${server.name}`}
+                        className={`${iconButton} hover:text-danger`}
+                        onClick={() =>
+                          void requestSave(
+                            projectPath,
+                            { kind: 'mcpSet', name: server.name, server: null },
+                            { title: `Borrar el servidor ${server.name}`, confirmLabel: 'Borrar', danger: true }
+                          )
+                        }
                       >
-                        <PencilIcon />
+                        <TrashIcon />
                       </button>
-                    ) : (
-                      <span className="shrink-0 text-[11px] text-dim">vista cruda</span>
-                    )}
-                    <button
-                      type="button"
-                      aria-label={`Borrar ${server.name}`}
-                      title="Borrar"
-                      className={`${iconButton} hover:text-danger`}
-                      onClick={() =>
-                        void requestSave(
-                          projectPath,
-                          { kind: 'mcpSet', name: server.name, server: null },
-                          { title: `Borrar el servidor ${server.name}`, confirmLabel: 'Borrar', danger: true }
-                        )
-                      }
-                    >
-                      <TrashIcon />
-                    </button>
+                    </Tooltip>
                   </li>
                 )
               })}
@@ -212,7 +218,7 @@ function McpFormDialog({
             <Field label="Nombre">
               <input
                 autoFocus
-                className={inputClass}
+                className={`${inputClass} font-mono`}
                 value={values.name}
                 placeholder="github"
                 onChange={(e) => update({ name: e.target.value })}
@@ -239,7 +245,7 @@ function McpFormDialog({
                   onChange={(e) => update({ command: e.target.value })}
                 />
               </Field>
-              <Field label="Argumentos" help="Uno por línea.">
+              <Field label="Argumentos" tip="Uno por línea.">
                 <CodeTextarea
                   ariaLabel="Argumentos"
                   value={values.args}
@@ -249,14 +255,19 @@ function McpFormDialog({
                 />
               </Field>
               <Field
-              label="Variables de entorno"
-              help={
-                <>
-                  <code>CLAVE=valor</code>, una por línea. Se guardan en <code>.mcp.json</code>, que se versiona: usa{' '}
-                  <code>{'${VAR}'}</code> para secretos.
-                </>
-              }
-            >
+                label="Variables de entorno"
+                tip={
+                  <>
+                    <span className="font-mono">CLAVE=valor</span>, una por línea. Se guardan en{' '}
+                    <span className="font-mono">.mcp.json</span>, que se versiona.
+                  </>
+                }
+                help={
+                  <>
+                    Se versiona: usa <span className="font-mono">{'${VAR}'}</span> para secretos.
+                  </>
+                }
+              >
                 <CodeTextarea
                   ariaLabel="Variables de entorno"
                   value={values.env}
@@ -278,9 +289,15 @@ function McpFormDialog({
               </Field>
               <Field
                 label="Cabeceras"
+                tip={
+                  <>
+                    <span className="font-mono">Nombre: valor</span>, una por línea. Se guardan en{' '}
+                    <span className="font-mono">.mcp.json</span>, que se versiona.
+                  </>
+                }
                 help={
                   <>
-                    <code>Nombre: valor</code>, una por línea. Para secretos, usa <code>{'${VAR}'}</code>.
+                    Se versiona: usa <span className="font-mono">{'${VAR}'}</span> para secretos.
                   </>
                 }
               >

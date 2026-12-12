@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { AgentActivity, AgentStatus } from '@shared/types'
 import {
   displayState,
+  STATE_STYLE,
   formatElapsed,
   markSeen,
   mostUrgentState,
@@ -30,7 +31,7 @@ describe('visibleState', () => {
 })
 
 describe('mostUrgentState', () => {
-  it('naranja > rojo > verde sin ver > azul > azul hueco > verde visto > gris', () => {
+  it('naranja > rojo > verde sin ver > azul > azul hueco > gris visto > gris en espera', () => {
     expect(mostUrgentState(['done', 'working', 'needs-input', 'failed', 'idle'])).toBe('needs-input')
     expect(mostUrgentState(['done', 'working', 'failed'])).toBe('failed')
     expect(mostUrgentState(['done', 'idle', 'working'])).toBe('done')
@@ -52,6 +53,33 @@ describe('mostUrgentState', () => {
   })
 })
 
+describe('STATE_STYLE (vocabulario único)', () => {
+  it('las seis palabras: Te necesita, Error, Listo, Trabajando, Visto (y Dormido en los dormidos)', () => {
+    expect(STATE_STYLE['needs-input'].label).toBe('Te necesita')
+    expect(STATE_STYLE.failed.label).toBe('Error')
+    expect(STATE_STYLE.done.label).toBe('Listo')
+    expect(STATE_STYLE.working.label).toBe('Trabajando')
+    expect(STATE_STYLE.seen.label).toBe('Visto')
+  })
+
+  it('los que no encajan conservan su nombre', () => {
+    expect(STATE_STYLE.waiting.label).toBe('Esperando')
+    expect(STATE_STYLE.idle.label).toBe('En espera')
+    expect(STATE_STYLE.closing.label).toBe('Cerrando…')
+    expect(STATE_STYLE.closed.label).toBe('Cerrado')
+  })
+
+  it('contorno de color solo en te necesita, error y listo', () => {
+    const outlined = (Object.keys(STATE_STYLE) as (keyof typeof STATE_STYLE)[]).filter((s) => STATE_STYLE[s].outline)
+    expect(outlined.sort()).toEqual(['done', 'failed', 'needs-input'])
+  })
+
+  it('visto es gris, no verde', () => {
+    expect(STATE_STYLE.seen.dot).toBe('bg-status-idle')
+    expect(STATE_STYLE.seen.tone).toBe('seen')
+  })
+})
+
 describe('formatElapsed / stateLabel', () => {
   const t0 = Date.parse('2026-12-03T10:00:00.000Z')
   it('formatea minutos y horas', () => {
@@ -66,34 +94,34 @@ describe('formatElapsed / stateLabel', () => {
   const ended = { ...since, workStartedAt: '2026-12-03T10:00:00.000Z', workEndedAt: '2026-12-03T10:12:00.000Z' }
 
   it('trabajando lleva el tiempo del encargo, no el del último cambio de actividad', () => {
-    expect(stateLabel('working', open, t0 + 12 * 60_000)).toBe('trabajando · 12m')
-    expect(stateLabel('working', since, t0)).toBe('trabajando')
+    expect(stateLabel('working', open, t0 + 12 * 60_000)).toBe('Trabajando · 12m')
+    expect(stateLabel('working', since, t0)).toBe('Trabajando')
   })
 
   it('te necesita lleva lo que lleva esperándote', () => {
-    expect(stateLabel('needs-input', open, t0 + 8 * 60_000)).toBe('te necesita · 3m')
+    expect(stateLabel('needs-input', open, t0 + 8 * 60_000)).toBe('Te necesita · 3m')
   })
 
-  it('terminado, visto y error llevan lo que tardó, sin seguir corriendo', () => {
+  it('listo, visto y error llevan lo que tardó, sin seguir corriendo', () => {
     const later = t0 + 3 * 3_600_000
-    expect(stateLabel('done', ended, later)).toBe('terminado · 12m')
-    expect(stateLabel('seen', ended, later)).toBe('visto · 12m')
-    expect(stateLabel('failed', ended, later)).toBe('error · 12m')
-    expect(stateLabel('failed', open, later)).toBe('error')
-    expect(stateLabel('done', since, later)).toBe('terminado')
+    expect(stateLabel('done', ended, later)).toBe('Listo · 12m')
+    expect(stateLabel('seen', ended, later)).toBe('Visto · 12m')
+    expect(stateLabel('failed', ended, later)).toBe('Error · 12m')
+    expect(stateLabel('failed', open, later)).toBe('Error')
+    expect(stateLabel('done', since, later)).toBe('Listo')
   })
 
   it('en espera, cerrando y cerrado no llevan tiempo', () => {
-    expect(stateLabel('idle', ended, t0)).toBe('en espera')
-    expect(stateLabel('closed', ended, t0)).toBe('cerrado')
+    expect(stateLabel('idle', ended, t0)).toBe('En espera')
+    expect(stateLabel('closed', ended, t0)).toBe('Cerrado')
   })
 
   it('"esperando" lleva lo que espera, si se sabe, y el tiempo del encargo', () => {
     const waiting = { tasks: [{ type: 'subagent', description: null }, { type: 'subagent', description: 'x' }], crons: 0, goal: false }
-    expect(stateLabel('waiting', { ...open, waiting }, t0 + 12 * 60_000)).toBe('esperando · 2 subagentes · 12m')
-    expect(stateLabel('waiting', { ...since, waiting }, t0)).toBe('esperando · 2 subagentes')
-    expect(stateLabel('waiting', { ...since, waiting: null }, t0)).toBe('esperando')
-    expect(stateLabel('waiting', open, t0 + 65 * 60_000)).toBe('esperando · 1h 05m')
+    expect(stateLabel('waiting', { ...open, waiting }, t0 + 12 * 60_000)).toBe('Esperando · 2 subagentes · 12m')
+    expect(stateLabel('waiting', { ...since, waiting }, t0)).toBe('Esperando · 2 subagentes')
+    expect(stateLabel('waiting', { ...since, waiting: null }, t0)).toBe('Esperando')
+    expect(stateLabel('waiting', open, t0 + 65 * 60_000)).toBe('Esperando · 1h 05m')
   })
 })
 

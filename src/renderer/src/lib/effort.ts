@@ -68,14 +68,6 @@ export function effortLabelColor(level: EffortLevel, theme: ResolvedTheme = 'dar
   return level === 'max' ? null : levelColors(theme)[level]
 }
 
-/** Brillo fijo: xhigh (morado) y max (suave). null en el resto. En el tema claro, sin brillo. */
-export function effortGlow(level: EffortLevel | null, theme: ResolvedTheme = 'dark'): string | null {
-  if (theme === 'light') return null
-  if (level === 'xhigh') return 'drop-shadow(0 0 2.5px rgba(139, 92, 246, 0.9))'
-  if (level === 'max') return 'drop-shadow(0 0 2px rgba(187, 154, 247, 0.6))'
-  return null
-}
-
 export const EFFORT_NO_DATA = 'Esfuerzo: sin datos (el modelo no lo admite o aún no ha llegado)'
 
 export function effortTooltip(level: EffortLevel | null): string {

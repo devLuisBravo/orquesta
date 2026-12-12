@@ -1,7 +1,8 @@
 import type { EffortLevel } from '@shared/types'
-import { effortBars, effortGlow, effortLabelColor, effortRainbow, effortTooltip } from '@renderer/lib/effort'
+import { effortBars, effortLabelColor, effortRainbow, effortTooltip } from '@renderer/lib/effort'
 import type { ResolvedTheme } from '@renderer/lib/theme'
 import { useStore } from '@renderer/state/store'
+import { Tooltip } from './ui/Tooltip'
 
 interface EffortBarsProps {
   level: EffortLevel | null
@@ -28,41 +29,38 @@ function rainbowText(theme: ResolvedTheme): React.CSSProperties {
 
 /**
  * Esfuerzo como un indicador de señal: 5 barras de altura creciente, rellenas según el nivel
- * (low 1 … max 5). Solo spans: puede ir dentro de un botón.
+ * (low 1 … max 5), sin brillo. Solo spans: puede ir dentro de un botón. Su explicación, en tooltip.
  */
 export function EffortBars({ level, size = 'md', showLabel = false }: EffortBarsProps): React.JSX.Element {
   const theme = useStore((s) => s.resolvedTheme)
   const tooltip = effortTooltip(level)
-  const glow = effortGlow(level, theme)
   const labelColor = level ? effortLabelColor(level, theme) : null
   return (
-    <span className="inline-flex shrink-0 items-center gap-1" title={tooltip} aria-label={tooltip} role="img">
-      <span
-        className="inline-flex items-end"
-        style={{ gap: GAP[size], height: HEIGHTS[size][4], filter: glow ?? undefined }}
-        aria-hidden
-      >
-        {effortBars(level, theme).map((bar, i) => (
-          <span
-            key={i}
-            className={`block rounded-[1px] ${bar.filled ? '' : 'bg-dim/35'}`}
-            style={{
-              width: WIDTH[size],
-              height: HEIGHTS[size][i],
-              backgroundColor: bar.color ?? undefined
-            }}
-          />
-        ))}
-      </span>
-      {showLabel && level && (
-        <span
-          className="text-[10px] leading-none"
-          style={labelColor ? { color: labelColor } : rainbowText(theme)}
-          aria-hidden
-        >
-          {level}
+    <Tooltip content={tooltip}>
+      <span className="inline-flex shrink-0 items-center gap-1" aria-label={tooltip} role="img">
+        <span className="inline-flex items-end" style={{ gap: GAP[size], height: HEIGHTS[size][4] }} aria-hidden>
+          {effortBars(level, theme).map((bar, i) => (
+            <span
+              key={i}
+              className={`block rounded-[1px] ${bar.filled ? '' : 'bg-dim/35'}`}
+              style={{
+                width: WIDTH[size],
+                height: HEIGHTS[size][i],
+                backgroundColor: bar.color ?? undefined
+              }}
+            />
+          ))}
         </span>
-      )}
-    </span>
+        {showLabel && level && (
+          <span
+            className="text-[10px] leading-none"
+            style={labelColor ? { color: labelColor } : rainbowText(theme)}
+            aria-hidden
+          >
+            {level}
+          </span>
+        )}
+      </span>
+    </Tooltip>
   )
 }

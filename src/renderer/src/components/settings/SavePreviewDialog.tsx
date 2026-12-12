@@ -65,13 +65,15 @@ export function SavePreviewDialog(): React.JSX.Element | null {
   const noChanges = preview !== null && preview.changes.length === 0
   const blocked = preview === null || preview.errors.length > 0 || noChanges
 
+  // Los archivos, bajo el título, si el título no los dice ya («Guardar CLAUDE.md» no repite «CLAUDE.md»).
+  const files = preview?.changes.map((c) => c.relPath) ?? []
+  const filesInTitle = files.length === 1 && save.title.includes(files[0])
+
   return (
     <Modal
       title={save.title}
       subtitle={
-        preview && preview.changes.length > 0 ? (
-          <span className="font-mono">{preview.changes.map((c) => c.relPath).join(' · ')}</span>
-        ) : undefined
+        files.length > 0 && !filesInTitle ? <span className="font-mono">{files.join(' · ')}</span> : undefined
       }
       onClose={() => finishSave('cancelled')}
       width="w-[900px]"

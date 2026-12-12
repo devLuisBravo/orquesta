@@ -1,18 +1,22 @@
 // Métricas de la tarjeta de un agente: barra de contexto y parte del límite de 5 h.
 
-export type ContextLevel = 'normal' | 'warn' | 'danger'
+export type MeterLevel = 'normal' | 'warn'
 
-/** Neutra por debajo de 70, ámbar de 70 a 85 y roja desde 85. */
-export function contextLevel(percent: number): ContextLevel {
-  if (percent >= 85) return 'danger'
-  if (percent >= 70) return 'warn'
-  return 'normal'
+/** Barras de la tarjeta (contexto y sesión 5 h): neutras por debajo del 80 % y ámbar desde el 80 %. */
+export function meterLevel(percent: number): MeterLevel {
+  return percent >= 80 ? 'warn' : 'normal'
 }
 
-export const CONTEXT_BAR_CLASS: Record<ContextLevel, string> = {
+/** Relleno de la barra (liso, sin degradado). */
+export const METER_BAR_CLASS: Record<MeterLevel, string> = {
   normal: 'bg-muted',
-  warn: 'bg-warn',
-  danger: 'bg-danger'
+  warn: 'bg-warn'
+}
+
+/** Cifra junto a la barra. */
+export const METER_TEXT_CLASS: Record<MeterLevel, string> = {
+  normal: 'text-muted',
+  warn: 'text-warn'
 }
 
 /** 0–100 para el ancho de la barra. */

@@ -16,13 +16,29 @@ import { SettingsSectionList } from '../settings/SettingsSectionList'
 import { RepoAccountPicker } from '../accounts/RepoAccountPicker'
 import { NewAgentAccountLine } from '../accounts/NewAgentAccountLine'
 import { agentAccount, accountChipTitle } from '@renderer/lib/account'
-import { MachineLabel } from '../MachineBadge'
+import { machineStatusText, machineTone } from '@renderer/lib/machineIcons'
+import type { MachineInfo } from '@shared/types'
+import { MachineIcon } from '../ui/MachineIcon'
+import { Tooltip } from '../ui/Tooltip'
 
-const TABS: { id: RightTab; label: string; Icon: typeof GearIcon }[] = [
+const TABS: { id: RightTab; label: string; Icon: typeof GearIcon; tip?: string }[] = [
   { id: 'agents', label: 'Agentes', Icon: RobotIcon },
   { id: 'server', label: 'Servidor', Icon: ServerIcon },
-  { id: 'settings', label: 'Ajustes', Icon: GearIcon }
+  { id: 'settings', label: 'Ajustes', Icon: GearIcon, tip: 'Los archivos de Claude Code de este repo: se editan en el centro.' }
 ]
+
+/** La máquina del repo (si no es este equipo): su icono del color de la conexión y su nombre; el estado, en el tooltip. */
+function RepoMachine({ machine, now }: { machine: MachineInfo; now: number }): React.JSX.Element {
+  const status = machineStatusText(machine, now)
+  return (
+    <Tooltip content={status}>
+      <span className="flex w-fit max-w-full min-w-0 items-center gap-1.5 text-[11px] text-muted">
+        <MachineIcon icon={machine.icon} tone={machineTone(machine)} size={12} label={status} />
+        <span className="truncate">{machine.name}</span>
+      </span>
+    </Tooltip>
+  )
+}
 
 function PickProject(): React.JSX.Element {
   return <p className="p-3 text-dim">Elige un repositorio en la columna izquierda.</p>
@@ -50,8 +66,8 @@ const AgentCardItem = memo(function AgentCardItem({
   const accounts = useStore((s) => s.accounts)
   const now = useNow()
   if (!agent) return null
-  // El chip de la cuenta solo aporta con más de una cuenta (y las cuentas son de esta máquina).
-  const account = local && accounts && accounts.accounts.length > 1 ? agentAccount(accounts, agent.record) : null
+  // La cuenta va siempre que se sepa (las cuentas son de esta máquina: los agentes de otra no la llevan).
+  const account = local && accounts ? agentAccount(accounts, agent.record) : null
   return (
     <AgentCard
       agent={agent}
@@ -64,7 +80,7 @@ const AgentCardItem = memo(function AgentCardItem({
       onRename={(title) => void renameAgent(agentId, title)}
       onRequestDelete={() => requestDelete(agentId)}
       onDelete={conversationGone(agent) ? () => requestDelete(agentId) : undefined}
-      account={account ? { name: account.name, title: accountChipTitle(account) } : null}
+      account={account ? { name: account.name, provider: account.provider, title: accountChipTitle(account) } : null}
     />
   )
 })
@@ -106,50 +122,66 @@ export function RightPanel(): React.JSX.Element {
 
   return (
     <aside className="surface flex w-72 shrink-0 flex-col border-l border-line bg-panel">
-      <div className="shrink-0 px-3.5 pt-3.5 pb-2.5">
-        <div className="section-label">Repositorio</div>
+      {/* «Repositorio · space / repo», como los títulos de la columna izquierda; si no cabe, entero en el tooltip. */}
+      <div className="shrink-0 px-3.5 pt-1.5 pb-1">
+        <h2 className="flex h-7 min-w-0 items-center gap-1 text-[12px] font-normal">
+          <span className="shrink-0 text-muted">Repositorio</span>
+          <span className="shrink-0 text-dim" aria-hidden>
+            ·
+          </span>
+          {projectName ? (
+            <Tooltip
+              content={
+                <span className="flex flex-col gap-0.5">
+                  <span>{space ? `${space.name} / ${projectName}` : projectName}</span>
+                  {selectedProjectPath && <span className="font-mono text-[11px]">{selectedProjectPath}</span>}
+                </span>
+              }
+              maxWidth={480}
+            >
+              <span className="flex min-w-0 items-center">
+                {space && (
+                  <>
+                    <span className="min-w-0 shrink-[3] truncate text-dim">{space.name}</span>
+                    <span className="shrink-0 px-1 text-dim">/</span>
+                  </>
+                )}
+                <span className="min-w-0 truncate font-medium text-fg">{projectName}</span>
+              </span>
+            </Tooltip>
+          ) : (
+            <span className="min-w-0 truncate text-dim">Ninguno seleccionado</span>
+          )}
+        </h2>
         {machine && (
-          <div className="mt-1">
-            <MachineLabel machine={machine} now={now} />
+          <div className="pb-1">
+            <RepoMachine machine={machine} now={now} />
           </div>
         )}
-        <div
-          className={`mt-1.5 truncate text-[13px] ${projectName ? 'text-fg' : 'text-dim'}`}
-          title={selectedProjectPath ?? undefined}
-        >
-          {space && projectName && (
-            <>
-              <span className="text-dim" title={space.path}>
-                {space.name}
-              </span>
-              <span className="text-dim"> / </span>
-            </>
-          )}
-          {projectName ?? 'Ninguno seleccionado'}
-        </div>
       </div>
 
       <div role="tablist" className="flex shrink-0 gap-1 border-b border-line px-2">
         {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === t.id}
-            onClick={() => setTab(t.id)}
-            className={`-mb-px flex items-center gap-1 rounded-t-md border-b px-2 py-2 ${
-              tab === t.id
-                ? 'border-accent bg-linear-to-t from-accent/12 to-transparent text-fg'
-                : 'border-transparent text-muted hover:text-fg'
-            }`}
-          >
-            <t.Icon className="size-3" />
-            {t.label}
-          </button>
+          <Tooltip key={t.id} content={t.tip}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === t.id}
+              onClick={() => setTab(t.id)}
+              className={`-mb-px flex items-center gap-1 rounded-t-md border-b px-2 py-2 ${
+                tab === t.id
+                  ? 'border-accent bg-linear-to-t from-accent/12 to-transparent text-fg'
+                  : 'border-transparent text-muted hover:text-fg'
+              }`}
+            >
+              <t.Icon className="size-3" />
+              {t.label}
+            </button>
+          </Tooltip>
         ))}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className={`min-h-0 flex-1 ${tab === 'agents' && selected ? 'flex flex-col' : 'overflow-y-auto'}`}>
         {tab === 'server' &&
           (selected ? (
             <ServerPanel
@@ -179,18 +211,21 @@ export function RightPanel(): React.JSX.Element {
             <PickProject />
           ) : (
             <>
-              {agentIds.length === 0 ? (
-                <p className="p-3 text-dim">Este repositorio no tiene agentes abiertos.</p>
-              ) : (
-                <ul className="flex flex-col gap-2 p-2.5">
-                  {agentIds.map((id) => (
-                    <li key={id} data-agent-id={id}>
-                      <AgentCardItem agentId={id} multiple={agentIds.length > 1} />
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <ProjectHistory project={selected} disabled={offline} />
+              {/* Las tarjetas se desplazan; los dormidos (y «Nuevo agente», abajo) quedan siempre a la vista. */}
+              <div className={agentIds.length > 0 ? 'min-h-0 flex-1 overflow-y-auto' : 'shrink-0'}>
+                {agentIds.length === 0 ? (
+                  <p className="p-3 text-dim">Este repositorio no tiene agentes abiertos.</p>
+                ) : (
+                  <ul className="flex flex-col gap-2 p-2.5">
+                    {agentIds.map((id) => (
+                      <li key={id} data-agent-id={id}>
+                        <AgentCardItem agentId={id} multiple={agentIds.length > 1} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <ProjectHistory key={projectKey} project={selected} disabled={offline} hasLive={agentIds.length > 0} />
             </>
           ))}
       </div>

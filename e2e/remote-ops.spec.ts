@@ -120,7 +120,8 @@ test('otra máquina: iniciar sesión en una cuenta de allí, su explorador sin c
 
   // ── «Añadir carpeta existente…» en el space de B: con su explorador, y queda en ese space ─────────────────────
   await spacesB.getByRole('button', { name: 'space-e2e' }).click()
-  await expect(page.getByRole('button', { name: /repo-e2e/ })).toHaveAttribute('title', envB.repoDir)
+  await page.getByRole('button', { name: /repo-e2e/ }).hover()
+  await expect(page.getByRole('tooltip')).toContainText(envB.repoDir)
   await page.getByRole('button', { name: 'Añadir repositorio' }).click()
   await page.getByRole('menuitem', { name: 'Añadir carpeta existente…' }).click()
   const folderBrowser = page.getByRole('dialog', { name: `Añadir carpeta en «${B_NAME}»` })
@@ -131,7 +132,8 @@ test('otra máquina: iniciar sesión en una cuenta de allí, su explorador sin c
   await folderBrowser.getByRole('button', { name: 'Añadir al space', exact: true }).click()
   await expect(folderBrowser).toBeHidden()
   const external = page.getByRole('button', { name: /externo/ })
-  await expect(external).toHaveAttribute('title', join(envB.base, 'externo'))
+  await external.hover()
+  await expect(page.getByRole('tooltip')).toContainText(join(envB.base, 'externo'))
 
   // ── Cuentas de B: añadir «Trabajo B»; el inicio de sesión es de B y su URL se abre aquí una vez ──────────────────
   await page.getByRole('banner').getByRole('button', { name: 'Ajustes de la app' }).click()
@@ -226,12 +228,15 @@ test('otra máquina: avisos «en Torre B» (ninguno desconectada) y su servidor 
   const settings = page.getByRole('dialog', { name: 'Ajustes de la app' })
   await settings.getByRole('button', { name: /^Máquinas/ }).click()
   const rowB = settings.getByRole('list', { name: 'Tus máquinas' }).getByRole('listitem', { name: B_NAME })
-  await rowB.getByRole('button', { name: `Desconectar ${B_NAME}` }).click()
-  await expect(rowB.getByText('Desconectada', { exact: true })).toBeVisible()
+  const menuB = page.getByRole('menu', { name: `Acciones de ${B_NAME}` })
+  await rowB.getByRole('button', { name: `Más acciones de ${B_NAME}` }).click()
+  await menuB.getByRole('menuitem', { name: 'Desconectar' }).click()
+  await expect(rowB.locator('[data-machine-status]')).toHaveText('Desconectada')
   localB.send(HOST_SEND.agentWrite, [agentId, 'fake:done fin\r'])
   await expect.poll(activity, { timeout: 15_000 }).toBe('done')
-  await rowB.getByRole('button', { name: `Reconectar con ${B_NAME}` }).click()
-  await expect(rowB.getByText('Conectada', { exact: true })).toBeVisible({ timeout: 30_000 })
+  await rowB.getByRole('button', { name: `Más acciones de ${B_NAME}` }).click()
+  await menuB.getByRole('menuitem', { name: 'Reconectar' }).click()
+  await expect(rowB.locator('[data-machine-status]')).toHaveText('Conectada', { timeout: 30_000 })
   await settings.getByRole('button', { name: 'Cerrar ajustes' }).click()
   // Otro aviso ya conectada: llega, y el «ha terminado» de mientras no llegó nunca.
   localB.send(HOST_SEND.agentWrite, [agentId, 'fake:needs\r'])

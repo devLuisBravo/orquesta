@@ -12,14 +12,14 @@ import {
 import { sameValues } from '@renderer/lib/settings/agentForm'
 import { parseJsonObject } from '@renderer/lib/settings/text'
 import { useSettingsStore } from '@renderer/state/settingsStore'
+import { scopeFileName } from '@renderer/lib/settings/sections'
+import { Block, SettingRow, Switch } from '../appSettings/parts'
 import { RawFileEditor } from './RawFileEditor'
 import { useConfigFile } from './useConfigFile'
 import {
-  Card,
   EffortSelect,
   ErrorList,
   ExternalChangeBanner,
-  FieldGroup,
   inputBase,
   Loading,
   ModelPicker,
@@ -28,13 +28,36 @@ import {
   SectionHeader,
   Segmented,
   VIEW_MODES,
+  type SegmentOption,
   type ViewMode
 } from './ui'
 
-export const SCOPE_OPTIONS: { value: SettingsScope; label: string }[] = [
-  { value: 'shared', label: 'Compartido (.claude/settings.json)' },
-  { value: 'local', label: 'Solo yo (.claude/settings.local.json)' }
+/** Ámbito de `.claude/settings*.json`: etiqueta corta y el archivo en su tooltip (y en el subtítulo). */
+export const SCOPE_OPTIONS: SegmentOption<SettingsScope>[] = [
+  {
+    value: 'shared',
+    label: 'Compartido',
+    tip: (
+      <>
+        <span className="font-mono">.claude/settings.json</span>: se versiona, lo usa todo el equipo.
+      </>
+    )
+  },
+  {
+    value: 'local',
+    label: 'Solo yo',
+    tip: (
+      <>
+        <span className="font-mono">.claude/settings.local.json</span>: solo en este equipo, no se versiona.
+      </>
+    )
+  }
 ]
+
+/** El archivo del ámbito, en mono (subtítulo de Límites y Hooks). */
+export function ScopeFile({ scope }: { scope: SettingsScope }): React.JSX.Element {
+  return <span className="font-mono">.claude/{scopeFileName(scope)}</span>
+}
 
 const SESSION_MODELS = SUBAGENT_MODELS.filter((m) => m !== 'inherit')
 
@@ -43,7 +66,11 @@ export function LimitsSection({ projectPath }: { projectPath: string }): React.J
   const [mode, setMode] = useState<ViewMode>('form')
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <SectionHeader title="Límites y modelo" subtitle="Subagentes y modelo de las sesiones de este proyecto.">
+      <SectionHeader
+        title="Límites y modelo"
+        tip="Subagentes y modelo de las sesiones de Claude de este proyecto."
+        subtitle={<ScopeFile scope={scope} />}
+      >
         <Segmented label="Ámbito" value={scope} onChange={setScope} options={SCOPE_OPTIONS} />
         <Segmented label="Vista" value={mode} onChange={setMode} options={VIEW_MODES} />
       </SectionHeader>
@@ -126,16 +153,17 @@ function LimitsForm({
   return (
     <>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
-        <div className="flex max-w-xl flex-col gap-6">
+        <div className="flex max-w-2xl flex-col gap-4">
           {!snap.exists && (
             <Notice>
               <code>{snap.relPath}</code> no existe: se creará al guardar.
             </Notice>
           )}
-          <Card title="Subagentes" help="Cuántos, hasta qué profundidad y con qué modelo.">
+          <Block title="Subagentes" tip="Cuántos a la vez, hasta qué profundidad y con qué modelo y esfuerzo.">
             <NumberSetting
+              title="A la vez"
               label="Subagentes a la vez"
-              help="Subagentes a la vez en una sesión. Por defecto, al menos 20."
+              tip="Subagentes a la vez en una sesión. Por defecto, al menos 20."
               value={values.maxConcurrent}
               onChange={(maxConcurrent) => update({ maxConcurrent })}
               range={MAX_CONCURRENT_RANGE}
@@ -143,47 +171,63 @@ function LimitsForm({
               defaultLabel="Por defecto"
             />
             <NumberSetting
+              title="Profundidad"
               label="Profundidad de anidamiento"
-              help="Niveles de subagentes por debajo de la conversación. Con 1, los subagentes no lanzan otros."
+              tip="Niveles de subagentes por debajo de la conversación. Con 1, los subagentes no lanzan otros."
               value={values.maxDepth}
               onChange={(maxDepth) => update({ maxDepth })}
               range={MAX_DEPTH_RANGE}
               suggested={3}
               defaultLabel="Por defecto (3)"
             />
-            <FieldGroup label="Modelo de los subagentes" help="Para los subagentes que no fijan el suyo.">
-              <ModelPicker
-                ariaLabel="Modelo de los subagentes"
-                value={values.subagentModel}
-                onChange={(subagentModel) => update({ subagentModel })}
-                defaultLabel="Por defecto (inherit)"
-                aliases={SESSION_MODELS}
-              />
-            </FieldGroup>
-            <FieldGroup label="Esfuerzo de los subagentes" help="Esfuerzo por defecto de los subagentes.">
-              <EffortSelect
-                ariaLabel="Esfuerzo de los subagentes"
-                value={values.subagentEffort}
-                onChange={(subagentEffort) => update({ subagentEffort })}
-                defaultLabel="Por defecto"
-              />
-            </FieldGroup>
-          </Card>
-          <Card title="Sesión" help="Las sesiones de Claude que abres en este proyecto.">
-            <FieldGroup label="Modelo de la sesión" help="Modelo de las sesiones de Claude en este proyecto. Necesita una sesión nueva.">
-              <ModelPicker
-                ariaLabel="Modelo de la sesión"
-                value={values.model}
-                onChange={(model) => update({ model })}
-                defaultLabel="Por defecto"
-                aliases={SESSION_MODELS}
-              />
-            </FieldGroup>
-            <p className="text-[11px] leading-snug text-dim">
-              El esfuerzo de la sesión se elige al lanzar cada agente en Orquesta (los modelos 5.5 ignoran{' '}
-              <code>effortLevel</code>; sigue disponible en la vista cruda).
-            </p>
-          </Card>
+            <SettingRow title="Modelo" tip="Para los subagentes que no fijan el suyo." tipLabel="Más información: Modelo de los subagentes">
+              <div className="w-72 max-w-full">
+                <ModelPicker
+                  ariaLabel="Modelo de los subagentes"
+                  value={values.subagentModel}
+                  onChange={(subagentModel) => update({ subagentModel })}
+                  defaultLabel="Por defecto (inherit)"
+                  aliases={SESSION_MODELS}
+                />
+              </div>
+            </SettingRow>
+            <SettingRow title="Esfuerzo" tip="Esfuerzo por defecto de los subagentes." tipLabel="Más información: Esfuerzo de los subagentes">
+              <div className="w-72 max-w-full">
+                <EffortSelect
+                  ariaLabel="Esfuerzo de los subagentes"
+                  value={values.subagentEffort}
+                  onChange={(subagentEffort) => update({ subagentEffort })}
+                  defaultLabel="Por defecto"
+                />
+              </div>
+            </SettingRow>
+          </Block>
+          <Block
+            title="Sesión"
+            tip={
+              <>
+                Las sesiones de Claude que abres en este proyecto. El esfuerzo de la sesión se elige al lanzar cada
+                agente en Orquesta (los modelos 5.5 ignoran <span className="font-mono">effortLevel</span>; sigue
+                disponible en la vista cruda).
+              </>
+            }
+          >
+            <SettingRow
+              title="Modelo"
+              tip="Modelo de las sesiones de Claude en este proyecto. Necesita una sesión nueva."
+              tipLabel="Más información: Modelo de la sesión"
+            >
+              <div className="w-72 max-w-full">
+                <ModelPicker
+                  ariaLabel="Modelo de la sesión"
+                  value={values.model}
+                  onChange={(model) => update({ model })}
+                  defaultLabel="Por defecto"
+                  aliases={SESSION_MODELS}
+                />
+              </div>
+            </SettingRow>
+          </Block>
           <ErrorList errors={errors} />
         </div>
       </div>
@@ -201,16 +245,20 @@ function LimitsForm({
 }
 
 function NumberSetting({
+  title,
   label,
-  help,
+  tip,
   value,
   onChange,
   range,
   defaultLabel,
   suggested
 }: {
+  /** Lo que se ve en la fila (dentro de su bloque). */
+  title: string
+  /** Nombre completo, para los nombres accesibles. */
   label: string
-  help: string
+  tip: string
   value: string
   onChange(value: string): void
   range: { min: number; max: number }
@@ -222,39 +270,43 @@ function NumberSetting({
   const numeric = Number(value)
   const sliderValue = Number.isFinite(numeric) ? Math.min(range.max, Math.max(range.min, numeric)) : range.min
   return (
-    <FieldGroup label={label} help={help}>
-      <div className="flex items-center gap-3">
-        <label className="flex shrink-0 items-center gap-1.5 text-muted">
-          <input
-            type="checkbox"
+    <SettingRow title={title} tip={tip} tipLabel={`Más información: ${label}`} tipBesideTitle>
+      {/* El interruptor, en un hueco fijo: las barras de las filas empiezan a la misma altura. */}
+      <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+        <span className="flex w-[7.5rem] shrink-0">
+          <Switch
+            label={`${label}: ${defaultLabel.toLowerCase()}`}
             checked={isDefault}
-            onChange={(e) => onChange(e.target.checked ? '' : String(suggested))}
+            onChange={(checked) => onChange(checked ? '' : String(suggested))}
+          >
+            <span className="whitespace-nowrap text-muted">{defaultLabel}</span>
+          </Switch>
+        </span>
+        <div className="flex min-w-[10rem] flex-1 items-center gap-3">
+          <input
+            type="range"
+            aria-label={label}
+            min={range.min}
+            max={range.max}
+            step={1}
+            disabled={isDefault}
+            value={sliderValue}
+            onChange={(e) => onChange(e.target.value)}
+            className="min-w-0 flex-1 accent-accent disabled:opacity-40"
           />
-          {defaultLabel}
-        </label>
-        <input
-          type="range"
-          aria-label={label}
-          min={range.min}
-          max={range.max}
-          step={1}
-          disabled={isDefault}
-          value={sliderValue}
-          onChange={(e) => onChange(e.target.value)}
-          className="min-w-0 flex-1 accent-accent disabled:opacity-40"
-        />
-        <input
-          type="number"
-          aria-label={`${label} (número)`}
-          min={range.min}
-          step={1}
-          disabled={isDefault}
-          value={isDefault ? '' : value}
-          placeholder="—"
-          onChange={(e) => onChange(e.target.value)}
-          className={`${inputBase} w-20 shrink-0`}
-        />
+          <input
+            type="number"
+            aria-label={`${label} (número)`}
+            min={range.min}
+            step={1}
+            disabled={isDefault}
+            value={isDefault ? '' : value}
+            placeholder="—"
+            onChange={(e) => onChange(e.target.value)}
+            className={`${inputBase} w-20 shrink-0`}
+          />
+        </div>
       </div>
-    </FieldGroup>
+    </SettingRow>
   )
 }

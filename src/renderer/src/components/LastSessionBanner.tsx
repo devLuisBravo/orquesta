@@ -3,6 +3,7 @@ import { useStore } from '@renderer/state/store'
 import { lastSessionAgents } from '@renderer/lib/history'
 import { agentKey, forAttention, recordKey } from '@renderer/lib/machines'
 import { CloseIcon } from './icons'
+import { Tooltip } from './ui/Tooltip'
 
 const bannerButton = 'rounded border border-accent/40 px-2 py-0.5 hover:bg-accent/15 disabled:opacity-50'
 
@@ -28,7 +29,7 @@ export function LastSessionBanner(): React.JSX.Element | null {
 
   return (
     <div className="flex shrink-0 items-center gap-3 border-b border-accent/30 bg-accent/10 px-4 py-2 text-accent">
-      <span className="flex-1">
+      <span className="min-w-0 flex-1 truncate">
         Tienes {n} {n === 1 ? 'agente' : 'agentes'} de la última vez.
       </span>
       <button
@@ -39,15 +40,16 @@ export function LastSessionBanner(): React.JSX.Element | null {
       >
         {resuming ? 'Reanudando…' : n === 1 ? 'Reanudar' : 'Reanudar todos'}
       </button>
-      <button
-        type="button"
-        onClick={dismissLastSession}
-        className="rounded p-0.5 hover:bg-accent/20"
-        aria-label="Cerrar aviso"
-        title="Cerrar aviso (siguen entre los dormidos)"
-      >
-        <CloseIcon className="size-3" />
-      </button>
+      <Tooltip content="Cerrar aviso (siguen entre los dormidos)" side="left">
+        <button
+          type="button"
+          onClick={dismissLastSession}
+          className="rounded p-0.5 hover:bg-accent/20"
+          aria-label="Cerrar aviso"
+        >
+          <CloseIcon className="size-3" />
+        </button>
+      </Tooltip>
     </div>
   )
 }

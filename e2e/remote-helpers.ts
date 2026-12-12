@@ -149,7 +149,7 @@ export async function connectMachine(page: Page, machine: { address: string; cod
   await page.getByRole('banner').getByRole('button', { name: 'Ajustes de la app' }).click()
   const settings = page.getByRole('dialog', { name: 'Ajustes de la app' })
   await settings.getByRole('button', { name: /^Máquinas/ }).click()
-  await settings.getByRole('button', { name: '＋ Conectar una máquina' }).click()
+  await settings.getByRole('button', { name: 'Conectar máquina', exact: true }).click()
   const wizard = page.getByRole('dialog', { name: 'Conectar una máquina' })
   await wizard.getByRole('textbox', { name: 'Dirección' }).fill(machine.address)
   await wizard.getByRole('button', { name: 'Siguiente', exact: true }).click()

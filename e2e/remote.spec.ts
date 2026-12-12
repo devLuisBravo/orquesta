@@ -112,7 +112,7 @@ test('otra máquina: emparejar con el asistente, agente allí, perder la conexi�
   const launched = await launch(envA, tailscaleA)
   app = launched.app
   const page = launched.page
-  // Una sola máquina: la columna no agrupa.
+  // Una sola máquina: también su fila en la columna, con su space debajo.
   await expect(page.getByRole('button', { name: 'space-e2e' })).toHaveCount(1)
   await expect(page.getByRole('button', { name: 'Conectar máquina' })).toBeVisible()
 
@@ -124,12 +124,13 @@ test('otra máquina: emparejar con el asistente, agente allí, perder la conexi�
   await expect(yours.locator(':scope > li')).toHaveCount(1)
   await expect(yours.getByText('Este equipo', { exact: true }).first()).toBeVisible()
 
-  await settings.getByRole('button', { name: '＋ Conectar una máquina' }).click()
+  await settings.getByRole('button', { name: 'Conectar máquina', exact: true }).click()
   const wizard = page.getByRole('dialog', { name: 'Conectar una máquina' })
   await expect(wizard.getByText('Paso 1 de 3 · Elige', { exact: true })).toBeVisible()
   const peer = wizard.getByRole('button', { name: /otra-torre/ })
   await expect(peer).toBeVisible()
-  await expect(peer).toHaveAttribute('title', 'otra-torre.fake.ts.net · 100.100.100.2')
+  await peer.hover()
+  await expect(page.getByRole('tooltip')).toHaveText('otra-torre.fake.ts.net · 100.100.100.2')
   // Sin dirección no sigue; elegir un equipo de la lista la rellena.
   await wizard.getByRole('button', { name: 'Siguiente', exact: true }).click()
   await expect(wizard.getByRole('alert')).toHaveText('Escribe la dirección o elige un equipo de la lista.')
@@ -167,14 +168,20 @@ test('otra máquina: emparejar con el asistente, agente allí, perder la conexi�
   // En «Tus máquinas»: conectada, con su dirección y su space.
   await expect(settings.getByText('«Torre B» conectada.', { exact: true })).toBeVisible()
   const rowB = yours.getByRole('listitem', { name: 'Torre B' })
-  await expect(rowB.getByText('Conectada', { exact: true })).toBeVisible()
+  // El estado va en el tooltip del icono (y, para los lectores de pantalla, en la fila).
+  await expect(rowB.locator('[data-machine-status]')).toHaveText('Conectada')
   await expect(rowB.getByText(`127.0.0.1:${port}`, { exact: true })).toBeVisible()
-  await expect(rowB.getByRole('button', { name: 'space-e2e' })).toHaveAttribute('aria-pressed', 'true')
+  // Su space se ve en la columna: marcado en su «⋯».
+  await rowB.getByRole('button', { name: 'Más acciones de Torre B' }).click()
+  const menuB = page.getByRole('menu', { name: 'Acciones de Torre B' })
+  await expect(menuB.getByRole('menuitemcheckbox', { name: 'space-e2e' })).toHaveAttribute('aria-checked', 'true')
+  await page.keyboard.press('Escape')
+  await expect(menuB).toHaveCount(0)
   await settings.getByRole('button', { name: 'Cerrar ajustes' }).click()
   await expect(settings).toBeHidden()
 
   // ── La columna agrupa por máquina: el space de B, su repo y un agente allí ─────────────────────────────────
-  // La cabecera de la máquina (plegable) en la columna.
+  // La fila de la máquina (plegable) en la columna; su estado, en el color del icono, el tooltip y el nombre accesible.
   const headerB = page.locator('aside button[aria-expanded]', { hasText: 'Torre B' })
   await expect(headerB).toBeVisible()
   await expect(headerB).toHaveAttribute('aria-expanded', 'true')
@@ -192,7 +199,9 @@ test('otra máquina: emparejar con el asistente, agente allí, perder la conexi�
 
   await spacesB.getByRole('button', { name: 'space-e2e' }).click()
   const repo = page.getByRole('button', { name: /repo-e2e/ })
-  await expect(repo).toHaveAttribute('title', envB.repoDir)
+  // Su ruta, en el tooltip de la fila.
+  await repo.hover()
+  await expect(page.getByRole('tooltip')).toContainText(envB.repoDir)
   await repo.click()
   await page.getByRole('button', { name: 'Nuevo agente', exact: true }).last().click()
   await expect.poll(() => claudeLaunches(envB).length, { timeout: 30_000 }).toBe(1)
@@ -229,13 +238,13 @@ test('otra máquina: emparejar con el asistente, agente allí, perder la conexi�
   // ── Se corta la red (B deja de escuchar): sin conexión; lo que sale mientras llega al volver, sin repetir ──────
   const off = await localB.invoke(HOST_LOCAL_INVOKE.listenSet, [{ enabled: false }])
   if (!off.ok) throw new Error(off.error)
-  await expect(headerB).toContainText('sin conexión', { timeout: 15_000 })
+  await expect(headerB).not.toContainText('Conectada', { timeout: 15_000 })
   await expect(spacesB.getByRole('button', { name: 'space-e2e' })).toBeDisabled()
   localB.send(HOST_SEND.agentWrite, [agentId, 'durante el corte\r'])
   await expect.poll(() => claudeInputs(envB), { timeout: 15_000 }).toContain('durante el corte')
   const on = await localB.invoke(HOST_LOCAL_INVOKE.listenSet, [{ enabled: true, port }])
   if (!on.ok) throw new Error(on.error)
-  await expect(headerB).not.toContainText('sin conexión', { timeout: 30_000 })
+  await expect(headerB).toContainText('Conectada', { timeout: 30_000 })
   // Solo lo que faltaba desde el último `seq` visto (`afterSeq`), como salida normal: ni se repite ni se borra.
   await expect.poll(() => output(beforeCut), { timeout: 15_000 }).toContain('eco: durante el corte')
   expect(await output(beforeCut)).not.toContain('eco: hola remoto')
@@ -245,13 +254,13 @@ test('otra máquina: emparejar con el asistente, agente allí, perder la conexi�
   // ── Se para el anfitrión de B: A la ve sin conexión y atenuada ────────────────────────────────────────────
   await localB.close()
   await stopHost(envB.userData)
-  await expect(headerB).toContainText('sin conexión', { timeout: 15_000 })
+  await expect(headerB).not.toContainText('Conectada', { timeout: 15_000 })
   await expect(spacesB.getByRole('button', { name: 'space-e2e' })).toBeDisabled()
   await expect(spacesB.getByRole('button', { name: 'space-e2e' })).toHaveClass(/text-dim/)
 
   // ── Vuelve: A reconecta sola. Ese agente ya no vive allí (es «de la última vez»): su terminal no se borra ─────
   await startB()
-  await expect(headerB).not.toContainText('sin conexión', { timeout: 45_000 })
+  await expect(headerB).toContainText('Conectada', { timeout: 45_000 })
   await expect(spacesB.getByRole('button', { name: 'space-e2e' })).toBeEnabled()
   await expect
     .poll(
@@ -268,7 +277,8 @@ test('otra máquina: emparejar con el asistente, agente allí, perder la conexi�
   // ── Quitarla: fuera de «Tus máquinas» y de la columna; en B no se toca nada ─────────────────────────────────
   await page.getByRole('banner').getByRole('button', { name: 'Ajustes de la app' }).click()
   await settings.getByRole('button', { name: /^Máquinas/ }).click()
-  await rowB.getByRole('button', { name: 'Quitar Torre B de la lista' }).click()
+  await rowB.getByRole('button', { name: 'Más acciones de Torre B' }).click()
+  await page.getByRole('menu', { name: 'Acciones de Torre B' }).getByRole('menuitem', { name: 'Quitar de la lista' }).click()
   const confirm = rowB.getByRole('alert')
   await expect(confirm).toContainText('¿Quitar «Torre B» de esta lista?')
   await confirm.getByRole('button', { name: 'Quitar', exact: true }).click()

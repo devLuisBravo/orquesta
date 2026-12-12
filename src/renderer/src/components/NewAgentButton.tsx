@@ -1,6 +1,7 @@
 import { useStore } from '@renderer/state/store'
 import type { ProjectRef } from '@renderer/lib/machines'
 import { DotsIcon, PlusIcon } from './icons'
+import { Tooltip } from './ui/Tooltip'
 
 /**
  * «+ Nuevo agente»: lanza al momento «Agente N» con los valores por defecto. Al lado, un botón pequeño
@@ -26,26 +27,33 @@ export function NewAgentButton({
 
   return (
     <div className={`flex gap-1 ${wide ? 'w-full' : ''}`}>
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => project && void quickLaunchAgent(project)}
-        className={`${shared} gap-2 py-2 ${wide ? 'flex-1' : 'px-4'}`}
-        title="Lanza un agente con los valores por defecto. Luego puedes renombrarlo."
-      >
-        <PlusIcon />
-        {launching ? 'Lanzando…' : 'Nuevo agente'}
-      </button>
-      <button
-        type="button"
-        disabled={project === null || off}
-        onClick={() => project && openNewAgent(project)}
-        className={`${shared} w-8 shrink-0`}
-        title="Nuevo agente con opciones…"
-        aria-label="Nuevo agente con opciones…"
-      >
-        <DotsIcon />
-      </button>
+      {/* En spans: deshabilitados, los botones no reciben el ratón y el tooltip no saldría. */}
+      <Tooltip content="Lanza un agente con los valores por defecto. Luego puedes renombrarlo.">
+        <span className={`flex ${wide ? 'flex-1' : ''}`}>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => project && void quickLaunchAgent(project)}
+            className={`${shared} gap-2 py-2 ${wide ? 'flex-1' : 'px-4'}`}
+          >
+            <PlusIcon />
+            {launching ? 'Lanzando…' : 'Nuevo agente'}
+          </button>
+        </span>
+      </Tooltip>
+      <Tooltip content="Nuevo agente con opciones…">
+        <span className="flex shrink-0">
+          <button
+            type="button"
+            disabled={project === null || off}
+            onClick={() => project && openNewAgent(project)}
+            className={`${shared} w-8 shrink-0`}
+            aria-label="Nuevo agente con opciones…"
+          >
+            <DotsIcon />
+          </button>
+        </span>
+      </Tooltip>
     </div>
   )
 }

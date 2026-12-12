@@ -12,11 +12,11 @@ import {
 import { bodyForFile, parseMarkdownDoc } from '@renderer/lib/settings/frontmatter'
 import type { EditorTextMeta } from '@renderer/lib/settings/text'
 import { useSettingsStore } from '@renderer/state/settingsStore'
+import { Block, Switch } from '../appSettings/parts'
 import { CodeTextarea } from './CodeTextarea'
 import { RawFileEditor } from './RawFileEditor'
 import { useConfigFile } from './useConfigFile'
 import {
-  Card,
   EffortSelect,
   ErrorList,
   ExternalChangeBanner,
@@ -91,7 +91,7 @@ export function AgentEditor(props: AgentEditorProps): React.JSX.Element {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center justify-end gap-2 px-6 pt-4">
+      <div className="flex flex-wrap items-center justify-end gap-2 px-6 pt-4">
         <Segmented label="Vista" value={mode} onChange={setMode} options={VIEW_MODES} />
       </div>
       <div className={mode === 'form' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
@@ -235,16 +235,17 @@ function AgentForm({
 
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-        <div className="flex max-w-3xl flex-col gap-6">
+      {/* `@container`: en un hueco estrecho (p. ej. a 1100 px), los campos van uno debajo de otro. */}
+      <div className="@container min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        <div className="flex max-w-3xl flex-col gap-4">
           {isNew && <Notice>Agente nuevo: revisa los campos y guarda para crearlo.</Notice>}
-          <Card title="Identidad" help="Cómo se llama, dónde vive y cuándo se usa.">
-            <div className="grid grid-cols-2 gap-4">
+          <Block title="Identidad" tip="Cómo se llama, dónde vive y cuándo se usa.">
+            <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
               <Field
                 label="Nombre"
-                help={
+                tip={
                   <>
-                    Lo que usa <code>--agent</code> y el orquestador para llamarlo. Sin «:».
+                    Lo que usa <span className="font-mono">--agent</span> y el orquestador para llamarlo. Sin «:».
                   </>
                 }
               >
@@ -262,12 +263,12 @@ function AgentForm({
               ) : (
                 <Field
                   label="Archivo"
-                  help={isNew && !fileTouched ? 'Sale del nombre; puedes cambiarlo.' : 'Si lo cambias, el archivo se renombra.'}
+                  tip={isNew && !fileTouched ? 'Sale del nombre; puedes cambiarlo.' : 'Si lo cambias, el archivo se renombra.'}
                 >
-                  <div className="flex items-center gap-1">
+                  <div className="flex min-w-0 items-center gap-1">
                     <span className="shrink-0 font-mono text-dim">.claude/agents/</span>
                     <input
-                      className={`${inputClass} font-mono`}
+                      className={`${inputClass} min-w-0 font-mono`}
                       value={file}
                       onChange={(e) => {
                         setFileTouched(true)
@@ -279,7 +280,7 @@ function AgentForm({
                 </Field>
               )}
             </div>
-            <Field label="Descripción" help="Cuándo debe usarlo el orquestador y para qué.">
+            <Field label="Descripción" tip="Cuándo debe usarlo el orquestador y para qué.">
               <textarea
                 className={`${inputClass} resize-y`}
                 rows={2}
@@ -287,9 +288,9 @@ function AgentForm({
                 onChange={(e) => update({ description: e.target.value })}
               />
             </Field>
-          </Card>
-          <Card title="Modelo y herramientas" help="Con qué piensa y qué puede hacer.">
-            <div className="grid grid-cols-2 gap-4">
+          </Block>
+          <Block title="Modelo y herramientas" tip="Con qué piensa y qué puede hacer.">
+            <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
               <FieldGroup label="Modelo">
                 <ModelPicker
                   ariaLabel="Modelo"
@@ -306,7 +307,7 @@ function AgentForm({
                 />
               </Field>
             </div>
-            <FieldGroup label="Herramientas" help="Ninguna marcada y sin otras = todas las herramientas.">
+            <FieldGroup label="Herramientas" tip="Ninguna marcada y sin otras = todas las herramientas.">
               <div className="flex flex-wrap gap-x-4 gap-y-1.5">
                 {otherKnown.map((tool) => (
                   <label key={tool} className="flex items-center gap-1.5 text-muted">
@@ -327,7 +328,7 @@ function AgentForm({
                 onChange={(e) => update({ otherTools: e.target.value })}
               />
             </FieldGroup>
-            <div className="grid grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2 @3xl:grid-cols-3">
               <Field label="Memoria">
                 <select className={inputClass} value={values.memory} onChange={(e) => update({ memory: e.target.value })}>
                   <option value="">Sin memoria</option>
@@ -349,35 +350,25 @@ function AgentForm({
                 </select>
               </Field>
               <FieldGroup label="Opciones">
-                <label className="flex items-center gap-1.5 text-muted">
-                  <input
-                    type="checkbox"
-                    checked={values.isolation}
-                    onChange={(e) => update({ isolation: e.target.checked })}
-                  />
-                  worktree (trabaja aislado)
-                </label>
-                <label className="flex items-center gap-1.5 text-muted">
-                  <input
-                    type="checkbox"
-                    checked={values.background}
-                    onChange={(e) => update({ background: e.target.checked })}
-                  />
-                  en segundo plano
-                </label>
+                <div className="flex flex-col gap-2 py-0.5">
+                  <Switch label="worktree (trabaja aislado)" checked={values.isolation} onChange={(isolation) => update({ isolation })}>
+                    <span className="text-muted">worktree (trabaja aislado)</span>
+                  </Switch>
+                  <Switch label="en segundo plano" checked={values.background} onChange={(background) => update({ background })}>
+                    <span className="text-muted">en segundo plano</span>
+                  </Switch>
+                </div>
               </FieldGroup>
             </div>
-          </Card>
-          <Card title="Instrucciones" help="El prompt de sistema del agente.">
-            <Field label="Instrucciones (cuerpo)">
-              <CodeTextarea
-                ariaLabel="Instrucciones del agente"
-                value={values.body}
-                onChange={(body) => update({ body })}
-                className="min-h-[260px]"
-              />
-            </Field>
-          </Card>
+          </Block>
+          <Block title="Instrucciones" tip="El prompt de sistema del agente: el cuerpo del archivo.">
+            <CodeTextarea
+              ariaLabel="Instrucciones del agente"
+              value={values.body}
+              onChange={(body) => update({ body })}
+              className="min-h-[260px]"
+            />
+          </Block>
           <ErrorList errors={errors} />
         </div>
       </div>

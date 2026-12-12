@@ -15,9 +15,11 @@ import { scopeFileName } from '@renderer/lib/settings/sections'
 import { useSettingsStore } from '@renderer/state/settingsStore'
 import { PlusIcon } from '../icons'
 import { Modal, modalBody, modalForm } from '../dialogs/Modal'
+import { Switch } from '../appSettings/parts'
+import { Tooltip } from '../ui/Tooltip'
 import { CodeTextarea } from './CodeTextarea'
 import { PauseIcon, PencilIcon, PlayIcon, TrashIcon } from './icons'
-import { SCOPE_OPTIONS } from './LimitsSection'
+import { SCOPE_OPTIONS, ScopeFile } from './LimitsSection'
 import { RawFileEditor } from './RawFileEditor'
 import {
   buttonClass,
@@ -25,6 +27,7 @@ import {
   headerGradient,
   ErrorList,
   Field,
+  GroupTitle,
   iconButton,
   inputClass,
   Notice,
@@ -34,6 +37,9 @@ import {
   VIEW_MODES,
   type ViewMode
 } from './ui'
+
+const HOOKS_HELP =
+  'Comandos que Claude ejecuta en momentos concretos de la sesión. Los hooks de Orquesta no aparecen aquí: van aparte, en la sesión, y no tocan los archivos del repo.'
 
 type FormTarget = { kind: 'add' } | { kind: 'edit'; entry: HookEntry }
 
@@ -60,22 +66,25 @@ export function HooksSection({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <SectionHeader title="Hooks" subtitle="Comandos que Claude ejecuta en momentos concretos de la sesión.">
+      <SectionHeader title="Hooks" tip={HOOKS_HELP} subtitle={<ScopeFile scope={scope} />}>
         <Segmented label="Ámbito" value={scope} onChange={setScope} options={SCOPE_OPTIONS} />
         <Segmented label="Vista" value={mode} onChange={setMode} options={VIEW_MODES} />
       </SectionHeader>
       <div className={mode === 'form' ? 'min-h-0 flex-1 overflow-y-auto px-6 py-6' : 'hidden'}>
         <div className="flex max-w-4xl flex-col gap-5">
-          <Notice>Los hooks de Orquesta no aparecen aquí: van aparte, en la sesión, y no tocan los archivos del repo.</Notice>
           {settingsError && (
             <Notice tone="error">
               <code>{file}</code>: {settingsError} Corrígelo en la vista «JSON / texto crudo».
             </Notice>
           )}
-          <div className="flex items-center gap-2">
-            <span className="section-label flex-1">
-              Activos en <span className="font-mono normal-case tracking-normal">{file}</span>
-            </span>
+          <GroupTitle
+            title="Activos"
+            detail={
+              <>
+                en <span className="font-mono">{file}</span>
+              </>
+            }
+          >
             <button
               type="button"
               className={smallButton}
@@ -86,11 +95,11 @@ export function HooksSection({
                 <PlusIcon className="h-3 w-3" /> Añadir hook
               </span>
             </button>
-          </div>
+          </GroupTitle>
           {groups.length === 0 && <p className="text-dim">No hay hooks en este ámbito.</p>}
           {groups.map((group) => (
             <section key={group.event} aria-label={group.event} className={`overflow-hidden ${cardClass}`}>
-              <h3 className={`border-b border-line/70 px-4 py-2 tracking-wide text-fg ${headerGradient}`}>{group.event}</h3>
+              <h3 className={`border-b border-line/70 px-4 py-2 font-mono text-fg ${headerGradient}`}>{group.event}</h3>
               <ul>
                 {group.items.map((entry) => {
                   const command = isCommandHook(entry.hook)
@@ -99,60 +108,68 @@ export function HooksSection({
                       key={`${entry.groupIndex}-${entry.hookIndex}`}
                       className="flex items-center gap-3 border-b border-line/70 px-4 py-2 last:border-b-0 hover:bg-hover/50"
                     >
-                      <span
-                        className={`w-28 shrink-0 truncate text-[11px] text-dim ${entry.matcher ? 'font-mono' : ''}`}
-                        title={entry.matcher}
-                      >
-                        {entry.matcher || 'todos'}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate font-mono text-fg select-text" title={hookSummary(entry.hook)}>
-                        {hookSummary(entry.hook)}
-                      </span>
+                      <Tooltip content={entry.matcher ? `Matcher: ${entry.matcher}` : 'Matcher vacío: todas las herramientas'}>
+                        <span
+                          className={`w-24 shrink-0 truncate text-[11px] text-dim ${entry.matcher ? 'font-mono' : ''}`}
+                        >
+                          {entry.matcher || 'todos'}
+                        </span>
+                      </Tooltip>
+                      <Tooltip content={<span className="font-mono">{hookSummary(entry.hook)}</span>} maxWidth={420}>
+                        <span className="min-w-0 flex-1 truncate font-mono text-fg select-text">
+                          {hookSummary(entry.hook)}
+                        </span>
+                      </Tooltip>
                       <HookFlags hook={entry.hook} />
                       {command ? (
                         <span className="flex shrink-0 gap-0.5">
-                          <button
-                            type="button"
-                            aria-label="Editar hook"
-                            title="Editar"
-                            className={iconButton}
-                            onClick={() => setForm({ kind: 'edit', entry })}
-                          >
-                            <PencilIcon />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="Desactivar hook"
-                            title="Desactivar (se guarda una copia en Orquesta)"
-                            className={iconButton}
-                            onClick={() =>
-                              void requestSave(
-                                projectPath,
-                                { kind: 'hookDisable', ...locate(entry) },
-                                { title: `Desactivar hook de ${entry.event}`, confirmLabel: 'Desactivar' }
-                              )
-                            }
-                          >
-                            <PauseIcon />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="Borrar hook"
-                            title="Borrar"
-                            className={`${iconButton} hover:text-danger`}
-                            onClick={() =>
-                              void requestSave(
-                                projectPath,
-                                { kind: 'hookDelete', ...locate(entry) },
-                                { title: `Borrar hook de ${entry.event}`, confirmLabel: 'Borrar', danger: true }
-                              )
-                            }
-                          >
-                            <TrashIcon />
-                          </button>
+                          <Tooltip content="Editar">
+                            <button
+                              type="button"
+                              aria-label="Editar hook"
+                              className={iconButton}
+                              onClick={() => setForm({ kind: 'edit', entry })}
+                            >
+                              <PencilIcon />
+                            </button>
+                          </Tooltip>
+                          <Tooltip content="Desactivar: se quita del archivo y se guarda una copia en Orquesta">
+                            <button
+                              type="button"
+                              aria-label="Desactivar hook"
+                              className={iconButton}
+                              onClick={() =>
+                                void requestSave(
+                                  projectPath,
+                                  { kind: 'hookDisable', ...locate(entry) },
+                                  { title: `Desactivar hook de ${entry.event}`, confirmLabel: 'Desactivar' }
+                                )
+                              }
+                            >
+                              <PauseIcon />
+                            </button>
+                          </Tooltip>
+                          <Tooltip content="Borrar">
+                            <button
+                              type="button"
+                              aria-label="Borrar hook"
+                              className={`${iconButton} hover:text-danger`}
+                              onClick={() =>
+                                void requestSave(
+                                  projectPath,
+                                  { kind: 'hookDelete', ...locate(entry) },
+                                  { title: `Borrar hook de ${entry.event}`, confirmLabel: 'Borrar', danger: true }
+                                )
+                              }
+                            >
+                              <TrashIcon />
+                            </button>
+                          </Tooltip>
                         </span>
                       ) : (
-                        <span className="shrink-0 text-[11px] text-dim">solo lectura</span>
+                        <Tooltip content="Este hook no es un comando: se edita en la vista «JSON / texto crudo».">
+                          <span className="shrink-0 text-[11px] text-dim">solo lectura</span>
+                        </Tooltip>
                       )}
                     </li>
                   )
@@ -161,35 +178,43 @@ export function HooksSection({
             </section>
           ))}
 
-          <span className="section-label mt-3">Desactivados</span>
+          <div className="mt-2">
+            <GroupTitle
+              title="Desactivados"
+              tip="Al desactivar un hook, se quita del archivo y su copia queda aquí, en Orquesta, para reactivarlo."
+            />
+          </div>
           {disabled.length === 0 ? (
-            <p className="text-dim">Ninguno. Al desactivar un hook, se quita del archivo y su copia queda aquí.</p>
+            <p className="text-dim">Ninguno.</p>
           ) : (
             <ul className={`overflow-hidden ${cardClass}`}>
               {disabled.map((d) => (
                 <li key={d.id} className="flex items-center gap-3 border-b border-line/70 px-4 py-2 last:border-b-0 hover:bg-hover/50">
                   <span className="w-36 shrink-0 truncate text-[11px] text-dim">
-                    {d.event} · {d.scope === 'shared' ? 'compartido' : 'solo yo'}
+                    <span className="font-mono">{d.event}</span> · {d.scope === 'shared' ? 'compartido' : 'solo yo'}
                   </span>
                   <span className={`w-24 shrink-0 truncate text-[11px] text-dim ${d.matcher ? 'font-mono' : ''}`}>
                     {d.matcher || 'todos'}
                   </span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-muted select-text">{hookSummary(d.hook)}</span>
-                  <button
-                    type="button"
-                    aria-label="Reactivar hook"
-                    title="Reactivar"
-                    className={iconButton}
-                    onClick={() =>
-                      void requestSave(
-                        projectPath,
-                        { kind: 'hookEnable', disabledId: d.id },
-                        { title: `Reactivar hook de ${d.event}`, confirmLabel: 'Reactivar' }
-                      )
-                    }
-                  >
-                    <PlayIcon />
-                  </button>
+                  <Tooltip content={<span className="font-mono">{hookSummary(d.hook)}</span>} maxWidth={420}>
+                    <span className="min-w-0 flex-1 truncate font-mono text-muted select-text">{hookSummary(d.hook)}</span>
+                  </Tooltip>
+                  <Tooltip content="Reactivar">
+                    <button
+                      type="button"
+                      aria-label="Reactivar hook"
+                      className={iconButton}
+                      onClick={() =>
+                        void requestSave(
+                          projectPath,
+                          { kind: 'hookEnable', disabledId: d.id },
+                          { title: `Reactivar hook de ${d.event}`, confirmLabel: 'Reactivar' }
+                        )
+                      }
+                    >
+                      <PlayIcon />
+                    </button>
+                  </Tooltip>
                 </li>
               ))}
             </ul>
@@ -216,7 +241,7 @@ function HookFlags({ hook }: { hook: Record<string, unknown> }): React.JSX.Eleme
   if (typeof hook.timeout === 'number') flags.push(`${hook.timeout} s`)
   if (hook.async === true) flags.push('async')
   if (hook.shell === 'powershell' || hook.shell === 'bash') flags.push(hook.shell)
-  return <span className="shrink-0 text-[11px] text-dim">{flags.join(' · ')}</span>
+  return <span className="shrink-0 font-mono text-[11px] text-dim">{flags.join(' · ')}</span>
 }
 
 function HookFormDialog({
@@ -280,7 +305,7 @@ function HookFormDialog({
           <div className="grid grid-cols-2 gap-4">
             <Field label="Evento">
               <select
-                className={inputClass}
+                className={`${inputClass} font-mono`}
                 value={values.event}
                 disabled={editing !== null}
                 onChange={(e) => update({ event: e.target.value })}
@@ -292,7 +317,14 @@ function HookFormDialog({
                 ))}
               </select>
             </Field>
-            <Field label="Matcher" help="Herramienta o patrón (Edit|Write). Vacío = todos.">
+            <Field
+              label="Matcher"
+              tip={
+                <>
+                  Herramienta o patrón (<span className="font-mono">Edit|Write</span>). Vacío = todos.
+                </>
+              }
+            >
               <input
                 className={`${inputClass} font-mono`}
                 value={values.matcher}
@@ -301,7 +333,7 @@ function HookFormDialog({
               />
             </Field>
           </div>
-          <Field label="Comando" help="Se ejecuta en la shell; recibe el evento en JSON por la entrada estándar.">
+          <Field label="Comando" tip="Se ejecuta en la shell; recibe el evento en JSON por la entrada estándar.">
             <CodeTextarea
               ariaLabel="Comando"
               value={values.command}
@@ -310,7 +342,7 @@ function HookFormDialog({
             />
           </Field>
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Timeout (segundos)" help="Vacío = el de Claude Code.">
+            <Field label="Timeout (segundos)" tip="Vacío = el de Claude Code.">
               <input
                 type="number"
                 min={1}
@@ -320,10 +352,13 @@ function HookFormDialog({
                 onChange={(e) => update({ timeout: e.target.value })}
               />
             </Field>
-            <label className="flex items-center gap-2 self-center text-muted">
-              <input type="checkbox" checked={values.async} onChange={(e) => update({ async: e.target.checked })} />
-              async (no espera a que termine)
-            </label>
+            <div className="flex items-end pb-1.5">
+              <Switch label="async (no espera a que termine)" checked={values.async} onChange={(async) => update({ async })}>
+                <span className="text-muted">
+                  <span className="font-mono">async</span> (no espera a que termine)
+                </span>
+              </Switch>
+            </div>
           </div>
           <ErrorList errors={errors} />
         </div>

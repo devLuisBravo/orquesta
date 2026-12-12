@@ -8,9 +8,7 @@ import {
   groupByMachine,
   isMachineOffline,
   isSpaceHidden,
-  lastSeenText,
   machineKey,
-  machineTitle,
   markUsedOn,
   onMachine,
   orderMachines,
@@ -142,14 +140,6 @@ describe('máquinas', () => {
     ])
     expect(groupByMachine([], (a: { machineId: string }) => a.machineId, machines)).toEqual([])
     expect(groupByMachine([], (a: { machineId: string }) => a.machineId, machines, true)).toHaveLength(2)
-  })
-
-  it('textos: visto hace… y el title de la cabecera', () => {
-    const now = 1_000 + 5 * 60_000
-    expect(lastSeenText(machine(REMOTE, { lastSeenAt: 1_000 }), now)).toBe('visto hace 5 min')
-    expect(lastSeenText(machine(REMOTE, { lastSeenAt: null }), now)).toBe('sin conexión')
-    expect(machineTitle(machine(LOCAL), now)).toBe('Portátil · Windows · conectada')
-    expect(machineTitle(machines[0], now)).toBe('Torre · Windows · sin conexión, visto hace 5 min')
   })
 
   it('spaces ocultos: solo los de esa máquina, por id', () => {

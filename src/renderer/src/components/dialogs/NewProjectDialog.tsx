@@ -4,6 +4,7 @@ import { useStore } from '@renderer/state/store'
 import { errorMessage } from '@renderer/lib/api'
 import { spaceKey } from '@renderer/lib/machines'
 import { buttonClass, inputClass } from '../settings/ui'
+import { PathText } from '../ui/OneLine'
 import { Modal, modalBody, modalForm } from './Modal'
 
 const fieldClass = inputClass
@@ -60,11 +61,14 @@ export function NewProjectDialog({ onClose }: { onClose(): void }): React.JSX.El
               spellCheck={false}
             />
           </label>
-          <p className="truncate font-mono text-[11px] text-dim select-text" title={`${base}${trimmed}`}>
+          {/* Si no cabe, se corta por el principio: lo que importa es dónde acaba. */}
+          <PathText path={`${base}${trimmed}`} className="text-[11px] text-dim select-text">
             {base}
             <span className="text-muted">{trimmed || '…'}</span>
+          </PathText>
+          <p className="text-[11px] text-dim">
+            Se crea la carpeta y se ejecuta <span className="font-mono">git init</span>.
           </p>
-          <p className="text-[11px] text-dim">Se crea la carpeta y se ejecuta git init.</p>
           {error && <p className="text-danger select-text">{error}</p>}
         </div>
         <div className="flex justify-end gap-2 border-t border-line px-5 py-3.5">

@@ -5,6 +5,7 @@ import { isMacPlatform, toggleCenterKeys } from '@renderer/lib/shortcuts'
 import type { CenterMode } from '@renderer/lib/uiMemory'
 import { CardsIcon, GearIcon, TerminalIcon } from '../icons'
 import logoUrl from '@renderer/assets/logo.png'
+import { Tooltip } from '../ui/Tooltip'
 
 const MODES: { mode: CenterMode; label: string; Icon: typeof GearIcon }[] = [
   { mode: 'terminals', label: 'Terminales', Icon: TerminalIcon },
@@ -13,7 +14,7 @@ const MODES: { mode: CenterMode; label: string; Icon: typeof GearIcon }[] = [
 
 /**
  * Interruptor del centro «Terminales | Agentes» (radios con ←/→, como un grupo de radios). En «Agentes», el
- * número de agentes que te necesitan (piden algo o se pararon por un error).
+ * número de agentes que te necesitan (piden algo o se pararon por un error); los listos no dejan marca.
  */
 function CenterSwitch(): React.JSX.Element {
   const centerMode = useStore((s) => s.centerMode)
@@ -40,33 +41,33 @@ function CenterSwitch(): React.JSX.Element {
     >
       {MODES.map(({ mode, label, Icon }) => {
         const checked = centerMode === mode
+        const count = mode === 'agents' && needs > 0 ? needs : 0
+        const needsText = `${count} ${count === 1 ? 'agente te necesita' : 'agentes te necesitan'}`
+        const tip = count > 0 ? `${label} (${keys})\n${needsText}` : `${label} (${keys})`
         return (
-          <button
-            key={mode}
-            type="button"
-            role="radio"
-            aria-checked={checked}
-            tabIndex={checked ? 0 : -1}
-            data-center-mode={mode}
-            title={`${label} (${keys})`}
-            onClick={() => setCenterMode(mode)}
-            className={`flex items-center gap-1.5 rounded-[3px] border px-2 leading-[18px] ${
-              checked
-                ? 'border-accent/50 bg-accent/15 text-accent'
-                : 'border-transparent text-muted hover:bg-hover hover:text-fg'
-            }`}
-          >
-            <Icon className="size-3" />
-            {label}
-            {mode === 'agents' && needs > 0 && (
-              <span
-                className="shrink-0 rounded-full bg-status-needs-input/15 px-1.5 text-[10px] leading-[14px] text-status-needs-input tabular-nums"
-                title={`${needs} ${needs === 1 ? 'agente te necesita' : 'agentes te necesitan'}`}
-              >
-                {needs}
-              </span>
-            )}
-          </button>
+          <Tooltip key={mode} content={tip}>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={checked}
+              tabIndex={checked ? 0 : -1}
+              data-center-mode={mode}
+              onClick={() => setCenterMode(mode)}
+              className={`flex items-center gap-1.5 rounded-[3px] border px-2 leading-[18px] ${
+                checked
+                  ? 'border-accent/50 bg-accent/15 text-accent'
+                  : 'border-transparent text-muted hover:bg-hover hover:text-fg'
+              }`}
+            >
+              <Icon className="size-3" />
+              {label}
+              {count > 0 && (
+                <span className="shrink-0 rounded-full bg-status-needs-input/15 px-1.5 text-[10px] leading-[14px] text-status-needs-input tabular-nums">
+                  {count}
+                </span>
+              )}
+            </button>
+          </Tooltip>
         )
       })}
     </div>

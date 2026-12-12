@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AGENT_COLORS, type AgentColor } from '@shared/types'
 import { AGENT_COLOR_LABEL, agentColorVar } from '@renderer/lib/agentColors'
+import { Tooltip } from './ui/Tooltip'
 
 const PANEL_WIDTH = 132
 const MARGIN = 8
@@ -43,16 +44,19 @@ export function ColorSwatches({
 
 /**
  * Muestra pequeña con el color del agente que abre un selector de los 8 colores. El panel va en una
- * capa fija (no lo recortan la tarjeta ni el panel de la terminal).
+ * capa fija (no lo recortan la tarjeta ni el panel de la terminal). `bar`: una barrita vertical delante del nombre
+ * (tarjeta y cabecera del panel), que no se confunde con el punto redondo del estado.
  */
 export function AgentColorPicker({
   color,
   agentTitle,
-  onChange
+  onChange,
+  variant = 'swatch'
 }: {
   color: AgentColor
   agentTitle: string
   onChange(color: AgentColor): void
+  variant?: 'swatch' | 'bar'
 }): React.JSX.Element {
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -102,18 +106,24 @@ export function AgentColorPicker({
 
   return (
     <>
-      <button
-        ref={buttonRef}
-        type="button"
-        onClick={toggle}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label={`Color de ${agentTitle}: ${label}. Cambiar`}
-        title={`Color: ${label}`}
-        className="flex size-5 shrink-0 items-center justify-center rounded hover:bg-hover"
-      >
-        <span className="size-2.5 rounded-sm" style={{ backgroundColor: agentColorVar(color) }} />
-      </button>
+      <Tooltip content={`Color: ${label}. Clic para cambiarlo`}>
+        <button
+          ref={buttonRef}
+          type="button"
+          onClick={toggle}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-label={`Color de ${agentTitle}: ${label}. Cambiar`}
+          className={`flex shrink-0 items-center justify-center rounded hover:bg-hover ${
+            variant === 'bar' ? 'h-5 w-3' : 'size-5'
+          }`}
+        >
+          <span
+            className={variant === 'bar' ? 'h-3.5 w-[3px] rounded-full' : 'size-2.5 rounded-sm'}
+            style={{ backgroundColor: agentColorVar(color) }}
+          />
+        </button>
+      </Tooltip>
       {position &&
         createPortal(
           <div

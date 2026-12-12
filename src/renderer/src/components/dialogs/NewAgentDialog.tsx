@@ -24,7 +24,10 @@ import { agentColor } from '@renderer/lib/agentColors'
 import { hasSession, newAgentAccount, planLabel } from '@renderer/lib/account'
 import { BranchIcon, ChevronIcon } from '../icons'
 import { ColorSwatches } from '../AgentColorPicker'
+import { Switch } from '../appSettings/parts'
 import { buttonClass, cardClass, inputClass } from '../settings/ui'
+import { OneLine, PathText } from '../ui/OneLine'
+import { HelpTip, Tooltip } from '../ui/Tooltip'
 import { Modal, modalBody, modalForm } from './Modal'
 
 const CUSTOM_MODEL = '__custom__'
@@ -80,9 +83,9 @@ function KindOption({
       />
       <span className="flex min-w-0 flex-col">
         <span className="text-fg">{title}</span>
-        <span className="truncate text-[11px] text-dim" title={hintTitle}>
+        <OneLine className="text-[11px] text-dim" tip={hintTitle}>
           {hint}
-        </span>
+        </OneLine>
       </span>
     </label>
   )
@@ -229,9 +232,10 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
     <Modal
       title="Nuevo agente"
       subtitle={
-        <>
-          {projectName} · <span className="font-mono">{projectPath}</span>
-        </>
+        <span className="flex w-full min-w-0">
+          <span className="shrink-0 whitespace-pre">{projectName} · </span>
+          <PathText path={projectPath} />
+        </span>
       }
       onClose={closeNewAgent}
     >
@@ -338,72 +342,73 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                 </div>
               </div>
 
-              <label className={`flex cursor-pointer items-start gap-2 px-3 py-2.5 ${cardClass}`}>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  className="mt-0.5 accent-accent"
-                  checked={orchestrate}
-                  onChange={(e) => setOrchestrate(e.target.checked)}
-                />
-                <span className="flex min-w-0 flex-col">
-                  <span className="text-fg">Modo orquestador</span>
-                  <span className="text-[11px] text-dim">
+              <div className={`flex flex-col gap-1 px-3 py-2.5 ${cardClass}`}>
+                <span className="flex items-center gap-2">
+                  <Switch label="Modo orquestador" checked={orchestrate} onChange={setOrchestrate}>
+                    <span className="text-fg">Modo orquestador</span>
+                  </Switch>
+                  <HelpTip label="Más información: Modo orquestador">
                     {kind === 'orchestrator'
                       ? 'Con el orquestador del repo mandan sus instrucciones; se aplican tus límites de subagentes.'
                       : 'Reparte el trabajo en subagentes con tus instrucciones (⚙ Ajustes de la app → Nuevos agentes).'}
-                  </span>
+                  </HelpTip>
                 </span>
-              </label>
+                <span className="pl-[38px] text-[11px] text-dim">
+                  {kind === 'orchestrator' ? 'Mandan las instrucciones del orquestador del repo.' : 'Reparte el trabajo en subagentes.'}
+                </span>
+              </div>
 
-              <div
-                className={`flex flex-col gap-2 px-3 py-2.5 ${cardClass} ${
-                  canWorktree ? '' : 'opacity-70'
-                }`}
-              >
-                <label
-                  className={`flex items-center gap-2 ${canWorktree ? 'cursor-pointer' : 'cursor-not-allowed'}`}
-                >
-                  <input
-                    type="checkbox"
-                    className="accent-accent"
+              <div className={`flex flex-col gap-1.5 px-3 py-2.5 ${cardClass} ${canWorktree ? '' : 'opacity-70'}`}>
+                <span className="flex items-center gap-2">
+                  <Switch
+                    label="Aislar en worktree"
                     checked={worktree && canWorktree}
                     disabled={!canWorktree}
-                    onChange={(e) => setWorktree(e.target.checked)}
-                  />
-                  <span className="text-fg">Aislar en worktree</span>
-                  {inspection.liveAgentCount > 0 && (
-                    <span className="text-[11px] text-dim">
-                      ({inspection.liveAgentCount} agente{inspection.liveAgentCount === 1 ? '' : 's'} vivo
-                      {inspection.liveAgentCount === 1 ? '' : 's'} en este repo)
-                    </span>
+                    onChange={setWorktree}
+                  >
+                    <span className="text-fg">Aislar en worktree</span>
+                  </Switch>
+                  {canWorktree && (
+                    <HelpTip label="Más información: Aislar en worktree" maxWidth={360}>
+                      <span className="flex flex-col gap-1">
+                        <span>
+                          Trabaja en su propia carpeta y rama, sin pisar a los demás agentes del repo
+                          {inspection.liveAgentCount > 0
+                            ? ` (${inspection.liveAgentCount} ${inspection.liveAgentCount === 1 ? 'agente vivo' : 'agentes vivos'} ahora)`
+                            : ''}
+                          .
+                        </span>
+                        <span>
+                          Carpeta: <span className="font-mono">.claude/worktrees/{slug}</span>
+                        </span>
+                        {base && (
+                          <span>
+                            Rama base: <span className="font-mono">{base.ref ?? 'HEAD'}</span> (
+                            <span className="font-mono">worktree.baseRef = {base.mode}</span>,{' '}
+                            {BASE_SOURCE_LABELS[base.modeSource]})
+                          </span>
+                        )}
+                      </span>
+                    </HelpTip>
                   )}
-                </label>
+                </span>
 
                 {!canWorktree ? (
                   <p className="text-[11px] leading-relaxed text-warn">{WORKTREE_NO_COMMITS_MESSAGE}</p>
                 ) : (
-                  <div
-                    className={`flex flex-col gap-1 pl-5 text-[11px] ${worktree ? 'text-muted' : 'text-dim'}`}
-                  >
-                    <div className="flex items-center gap-1.5">
+                  <div className={`flex flex-col gap-1 pl-[38px] text-[11px] ${worktree ? 'text-muted' : 'text-dim'}`}>
+                    <div className="flex min-w-0 items-center gap-1.5">
                       <BranchIcon className="size-3 shrink-0" />
                       <span className="truncate font-mono text-fg">{worktreeBranch(slug)}</span>
-                      <span className="truncate text-dim">
-                        en <code>.claude/worktrees/{slug}</code>
-                      </span>
-                    </div>
-                    {base && (
-                      <div>
-                        Rama base: <span className="font-mono text-fg">{base.ref ?? 'HEAD'}</span>{' '}
-                        <span className="text-dim">
-                          (<code>worktree.baseRef = {base.mode}</code>, {BASE_SOURCE_LABELS[base.modeSource]})
+                      {base && (
+                        <span className="shrink-0 text-dim">
+                          desde <span className="font-mono">{base.ref ?? 'HEAD'}</span>
                         </span>
-                      </div>
-                    )}
+                      )}
+                    </div>
                     {base?.fellBackToLocal && (
                       <div className="text-warn">
-                        No se pudo resolver <code>origin/HEAD</code>: saldrá de la rama local actual.
+                        Sin <span className="font-mono">origin/HEAD</span>: saldrá de la rama local actual.
                       </div>
                     )}
                   </div>
@@ -498,13 +503,12 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3.5">
-          <label
-            className="mr-auto flex items-center gap-1.5 text-[11px] text-muted"
-            title="Guarda el modelo, el esfuerzo, los permisos y el aislamiento elegidos para los próximos agentes"
-          >
-            <input type="checkbox" checked={saveAsDefault} onChange={(e) => setSaveAsDefault(e.target.checked)} />
-            Usar como predeterminado
-          </label>
+          <Tooltip content="Guarda el modelo, el esfuerzo, los permisos y el aislamiento elegidos para los próximos agentes">
+            <label className="mr-auto flex items-center gap-1.5 text-[11px] text-muted">
+              <input type="checkbox" checked={saveAsDefault} onChange={(e) => setSaveAsDefault(e.target.checked)} />
+              Usar como predeterminado
+            </label>
+          </Tooltip>
           <button type="button" className={buttonClass.ghost} onClick={closeNewAgent}>
             Cancelar
           </button>

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { Tooltip } from './ui/Tooltip'
 
 interface PopoverProps {
   /** Contenido del botón que abre el popover. */
   trigger: React.ReactNode
-  triggerTitle: string
+  /** Tooltip del botón (cerrado el panel). */
+  triggerTitle: React.ReactNode
   /** Nombre accesible del panel. */
   label: string
   /** Contenido; como función, recibe `close` para cerrar el panel desde dentro. */
@@ -120,21 +122,23 @@ export function Popover({
 
   return (
     <div ref={rootRef} className={rootClassName}>
-      <button
-        ref={buttonRef}
-        type="button"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label={triggerAriaLabel}
-        onClick={toggle}
-        className={
-          triggerClassName ??
-          `flex items-center gap-1.5 rounded-md px-2 py-1 hover:bg-hover hover:text-fg ${open ? 'edge-lit bg-hover text-fg' : ''}`
-        }
-        title={triggerTitle}
-      >
-        {trigger}
-      </button>
+      {/* El tooltip, solo con el panel cerrado: abierto, taparía el panel. A un lado, como el panel. */}
+      <Tooltip content={open ? null : triggerTitle} side={side === 'below' ? 'bottom' : side}>
+        <button
+          ref={buttonRef}
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-label={triggerAriaLabel}
+          onClick={toggle}
+          className={
+            triggerClassName ??
+            `flex items-center gap-1.5 rounded-md px-2 py-1 hover:bg-hover hover:text-fg ${open ? 'edge-lit bg-hover text-fg' : ''}`
+          }
+        >
+          {trigger}
+        </button>
+      </Tooltip>
       {open && panel}
     </div>
   )

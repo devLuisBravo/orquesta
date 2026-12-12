@@ -202,9 +202,6 @@ export function pairedText(name: string | null): string {
 
 // ── Dispositivos emparejados ──────────────────────────────────────────────────────────────────────────────
 
-export const DEVICES_EMPTY_TEXT =
-  'Ningún dispositivo emparejado con este equipo. Activa «Permitir conexiones por Tailscale» y muestra un código.'
-
 /** Los más recientes primero (por última conexión). */
 export function sortDevices(devices: readonly PairedDevice[]): PairedDevice[] {
   return [...devices].sort((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt))

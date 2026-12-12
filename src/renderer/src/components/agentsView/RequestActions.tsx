@@ -22,6 +22,7 @@ import {
 } from '@renderer/lib/agentRequest'
 import { renderMarkdown } from '../settings/MarkdownPreview'
 import { openAgentTerminal } from './openTerminal'
+import { HelpTip, Tooltip } from '../ui/Tooltip'
 
 /** Envío de la respuesta: `stale` = main dijo que ya no se puede (respondida en la terminal o vencida). */
 type Phase =
@@ -91,9 +92,9 @@ function RequestPanel({ agentId, request }: { agentId: string; request: AgentReq
           {heading}
         </h3>
         {note && (
-          <span className="min-w-0 truncate text-[11px] text-muted" title={note}>
-            {note}
-          </span>
+          <Tooltip content={note}>
+            <span className="min-w-0 truncate text-[11px] text-muted">{note}</span>
+          </Tooltip>
         )}
       </div>
 
@@ -516,7 +517,10 @@ function MessageField({
         className="block max-h-[120px] min-h-[52px] w-full resize-y rounded-md border border-line bg-bg px-2.5 py-1.5 leading-normal text-fg placeholder:text-dim disabled:opacity-50"
       />
       <div className="mt-1.5 flex items-center gap-1.5">
-        <span className="min-w-0 flex-1 truncate text-[10px] text-dim">Enter envía · Esc cierra</span>
+        <HelpTip label="Cómo se envía el mensaje" side="top">
+          {'Enter envía · Mayús+Enter, salto de línea.\nEsc cierra el campo.'}
+        </HelpTip>
+        <span className="flex-1" />
         <button type="button" className={BTN_QUIET} onClick={onCancel}>
           Cancelar
         </button>

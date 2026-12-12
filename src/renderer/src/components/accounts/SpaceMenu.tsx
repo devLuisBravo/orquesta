@@ -5,6 +5,7 @@ import { errorMessage } from '@renderer/lib/api'
 import { hasSession, inheritSpaceLabel, spaceAccountId, spaceExceptions } from '@renderer/lib/account'
 import { DotsIcon, FolderIcon } from '../icons'
 import { Popover } from '../Popover'
+import { HelpTip, Tooltip } from '../ui/Tooltip'
 import { AccountChip } from './AccountChip'
 
 export const NEW_AGENTS_ONLY =
@@ -74,9 +75,9 @@ function SpaceMenuBody({ space, close }: { space: MachineSpace; close(): void })
     <div className="flex min-h-0 flex-col overflow-y-auto">
       <div className="flex min-w-0 items-center gap-1.5 border-b border-line px-3 py-2.5 text-[12px]">
         <FolderIcon className="size-3.5 shrink-0 text-accent" />
-        <span className="truncate text-fg" title={space.path}>
-          {space.name}
-        </span>
+        <Tooltip content={<span className="font-mono">{space.path}</span>} maxWidth={420}>
+          <span className="truncate text-fg">{space.name}</span>
+        </Tooltip>
         <span className="ml-auto shrink-0 text-[11px] text-dim">{local ? 'Este equipo' : machineName}</span>
       </div>
 
@@ -87,7 +88,7 @@ function SpaceMenuBody({ space, close }: { space: MachineSpace; close(): void })
           <span className="text-dim">Cargando las cuentas…</span>
         ) : accounts.accounts.length < 2 && current === null ? (
           <p className="text-[11px] leading-snug text-dim">
-            Con una sola cuenta de Claude, todos los agentes usan esa. Para trabajar con otra, añádela en{' '}
+            Una sola cuenta: la usan todos.{' '}
             <button
               type="button"
               className="text-accent hover:underline"
@@ -96,14 +97,18 @@ function SpaceMenuBody({ space, close }: { space: MachineSpace; close(): void })
                 openAppSettings('accounts')
               }}
             >
-              Ajustes → Cuentas
+              Añadir otra
             </button>
-            .
           </p>
         ) : (
           <>
-            <span id={labelId} className="text-[11px] text-muted">
-              Cuenta por defecto para nuevos agentes de este space
+            <span className="flex items-center gap-1.5">
+              <span id={labelId} className="text-[11px] text-muted">
+                Cuenta para nuevos agentes
+              </span>
+              <HelpTip label="Más información: Cuenta para nuevos agentes">
+                {`La cuenta por defecto de los agentes nuevos de este space (sus repos la heredan, salvo los que tienen la suya).\n${NEW_AGENTS_ONLY}`}
+              </HelpTip>
             </span>
             <div
               role="radiogroup"
@@ -130,12 +135,10 @@ function SpaceMenuBody({ space, close }: { space: MachineSpace; close(): void })
               })}
             </div>
             {exceptions.length > 0 && (
-              <p className="text-[11px] leading-snug text-dim">
-                Con cuenta propia (no heredan la del space): {exceptions.join(', ')}. Se cambia en los Ajustes de cada
-                repositorio.
-              </p>
+              <Tooltip content="No heredan la del space. Se cambia en los Ajustes de cada repositorio.">
+                <p className="text-[11px] leading-snug text-dim">Con cuenta propia: {exceptions.join(', ')}.</p>
+              </Tooltip>
             )}
-            <p className="text-[11px] leading-snug text-dim">{NEW_AGENTS_ONLY}</p>
           </>
         )}
         {error && (

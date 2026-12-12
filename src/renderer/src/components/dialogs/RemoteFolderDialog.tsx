@@ -4,6 +4,8 @@ import { useStore, type FolderPicker } from '@renderer/state/store'
 import { errorMessage, machineApi } from '@renderer/lib/api'
 import { spaceKey } from '@renderer/lib/machines'
 import { BranchIcon, FolderIcon } from '@renderer/components/icons'
+import { PathText } from '../ui/OneLine'
+import { Tooltip } from '../ui/Tooltip'
 import { buttonClass, Modal, modalBody } from './Modal'
 
 /** Explorador de carpetas de otra máquina, abierto desde el store (`folderPicker`). */
@@ -104,30 +106,37 @@ function FolderBrowserDialog({ picker }: { picker: FolderPicker }): React.JSX.El
     <Modal title={title} subtitle={subtitle} onClose={closeFolderPicker} width="w-[560px]">
       <div className={`flex flex-col gap-2.5 px-4 py-4 ${modalBody}`}>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className={NAV_BUTTON}
-            disabled={loading || adding || current === null}
-            onClick={() => void open(listing?.parent ?? null)}
-            title="Carpeta de arriba"
-          >
-            Subir
-          </button>
-          <button
-            type="button"
-            className={NAV_BUTTON}
-            disabled={loading || adding}
-            onClick={() => void open(null)}
-            title="Carpeta personal y unidades"
-          >
-            Inicio
-          </button>
-          <span
-            className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted select-text"
-            title={current?.path ?? undefined}
-          >
-            {current ? current.path : `Carpeta personal y unidades de «${machineName}»`}
-          </span>
+          <Tooltip content="Carpeta de arriba">
+            <span className="inline-flex">
+              <button
+                type="button"
+                className={NAV_BUTTON}
+                disabled={loading || adding || current === null}
+                onClick={() => void open(listing?.parent ?? null)}
+              >
+                Subir
+              </button>
+            </span>
+          </Tooltip>
+          <Tooltip content="Carpeta personal y unidades">
+            <span className="inline-flex">
+              <button
+                type="button"
+                className={NAV_BUTTON}
+                disabled={loading || adding}
+                onClick={() => void open(null)}
+              >
+                Inicio
+              </button>
+            </span>
+          </Tooltip>
+          {current ? (
+            <PathText path={current.path} className="flex-1 text-[11px] text-muted select-text" />
+          ) : (
+            <span className="min-w-0 flex-1 truncate text-[11px] text-muted">
+              Carpeta personal y unidades de «{machineName}»
+            </span>
+          )}
         </div>
         <ul
           aria-label="Carpetas"
@@ -144,7 +153,6 @@ function FolderBrowserDialog({ picker }: { picker: FolderPicker }): React.JSX.El
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-fg hover:bg-hover disabled:opacity-50"
                 disabled={loading || adding}
                 onClick={() => void open(entry.handle)}
-                title={entry.path ?? entry.name}
               >
                 <FolderIcon className="shrink-0 text-dim" />
                 <span className="min-w-0 truncate">{entryLabel(entry)}</span>

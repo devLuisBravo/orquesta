@@ -9,6 +9,8 @@ import { emptyServerForm, formFromConfig, formFromSuggestion, type ServerFormVal
 import { useServerLogTail } from '@renderer/lib/serverLogs'
 import { PlusIcon } from './icons'
 import { ServerFormDialog } from './dialogs/ServerFormDialog'
+import { OneLine } from './ui/OneLine'
+import { Tooltip } from './ui/Tooltip'
 
 /** Levanta (por su clave) y, si arrancó, abre sus logs en un panel al lado (no sustituye al agente que se ve). */
 async function startAndShow(key: string): Promise<void> {
@@ -28,9 +30,9 @@ function MiniLog({ serverId, lines }: { /** Clave del servidor. */ serverId: str
           <div className="italic">Sin salida todavía…</div>
         ) : (
           lines.map((line, i) => (
-            <div key={i} className="truncate whitespace-pre" title={line}>
+            <OneLine key={i} className="whitespace-pre" tip={<span className="font-mono whitespace-pre-wrap">{line}</span>}>
               {line}
-            </div>
+            </OneLine>
           ))
         )}
       </div>
@@ -74,18 +76,25 @@ function ServerItem({
   return (
     <div className={`rounded border px-2.5 py-2 ${viewing ? 'border-accent/40 bg-raised' : 'border-line'}`}>
       <div className="flex items-center gap-2">
-        <span
-          className={`inline-block size-2 shrink-0 rounded-full ${style.dot}`}
-          title={style.label}
-        />
+        <span aria-hidden className={`inline-block size-2 shrink-0 rounded-full ${style.dot}`} />
         <span className="truncate text-fg">{config.name}</span>
-        {runtime.port !== null && <span className="shrink-0 text-muted">:{runtime.port}</span>}
+        {runtime.port !== null && <span className="shrink-0 font-mono text-muted">:{runtime.port}</span>}
         <span className={`ml-auto shrink-0 text-[11px] ${style.text}`}>{style.label}</span>
       </div>
-      <div className="mt-0.5 truncate pl-4 font-mono text-[11px] text-dim" title={config.command}>
-        {config.cwd ? `${config.cwd} · ` : ''}
-        {config.command}
-      </div>
+      <Tooltip
+        content={
+          <span className="font-mono">
+            {config.cwd ? `${config.cwd} · ` : ''}
+            {config.command}
+          </span>
+        }
+        maxWidth={420}
+      >
+        <div className="mt-0.5 truncate pl-4 font-mono text-[11px] text-dim">
+          {config.cwd ? `${config.cwd} · ` : ''}
+          {config.command}
+        </div>
+      </Tooltip>
       {runtime.errorMessage && (
         <div className="mt-1 pl-4 text-[11px] break-words text-status-error select-text">{runtime.errorMessage}</div>
       )}
@@ -206,16 +215,17 @@ function QuickStart({
 
   return (
     <div className="flex flex-col gap-1.5 px-1 py-1">
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void launch()}
-        className="rounded border border-accent/40 bg-accent/10 py-2 text-accent hover:bg-accent/20 disabled:opacity-50"
-        title="Guarda este comando como servidor del repositorio, lo levanta y abre sus logs"
-      >
-        {busy ? 'Levantando…' : 'Levantar'}
-      </button>
-      <code className="block text-center text-[11px] break-all text-dim select-text" title={picked.command}>
+      <Tooltip content="Guarda este comando como servidor del repositorio, lo levanta y abre sus logs">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void launch()}
+          className="rounded border border-accent/40 bg-accent/10 py-2 text-accent hover:bg-accent/20 disabled:opacity-50"
+        >
+          {busy ? 'Levantando…' : 'Levantar'}
+        </button>
+      </Tooltip>
+      <code className="block text-center text-[11px] break-all text-dim select-text">
         {picked.cwd ? `${picked.cwd} · ` : ''}
         {picked.command} · {picked.source}
         {picked.port !== null ? ` · :${picked.port}` : ''}
@@ -350,21 +360,22 @@ export function ServerPanel({
           <PlusIcon className="size-3" />
           Añadir
         </button>
-        <button
-          type="button"
-          disabled={detect.status === 'loading'}
-          onClick={() => void runDetect()}
-          className="flex-1 rounded border border-line py-1.5 text-muted hover:bg-hover hover:text-fg disabled:opacity-50"
-          title="Buscar comandos de desarrollo en el repo. No ejecuta nada."
-        >
-          {detect.status === 'loading' ? 'Detectando…' : 'Detectar'}
-        </button>
+        <Tooltip content="Buscar comandos de desarrollo en el repo. No ejecuta nada.">
+          <button
+            type="button"
+            disabled={detect.status === 'loading'}
+            onClick={() => void runDetect()}
+            className="flex-1 rounded border border-line py-1.5 text-muted hover:bg-hover hover:text-fg disabled:opacity-50"
+          >
+            {detect.status === 'loading' ? 'Detectando…' : 'Detectar'}
+          </button>
+        </Tooltip>
       </div>
 
       {detect.status === 'error' && <p className="px-1 text-danger select-text">{detect.message}</p>}
       {detect.status === 'done' && (
         <div className="mt-1 flex flex-col gap-1">
-          <div className="section-label px-1">Propuestas</div>
+          <h3 className="px-1 pt-1 text-[12px] text-muted">Propuestas</h3>
           {detect.suggestions.length === 0 ? (
             <p className="px-1 text-dim">No se encontró ningún comando de desarrollo.</p>
           ) : (
@@ -375,7 +386,7 @@ export function ServerPanel({
               <div key={`${s.source}-${s.command}-${i}`} className="rounded border border-dashed border-line px-2.5 py-2">
                 <div className="flex items-center gap-2">
                   <span className="truncate text-fg">{s.name}</span>
-                  {s.port !== null && <span className="text-muted">:{s.port}</span>}
+                  {s.port !== null && <span className="font-mono text-muted">:{s.port}</span>}
                   <button
                     type="button"
                     onClick={() => setForm({ values: formFromSuggestion(s), running: false })}

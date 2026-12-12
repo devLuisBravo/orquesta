@@ -4,7 +4,7 @@ import type { AgentRequest } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { useAgentsViewStore } from '@renderer/state/agentsViewStore'
 import { useNow } from '@renderer/lib/clock'
-import { seenState, stateElapsed, waitingDetail, type VisibleState } from '@renderer/lib/agentState'
+import { STATE_STYLE, seenState, stateElapsed, waitingDetail, type VisibleState } from '@renderer/lib/agentState'
 import { cardStatus } from '@renderer/lib/agentsView'
 import { accountChipTitle } from '@renderer/lib/account'
 import { baseName } from '@renderer/lib/format'
@@ -18,6 +18,7 @@ import { VoiceButton } from '../VoiceButton'
 import { RequestActions } from './RequestActions'
 import { openAgentTerminal } from './openTerminal'
 import { useAgentAccountChip } from './useAgentAccountChip'
+import { HelpTip, Tooltip } from '../ui/Tooltip'
 
 /** Separación entre la tarjeta y el minimodal (y margen con los bordes de la ventana). */
 const POP_GAP = 10
@@ -42,9 +43,10 @@ function closeAndFocusCard(agentId: string): void {
  */
 export function AgentPopover({ agentId }: { agentId: string }): React.JSX.Element | null {
   const title = useStore((s) => findAgent(s.agents, agentId)?.record.title)
-  const tone = useStore((s) => {
+  // Contorno de color solo si te quiere decir algo (te necesita, error o listo).
+  const outline = useStore((s) => {
     const agent = findAgent(s.agents, agentId)
-    return agent ? cardStatus(seenState(agent.runtime, s.seenDone[agentId])).tone : null
+    return agent ? STATE_STYLE[seenState(agent.runtime, s.seenDone[agentId])].outline : null
   })
   const exists = title !== undefined
   const panelRef = useRef<HTMLDivElement>(null)
@@ -111,7 +113,6 @@ export function AgentPopover({ agentId }: { agentId: string }): React.JSX.Elemen
   }, [agentId])
 
   if (!exists) return null
-  const needsYou = tone === 'needs' || tone === 'error'
 
   return createPortal(
     <div
@@ -121,14 +122,15 @@ export function AgentPopover({ agentId }: { agentId: string }): React.JSX.Elemen
       tabIndex={-1}
       data-agent-id={agentId}
       data-pop={agentId}
-      className={`agent-popover floating fixed z-40 flex flex-col overflow-hidden rounded-md border bg-panel text-fg ${
-        needsYou ? (tone === 'error' ? 'border-status-error/30' : 'border-status-needs-input/30') : 'border-line'
-      } ${position ? '' : 'invisible'}`}
+      className={`agent-popover floating fixed z-40 flex flex-col overflow-hidden rounded-md border border-line bg-panel text-fg ${
+        position ? '' : 'invisible'
+      }`}
       style={{
         top: position?.top ?? 0,
         left: position?.left ?? 0,
         width: POP_WIDTH,
-        maxHeight: `min(70vh, calc(100vh - ${2 * POP_GAP}px))`
+        maxHeight: `min(70vh, calc(100vh - ${2 * POP_GAP}px))`,
+        borderColor: outline ? `color-mix(in srgb, ${outline} 60%, transparent)` : undefined
       }}
     >
       <PopoverContent agentId={agentId} />
@@ -155,7 +157,7 @@ function PopoverContent({ agentId }: { agentId: string }): React.JSX.Element | n
   const request = alive ? (agent.runtime.request ?? null) : null
   return (
     <>
-      <PopoverHeader agent={agent} state={state} request={request} />
+      <PopoverHeader agent={agent} state={state} />
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {/* Lo que pide (permiso, pregunta o plan) va primero, con sus botones; el resumen, debajo. */}
         <RequestActions agentId={agentId} />
@@ -167,15 +169,7 @@ function PopoverContent({ agentId }: { agentId: string }): React.JSX.Element | n
 }
 
 /** Cabecera inequívoca: título, estado con su tiempo, repo · space (y rama) y cuenta. */
-function PopoverHeader({
-  agent,
-  state,
-  request
-}: {
-  agent: MachineAgent
-  state: VisibleState
-  request: AgentRequest | null
-}): React.JSX.Element {
+function PopoverHeader({ agent, state }: { agent: MachineAgent; state: VisibleState }): React.JSX.Element {
   const space = useStore((s) =>
     spaceOfProject(
       s.spaces.filter((sp) => sp.machineId === agent.machineId),
@@ -186,7 +180,7 @@ function PopoverHeader({
   const account = useAgentAccountChip(agentKey(agent))
   const now = useNow()
   const { record, runtime } = agent
-  const status = cardStatus(state, request?.kind ?? null)
+  const status = cardStatus(state)
   const elapsed = stateElapsed(state, runtime, now)
   const detail = state === 'waiting' ? waitingDetail(runtime.waiting) : null
   const repo = baseName(record.projectPath)
@@ -194,23 +188,22 @@ function PopoverHeader({
   return (
     <div className="shrink-0 border-b border-line pt-2.5 pr-2.5 pb-2 pl-3">
       <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-fg" title={record.title}>
-          {record.title}
-        </span>
-        <button
-          type="button"
-          title="Abrir su terminal (o doble clic en la tarjeta)"
-          onClick={() => openAgentTerminal(agentKey(agent))}
-          className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-hover hover:text-fg"
-        >
-          Abrir terminal ↗
-        </button>
+        <Tooltip content={record.title}>
+          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-fg">{record.title}</span>
+        </Tooltip>
+        <Tooltip content="Abrir su terminal (o doble clic en la tarjeta)">
+          <button
+            type="button"
+            onClick={() => openAgentTerminal(agentKey(agent))}
+            className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-hover hover:text-fg"
+          >
+            Abrir terminal ↗
+          </button>
+        </Tooltip>
       </div>
       <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] whitespace-nowrap">
         <span aria-hidden className={`agent-tile-dot tone-${status.tone}`} />
-        <span className={`agent-tile-verb tone-${status.tone} shrink-0`}>
-          {state === 'seen' ? 'Terminado · visto' : status.label}
-        </span>
+        <span className={`agent-tile-verb tone-${status.tone} shrink-0`}>{status.label}</span>
         {detail && (
           <>
             <span className="text-dim">·</span>
@@ -225,16 +218,24 @@ function PopoverHeader({
         )}
       </div>
       <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pl-[13px] text-[11px] text-muted">
-        <span className="min-w-0 truncate" title={record.projectPath}>
-          {space ? `${repo} · ${space.name}` : repo}
-        </span>
+        <Tooltip content={record.projectPath}>
+          <span className="min-w-0 truncate">{space ? `${repo} · ${space.name}` : repo}</span>
+        </Tooltip>
         {record.branch && (
-          <span className="flex min-w-0 items-center gap-1 text-dim" title={record.branch}>
-            <BranchIcon className="size-3 shrink-0" />
-            <span className="max-w-[160px] truncate font-mono">{record.branch}</span>
-          </span>
+          <Tooltip content={`Rama: ${record.branch}`}>
+            <span className="flex min-w-0 items-center gap-1 text-dim">
+              <BranchIcon className="size-3 shrink-0" />
+              <span className="max-w-[160px] truncate font-mono">{record.branch}</span>
+            </span>
+          </Tooltip>
         )}
-        {account && <AccountChip name={account.name} title={accountChipTitle(account)} />}
+        {account && (
+          <Tooltip content={accountChipTitle(account)}>
+            <span className="inline-flex min-w-0">
+              <AccountChip name={account.name} />
+            </span>
+          </Tooltip>
+        )}
       </div>
     </div>
   )
@@ -289,9 +290,8 @@ function PopoverSummary({
   )
 }
 
-/** Aviso sobre cómo le llegará el texto según su estado; null si no hace falta. */
-function replyNote(state: VisibleState, alive: boolean, request: AgentRequest | null): string | null {
-  if (!alive) return 'Se está cerrando: ya no se le puede escribir.'
+/** Cómo le llegará el texto según su estado (va en el «?» junto al micrófono); null si no hace falta. */
+function replyNote(state: VisibleState, request: AgentRequest | null): string | null {
   if (request?.state === 'pending') return 'Esto se teclea en su terminal: no responde a lo de arriba.'
   if (state === 'working') return 'Está trabajando: Claude Code lo dejará en cola hasta que termine el paso.'
   if (state === 'needs-input') {
@@ -299,6 +299,9 @@ function replyNote(state: VisibleState, alive: boolean, request: AgentRequest | 
   }
   return null
 }
+
+/** Cómo se envía (va en el «?» junto al micrófono). */
+const REPLY_KEYS_HELP = 'Enter envía · Mayús+Enter, salto de línea.'
 
 const MIN_INPUT_HEIGHT = 38
 const MAX_INPUT_HEIGHT = 120
@@ -336,7 +339,8 @@ function ReplyBox({
   }, [draft])
 
   const canSend = alive && !sending && replyText(draft) !== null
-  const note = replyNote(state, alive, request)
+  const note = alive ? replyNote(state, request) : null
+  const help = note ? `${note}\n${REPLY_KEYS_HELP}` : REPLY_KEYS_HELP
   const pending = request?.state === 'pending'
 
   const send = async (): Promise<void> => {
@@ -355,7 +359,9 @@ function ReplyBox({
 
   return (
     <div className="shrink-0 border-t border-line px-2.5 pt-2 pb-2.5">
-      {note && <p className="px-0.5 pb-1.5 text-[11px] leading-snug text-dim">{note}</p>}
+      {!alive && (
+        <p className="px-0.5 pb-1.5 text-[11px] leading-snug text-dim">Se está cerrando: ya no se le puede escribir.</p>
+      )}
       <textarea
         ref={inputRef}
         rows={1}
@@ -379,21 +385,28 @@ function ReplyBox({
       />
       <div className="mt-1.5 flex items-center gap-1.5">
         <VoiceButton agentId={agentId} agentTitle={title} sizeClass="size-[26px]" />
-        <span className="min-w-0 flex-1 truncate text-[10px] text-dim">Enter envía · Mayús+Enter, salto de línea</span>
+        <HelpTip label="Cómo se envía el mensaje" side="top" className="ml-0.5">
+          {help}
+        </HelpTip>
+        <span className="flex-1" />
         {sent && (
           <span role="status" className="shrink-0 text-[11px] text-status-done">
             Enviado ✓
           </span>
         )}
-        <button
-          type="button"
-          disabled={!canSend}
-          onClick={() => void send()}
-          title="Enviar (Enter)"
-          className="flex h-[26px] shrink-0 items-center rounded px-3 text-accent shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-accent)_45%,transparent)] bg-accent/20 hover:bg-accent/30 disabled:bg-transparent disabled:text-dim disabled:shadow-[inset_0_0_0_1px_var(--color-line)]"
-        >
-          Enviar
-        </button>
+        <Tooltip content="Enviar (Enter)">
+          {/* En un span: deshabilitado, el botón no recibe el ratón y el tooltip no saldría. */}
+          <span className="inline-flex shrink-0">
+            <button
+              type="button"
+              disabled={!canSend}
+              onClick={() => void send()}
+              className="flex h-[26px] shrink-0 items-center rounded px-3 text-accent shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-accent)_45%,transparent)] bg-accent/20 hover:bg-accent/30 disabled:bg-transparent disabled:text-dim disabled:shadow-[inset_0_0_0_1px_var(--color-line)]"
+            >
+              Enviar
+            </button>
+          </span>
+        </Tooltip>
       </div>
     </div>
   )

@@ -12,6 +12,8 @@ import {
   type SettingsSection
 } from '@renderer/lib/settings/sections'
 import { isSameProject, useSettingsStore } from '@renderer/state/settingsStore'
+import { useStore } from '@renderer/state/store'
+import { Tooltip } from '../ui/Tooltip'
 import { AgentsSection } from './AgentsSection'
 import { ClaudeMdSection } from './ClaudeMdSection'
 import { HooksSection } from './HooksSection'
@@ -37,6 +39,9 @@ export function SettingsView({ project, onClose }: SettingsViewProps): React.JSX
   const storedOverview = useSettingsStore((s) => s.overview)
   const overviewError = useSettingsStore((s) => s.overviewError)
   const overview = isSameProject(overviewFor, project) ? storedOverview : null
+  // La pestaña «Ajustes» de la derecha ya enseña la lista de secciones: entonces no se repite aquí (y el editor gana
+  // su ancho). Con otra pestaña a la derecha (p. ej. abierta con el atajo), la lista va aquí.
+  const listOnRight = useStore((s) => s.rightTab === 'settings')
 
   // Vigila los archivos del proyecto (en su máquina) mientras la vista está abierta.
   useEffect(() => {
@@ -57,7 +62,7 @@ export function SettingsView({ project, onClose }: SettingsViewProps): React.JSX
   useEffect(() => () => useSettingsStore.getState().finishSave('cancelled'), [])
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-bg">
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-bg">
       <header className={`flex items-center gap-3 border-b border-line px-4 py-2.5 ${headerGradient}`}>
         <button
           type="button"
@@ -67,38 +72,45 @@ export function SettingsView({ project, onClose }: SettingsViewProps): React.JSX
           <ArrowLeftIcon />
           Volver a las terminales
         </button>
-        <span className="min-w-0 flex-1 truncate text-dim" title={projectPath}>
-          Ajustes de <span className="text-fg">{baseName(projectPath)}</span>
-        </span>
+        <Tooltip content={<span className="font-mono">{projectPath}</span>} maxWidth={480}>
+          <span className="min-w-0 truncate text-dim">
+            Ajustes de <span className="text-fg">{baseName(projectPath)}</span>
+          </span>
+        </Tooltip>
       </header>
       <div className="flex min-h-0 flex-1">
-        <nav aria-label="Secciones de ajustes" className="w-52 shrink-0 overflow-y-auto border-r border-line bg-panel/40 px-2 py-3">
-          <ul className="flex flex-col gap-1">
-            {SETTINGS_SECTIONS.map((id) => {
-              const active = id === section
-              const status = overview ? sectionStatus(id, overview) : null
-              return (
-                <li key={id}>
-                  <button
-                    type="button"
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => open(project, id)}
-                    className={`${navItemClass(active)} flex-col items-start gap-0.5`}
-                  >
-                    <span>{SECTION_LABELS[id]}</span>
-                    {status && (
-                      <span
-                        className={`w-full truncate text-[11px] ${status.tone === 'error' ? 'text-danger' : 'text-dim'}`}
-                      >
-                        {status.text}
-                      </span>
-                    )}
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        </nav>
+        {!listOnRight && (
+          <nav
+            aria-label="Secciones de ajustes"
+            className="w-52 shrink-0 overflow-y-auto border-r border-line bg-panel/40 px-2 py-3"
+          >
+            <ul className="flex flex-col gap-1">
+              {SETTINGS_SECTIONS.map((id) => {
+                const active = id === section
+                const status = overview ? sectionStatus(id, overview) : null
+                return (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() => open(project, id)}
+                      className={`${navItemClass(active)} flex-col items-start gap-0.5`}
+                    >
+                      <span>{SECTION_LABELS[id]}</span>
+                      {status && (
+                        <span
+                          className={`w-full truncate text-[11px] ${status.tone === 'error' ? 'text-danger' : 'text-dim'}`}
+                        >
+                          {status.text}
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          </nav>
+        )}
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           {overview ? (
             <SectionBody

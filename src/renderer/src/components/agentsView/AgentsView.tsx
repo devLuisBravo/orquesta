@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '@renderer/state/store'
 import { useAgentsViewStore } from '@renderer/state/agentsViewStore'
@@ -7,71 +7,80 @@ import {
   fieldGroups,
   fieldOrder,
   stepSelection,
+  SUMMARY_STATE,
   summaryCounts,
   summaryParts,
   verticalNeighbor,
   type FieldGroup,
-  type SummaryCounts,
-  type SummaryKey
+  type SummaryCounts
 } from '@renderer/lib/agentsView'
+import { STATE_STYLE } from '@renderer/lib/agentState'
 import { useNow } from '@renderer/lib/clock'
-import {
-  forAttention,
-  groupByMachine,
-  isMachineOffline,
-  lastSeenText,
-  machineTitle,
-  showMachineGroups
-} from '@renderer/lib/machines'
+import { forAttention, groupByMachine, isMachineOffline, PLATFORM_LABEL, showMachineGroups } from '@renderer/lib/machines'
+import { MACHINE_TONE_LABEL, machineStatusText, machineTone } from '@renderer/lib/machineIcons'
 import type { MachineInfo } from '@shared/types'
 import { FolderIcon } from '../icons'
-import { MachineKindIcon, MachineStatusDot } from '../MachineBadge'
+import { ThisMachinePill } from '../machines/YourMachinesCard'
+import { MachineIcon } from '../ui/MachineIcon'
+import { Tooltip } from '../ui/Tooltip'
 import { AgentTile } from './AgentTile'
 import { AgentPopover, cardElement } from './AgentPopover'
+import { StateDot } from '../StateDot'
 
-const COUNT_COLOR: Record<SummaryKey, string> = {
-  needs: 'text-status-needs-input',
-  working: 'text-status-working',
-  done: 'text-status-done',
-  waiting: 'text-status-idle'
-}
-
-/** «7 te necesitan · 6 trabajando · 2 listos · 4 en espera», cada número en el color de su estado. */
+/**
+ * «● 7 te necesitan  ● 6 trabajando  ● 2 listos  ● 3 vistos»: punto y palabra del vocabulario único, cada número en
+ * el color de su estado. «Te necesitan» cuenta también los errores (como el botón «Agentes»).
+ */
 function SummaryLine({ counts }: { counts: SummaryCounts }): React.JSX.Element {
   const parts = summaryParts(counts)
   return (
-    <div className="flex h-11 shrink-0 items-center gap-2 overflow-hidden px-[22px] whitespace-nowrap text-muted">
+    <div className="flex h-11 shrink-0 items-center gap-4 overflow-hidden px-[22px] whitespace-nowrap text-muted">
       {parts.length === 0 ? (
         <span className="text-dim">Sin agentes abiertos</span>
       ) : (
-        parts.map((part, i) => (
-          <Fragment key={part.key}>
-            {i > 0 && <span className="text-dim">·</span>}
-            <span className={part.key === 'needs' ? 'text-status-needs-input/80' : undefined}>
-              <span className={`font-semibold tabular-nums ${COUNT_COLOR[part.key]}`}>{part.count}</span> {part.label}
+        parts.map((part) => {
+          const state = SUMMARY_STATE[part.key]
+          return (
+            <span key={part.key} data-summary={part.key} className="flex shrink-0 items-center gap-1.5">
+              <StateDot state={state} />
+              <span>
+                <span className={`font-semibold tabular-nums ${STATE_STYLE[state].text}`}>{part.count}</span> {part.label}
+              </span>
             </span>
-          </Fragment>
-        ))
+          )
+        })
       )}
     </div>
   )
 }
 
-/** Cabecera de una máquina en el campo (solo con más de una): tipo, nombre, conexión y, sin ella, cuándo se vio. */
+/**
+ * Cabecera de una máquina en el campo (solo con más de una): su icono del color de la conexión, su nombre y «Este
+ * equipo» en la de esta ventana; el estado (y, sin conexión, cuándo se vio), en el tooltip.
+ */
 function MachineFieldHeader({ machine }: { machine: MachineInfo }): React.JSX.Element {
   const now = useNow()
   const offline = isMachineOffline(machine)
+  const tone = machineTone(machine)
+  const system = machine.platform ? PLATFORM_LABEL[machine.platform] : null
+  const tip = (
+    <span className="flex flex-col gap-0.5">
+      <span>{system ? `${machine.name} · ${system}` : machine.name}</span>
+      <span>{machineStatusText(machine, now)}</span>
+    </span>
+  )
   return (
-    <div className="mb-3" title={machineTitle(machine, now)}>
-      <h2 className={`flex h-5 items-center gap-1.5 text-[11px] ${offline ? 'text-dim' : 'text-muted'}`}>
-        <MachineKindIcon kind={machine.kind} className="size-3 text-dim" />
-        <span className="truncate font-semibold">{machine.name}</span>
-        <MachineStatusDot machine={machine} />
-        {offline && <span className="ml-1 shrink-0 text-[10px] text-dim">sin conexión</span>}
+    <div className="mb-3">
+      <h2 className={`flex h-6 items-center gap-1.5 text-[12px] ${offline ? 'text-dim' : 'text-muted'}`}>
+        <Tooltip content={tip} side="right">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <MachineIcon icon={machine.icon} tone={tone} />
+            <span className="truncate font-semibold">{machine.name}</span>
+            <span className="sr-only">, {MACHINE_TONE_LABEL[tone]}</span>
+          </span>
+        </Tooltip>
+        {machine.isLocal && <ThisMachinePill />}
       </h2>
-      {offline && machine.lastSeenAt !== null && (
-        <p className="pl-[18px] text-[10px] text-dim">{lastSeenText(machine, now)}</p>
-      )}
     </div>
   )
 }

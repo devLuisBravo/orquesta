@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import type { AccountInfo, AccountsState, ClaudeAuthStatus, RateLimits, SetupTaskInfo } from '@shared/types'
 import {
   accountChipTitle,
-  accountEmailKey,
   accountKind,
   accountSubtitle,
   accountTooltip,
@@ -10,11 +9,9 @@ import {
   authOverrideText,
   findAccount,
   footerRows,
-  footerRowsAcross,
   globalAccount,
   inheritRepoLabel,
   inheritSpaceLabel,
-  machineListText,
   newAgentAccount,
   originLabel,
   planLabel,
@@ -290,73 +287,5 @@ describe('footerRows', () => {
 
   it('sin cuentas todavía', () => {
     expect(footerRows(null, true)).toEqual([])
-  })
-})
-
-describe('footerRowsAcross (varias máquinas)', () => {
-  const old: RateLimits = { fiveHour: { usedPercentage: 10, resetsAt: 1 }, sevenDay: null, updatedAt: '2026-12-07T10:00:00Z' }
-  const fresh: RateLimits = { fiveHour: { usedPercentage: 70, resetsAt: 2 }, sevenDay: null, updatedAt: '2026-12-07T11:00:00Z' }
-  const V = 'v0000000-0000-4000-8000-000000000000'
-
-  it('con una sola máquina, lo mismo que footerRows (ids sin máquina ni «where»)', () => {
-    const local = state()
-    expect(footerRowsAcross([{ machineId: 'm1', machineName: 'Este equipo', state: local, claudeFound: true }])).toEqual(
-      footerRows(local, true)
-    )
-    // Una máquina sin cuentas cargadas no cuenta.
-    expect(
-      footerRowsAcross([
-        { machineId: 'm1', machineName: 'Este equipo', state: local, claudeFound: true },
-        { machineId: 'm2', machineName: 'vps', state: null, claudeFound: null }
-      ])
-    ).toEqual(footerRows(local, true))
-    expect(footerRowsAcross([])).toEqual([])
-  })
-
-  it('la misma cuenta (mismo email, sin distinguir mayúsculas) en dos máquinas: una sola fila con los límites más recientes', () => {
-    const local = state({ accounts: [account(P, 'Principal', { primary: true, limits: old })] })
-    const vps = state({
-      accounts: [
-        account(V, 'Personal', { primary: true, limits: fresh, auth: { ...ON, email: 'Luis@Ejemplo.com' } }),
-        account(W, 'Trabajo', { auth: { ...ON, email: 'yo@empresa.com' } })
-      ],
-      defaultAccountId: V
-    })
-    const rows = footerRowsAcross([
-      { machineId: 'm1', machineName: 'Este equipo', state: local, claudeFound: true },
-      { machineId: 'm2', machineName: 'vps', state: vps, claudeFound: true }
-    ])
-    expect(rows.map((r) => [r.id, r.name, r.where])).toEqual([
-      [`m1|${P}`, 'Principal', 'Este equipo y vps'],
-      [`m2|${W}`, 'Trabajo', 'vps']
-    ])
-    expect(rows[0]?.limits).toBe(fresh)
-    expect(rows[0]?.title).toMatch(/\nEn Este equipo y vps$/)
-  })
-
-  it('sin sesión o sin email no se juntan: cada una con su máquina', () => {
-    const local = state({ accounts: [account(X, 'Cliente', { auth: OFF })] })
-    const vps = state({
-      accounts: [account(X, 'Cliente', { auth: OFF }), account(V, 'Sin email', { auth: { ...ON, email: null } })]
-    })
-    const nas = state({ accounts: [account(V, 'Sin email', { auth: { ...ON, email: null } })] })
-    const rows = footerRowsAcross([
-      { machineId: 'm1', machineName: 'Este equipo', state: local, claudeFound: true },
-      { machineId: 'm2', machineName: 'vps', state: vps, claudeFound: true },
-      { machineId: 'm3', machineName: 'nas', state: nas, claudeFound: true }
-    ])
-    expect(rows.map((r) => [r.name, r.where, r.state])).toEqual([
-      ['Cliente', 'Este equipo', 'off'],
-      ['Cliente', 'vps', 'off'],
-      ['Sin email', 'vps', 'on'],
-      ['Sin email', 'nas', 'on']
-    ])
-  })
-
-  it('machineListText y accountEmailKey', () => {
-    expect(machineListText(['Este equipo'])).toBe('Este equipo')
-    expect(machineListText(['Este equipo', 'vps', 'nas'])).toBe('Este equipo, vps y nas')
-    expect(accountEmailKey({ auth: OFF })).toBeNull()
-    expect(accountEmailKey({ auth: { ...ON, email: ' Yo@X.com ' } })).toBe('yo@x.com')
   })
 })

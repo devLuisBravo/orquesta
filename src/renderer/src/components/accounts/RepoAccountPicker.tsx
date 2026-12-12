@@ -3,6 +3,7 @@ import { useStore } from '@renderer/state/store'
 import { errorMessage } from '@renderer/lib/api'
 import { hasSession, inheritRepoLabel, repoAccountId, repoSpace } from '@renderer/lib/account'
 import { inputClass } from '../settings/ui'
+import { HelpTip } from '../ui/Tooltip'
 import { NEW_AGENTS_ONLY } from './SpaceMenu'
 
 /**
@@ -26,13 +27,14 @@ export function RepoAccountPicker({ projectPath }: { projectPath: string }): Rea
 
   return (
     <div className="mx-2 mt-3 flex flex-col gap-1.5 border-b border-line px-2 pb-3">
-      <label
-        htmlFor={id}
-        className="text-[11px] text-muted"
-        title="Con ella se lanzan los agentes nuevos de este repositorio, salvo que elijas otra al crearlos. Es un ajuste de Orquesta: no se escribe nada en el repo."
-      >
-        Cuenta para nuevos agentes
-      </label>
+      <span className="flex items-center gap-1.5">
+        <label htmlFor={id} className="text-[11px] text-muted">
+          Cuenta para nuevos agentes
+        </label>
+        <HelpTip label="Más información: Cuenta para nuevos agentes" side="left">
+          {`Con ella se lanzan los agentes nuevos de este repositorio, salvo que elijas otra al crearlos. Es un ajuste de Orquesta: no se escribe nada en el repo.\n${NEW_AGENTS_ONLY}`}
+        </HelpTip>
+      </span>
       <select
         id={id}
         className={`${inputClass} py-1`}
@@ -50,7 +52,6 @@ export function RepoAccountPicker({ projectPath }: { projectPath: string }): Rea
           </option>
         ))}
       </select>
-      <p className="text-[11px] leading-snug text-dim">{NEW_AGENTS_ONLY}</p>
       {error && (
         <p role="alert" className="text-[11px] text-danger">
           {error}

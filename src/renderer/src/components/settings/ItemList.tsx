@@ -7,7 +7,10 @@ export interface ListItem {
   error?: boolean
 }
 
-/** Lista lateral seleccionable (agentes, skills). */
+/**
+ * Lista seleccionable (agentes, skills). Va dentro de un `@container`: si su sección es ancha, a la izquierda del
+ * editor; si es estrecha (menos de 42rem), encima, con poca altura y su propio scroll, y el editor ocupa todo el ancho.
+ */
 export function ItemList({
   label,
   items,
@@ -22,7 +25,10 @@ export function ItemList({
   empty: string
 }): React.JSX.Element {
   return (
-    <nav aria-label={label} className="w-60 shrink-0 overflow-y-auto border-r border-line bg-panel/40 px-2 py-3">
+    <nav
+      aria-label={label}
+      className="max-h-36 shrink-0 overflow-y-auto border-b border-line bg-panel/40 px-2 py-2 @2xl:max-h-none @2xl:w-60 @2xl:border-r @2xl:border-b-0 @2xl:py-3"
+    >
       {items.length === 0 ? (
         <p className="px-2 py-2 text-dim">{empty}</p>
       ) : (

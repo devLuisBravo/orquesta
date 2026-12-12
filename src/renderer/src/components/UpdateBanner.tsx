@@ -1,6 +1,7 @@
 import { useUpdateStore } from '@renderer/state/updateStore'
 import { canInstallUpdate, installLabel, isInstalling } from '@renderer/lib/updateInstall'
 import { CloseIcon } from './icons'
+import { HelpTip, Tooltip } from './ui/Tooltip'
 
 const bannerButton = 'rounded border border-accent/40 px-2 py-0.5 hover:bg-accent/15 disabled:opacity-60'
 const bannerPrimary =
@@ -51,15 +52,13 @@ export function UpdateActions({
       <button type="button" className={secondaryClass} onClick={() => void open('page')}>
         Novedades
       </button>
-      <button
-        type="button"
-        className={secondaryClass}
-        disabled={busy}
-        onClick={() => void open('download')}
-        title="Descargar el ZIP y actualizar a mano"
-      >
-        Descargar ZIP
-      </button>
+      <Tooltip content="Descargar el ZIP y actualizar a mano">
+        <span className="inline-flex">
+          <button type="button" className={secondaryClass} disabled={busy} onClick={() => void open('download')}>
+            Descargar ZIP
+          </button>
+        </span>
+      </Tooltip>
     </>
   )
 }
@@ -76,32 +75,38 @@ export function UpdateBanner(): React.JSX.Element | null {
   const canInstall = canInstallUpdate(result)
 
   return (
-    <div className="flex shrink-0 items-center gap-3 border-b border-accent/30 bg-accent/10 px-4 py-2 text-accent">
-      <div className="flex flex-1 flex-col">
-        <span>
-          Hay una versión nueva de Orquesta: {update.version} (tienes {result.current})
-        </span>
-        {install.phase === 'error' && install.error ? (
-          <span className="text-[11px] text-danger select-text">No se pudo actualizar: {install.error}</span>
-        ) : (
-          <span className="text-[11px] text-dim">
+    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-accent/30 bg-accent/10 px-4 py-2 text-accent">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 truncate">
+            Hay una versión nueva de Orquesta: {update.version} (tienes {result.current})
+          </span>
+          <HelpTip label="Más información: actualizar Orquesta">
             {canInstall
               ? 'Se descarga, se instala y Orquesta vuelve a abrirse sola. No se pierde nada de lo guardado.'
               : 'Cierra Orquesta y descomprime el ZIP nuevo encima de la carpeta actual. No se pierde nada de lo guardado.'}
-          </span>
+          </HelpTip>
+        </span>
+        {install.phase === 'error' && install.error && (
+          <span className="text-[11px] text-danger select-text">No se pudo actualizar: {install.error}</span>
         )}
       </div>
-      <UpdateActions />
-      <button
-        type="button"
-        onClick={() => dismiss(update.version)}
-        disabled={isInstalling(install)}
-        className="rounded p-0.5 hover:bg-accent/20 disabled:opacity-40"
-        aria-label="Cerrar aviso"
-        title="No volver a avisar de esta versión"
-      >
-        <CloseIcon className="size-3" />
-      </button>
+      <span className="flex shrink-0 items-center gap-3">
+        <UpdateActions />
+        <Tooltip content="No volver a avisar de esta versión" side="left">
+          <span className="inline-flex">
+            <button
+              type="button"
+              onClick={() => dismiss(update.version)}
+              disabled={isInstalling(install)}
+              className="rounded p-0.5 hover:bg-accent/20 disabled:opacity-40"
+              aria-label="Cerrar aviso"
+            >
+              <CloseIcon className="size-3" />
+            </button>
+          </span>
+        </Tooltip>
+      </span>
     </div>
   )
 }

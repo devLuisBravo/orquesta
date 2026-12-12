@@ -36,12 +36,14 @@ function RestartAgentsContent({ project }: { project: ProjectRef }): React.JSX.E
   }
 
   return (
-    <Modal title="Reiniciar los agentes de este proyecto" onClose={() => !busy && close()} width="w-[460px]">
+    <Modal
+      title="Reiniciar los agentes de este proyecto"
+      tip="Se cierran y se reanudan con la misma conversación."
+      onClose={() => !busy && close()}
+      width="w-[460px]"
+    >
       <div className={`flex flex-col gap-4 px-5 py-5 text-muted ${modalBody}`}>
-        <p>
-          Algunos cambios solo se aplican al arrancar. Reinicia los agentes para que los vean: se cierran y se
-          reanudan con la misma conversación.
-        </p>
+        <p>Algunos cambios solo se aplican al arrancar: reinicia los agentes para que los vean.</p>
         <ul className="flex flex-col gap-1">
           {live.map((agent) => {
             const id = agentKey(agent)

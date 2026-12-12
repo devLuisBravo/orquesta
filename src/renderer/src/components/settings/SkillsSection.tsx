@@ -12,12 +12,13 @@ import {
 import type { EditorTextMeta } from '@renderer/lib/settings/text'
 import { useSettingsStore } from '@renderer/state/settingsStore'
 import { PlusIcon } from '../icons'
+import { Block } from '../appSettings/parts'
+import { Tooltip } from '../ui/Tooltip'
 import { CodeTextarea } from './CodeTextarea'
 import { ItemList } from './ItemList'
 import { RawFileEditor } from './RawFileEditor'
 import { useConfigFile } from './useConfigFile'
 import {
-  Card,
   ErrorList,
   ExternalChangeBanner,
   Field,
@@ -50,12 +51,8 @@ export function SkillsSection({
     <div className="flex min-h-0 flex-1 flex-col">
       <SectionHeader
         title="Skills"
-        subtitle={
-          <>
-            <span className="font-mono">.claude/skills/&lt;nombre&gt;/SKILL.md</span> · instrucciones que Claude carga
-            cuando hacen falta
-          </>
-        }
+        tip="Instrucciones que Claude carga cuando hacen falta: una carpeta por skill, con su SKILL.md."
+        subtitle={<span className="font-mono">.claude/skills/&lt;nombre&gt;/SKILL.md</span>}
       >
         <button type="button" className={smallButton} onClick={() => setSelected({ kind: 'new' })}>
           <span className="flex items-center gap-1">
@@ -63,44 +60,47 @@ export function SkillsSection({
           </span>
         </button>
       </SectionHeader>
-      <div className="flex min-h-0 flex-1">
-        <ItemList
-          label="Skills del proyecto"
-          empty="Aún no hay skills."
-          selected={current?.dir ?? null}
-          onSelect={(dir) => setSelected({ kind: 'dir', dir })}
-          items={skills.map((s) => ({
-            id: s.dir,
-            title: s.name ?? s.dir,
-            detail: s.error ?? s.description ?? s.relPath,
-            error: s.error !== null
-          }))}
-        />
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {selected?.kind === 'new' ? (
-            <SkillForm
-              key="new"
-              projectPath={projectPath}
-              skill={null}
-              takenDirs={takenDirs}
-              original={{}}
-              initialValues={{ ...SKILL_TEMPLATE.frontmatter, body: SKILL_TEMPLATE.body }}
-              meta={{ eol: '\n', bom: false }}
-              onSaved={(dir) => setSelected({ kind: 'dir', dir })}
-              onCancelNew={() => setSelected(null)}
-            />
-          ) : current ? (
-            <SkillEditor
-              key={current.dir}
-              projectPath={projectPath}
-              skill={current}
-              takenDirs={takenDirs}
-              onSaved={(dir) => setSelected({ kind: 'dir', dir })}
-              onDeleted={() => setSelected(null)}
-            />
-          ) : (
-            <p className="px-6 py-6 text-dim">Elige una skill de la lista o crea una nueva.</p>
-          )}
+      {/* Ancha: lista a la izquierda y editor; estrecha (p. ej. a 1100 px): lista encima y editor a todo el ancho. */}
+      <div className="@container flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col @2xl:flex-row">
+          <ItemList
+            label="Skills del proyecto"
+            empty="Aún no hay skills."
+            selected={current?.dir ?? null}
+            onSelect={(dir) => setSelected({ kind: 'dir', dir })}
+            items={skills.map((s) => ({
+              id: s.dir,
+              title: s.name ?? s.dir,
+              detail: s.error ?? s.description ?? s.relPath,
+              error: s.error !== null
+            }))}
+          />
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {selected?.kind === 'new' ? (
+              <SkillForm
+                key="new"
+                projectPath={projectPath}
+                skill={null}
+                takenDirs={takenDirs}
+                original={{}}
+                initialValues={{ ...SKILL_TEMPLATE.frontmatter, body: SKILL_TEMPLATE.body }}
+                meta={{ eol: '\n', bom: false }}
+                onSaved={(dir) => setSelected({ kind: 'dir', dir })}
+                onCancelNew={() => setSelected(null)}
+              />
+            ) : current ? (
+              <SkillEditor
+                key={current.dir}
+                projectPath={projectPath}
+                skill={current}
+                takenDirs={takenDirs}
+                onSaved={(dir) => setSelected({ kind: 'dir', dir })}
+                onDeleted={() => setSelected(null)}
+              />
+            ) : (
+              <p className="px-6 py-6 text-dim">Elige una skill de la lista o crea una nueva.</p>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -120,7 +120,7 @@ function SkillEditor(props: SkillEditorProps): React.JSX.Element {
   const { projectPath, skill } = props
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center justify-end gap-2 px-6 pt-4">
+      <div className="flex flex-wrap items-center justify-end gap-2 px-6 pt-4">
         <Segmented label="Vista" value={mode} onChange={setMode} options={VIEW_MODES} />
       </div>
       <div className={mode === 'form' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
@@ -247,14 +247,15 @@ function SkillForm({
   return (
     <>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-        <div className="flex max-w-3xl flex-col gap-6">
+        <div className="flex max-w-3xl flex-col gap-4">
           {isNew && <Notice>Skill nueva: el nombre es también la carpeta. Guarda para crearla.</Notice>}
-          <Card title="Skill" help="Nombre, carpeta y cuándo la carga Claude.">
+          <Block title="Skill" tip="Nombre, carpeta y cuándo la carga Claude.">
             <Field
               label="Nombre"
+              tip="Minúsculas, números y guiones. Es también el nombre de su carpeta."
               help={
                 <>
-                  Minúsculas, números y guiones. Carpeta: <code>.claude/skills/{values.name.trim() || '…'}/</code>
+                  Carpeta: <span className="font-mono">.claude/skills/{values.name.trim() || '…'}/</span>
                   {!isNew && values.name.trim() !== skill.dir ? ' (se renombra)' : ''}
                 </>
               }
@@ -266,7 +267,7 @@ function SkillForm({
                 onChange={(e) => update({ name: e.target.value })}
               />
             </Field>
-            <Field label="Descripción" help="Qué hace y cuándo usarla: Claude la lee para decidir si la carga.">
+            <Field label="Descripción" tip="Qué hace y cuándo usarla: Claude la lee para decidir si la carga.">
               <textarea
                 className={`${inputClass} resize-y`}
                 rows={2}
@@ -274,30 +275,22 @@ function SkillForm({
                 onChange={(e) => update({ description: e.target.value })}
               />
             </Field>
-          </Card>
-          <Card
+          </Block>
+          <Block
             title="Instrucciones"
-            help={
+            tip={
               <>
-                El contenido de <code>SKILL.md</code>.
+                El contenido de <span className="font-mono">SKILL.md</span> (el cuerpo, tras el frontmatter).
               </>
             }
           >
-            <Field label="Instrucciones (cuerpo)">
-              <CodeTextarea
-                ariaLabel="Instrucciones de la skill"
-                value={values.body}
-                onChange={(body) => update({ body })}
-                className="min-h-[300px]"
-              />
-            </Field>
-          </Card>
-          {skill && !skill.onlySkillMd && (
-            <p className="text-[11px] text-dim">
-              No se puede borrar desde aquí: la carpeta tiene más archivos que <code>SKILL.md</code>. Bórrala a mano si
-              quieres.
-            </p>
-          )}
+            <CodeTextarea
+              ariaLabel="Instrucciones de la skill"
+              value={values.body}
+              onChange={(body) => update({ body })}
+              className="min-h-[300px]"
+            />
+          </Block>
           <ErrorList errors={errors} />
         </div>
       </div>
@@ -311,6 +304,22 @@ function SkillForm({
             <button type="button" className={smallButton} onClick={() => void remove()}>
               Borrar skill…
             </button>
+          ) : skill ? (
+            // Su carpeta tiene más archivos: no se borra desde aquí (el botón, desactivado, dice por qué).
+            <Tooltip
+              content={
+                <>
+                  No se puede borrar desde aquí: la carpeta tiene más archivos que{' '}
+                  <span className="font-mono">SKILL.md</span>. Bórrala a mano si quieres.
+                </>
+              }
+            >
+              <span className="inline-flex">
+                <button type="button" className={smallButton} disabled>
+                  Borrar skill…
+                </button>
+              </span>
+            </Tooltip>
           ) : undefined
         }
         onDiscard={

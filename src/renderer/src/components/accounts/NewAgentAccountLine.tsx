@@ -1,9 +1,10 @@
 import { useStore } from '@renderer/state/store'
 import { newAgentAccount } from '@renderer/lib/account'
+import { Tooltip } from '../ui/Tooltip'
 import { AccountChip } from './AccountChip'
 
 /**
- * Bajo «Nuevo agente»: con qué cuenta se lanzaría y de dónde sale («con ✻ Trabajo · del space «x»»), con la
+ * Bajo «Nuevo agente»: con qué cuenta se lanzaría y de dónde sale («con [logo] Trabajo · del space «x»»), con la
  * misma cascada que main. Con una sola cuenta no se muestra, salvo si no tiene sesión. Solo para repos de esta
  * máquina (las cuentas son suyas).
  */
@@ -29,24 +30,25 @@ export function NewAgentAccountLine({
     // Mientras se comprueban las sesiones (al arrancar) no se avisa.
     if (accounts.accounts.some((a) => a.auth === null)) return null
     return (
-      <p className={`truncate text-center text-[11px] text-danger ${className}`} title="Inicia sesión en Ajustes → Cuentas">
-        Ninguna cuenta tiene la sesión iniciada
-      </p>
+      <Tooltip content="Inicia sesión en Ajustes → Cuentas">
+        <p className={`truncate text-center text-[11px] text-danger ${className}`}>Ninguna cuenta tiene la sesión iniciada</p>
+      </Tooltip>
     )
   }
   if (accounts.accounts.length < 2) return null
   return (
-    <p
-      className={`flex min-w-0 items-center justify-center gap-1.5 text-[11px] whitespace-nowrap text-dim ${className}`}
-      title={resolved.title}
-      data-new-agent-account={resolved.account.id}
-    >
-      <span className="shrink-0">con</span>
-      <AccountChip name={resolved.account.name} size="xs" />
-      <span className="min-w-0 truncate">
-        · {resolved.origin}
-        {resolved.note ? ` ${resolved.note}` : ''}
-      </span>
-    </p>
+    <Tooltip content={resolved.title}>
+      <p
+        className={`flex min-w-0 items-center justify-center gap-1.5 text-[11px] whitespace-nowrap text-dim ${className}`}
+        data-new-agent-account={resolved.account.id}
+      >
+        <span className="shrink-0">con</span>
+        <AccountChip name={resolved.account.name} provider={resolved.account.provider} size="xs" />
+        <span className="min-w-0 truncate">
+          · {resolved.origin}
+          {resolved.note ? ` ${resolved.note}` : ''}
+        </span>
+      </p>
+    </Tooltip>
   )
 }

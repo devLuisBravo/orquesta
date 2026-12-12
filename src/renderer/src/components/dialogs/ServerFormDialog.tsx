@@ -4,8 +4,9 @@ import { errorMessage } from '@renderer/lib/api'
 import { validateServerForm, type ServerFormValues } from '@renderer/lib/serverForm'
 import { CloseIcon, PlusIcon } from '../icons'
 import { buttonClass, inputBase, inputClass } from '../settings/ui'
+import { PathText } from '../ui/OneLine'
+import { Tooltip } from '../ui/Tooltip'
 import { Modal, modalBody, modalForm } from './Modal'
-
 
 interface ServerFormDialogProps {
   /** Máquina del proyecto. */
@@ -61,10 +62,12 @@ export function ServerFormDialog({
   return (
     <Modal
       title={editing ? 'Editar servidor' : 'Nuevo servidor'}
+      tip="Se guarda en la configuración de Orquesta de este equipo, no en el repo."
       subtitle={
-        <>
-          {projectName} · <span className="font-mono">{projectPath}</span>
-        </>
+        <span className="flex w-full min-w-0">
+          <span className="shrink-0 whitespace-pre">{projectName} · </span>
+          <PathText path={projectPath} />
+        </span>
       }
       onClose={onClose}
       width="w-[520px]"
@@ -141,15 +144,16 @@ export function ServerFormDialog({
                   aria-label={`Valor de la variable ${index + 1}`}
                   onChange={(e) => updateEnv(index, { value: e.target.value })}
                 />
-                <button
-                  type="button"
-                  onClick={() => setValues((v) => ({ ...v, env: v.env.filter((_, i) => i !== index) }))}
-                  className="rounded-md p-1 text-dim hover:bg-hover hover:text-danger"
-                  aria-label={`Quitar variable ${row.key || index + 1}`}
-                  title="Quitar variable"
-                >
-                  <CloseIcon className="size-3" />
-                </button>
+                <Tooltip content="Quitar variable">
+                  <button
+                    type="button"
+                    onClick={() => setValues((v) => ({ ...v, env: v.env.filter((_, i) => i !== index) }))}
+                    className="rounded-md p-1 text-dim hover:bg-hover hover:text-danger"
+                    aria-label={`Quitar variable ${row.key || index + 1}`}
+                  >
+                    <CloseIcon className="size-3" />
+                  </button>
+                </Tooltip>
               </div>
             ))}
             <button
@@ -162,7 +166,6 @@ export function ServerFormDialog({
             </button>
           </div>
 
-          <p className="text-[11px] text-dim">Se guarda en la configuración de Orquesta de este equipo, no en el repo.</p>
           {running && <p className="text-[11px] text-warn">Está en marcha: los cambios se aplican al reiniciarlo.</p>}
 
           {errors.length > 0 && (

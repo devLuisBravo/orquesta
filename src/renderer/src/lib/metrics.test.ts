@@ -1,14 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { clampPercent, contextLevel, formatLimitShare } from './metrics'
+import { clampPercent, formatLimitShare, meterLevel } from './metrics'
 
-describe('contextLevel', () => {
-  it('umbrales 70 y 85', () => {
-    expect(contextLevel(0)).toBe('normal')
-    expect(contextLevel(69.9)).toBe('normal')
-    expect(contextLevel(70)).toBe('warn')
-    expect(contextLevel(84.9)).toBe('warn')
-    expect(contextLevel(85)).toBe('danger')
-    expect(contextLevel(100)).toBe('danger')
+describe('meterLevel', () => {
+  it('ámbar desde el 80 %', () => {
+    expect(meterLevel(0)).toBe('normal')
+    expect(meterLevel(79.9)).toBe('normal')
+    expect(meterLevel(80)).toBe('warn')
+    expect(meterLevel(100)).toBe('warn')
   })
 
   it('clampPercent', () => {

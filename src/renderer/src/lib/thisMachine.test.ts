@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ListenInfo, PairedDevice, TailscaleResult, TailscaleStatus } from '@shared/types'
 import {
-  DEVICES_EMPTY_TEXT,
   autostartHelp,
   deviceDetailText,
   deviceSeenText,
@@ -198,7 +197,6 @@ describe('dispositivos emparejados', () => {
   it('los más recientes primero', () => {
     const list = [device('2026-12-07T10:00:00Z'), device('2026-12-07T11:00:00Z')]
     expect(sortDevices(list).map((d) => d.lastSeenAt)).toEqual(['2026-12-07T11:00:00Z', '2026-12-07T10:00:00Z'])
-    expect(DEVICES_EMPTY_TEXT).toMatch(/Ningún dispositivo emparejado con este equipo/)
   })
 })
 

@@ -75,16 +75,17 @@ test('Este equipo: permitir conexiones, mostrar un código, emparejar por TCP y 
 
   // Tailscale en marcha; sin dispositivos; el arranque con el sistema, bloqueado fuera de la app empaquetada.
   await expect(dialog.getByText('Tailscale detectado · 127.0.0.1 · fake-host.fake.ts.net', { exact: true })).toBeVisible()
-  await expect(dialog.getByText(/Ningún dispositivo emparejado con este equipo/)).toBeVisible()
-  const autostart = dialog.getByRole('switch', { name: 'Arrancar con el sistema' })
+  await expect(dialog.getByText('Ningún dispositivo emparejado.', { exact: true })).toBeVisible()
+  const autostart = dialog.getByRole('switch', { name: /^Arrancar con (Windows|el sistema)$/ })
   await expect(autostart).toBeDisabled()
   await expect(autostart).not.toBeChecked()
 
-  // Nombre de este equipo desde «Tus máquinas»: con el lápiz; vacío no vale y el campo sigue abierto.
+  // Nombre de este equipo desde «Tus máquinas»: «⋯» → «Renombrar»; vacío no vale y el campo sigue abierto.
   const machines = dialog.getByRole('list', { name: 'Tus máquinas' })
   const localRow = machines.getByRole('listitem', { name: 'Sobremesa e2e' })
   await expect(localRow.getByText('Este equipo', { exact: true }).first()).toBeVisible()
-  await localRow.getByRole('button', { name: 'Renombrar Sobremesa e2e (o doble clic en el nombre)' }).click()
+  await localRow.getByRole('button', { name: 'Más acciones de Sobremesa e2e' }).click()
+  await page.getByRole('menu', { name: 'Acciones de Sobremesa e2e' }).getByRole('menuitem', { name: 'Renombrar' }).click()
   const rowInput = localRow.getByRole('textbox', { name: 'Nuevo nombre de Sobremesa e2e' })
   await rowInput.fill('')
   await rowInput.press('Enter')
@@ -107,6 +108,33 @@ test('Este equipo: permitir conexiones, mostrar un código, emparejar por TCP y 
   await expect(subtitle.getByText('Estudio e2e', { exact: true })).toBeVisible()
   await expect(dialog).toBeVisible()
   expect(savedName()).toBe('Estudio e2e')
+
+  // Icono: clic en el de la fila → «Torre»; lo guarda el anfitrión en `host.json` y «Restablecer» lo devuelve.
+  const savedIcon = (): unknown => JSON.parse(readFileSync(join(env.userData, HOST_CONFIG_FILE), 'utf8')).icon ?? null
+  const iconButton = renamedRow.getByRole('button', { name: 'Cambiar el icono de Estudio e2e' })
+  await iconButton.click()
+  const picker = page.getByRole('dialog', { name: 'Icono de Estudio e2e' })
+  const tower = picker.getByRole('button', { name: 'Torre', exact: true })
+  await expect(tower).toHaveAttribute('aria-pressed', 'false')
+  await expect(picker.getByRole('button', { name: 'Restablecer' })).toBeDisabled()
+  await expect(picker.getByText(/^Detectado: /)).toBeVisible()
+  await tower.click()
+  await expect(picker).toHaveCount(0)
+  await expect(iconButton).toBeFocused()
+  await expect.poll(savedIcon).toBe('tower')
+  await iconButton.click()
+  await expect(tower).toHaveAttribute('aria-pressed', 'true')
+  await picker.getByRole('button', { name: 'Restablecer' }).click()
+  await expect(picker).toHaveCount(0)
+  await expect.poll(savedIcon).toBeNull()
+  // También desde «⋯» → «Cambiar icono»; Esc lo cierra sin cambiar nada (ni cerrar los ajustes).
+  await renamedRow.getByRole('button', { name: 'Más acciones de Estudio e2e' }).click()
+  await page.getByRole('menuitem', { name: 'Cambiar icono' }).click()
+  await expect(tower).toHaveAttribute('aria-pressed', 'false')
+  await page.keyboard.press('Escape')
+  await expect(picker).toHaveCount(0)
+  await expect(dialog).toBeVisible()
+  expect(savedIcon()).toBeNull()
 
   // Permitir conexiones: escucha en la IP de Tailscale (la falsa) con un puerto libre.
   const listen = dialog.getByRole('switch', { name: 'Permitir conexiones por Tailscale' })
@@ -141,7 +169,7 @@ test('Este equipo: permitir conexiones, mostrar un código, emparejar por TCP y 
   // Revocar (con confirmación en la fila): la lista vuelve a estar vacía.
   await devices.getByRole('button', { name: 'Revocar Portátil e2e' }).click()
   await devices.getByRole('alert').getByRole('button', { name: 'Revocar', exact: true }).click()
-  await expect(dialog.getByText(/Ningún dispositivo emparejado con este equipo/)).toBeVisible()
+  await expect(dialog.getByText('Ningún dispositivo emparejado.', { exact: true })).toBeVisible()
 
   // «Cancelar» anula el código: ya no vale para emparejar.
   await dialog.getByRole('button', { name: 'Mostrar código', exact: true }).click()
@@ -152,7 +180,7 @@ test('Este equipo: permitir conexiones, mostrar un código, emparejar por TCP y 
   await expect(
     pairOverTcp(port, { code: cancelled, deviceId: randomUUID(), deviceName: 'Intruso', kind: 'desktop' })
   ).rejects.toThrow(/Código incorrecto o caducado/)
-  await expect(dialog.getByText(/Ningún dispositivo emparejado con este equipo/)).toBeVisible()
+  await expect(dialog.getByText('Ningún dispositivo emparejado.', { exact: true })).toBeVisible()
 
   // Nada de esto toca el arranque con Windows.
   expect(runKey()).toBe(runBefore)

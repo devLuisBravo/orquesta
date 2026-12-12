@@ -27,19 +27,20 @@ export function ClaudeMdSection({
     <div className="flex min-h-0 flex-1 flex-col">
       <SectionHeader
         title="CLAUDE.md"
-        subtitle={
+        tip={
           which === 'main'
-            ? 'Instrucciones del proyecto que Claude carga en cada sesión (se versiona).'
-            : 'Instrucciones solo tuyas para este proyecto (no se versiona).'
+            ? 'Instrucciones del proyecto que Claude carga en cada sesión. Se versiona: las ve todo el equipo.'
+            : 'Instrucciones solo tuyas para este proyecto, además de las de CLAUDE.md. No se versiona.'
         }
+        subtitle={which === 'main' ? 'Se versiona' : 'Solo tuyo: no se versiona'}
       >
         <Segmented
           label="Archivo"
           value={which}
           onChange={setWhich}
           options={[
-            { value: 'main', label: mainFile },
-            { value: 'local', label: 'CLAUDE.local.md' }
+            { value: 'main', label: mainFile, mono: true },
+            { value: 'local', label: 'CLAUDE.local.md', mono: true }
           ]}
         />
         <Segmented

@@ -1,4 +1,5 @@
-// Lista de secciones de ajustes en la pestaña ⚙ Ajustes del panel derecho (Fase 4).
+// Lista de secciones de ajustes en la pestaña ⚙ Ajustes del panel derecho (Fase 4): los archivos de Claude Code del
+// repo; la sección elegida se edita en el centro (que entonces no repite esta lista).
 import { useEffect } from 'react'
 import { SECTION_LABELS, SETTINGS_SECTIONS, sectionOrDefault, sectionStatus } from '@renderer/lib/settings/sections'
 import type { ProjectRef } from '@renderer/lib/machines'
@@ -29,9 +30,6 @@ export function SettingsSectionList({ project }: SettingsSectionListProps): Reac
 
   return (
     <div className="flex flex-col px-2 py-3">
-      <p className="px-2 pb-3 text-[11px] leading-snug text-dim">
-        Los archivos de Claude Code de este repo. Al elegir una sección, se edita en el centro.
-      </p>
       {overviewError && !overview && <p className="px-2 pb-2 text-[11px] text-danger">{overviewError}</p>}
       <ul className="flex flex-col gap-1">
         {SETTINGS_SECTIONS.map((id) => {

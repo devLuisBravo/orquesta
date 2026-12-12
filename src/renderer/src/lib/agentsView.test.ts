@@ -58,27 +58,19 @@ const spaces: MachineSpace[] = [
 const posix = (): boolean => false
 
 describe('cardStatus', () => {
-  it('etiqueta y tono de cada estado', () => {
+  it('etiqueta (la del vocabulario único) y tono de cada estado', () => {
     const cases: [VisibleState, string, string][] = [
-      ['needs-input', 'Necesita algo', 'needs'],
+      ['needs-input', 'Te necesita', 'needs'],
       ['failed', 'Error', 'error'],
-      ['done', 'Terminado', 'done'],
+      ['done', 'Listo', 'done'],
       ['working', 'Trabajando', 'work'],
       ['waiting', 'Esperando', 'wait'],
       ['seen', 'Visto', 'seen'],
       ['idle', 'En espera', 'idle'],
       ['closing', 'Cerrando…', 'closed'],
-      ['closed', 'Dormido', 'closed']
+      ['closed', 'Cerrado', 'closed']
     ]
     for (const [state, label, tone] of cases) expect(cardStatus(state)).toEqual({ label, tone })
-  })
-
-  it('si se sabe qué pide, lo dice', () => {
-    expect(cardStatus('needs-input', 'permission')).toEqual({ label: 'Permiso', tone: 'needs' })
-    expect(cardStatus('needs-input', 'question').label).toBe('Pregunta')
-    expect(cardStatus('needs-input', 'plan').label).toBe('Plan')
-    // Fuera de «te necesita» no cambia nada.
-    expect(cardStatus('working', 'permission').label).toBe('Trabajando')
   })
 })
 
@@ -172,25 +164,27 @@ describe('summaryCounts y summaryParts', () => {
   ]
 
   it('cuenta los vivos en su grupo; el error, entre los que te necesitan', () => {
-    expect(summaryCounts(agents, { [k('seen')]: 'T2' })).toEqual({ needs: 3, working: 2, done: 1, waiting: 2 })
+    expect(summaryCounts(agents, { [k('seen')]: 'T2' })).toEqual({ needs: 3, working: 2, done: 1, seen: 1, idle: 1 })
   })
 
-  it('un terminado ya visto pasa de listos a en espera', () => {
-    expect(summaryCounts(agents, { [k('seen')]: 'T2', [k('d')]: 'T1' })).toEqual({ needs: 3, working: 2, done: 0, waiting: 3 })
+  it('un listo ya visto pasa de listos a vistos', () => {
+    expect(summaryCounts(agents, { [k('seen')]: 'T2', [k('d')]: 'T1' })).toEqual({ needs: 3, working: 2, done: 0, seen: 2, idle: 1 })
   })
 
   it('partes no vacías en orden, en singular o plural', () => {
-    expect(summaryParts({ needs: 7, working: 6, done: 2, waiting: 4 })).toEqual([
+    expect(summaryParts({ needs: 7, working: 6, done: 2, seen: 3, idle: 4 })).toEqual([
       { key: 'needs', count: 7, label: 'te necesitan' },
       { key: 'working', count: 6, label: 'trabajando' },
       { key: 'done', count: 2, label: 'listos' },
-      { key: 'waiting', count: 4, label: 'en espera' }
+      { key: 'seen', count: 3, label: 'vistos' },
+      { key: 'idle', count: 4, label: 'en espera' }
     ])
-    expect(summaryParts({ needs: 1, working: 0, done: 1, waiting: 0 })).toEqual([
+    expect(summaryParts({ needs: 1, working: 0, done: 1, seen: 1, idle: 0 })).toEqual([
       { key: 'needs', count: 1, label: 'te necesita' },
-      { key: 'done', count: 1, label: 'listo' }
+      { key: 'done', count: 1, label: 'listo' },
+      { key: 'seen', count: 1, label: 'visto' }
     ])
-    expect(summaryParts({ needs: 0, working: 0, done: 0, waiting: 0 })).toEqual([])
+    expect(summaryParts({ needs: 0, working: 0, done: 0, seen: 0, idle: 0 })).toEqual([])
   })
 
   it('needsYou: pide algo o error, solo en marcha (misma regla que el contador de la columna)', () => {

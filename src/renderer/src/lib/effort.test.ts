@@ -7,7 +7,6 @@ import {
   EFFORT_RAINBOW,
   effortBars,
   effortFilledCount,
-  effortGlow,
   effortLabelColor,
   effortTooltip
 } from './effort'
@@ -43,13 +42,6 @@ describe('effortBars', () => {
     expect(effortFilledCount(null)).toBe(0)
     expect(effortBars(null).every((b) => !b.filled && b.color === null)).toBe(true)
     expect(effortTooltip(null)).toBe(EFFORT_NO_DATA)
-  })
-
-  it('brillo solo en xhigh y max', () => {
-    expect(effortGlow('xhigh')).not.toBeNull()
-    expect(effortGlow('max')).not.toBeNull()
-    expect(effortGlow('high')).toBeNull()
-    expect(effortGlow(null)).toBeNull()
   })
 
   it('tooltip con el nivel', () => {

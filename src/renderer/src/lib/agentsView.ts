@@ -5,51 +5,27 @@
 import type { AgentInfo, Space } from '@shared/types'
 import { isAlive } from './format'
 import { spaceOfProject } from './paths'
-import { displayState, type SeenDone, type VisibleState } from './agentState'
+import { displayState, STATE_STYLE, type SeenDone, type StateTone, type VisibleState } from './agentState'
 import { agentKey, machineKey, spaceKey } from './machineKey'
 import type { Rect } from './peek'
 
 // ── Etiqueta y tono ───────────────────────────────────────────────────────────────────────────────
 
 /**
- * Tono de la tarjeta, de más a menos marcado: te necesita (naranja) y error (rojo) con anillo y tinte;
- * terminado sin ver y trabajando, claros; esperando, como trabajando pero hueco; visto, en espera y
- * cerrado, atenuados.
+ * Tono de la tarjeta (el de `STATE_STYLE`): te necesita, error y listo con contorno de su color; trabajando y
+ * esperando, sin contorno; visto, en espera y cerrado, atenuados.
  */
-export type CardTone = 'needs' | 'error' | 'done' | 'work' | 'wait' | 'seen' | 'idle' | 'closed'
-
-/** Qué pide un agente que te necesita, si se sabe (lo aportará el paso de las peticiones). */
-export type NeedKind = 'permission' | 'question' | 'plan'
+export type CardTone = StateTone
 
 export interface CardStatus {
   label: string
   tone: CardTone
 }
 
-const NEED_LABEL: Record<NeedKind, string> = { permission: 'Permiso', question: 'Pregunta', plan: 'Plan' }
-
-/** Etiqueta corta (con mayúscula) y tono de la tarjeta para un estado. */
-export function cardStatus(state: VisibleState, need: NeedKind | null = null): CardStatus {
-  switch (state) {
-    case 'needs-input':
-      return { label: need ? NEED_LABEL[need] : 'Necesita algo', tone: 'needs' }
-    case 'failed':
-      return { label: 'Error', tone: 'error' }
-    case 'done':
-      return { label: 'Terminado', tone: 'done' }
-    case 'working':
-      return { label: 'Trabajando', tone: 'work' }
-    case 'waiting':
-      return { label: 'Esperando', tone: 'wait' }
-    case 'seen':
-      return { label: 'Visto', tone: 'seen' }
-    case 'idle':
-      return { label: 'En espera', tone: 'idle' }
-    case 'closing':
-      return { label: 'Cerrando…', tone: 'closed' }
-    case 'closed':
-      return { label: 'Dormido', tone: 'closed' }
-  }
+/** Palabra (la del vocabulario único) y tono de la tarjeta para un estado. */
+export function cardStatus(state: VisibleState): CardStatus {
+  const { label, tone } = STATE_STYLE[state]
+  return { label, tone }
 }
 
 // ── Grupos y orden ────────────────────────────────────────────────────────────────────────────────
@@ -125,12 +101,12 @@ export function fieldOrder(groups: readonly FieldGroup[]): string[] {
 
 // ── Resumen ───────────────────────────────────────────────────────────────────────────────────────
 
-export type SummaryKey = 'needs' | 'working' | 'done' | 'waiting'
+export type SummaryKey = 'needs' | 'working' | 'done' | 'seen' | 'idle'
 export type SummaryCounts = Record<SummaryKey, number>
 
 /**
- * Cada estado en su grupo del resumen: te necesita y error → «te necesitan»; trabajando y esperando
- * (volverá a trabajar solo) → «trabajando»; terminado sin ver → «listos»; visto y en espera → «en espera».
+ * Cada estado en su grupo del resumen: te necesita y error → «te necesitan» (los errores cuentan); trabajando y
+ * esperando (volverá a trabajar solo) → «trabajando»; listo → «listos»; visto → «vistos»; en espera, aparte.
  * Cerrándose no cuenta.
  */
 const BUCKET: Partial<Record<VisibleState, SummaryKey>> = {
@@ -139,13 +115,13 @@ const BUCKET: Partial<Record<VisibleState, SummaryKey>> = {
   working: 'working',
   waiting: 'working',
   done: 'done',
-  seen: 'waiting',
-  idle: 'waiting'
+  seen: 'seen',
+  idle: 'idle'
 }
 
 /** Recuento de los agentes vivos por grupo del resumen. */
 export function summaryCounts(agents: readonly FieldAgent[], seenDone: SeenDone): SummaryCounts {
-  const counts: SummaryCounts = { needs: 0, working: 0, done: 0, waiting: 0 }
+  const counts: SummaryCounts = { needs: 0, working: 0, done: 0, seen: 0, idle: 0 }
   for (const agent of agents) {
     if (!isAlive(agent.runtime.status)) continue
     const key = BUCKET[displayState(agent, seenDone)]
@@ -175,16 +151,27 @@ export interface SummaryPart {
   label: string
 }
 
+/** Las palabras del vocabulario (en minúscula: van detrás del número), en singular y plural. */
 const SUMMARY_LABEL: Record<SummaryKey, [singular: string, plural: string]> = {
   needs: ['te necesita', 'te necesitan'],
   working: ['trabajando', 'trabajando'],
   done: ['listo', 'listos'],
-  waiting: ['en espera', 'en espera']
+  seen: ['visto', 'vistos'],
+  idle: ['en espera', 'en espera']
 }
 
-const SUMMARY_ORDER: SummaryKey[] = ['needs', 'working', 'done', 'waiting']
+const SUMMARY_ORDER: SummaryKey[] = ['needs', 'working', 'done', 'seen', 'idle']
 
-/** «7 te necesitan · 6 trabajando · 2 listos · 4 en espera»: las partes que no son 0, en ese orden. */
+/** Estado cuyo punto acompaña a cada grupo del resumen. */
+export const SUMMARY_STATE: Record<SummaryKey, VisibleState> = {
+  needs: 'needs-input',
+  working: 'working',
+  done: 'done',
+  seen: 'seen',
+  idle: 'idle'
+}
+
+/** «7 te necesitan · 6 trabajando · 2 listos · 3 vistos · 1 en espera»: las partes que no son 0, en ese orden. */
 export function summaryParts(counts: SummaryCounts): SummaryPart[] {
   return SUMMARY_ORDER.filter((key) => counts[key] > 0).map((key) => {
     const count = counts[key]

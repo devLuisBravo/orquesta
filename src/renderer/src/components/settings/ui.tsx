@@ -3,6 +3,8 @@ import { useId } from 'react'
 import { SUBAGENT_MODELS } from '@shared/config'
 import { EFFORT_LEVELS } from '@shared/types'
 import { buttonClass as modalButtonClass } from '../dialogs/Modal'
+import { OneLine } from '../ui/OneLine'
+import { HelpTip, Tooltip } from '../ui/Tooltip'
 
 /** Brillo interior suave de los bordes (casi invisible en el tema claro). */
 const INNER_GLOW = 'shadow-[inset_0_1px_0_0_rgb(255_255_255/0.04)]'
@@ -11,7 +13,11 @@ const INNER_GLOW = 'shadow-[inset_0_1px_0_0_rgb(255_255_255/0.04)]'
 export const inputBase =
   'rounded-md border border-line bg-bg px-2.5 py-1.5 text-fg placeholder:text-dim hover:border-[color-mix(in_srgb,var(--color-accent)_25%,var(--color-line))] focus:border-accent/70 focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_18%,transparent)] focus:outline-none disabled:opacity-60'
 
-export const inputClass = `w-full ${inputBase}`
+/**
+ * Campo a todo el ancho. El ancho va en `:where()` (sin especificidad): un `w-*` añadido al lado gana siempre, sea
+ * cual sea el orden de las clases en el CSS.
+ */
+export const inputClass = `[:where(&)]:w-full ${inputBase}`
 
 export const smallButton =
   'rounded-md border border-line bg-panel px-2.5 py-1 text-[11px] text-muted shadow-[inset_0_1px_0_0_rgb(255_255_255/0.04)] hover:border-[color-mix(in_srgb,var(--color-accent)_35%,var(--color-line))] hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-50'
@@ -40,99 +46,81 @@ export const buttonClass = {
   primary: `${modalButtonClass.primary} shadow-[0_0_14px_-4px_color-mix(in_srgb,var(--color-accent)_55%,transparent)]`
 }
 
-/**
- * Bloque de ajustes con cabecera: título en versalitas, una línea de ayuda y el contenido.
- * `header` sustituye al título (p. ej. un interruptor que activa el bloque).
- */
-export function Card({
-  title,
-  help,
-  header,
-  actions,
-  children,
-  className = ''
-}: {
-  title?: string
-  help?: React.ReactNode
-  header?: React.ReactNode
-  actions?: React.ReactNode
-  children?: React.ReactNode
-  className?: string
-}): React.JSX.Element {
-  const hasHeader = title !== undefined || header !== undefined
-  return (
-    <section className={`${cardClass} ${className}`}>
-      {hasHeader && (
-        <div
-          className={`flex items-start gap-3 px-4 py-3 ${headerGradient} ${
-            children ? 'rounded-t-lg border-b border-line/70' : 'rounded-lg'
-          }`}
-        >
-          <div className="min-w-0 flex-1">
-            {header ?? (
-              <>
-                <h3 className="flex items-center gap-2 text-[10.5px] font-medium tracking-[0.14em] text-muted uppercase">
-                  <span aria-hidden="true" className="h-2.5 w-0.5 rounded-full bg-accent/70" />
-                  {title}
-                </h3>
-                {help && <p className="mt-1 text-[11px] leading-snug text-dim">{help}</p>}
-              </>
-            )}
-          </div>
-          {actions}
-        </div>
-      )}
-      {children && <div className="flex flex-col gap-4 p-4">{children}</div>}
-    </section>
-  )
-}
+/** Texto de la ayuda visible (una línea, como mucho, por bloque). */
+const FIELD_HELP = 'text-[11px] leading-snug text-dim'
 
+/**
+ * Campo con su etiqueta encima. `tip`: la explicación, en un «?» junto a la etiqueta; `help`: una línea visible
+ * debajo (un estado, p. ej. la carpeta que saldrá). El «?» queda fuera del `<label>`, así no entra en el nombre del
+ * control: la etiqueta usa `display: contents` y sus piezas se colocan en la rejilla junto a él.
+ */
 export function Field({
   label,
   help,
+  tip,
   children
 }: {
   label: string
   help?: React.ReactNode
+  tip?: React.ReactNode
   children: React.ReactNode
 }): React.JSX.Element {
   return (
-    <label className="flex flex-col gap-1.5">
-      <span className="text-muted">{label}</span>
-      {children}
-      {help && <span className="text-[11px] leading-snug text-dim">{help}</span>}
-    </label>
-  )
-}
-
-/** Grupo de controles con título (varios controles: no cabe en un <label>). */
-export function FieldGroup({
-  label,
-  help,
-  children
-}: {
-  label: string
-  help?: React.ReactNode
-  children: React.ReactNode
-}): React.JSX.Element {
-  const id = useId()
-  return (
-    <div role="group" aria-labelledby={id} className="flex flex-col gap-1.5">
-      <span id={id} className="text-muted">
-        {label}
-      </span>
-      {children}
-      {help && <span className="text-[11px] leading-snug text-dim">{help}</span>}
+    <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1.5 gap-y-1.5">
+      <label className="contents">
+        <span className="text-muted">{label}</span>
+        <div className="col-span-2 min-w-0">{children}</div>
+        {help && <span className={`col-span-2 ${FIELD_HELP}`}>{help}</span>}
+      </label>
+      {tip && (
+        <span className="col-start-2 row-start-1 flex">
+          <HelpTip label={`Más información: ${label}`}>{tip}</HelpTip>
+        </span>
+      )}
     </div>
   )
 }
 
+/** Grupo de controles con título (varios controles: no cabe en un <label>). `tip` y `help`, como en `Field`. */
+export function FieldGroup({
+  label,
+  help,
+  tip,
+  children
+}: {
+  label: string
+  help?: React.ReactNode
+  tip?: React.ReactNode
+  children: React.ReactNode
+}): React.JSX.Element {
+  const id = useId()
+  return (
+    <div role="group" aria-labelledby={id} className="flex min-w-0 flex-col gap-1.5">
+      <span className="flex items-center gap-1.5">
+        <span id={id} className="text-muted">
+          {label}
+        </span>
+        {tip && <HelpTip label={`Más información: ${label}`}>{tip}</HelpTip>}
+      </span>
+      {children}
+      {help && <span className={FIELD_HELP}>{help}</span>}
+    </div>
+  )
+}
+
+/**
+ * Cabecera de una sección: título (con su «?», si hace falta) y una línea debajo (una ruta, un estado); si no cabe,
+ * entera en un tooltip. Los controles van a la derecha y bajan a otra fila antes de cortar el título.
+ */
 export function SectionHeader({
   title,
+  tip,
   subtitle,
   children
 }: {
   title: string
+  /** La explicación de la sección, en un «?» junto al título. */
+  tip?: React.ReactNode
   subtitle?: React.ReactNode
   children?: React.ReactNode
 }): React.JSX.Element {
@@ -140,8 +128,11 @@ export function SectionHeader({
     <div className={`relative flex flex-wrap items-center gap-x-4 gap-y-3 px-6 py-4 ${headerGradient}`}>
       {/* Base `auto`: si el subtítulo no cabe junto a los controles, estos bajan a otra fila antes de cortarlo. */}
       <div className="min-w-[16rem] flex-[1_1_auto]">
-        <h2 className="text-[14px] font-medium tracking-wide text-fg">{title}</h2>
-        {subtitle && <div className="mt-1 truncate text-[11px] text-dim select-text">{subtitle}</div>}
+        <span className="flex items-center gap-2">
+          <h2 className="text-[14px] font-medium tracking-wide text-fg">{title}</h2>
+          {tip && <HelpTip label={`Más información: ${title}`}>{tip}</HelpTip>}
+        </span>
+        {subtitle && <OneLine className="mt-1 text-[11px] text-dim select-text">{subtitle}</OneLine>}
       </div>
       {children}
       <span
@@ -152,12 +143,42 @@ export function SectionHeader({
   )
 }
 
+/** Título de un grupo dentro de una sección («Activos», «Desactivados», «Servidores»), con su «?» y acciones. */
+export function GroupTitle({
+  title,
+  tip,
+  detail,
+  children
+}: {
+  title: string
+  tip?: React.ReactNode
+  /** Junto al título, atenuado (p. ej. el archivo, en mono). */
+  detail?: React.ReactNode
+  /** Acciones a la derecha. */
+  children?: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <div className="flex min-h-7 items-center gap-2">
+      <h3 className="flex min-w-0 flex-1 items-center gap-1.5 text-[12.5px] font-medium text-fg">
+        <span className="shrink-0">{title}</span>
+        {detail && <span className="min-w-0 truncate font-normal text-dim">{detail}</span>}
+        {tip && <HelpTip label={`Más información: ${title}`}>{tip}</HelpTip>}
+      </h3>
+      {children}
+    </div>
+  )
+}
+
 export interface SegmentOption<T extends string> {
   value: T
   label: string
+  /** Tooltip de la opción (p. ej. el archivo que edita). */
+  tip?: React.ReactNode
+  /** La etiqueta es un nombre de archivo: en mono. */
+  mono?: boolean
 }
 
-/** Botones excluyentes (ámbito, modo de vista). */
+/** Botones excluyentes (ámbito, modo de vista). Cada etiqueta, en una línea. */
 export function Segmented<T extends string>({
   label,
   options,
@@ -170,22 +191,31 @@ export function Segmented<T extends string>({
   onChange(value: NoInfer<T>): void
 }): React.JSX.Element {
   return (
-    <div role="group" aria-label={label} className="flex gap-0.5 rounded-md border border-line bg-bg p-0.5">
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          aria-pressed={o.value === value}
-          onClick={() => onChange(o.value)}
-          className={`rounded px-2.5 py-1 text-[11px] ${
-            o.value === value
-              ? 'bg-accent/15 text-accent shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-accent)_35%,transparent),0_0_10px_-3px_color-mix(in_srgb,var(--color-accent)_50%,transparent)]'
-              : 'text-muted hover:bg-hover hover:text-fg'
-          }`}
-        >
-          {o.label}
-        </button>
-      ))}
+    <div role="group" aria-label={label} className="flex shrink-0 gap-0.5 rounded-md border border-line bg-bg p-0.5">
+      {options.map((o) => {
+        const button = (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={o.value === value}
+            onClick={() => onChange(o.value)}
+            className={`rounded px-2.5 py-1 text-[11px] whitespace-nowrap ${o.mono ? 'font-mono' : ''} ${
+              o.value === value
+                ? 'bg-accent/15 text-accent shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-accent)_35%,transparent),0_0_10px_-3px_color-mix(in_srgb,var(--color-accent)_50%,transparent)]'
+                : 'text-muted hover:bg-hover hover:text-fg'
+            }`}
+          >
+            {o.label}
+          </button>
+        )
+        return o.tip ? (
+          <Tooltip key={o.value} content={o.tip}>
+            {button}
+          </Tooltip>
+        ) : (
+          button
+        )
+      })}
     </div>
   )
 }
@@ -274,8 +304,8 @@ export function SaveBar({
   hint?: React.ReactNode
 }): React.JSX.Element {
   return (
-    <div className={`flex items-center gap-2 border-t border-line bg-panel px-6 py-3 ${INNER_GLOW}`}>
-      <span className="flex-1 text-[11px] text-dim">{hint ?? (dirty ? 'Cambios sin guardar' : 'Sin cambios')}</span>
+    <div className={`flex flex-wrap items-center gap-2 border-t border-line bg-panel px-6 py-3 ${INNER_GLOW}`}>
+      <span className="min-w-0 flex-1 text-[11px] text-dim">{hint ?? (dirty ? 'Cambios sin guardar' : 'Sin cambios')}</span>
       {onDiscard && (
         <button type="button" className={buttonClass.ghost} disabled={!dirty} onClick={onDiscard}>
           Descartar

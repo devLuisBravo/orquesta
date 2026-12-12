@@ -185,21 +185,6 @@ export function agoText(since: number, now: number): string {
   return days === 1 ? 'hace 1 día' : `hace ${days} días`
 }
 
-/** «visto hace 5 min» (o «sin conexión» si nunca se vio). */
-export function lastSeenText(machine: Pick<MachineInfo, 'lastSeenAt'>, now: number): string {
-  return machine.lastSeenAt === null ? 'sin conexión' : `visto ${agoText(machine.lastSeenAt, now)}`
-}
-
-/** Title de la cabecera de una máquina: «{nombre} · {SO} · conectada» o «… · sin conexión, visto hace 5 min». */
-export function machineTitle(machine: MachineInfo, now: number): string {
-  const parts = [machine.name]
-  if (machine.platform) parts.push(PLATFORM_LABEL[machine.platform])
-  if (machine.status === 'online') parts.push('conectada')
-  else if (machine.status === 'connecting') parts.push('conectando')
-  else parts.push(machine.lastSeenAt === null ? 'sin conexión' : `sin conexión, ${lastSeenText(machine, now)}`)
-  return parts.join(' · ')
-}
-
 // ── Última foto de una máquina sin conexión ───────────────────────────────────────────────────────────────
 
 /** Lo último que se supo de una máquina: se sigue viendo (atenuado) mientras no está conectada. */
