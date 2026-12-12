@@ -9,7 +9,7 @@ import {
 import { CloseIcon } from '../icons'
 import { useDialogFocus } from '../dialogs/useDialogFocus'
 import { iconButton, navItemClass } from '../settings/ui'
-import { Tooltip } from '../ui/Tooltip'
+import { HelpTip, Tooltip } from '../ui/Tooltip'
 import { sessionCountText } from '@renderer/lib/account'
 import { AccountsSection } from './AccountsSection'
 import { AgentDefaultsSection } from './AgentDefaultsSection'
@@ -72,20 +72,21 @@ function AppSettingsModalContent(): React.JSX.Element {
         onKeyDown={onKeyDown}
         className="floating flex h-full max-h-[min(800px,90vh)] w-full max-w-[min(1180px,92vw)] flex-col overflow-hidden rounded-lg border border-line bg-panel outline-none"
       >
-        <div className="accent-hairline flex h-11 shrink-0 items-center gap-3 border-b border-line pr-2.5 pl-4">
+        <div className="accent-hairline flex h-11 shrink-0 items-center gap-2 border-b border-line pr-2.5 pl-4">
           <h1 id={titleId} className="text-[13px] font-medium tracking-wide whitespace-nowrap text-fg">
             Ajustes de la app
           </h1>
-          <span className="min-w-0 truncate text-[11px] text-dim">Se guardan en este equipo</span>
-          <button
-            type="button"
-            className={`ml-auto ${iconButton}`}
-            aria-label="Cerrar ajustes"
-            title="Cerrar (Esc)"
-            onClick={() => void requestClose()}
-          >
-            <CloseIcon />
-          </button>
+          <HelpTip label="Dónde se guardan">Se guardan en este equipo.</HelpTip>
+          <Tooltip content="Cerrar (Esc)">
+            <button
+              type="button"
+              className={`ml-auto ${iconButton}`}
+              aria-label="Cerrar ajustes"
+              onClick={() => void requestClose()}
+            >
+              <CloseIcon />
+            </button>
+          </Tooltip>
         </div>
 
         <div className="flex min-h-0 flex-1">

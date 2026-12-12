@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react'
 import type { AutostartInfo, ListenInfo, MachineInfo } from '@shared/types'
 import { errorMessage, getApi } from '@renderer/lib/api'
 import { PLATFORM_LABEL } from '@renderer/lib/machines'
-import { connectedText, renamedMachineName, renameTitle } from '@renderer/lib/remoteMachines'
+import { connectedText, devicesHelpText, renamedMachineName, renameTitle } from '@renderer/lib/remoteMachines'
 import {
+  AUTOSTART_HELP,
   PORT_INVALID_MESSAGE,
   autostartHelp,
   listenBlockedReason,
@@ -11,23 +12,32 @@ import {
   magicDnsName,
   parsePort
 } from '@renderer/lib/thisMachine'
-import { PencilIcon } from '../icons'
+import { useStore } from '@renderer/state/store'
+import { PencilIcon, PlusIcon } from '../icons'
 import { ConnectMachineWizard } from '../machines/ConnectMachineWizard'
+import { MachineIconPicker } from '../machines/MachineIconPicker'
 import { MachineNameInput } from '../machines/MachineNameField'
-import { PairedDevicesCard } from '../machines/PairedDevicesCard'
+import { PairedDevices } from '../machines/PairedDevices'
 import { YourMachinesCard } from '../machines/YourMachinesCard'
-import { buttonClass, Card, iconButton, inputBase, smallButton } from '../settings/ui'
+import { buttonClass, iconButton, inputBase, smallButton } from '../settings/ui'
 import { PairCodeDialog } from '../thisMachine/PairCodeDialog'
 import { TailscaleStatusLine } from '../thisMachine/TailscaleStatusLine'
 import { useTailscale, type TailscaleState } from '../thisMachine/useTailscale'
-import { SectionFrame, SettingRow } from './parts'
+import { MachineIcon } from '../ui/MachineIcon'
+import { HelpTip, Tooltip } from '../ui/Tooltip'
+import { Block, SectionFrame, SettingRow, Switch } from './parts'
 
 const LISTEN_HELP =
   'Para usar este equipo desde el móvil u otro ordenador. Desactivado por defecto; cada dispositivo necesita un código.'
 const TAILSCALE_HELP =
   'Tailscale une tus dispositivos en una red privada, estés donde estés, sin abrir puertos en el router. Gratis para uso personal.'
+const PORT_HELP = 'Solo cámbialo si está ocupado. Los clientes lo detectan al emparejar.'
+const PAIR_HELP = 'Un código de un solo uso que caduca a los 5 minutos. Escríbelo en el otro ordenador.'
+const DEVICES_HINT = 'Para emparejar uno, activa «Permitir conexiones» y muestra un código.'
+const STOP_HELP =
+  'Cerrar la ventana no para los agentes: siguen en segundo plano. Esto cierra el anfitrión, sus agentes y servidores (quedan «de la última vez» para reanudarlos) y sale de Orquesta. Hazlo antes de bajar de versión.'
 
-/** La máquina de esta ventana (nombre y sistema), de la lista de máquinas del visor. */
+/** La máquina de esta ventana (nombre, icono y sistema), de la lista de máquinas del visor. */
 function useLocalMachine(): MachineInfo | null {
   const [machine, setMachine] = useState<MachineInfo | null>(null)
   useEffect(() => {
@@ -47,27 +57,95 @@ function useLocalMachine(): MachineInfo | null {
   return machine
 }
 
-/** Un interruptor (`role=switch`). */
-function Switch({
-  label,
-  checked,
-  disabled,
-  onChange
-}: {
-  label: string
-  checked: boolean
-  disabled?: boolean
-  onChange(checked: boolean): void
-}): React.JSX.Element {
+/** Error de una fila, siempre visible. */
+function RowError({ children }: { children: React.ReactNode }): React.JSX.Element {
   return (
-    <input
-      type="checkbox"
-      role="switch"
-      aria-label={label}
-      checked={checked}
-      disabled={disabled}
-      onChange={(e) => onChange(e.target.checked)}
-    />
+    <span role="alert" className="pl-[164px] text-[11px] text-danger select-text">
+      {children}
+    </span>
+  )
+}
+
+// ── Nombre e icono ────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * «Nombre»: el icono (abre el selector), el nombre y su sistema. El nombre se cambia con doble clic o con el lápiz:
+ * Enter o salir del campo guarda (vacío no), Esc cancela. Lo guarda su anfitrión en `host.json`, como el icono.
+ */
+function NameRow({ machine }: { machine: MachineInfo | null }): React.JSX.Element {
+  const [editing, setEditing] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [pickerAnchor, setPickerAnchor] = useState<HTMLElement | null>(null)
+
+  async function rename(draft: string | null, name: string): Promise<void> {
+    setEditing(false)
+    const next = renamedMachineName(draft, name)
+    if (next === null) return
+    setBusy(true)
+    setError(null)
+    try {
+      await getApi().thisMachine.rename(next)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <SettingRow title="Nombre">
+        {machine ? (
+          <span className="flex min-w-0 items-center gap-2" data-this-machine-name>
+            <Tooltip content="Cambiar icono">
+              <button
+                type="button"
+                aria-label="Cambiar el icono de este equipo"
+                aria-haspopup="dialog"
+                aria-expanded={pickerAnchor !== null}
+                className="flex size-7 shrink-0 items-center justify-center rounded-md border border-line hover:bg-hover aria-expanded:bg-hover"
+                onClick={(e) => {
+                  const target = e.currentTarget
+                  setPickerAnchor((open) => (open ? null : target))
+                }}
+              >
+                <MachineIcon icon={machine.icon} tone="online" size={16} />
+              </button>
+            </Tooltip>
+            {editing ? (
+              <span className="w-56 max-w-full">
+                <MachineNameInput name={machine.name} onDone={(draft) => void rename(draft, machine.name)} />
+              </span>
+            ) : (
+              <Tooltip content="Doble clic para renombrar">
+                <span className="truncate text-[13px] text-fg" onDoubleClick={() => setEditing(true)}>
+                  {machine.name}
+                </span>
+              </Tooltip>
+            )}
+            <Tooltip content={renameTitle(machine.name)}>
+              <button
+                type="button"
+                className={iconButton}
+                aria-label={renameTitle(machine.name)}
+                disabled={busy || editing}
+                onClick={() => setEditing(true)}
+              >
+                <PencilIcon className="size-3" />
+              </button>
+            </Tooltip>
+            {machine.platform && <span className="shrink-0 text-dim">{PLATFORM_LABEL[machine.platform]}</span>}
+          </span>
+        ) : (
+          <span className="text-dim">Cargando…</span>
+        )}
+      </SettingRow>
+      {error && <RowError>{error}</RowError>}
+      {machine && pickerAnchor && (
+        <MachineIconPicker machine={machine} anchor={pickerAnchor} onClose={() => setPickerAnchor(null)} />
+      )}
+    </>
   )
 }
 
@@ -91,41 +169,41 @@ function PortField({ listen, onSave }: { listen: ListenInfo; onSave(port: number
   }
 
   return (
-    <div className="flex flex-col gap-1">
-      <label className="flex items-center gap-2.5">
-        <span className="text-muted">Puerto</span>
-        <input
-          className={`${inputBase} w-24 py-1 tabular-nums`}
-          inputMode="numeric"
-          aria-invalid={invalid}
-          value={value}
-          onFocus={() => {
+    <SettingRow
+      title="Puerto"
+      tip={PORT_HELP}
+      help={invalid ? <span className="text-danger">{PORT_INVALID_MESSAGE}</span> : undefined}
+    >
+      <input
+        aria-label="Puerto"
+        className={`${inputBase} w-24 py-1 tabular-nums`}
+        inputMode="numeric"
+        aria-invalid={invalid}
+        value={value}
+        onFocus={() => {
+          setText(saved)
+          setEditing(true)
+        }}
+        onChange={(e) => {
+          setEditing(true)
+          setText(e.target.value)
+        }}
+        onBlur={() => void commit()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur()
+          else if (e.key === 'Escape' && editing) {
+            e.stopPropagation()
             setText(saved)
-            setEditing(true)
-          }}
-          onChange={(e) => {
-            setEditing(true)
-            setText(e.target.value)
-          }}
-          onBlur={() => void commit()}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') e.currentTarget.blur()
-            else if (e.key === 'Escape' && editing) {
-              e.stopPropagation()
-              setText(saved)
-              setEditing(false)
-            }
-          }}
-        />
-      </label>
-      <span className={`text-[11px] ${invalid ? 'text-danger' : 'text-dim'}`}>
-        {invalid ? PORT_INVALID_MESSAGE : 'Solo cámbialo si está ocupado. Los clientes lo detectan al emparejar.'}
-      </span>
-    </div>
+            setEditing(false)
+          }
+        }}
+      />
+    </SettingRow>
   )
 }
 
-function ListenRow({ tailscale }: { tailscale: TailscaleState }): React.JSX.Element {
+/** «Permitir conexiones» (con «Mostrar código» al lado) y, activado, su puerto. */
+function ListenRows({ tailscale }: { tailscale: TailscaleState }): React.JSX.Element {
   const [listen, setListen] = useState<ListenInfo | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -160,54 +238,41 @@ function ListenRow({ tailscale }: { tailscale: TailscaleState }): React.JSX.Elem
   const blocked = listenBlockedReason(tailscale.result, listen)
   const enabled = listen?.config.enabled === true
   const state = listen ? listenStateText(listen.state) : null
+  const help =
+    blocked && !enabled ? (
+      <span className="text-warn">{blocked}</span>
+    ) : enabled && state ? (
+      <span className={`select-text ${state.tone === 'warn' ? 'text-warn' : 'text-muted'}`}>{state.text}</span>
+    ) : undefined
 
   return (
-    <div className="flex flex-col gap-3">
-      <SettingRow
-        title="Permitir conexiones por Tailscale"
-        help={blocked && !enabled ? <span className="text-warn">{blocked}</span> : LISTEN_HELP}
-      >
+    <>
+      <SettingRow title="Permitir conexiones" tip={LISTEN_HELP} help={help}>
         <Switch
           label="Permitir conexiones por Tailscale"
           checked={enabled}
           disabled={busy || listen === null || (blocked !== null && !enabled)}
           onChange={(checked) => void update({ enabled: checked })}
         />
+        {enabled && (
+          <Tooltip content={PAIR_HELP}>
+            <button type="button" className={smallButton} onClick={() => setPairing(true)}>
+              Mostrar código
+            </button>
+          </Tooltip>
+        )}
       </SettingRow>
-      {error && (
-        <span role="alert" className="text-[11px] text-danger select-text">
-          {error}
-        </span>
-      )}
-      {enabled && listen && (
-        <div className="flex max-w-[640px] flex-col gap-3.5 border-l-2 border-line pl-[18px]">
-          {state && (
-            <span className={`text-[11px] select-text ${state.tone === 'warn' ? 'text-warn' : 'text-muted'}`}>
-              {state.text}
-            </span>
-          )}
-          <PortField listen={listen} onSave={(port) => update({ port })} />
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-2.5">
-              <span className="text-muted">Emparejar un dispositivo nuevo</span>
-              <button type="button" className={smallButton} onClick={() => setPairing(true)}>
-                Mostrar código
-              </button>
-            </div>
-            <span className="text-[11px] text-dim">
-              Un código de un solo uso que caduca a los 5 minutos. Escríbelo en el otro ordenador.
-            </span>
-          </div>
-        </div>
-      )}
+      {error && <RowError>{error}</RowError>}
+      {enabled && listen && <PortField listen={listen} onSave={(port) => update({ port })} />}
       {pairing && <PairCodeDialog onClose={() => setPairing(false)} />}
-    </div>
+    </>
   )
 }
 
 // ── Arrancar con el sistema ───────────────────────────────────────────────────────────────────────────────
 
 function AutostartRow(): React.JSX.Element {
+  const platform = useStore((s) => s.appInfo?.platform ?? null)
   const [info, setInfo] = useState<AutostartInfo | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -236,30 +301,28 @@ function AutostartRow(): React.JSX.Element {
   }
 
   const help = autostartHelp(info)
+  const title = platform === 'win32' ? 'Arrancar con Windows' : 'Arrancar con el sistema'
   return (
-    <div className="flex flex-col gap-1.5">
+    <>
       <SettingRow
-        title="Arrancar con el sistema"
-        help={<span className={help.tone === 'warn' ? 'text-warn' : undefined}>{help.text}</span>}
+        title={title}
+        tip={help.tone === 'warn' ? AUTOSTART_HELP : help.text}
+        help={help.tone === 'warn' ? <span className="text-warn">{help.text}</span> : undefined}
       >
+        <Switch
+          label={title}
+          checked={info?.enabled === true}
+          disabled={busy || info === null || !info.supported}
+          onChange={(checked) => void set(checked)}
+        />
         {info?.disabledBySystem && (
           <button type="button" className={smallButton} disabled={busy} onClick={() => void set(true)}>
             Reactivar
           </button>
         )}
-        <Switch
-          label="Arrancar con el sistema"
-          checked={info?.enabled === true}
-          disabled={busy || info === null || !info.supported}
-          onChange={(checked) => void set(checked)}
-        />
       </SettingRow>
-      {error && (
-        <span role="alert" className="text-[11px] text-danger select-text">
-          {error}
-        </span>
-      )}
-    </div>
+      {error && <RowError>{error}</RowError>}
+    </>
   )
 }
 
@@ -283,15 +346,13 @@ function StopRow(): React.JSX.Element {
   }
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <SettingRow
-        title="Parar este equipo"
-        tip="Cerrar la ventana no para los agentes: siguen en segundo plano. Esto cierra el anfitrión, sus agentes y servidores (quedan «de la última vez» para reanudarlos) y sale de Orquesta. Hazlo antes de bajar de versión."
-      >
+    <div className="flex flex-col gap-1.5 border-t border-line pt-3.5">
+      <span className="flex items-center gap-2.5">
         <button type="button" className={buttonClass.danger} disabled={stopping} onClick={() => void stop()}>
           {stopping ? 'Parando…' : 'Parar este equipo'}
         </button>
-      </SettingRow>
+        <HelpTip label="Más información: Parar este equipo">{STOP_HELP}</HelpTip>
+      </span>
       {error && (
         <span role="alert" className="text-[11px] text-danger select-text">
           No se pudo parar: {error}
@@ -303,108 +364,58 @@ function StopRow(): React.JSX.Element {
 
 // ── Este equipo ───────────────────────────────────────────────────────────────────────────────────────────
 
-/**
- * Subtítulo de «Este equipo»: «{nombre} · {SO} · {MagicDNS}». El nombre se cambia con doble clic o con el lápiz:
- * Enter o salir del campo guarda (vacío no), Esc cancela. Lo guarda su anfitrión en `host.json`.
- */
-function ThisMachineSubtitle({ machine, rest }: { machine: MachineInfo | null; rest: string }): React.JSX.Element | null {
-  const [editing, setEditing] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  if (!machine) return rest ? <span>{rest}</span> : null
-  const name = machine.name
-
-  async function rename(draft: string | null): Promise<void> {
-    setEditing(false)
-    const next = renamedMachineName(draft, name)
-    if (next === null) return
-    setBusy(true)
-    setError(null)
-    try {
-      await getApi().thisMachine.rename(next)
-    } catch (err) {
-      setError(errorMessage(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <span className="flex flex-col gap-0.5" data-this-machine-name>
-      <span className="flex min-w-0 items-center gap-1.5">
-        {editing ? (
-          <span className="w-56 max-w-full">
-            <MachineNameInput name={name} onDone={(draft) => void rename(draft)} />
-          </span>
-        ) : (
-          <span className="truncate" title={name} onDoubleClick={() => setEditing(true)}>
-            {name}
-          </span>
-        )}
-        <button
-          type="button"
-          className={iconButton}
-          title={renameTitle(name)}
-          aria-label={renameTitle(name)}
-          disabled={busy || editing}
-          onClick={() => setEditing(true)}
-        >
-          <PencilIcon className="size-3" />
-        </button>
-        {rest && <span className="truncate">· {rest}</span>}
-      </span>
-      {error && (
-        <span role="alert" className="text-danger select-text">
-          {error}
-        </span>
-      )}
-    </span>
-  )
-}
-
-function ThisMachineCard(): React.JSX.Element {
+function ThisMachineCard({ tailscale }: { tailscale: TailscaleState }): React.JSX.Element {
   const machine = useLocalMachine()
-  const tailscale = useTailscale()
-  const dns = magicDnsName(tailscale.result)
-  const rest = [machine?.platform ? PLATFORM_LABEL[machine.platform] : null, dns]
-    .filter((part): part is string => !!part)
-    .join(' · ')
-
+  const machineCount = useStore((s) => s.machines.length)
   return (
-    <Card title="Este equipo" help={machine || rest ? <ThisMachineSubtitle machine={machine} rest={rest} /> : undefined}>
-      <div className="flex flex-col gap-1.5">
-        <span className="text-fg">Tailscale</span>
-        <TailscaleStatusLine tailscale={tailscale} />
-        <span className="text-[11px] leading-snug text-dim">{TAILSCALE_HELP}</span>
-      </div>
-      <ListenRow tailscale={tailscale} />
+    <Block title="Este equipo">
+      <NameRow machine={machine} />
+      <SettingRow title="Tailscale">
+        <TailscaleStatusLine tailscale={tailscale} tip={TAILSCALE_HELP} />
+      </SettingRow>
+      <ListenRows tailscale={tailscale} />
+      <SettingRow
+        title="Dispositivos"
+        tip={`${devicesHelpText(Math.max(machineCount, 1))}\n${DEVICES_HINT}`}
+        tipBesideTitle
+      >
+        <PairedDevices />
+      </SettingRow>
       <AutostartRow />
       <StopRow />
-    </Card>
+    </Block>
   )
 }
 
 /**
- * Ajustes → Máquinas: «Tus máquinas» (con «＋ Conectar una máquina»), este equipo (Tailscale, conexiones, arranque,
- * parar) y los dispositivos emparejados con cada máquina.
+ * Ajustes → Máquinas: «Tus máquinas» (con «Conectar máquina» arriba) y este equipo (nombre e icono, Tailscale,
+ * conexiones, dispositivos emparejados, arranque y parar).
  */
 export function MachinesSection(): React.JSX.Element {
   const [wizard, setWizard] = useState<{ repair: MachineInfo | null } | null>(null)
   const [connected, setConnected] = useState<{ machineId: string; text: string } | null>(null)
+  const tailscale = useTailscale()
 
   return (
     <SectionFrame
       title="Máquinas"
-      subtitle="Los ordenadores y servidores donde corren tus agentes. Cada uno tiene sus repos y su Claude Code."
       actions={
-        <button type="button" className={buttonClass.primary} onClick={() => setWizard({ repair: null })}>
-          ＋ Conectar una máquina
+        <button
+          type="button"
+          className={`${buttonClass.primary} flex items-center gap-1.5`}
+          onClick={() => setWizard({ repair: null })}
+        >
+          <PlusIcon className="size-3" />
+          Conectar máquina
         </button>
       }
     >
-      <YourMachinesCard connected={connected} onRepair={(machine) => setWizard({ repair: machine })} />
-      <ThisMachineCard />
-      <PairedDevicesCard />
+      <YourMachinesCard
+        connected={connected}
+        localAddress={magicDnsName(tailscale.result)}
+        onRepair={(machine) => setWizard({ repair: machine })}
+      />
+      <ThisMachineCard tailscale={tailscale} />
       {wizard && (
         <ConnectMachineWizard
           repair={wizard.repair}

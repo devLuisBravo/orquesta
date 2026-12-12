@@ -18,12 +18,15 @@ import {
   type SessionTone
 } from '@renderer/lib/account'
 import { limitLoad, limitTooltip, limitView, noLimitsTooltip, type LimitLoad } from '@renderer/lib/limits'
+import { machineTone } from '@renderer/lib/machineIcons'
 import { LockIcon, PencilIcon, PlusIcon, TrashIcon } from '../icons'
-import { AccountChip, ClaudeLogo } from '../accounts/AccountChip'
-import { buttonClass, Card, iconButton, inputBase, Notice, smallButton } from '../settings/ui'
-import { MachineKindIcon } from '../MachineBadge'
+import { AccountChip } from '../accounts/AccountChip'
+import { buttonClass, iconButton, inputBase, Notice, smallButton } from '../settings/ui'
 import { TerminalView } from '../terminal/TerminalView'
-import { SectionFrame } from './parts'
+import { MachineIcon } from '../ui/MachineIcon'
+import { ProviderLogo } from '../ui/ProviderLogo'
+import { HelpTip, Tooltip } from '../ui/Tooltip'
+import { Block, SectionFrame } from './parts'
 import { AccountWizard, accountsOn, setupTasksOn, type WizardTarget } from './AccountWizard'
 
 const BAR_COLOR: Record<LimitLoad, string> = { ok: 'bg-accent/60', warm: 'bg-warn', hot: 'bg-danger' }
@@ -41,8 +44,8 @@ const SESSION_TEXT: Record<SessionTone, string> = {
   unknown: 'text-warn'
 }
 
-/** Columnas de la lista: marca, cuenta, límites y acciones. */
-const ROW_GRID = 'grid grid-cols-[28px_minmax(0,1.15fr)_minmax(0,1fr)_auto] gap-x-4'
+/** Columnas de la lista: logo, cuenta, límites y acciones. */
+const ROW_GRID = 'grid grid-cols-[22px_minmax(0,1fr)_minmax(0,1fr)_auto] gap-x-4'
 
 /** «5h ▬▬── 42 % ↻ en 2 h 10 min». */
 function LimitLine({
@@ -63,24 +66,26 @@ function LimitLine({
   const view = limitView(limit, updatedAt, now)
   const load = limitLoad(view.percent)
   const title = limitTooltip(longLabel, view, noData)
+  // La renovación («↻ en 2 h 10 min») cabe entera: la barra es lo que encoge.
   return (
-    <div
-      role="img"
-      aria-label={title}
-      title={title}
-      className={`grid grid-cols-[18px_minmax(36px,1fr)_34px_86px] items-center gap-2 text-[11px] ${view.stale ? 'opacity-50' : ''}`}
-    >
-      <span className="text-dim">{label}</span>
-      <span className="h-[5px] overflow-hidden rounded-full bg-hover">
-        {view.percent !== null && (
-          <span className={`block h-full rounded-full ${BAR_COLOR[load]}`} style={{ width: `${view.percent}%` }} />
-        )}
-      </span>
-      <span className={`text-right tabular-nums ${TEXT_COLOR[load]}`}>
-        {view.percent === null ? '—' : `${view.percent} %`}
-      </span>
-      <span className="truncate text-dim">{view.countdown ? `↻ en ${view.countdown}` : ''}</span>
-    </div>
+    <Tooltip content={title}>
+      <div
+        role="img"
+        aria-label={title}
+        className={`grid grid-cols-[18px_minmax(32px,1fr)_36px_max-content] items-center gap-2 text-[11px] ${view.stale ? 'opacity-50' : ''}`}
+      >
+        <span className="text-dim">{label}</span>
+        <span className="h-[5px] overflow-hidden rounded-full bg-hover">
+          {view.percent !== null && (
+            <span className={`block h-full rounded-full ${BAR_COLOR[load]}`} style={{ width: `${view.percent}%` }} />
+          )}
+        </span>
+        <span className={`text-right tabular-nums ${TEXT_COLOR[load]}`}>
+          {view.percent === null ? '—' : `${view.percent} %`}
+        </span>
+        <span className="min-w-[84px] whitespace-nowrap text-dim">{view.countdown ? `↻ en ${view.countdown}` : ''}</span>
+      </div>
+    </Tooltip>
   )
 }
 
@@ -102,13 +107,11 @@ function NameCell({
 }): React.JSX.Element {
   if (editing) return <NameEditor account={account} accounts={accounts} machineId={machineId} onDone={onDone} />
   return (
-    <span
-      className="min-w-0 truncate text-[13px] text-fg"
-      title="Doble clic para renombrar"
-      onDoubleClick={onEdit}
-    >
-      {account.name}
-    </span>
+    <Tooltip content="Doble clic para renombrar">
+      <span className="min-w-0 truncate text-[13px] text-fg" onDoubleClick={onEdit}>
+        {account.name}
+      </span>
+    </Tooltip>
   )
 }
 
@@ -197,7 +200,7 @@ function NameEditor({
   )
 }
 
-/** Acción de la fila: icono con `title`. Deshabilitada con `aria-disabled` para que el `title` explique por qué. */
+/** Acción de la fila: icono con tooltip. Deshabilitada con `aria-disabled` para que el tooltip explique por qué. */
 function RowAction({
   label,
   title,
@@ -214,20 +217,21 @@ function RowAction({
   children: React.ReactNode
 }): React.JSX.Element {
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={title}
-      aria-disabled={disabled || undefined}
-      onClick={() => {
-        if (!disabled) onClick()
-      }}
-      className={`${iconButton} ${
-        disabled ? 'cursor-not-allowed opacity-35 hover:bg-transparent hover:text-dim' : danger ? 'hover:text-danger' : ''
-      }`}
-    >
-      {children}
-    </button>
+    <Tooltip content={title}>
+      <button
+        type="button"
+        aria-label={label}
+        aria-disabled={disabled || undefined}
+        onClick={() => {
+          if (!disabled) onClick()
+        }}
+        className={`${iconButton} ${
+          disabled ? 'cursor-not-allowed opacity-35 hover:bg-transparent hover:text-dim' : danger ? 'hover:text-danger' : ''
+        }`}
+      >
+        {children}
+      </button>
+    </Tooltip>
   )
 }
 
@@ -306,7 +310,7 @@ function AccountRow({
           highlighted ? 'bg-accent/7 shadow-[inset_2px_0_0_var(--color-accent)]' : 'hover:bg-hover/45'
         }`}
       >
-        <ClaudeLogo size={28} className="mt-px" />
+        <ProviderLogo provider={account.provider} size={20} className="mt-px" />
 
         <div className="flex min-w-0 flex-col gap-1">
           <NameCell
@@ -317,15 +321,14 @@ function AccountRow({
             onEdit={() => setEditing(true)}
             onDone={() => setEditing(false)}
           />
-          <span
-            className="truncate text-[11px] text-muted"
-            title={account.auth?.loggedIn ? accountTooltip(account.auth) : undefined}
-          >
-            {accountSubtitle(account)}
-          </span>
+          <Tooltip content={account.auth?.loggedIn ? accountTooltip(account.auth) : null}>
+            <span className="truncate text-[11px] text-muted">{accountSubtitle(account)}</span>
+          </Tooltip>
           <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px]">
             <span aria-hidden className={`inline-block size-1.5 shrink-0 rounded-full ${SESSION_DOT[session.tone]}`} />
-            <span className={`whitespace-nowrap ${SESSION_TEXT[session.tone]}`}>{session.text}</span>
+            <Tooltip content={session.tone === 'off' ? 'No se pueden lanzar agentes nuevos con ella.' : null}>
+              <span className={`whitespace-nowrap ${SESSION_TEXT[session.tone]}`}>{session.text}</span>
+            </Tooltip>
             {loggingIn ? (
               <button type="button" className={`${smallButton} px-1.5 py-0`} onClick={() => onLogin(account.id)}>
                 Ver terminal
@@ -343,9 +346,6 @@ function AccountRow({
               )
             )}
           </span>
-          {session.tone === 'off' && (
-            <span className="text-[11px] text-dim">No se pueden lanzar agentes nuevos con ella.</span>
-          )}
         </div>
 
         <div className="flex min-w-0 flex-col gap-1.5 pt-[3px]">
@@ -369,9 +369,11 @@ function AccountRow({
               />
             </>
           ) : (
-            <span className="text-[11px] text-dim" title={noData}>
-              {account.auth === null ? 'Comprobando…' : 'Sin datos hasta que inicies sesión.'}
-            </span>
+            <Tooltip content={noData}>
+              <span className="self-start text-[11px] text-dim">
+                {account.auth === null ? 'Comprobando…' : 'Sin datos hasta que inicies sesión.'}
+              </span>
+            </Tooltip>
           )}
         </div>
 
@@ -406,7 +408,7 @@ function AccountRow({
       {confirming && (
         <div
           role="alert"
-          className="flex flex-wrap items-center gap-2.5 bg-danger/7 py-2.5 pr-3 pl-[52px] leading-relaxed text-muted"
+          className="flex flex-wrap items-center gap-2.5 bg-danger/7 py-2.5 pr-3 pl-[46px] leading-relaxed text-muted"
         >
           <span className="min-w-0 flex-1">
             ¿Quitar «<span className="text-fg">{account.name}</span>»? Se cierra su sesión y se borra su carpeta de
@@ -424,6 +426,8 @@ function AccountRow({
   )
 }
 
+const NO_SESSION_PICK = 'Sin sesión: inicia sesión para poder elegirla.'
+
 /** «Para nuevos agentes»: la cuenta global (la última de la cascada). */
 function GlobalAccountCard({
   state,
@@ -436,9 +440,9 @@ function GlobalAccountCard({
 }): React.JSX.Element {
   const setGlobalAccount = useStore((s) => s.setGlobalAccount)
   return (
-    <Card
+    <Block
       title="Para nuevos agentes"
-      help="La global: la de los agentes nuevos si ni su repo ni su space tienen una propia. Los que ya existen siguen con la suya."
+      tip="La global: la de los agentes nuevos si ni su repo ni su space tienen una propia. Los que ya existen siguen con la suya."
     >
       <div role="radiogroup" aria-label="Cuenta global para nuevos agentes" className="flex flex-col gap-0.5">
         {state.accounts.map((account) => {
@@ -446,40 +450,37 @@ function GlobalAccountCard({
           const off = !hasSession(account) && !checked
           const plan = planLabel(account.auth?.plan ?? null)
           return (
-            <label
-              key={account.id}
-              className={`flex items-start gap-2.5 rounded-md px-2 py-1.5 ${
-                off ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-hover'
-              }`}
-            >
-              <input
-                type="radio"
-                name="global-account"
-                className="mt-[3px] accent-accent"
-                checked={checked}
-                disabled={off}
-                aria-label={account.name}
-                onChange={() => {
-                  onError(null)
-                  setGlobalAccount(account.id, machineId).catch((err: unknown) =>
-                    onError(`No se pudo cambiar la cuenta global: ${errorMessage(err)}`)
-                  )
-                }}
-              />
-              <span className="flex min-w-0 flex-col gap-0.5">
+            <Tooltip key={account.id} content={hasSession(account) ? null : NO_SESSION_PICK}>
+              <label
+                className={`flex items-center gap-2.5 self-start rounded-md px-2 py-1.5 ${
+                  off ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-hover'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="global-account"
+                  className="accent-accent"
+                  checked={checked}
+                  disabled={off}
+                  aria-label={account.name}
+                  onChange={() => {
+                    onError(null)
+                    setGlobalAccount(account.id, machineId).catch((err: unknown) =>
+                      onError(`No se pudo cambiar la cuenta global: ${errorMessage(err)}`)
+                    )
+                  }}
+                />
                 <span className="flex min-w-0 items-center gap-2">
                   <AccountChip name={account.name} />
                   {plan && <span className="text-[11px] text-dim">plan {plan}</span>}
+                  {!hasSession(account) && <span className="text-[11px] text-dim">sin sesión</span>}
                 </span>
-                {!hasSession(account) && (
-                  <span className="text-[11px] text-dim">Sin sesión: inicia sesión para poder elegirla.</span>
-                )}
-              </span>
-            </label>
+              </label>
+            </Tooltip>
           )
         })}
       </div>
-    </Card>
+    </Block>
   )
 }
 
@@ -503,21 +504,23 @@ function MachinePicker({
         const checked = m.machineId === selectedId
         const offline = !m.isLocal && m.status !== 'online'
         return (
-          <button
-            key={m.machineId}
-            type="button"
-            role="radio"
-            aria-checked={checked}
-            disabled={offline}
-            title={offline ? `«${m.name}» no está conectada` : undefined}
-            onClick={() => onSelect(m.machineId)}
-            className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-50 ${
-              checked ? 'bg-accent/15 text-accent' : 'text-muted hover:bg-hover hover:text-fg'
-            }`}
-          >
-            <MachineKindIcon kind={m.kind} className="size-3" />
-            <span className="max-w-40 truncate">{m.isLocal ? 'Este equipo' : m.name}</span>
-          </button>
+          <Tooltip key={m.machineId} content={offline ? `«${m.name}» no está conectada` : null}>
+            <span className="flex">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                disabled={offline}
+                onClick={() => onSelect(m.machineId)}
+                className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-50 ${
+                  checked ? 'bg-accent/15 text-accent' : 'text-muted hover:bg-hover hover:text-fg'
+                }`}
+              >
+                <MachineIcon icon={m.icon} tone={machineTone(m)} size={12} />
+                <span className="max-w-40 truncate">{m.isLocal ? 'Este equipo' : m.name}</span>
+              </button>
+            </span>
+          </Tooltip>
         )
       })}
     </div>
@@ -548,9 +551,9 @@ function RemoteInstallCard({ machineId, machineName }: { machineId: string; mach
   }
 
   return (
-    <Card
+    <Block
       title={`Claude Code no está en «${machineName}»`}
-      help="Las cuentas de esa máquina necesitan su propio Claude Code. Se instala allí con el instalador oficial."
+      tip="Las cuentas de esa máquina necesitan su propio Claude Code. Se instala allí con el instalador oficial."
     >
       <div className="flex flex-col gap-2.5">
         <span className="flex items-center gap-2.5">
@@ -566,7 +569,7 @@ function RemoteInstallCard({ machineId, machineName }: { machineId: string; mach
           </div>
         )}
       </div>
-    </Card>
+    </Block>
   )
 }
 
@@ -598,7 +601,7 @@ export function AccountsSection(): React.JSX.Element {
   return (
     <SectionFrame
       title="Cuentas"
-      subtitle="Cada agente usa una, fija desde que se crea; los límites son de cada cuenta."
+      subtitle="Cada agente usa una, fija desde que se crea."
       actions={
         <button
           type="button"
@@ -631,21 +634,12 @@ export function AccountsSection(): React.JSX.Element {
         <span className="text-dim">Cargando las cuentas…</span>
       ) : (
         <>
-          <Card
+          <Block
             title="Tus cuentas"
-            help={`${state.accounts.length} en total. Los límites de 5 h y 7 días son de cada cuenta.`}
+            tip="Los límites de 5 h y 7 días son de cada cuenta."
           >
-            <div className="-mx-2 -my-1">
-              <div
-                aria-hidden
-                className={`${ROW_GRID} px-2 pb-1.5 text-[10px] tracking-[0.12em] text-dim uppercase`}
-              >
-                <span />
-                <span>Cuenta</span>
-                <span>Límites</span>
-                <span />
-              </div>
-              <ul aria-label="Tus cuentas" className="divide-y divide-line border-t border-line">
+            <div className="-mx-2 -my-2">
+              <ul aria-label="Tus cuentas" className="divide-y divide-line">
                 {state.accounts.map((account) => (
                   <AccountRow
                     key={account.id}
@@ -660,21 +654,19 @@ export function AccountsSection(): React.JSX.Element {
                 ))}
               </ul>
             </div>
-          </Card>
+          </Block>
 
           <GlobalAccountCard state={state} machineId={machineId} onError={setError} />
 
-          <Notice>
-            <span className="flex items-start gap-2">
-              <LockIcon className="mt-0.5 size-3 shrink-0" />
-              <span>
-                Cada cuenta es una carpeta de configuración propia de <code>claude</code> en{' '}
-                {remote ? `«${machineName}»` : 'este equipo'}. El inicio de sesión lo hace el propio Claude Code en una
-                terminal (<code>claude auth login</code>).{' '}
-                <span className="text-fg">Orquesta nunca ve ni guarda tus credenciales.</span>
-              </span>
-            </span>
-          </Notice>
+          <p className="flex items-center gap-2 text-muted">
+            <LockIcon className="size-3 shrink-0" />
+            Orquesta nunca ve ni guarda tus credenciales.
+            <HelpTip label="Más información: credenciales">
+              Cada cuenta es una carpeta de configuración propia de <code>claude</code> en{' '}
+              {remote ? `«${machineName}»` : 'este equipo'}. El inicio de sesión lo hace el propio Claude Code en una
+              terminal (<code>claude auth login</code>).
+            </HelpTip>
+          </p>
         </>
       )}
 

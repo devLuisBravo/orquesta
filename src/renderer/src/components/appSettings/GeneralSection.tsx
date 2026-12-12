@@ -3,8 +3,9 @@ import { useUpdateStore } from '@renderer/state/updateStore'
 import { isInstalling, updateStatusText } from '@renderer/lib/updateInstall'
 import { VOICE_LANGUAGE_OPTIONS, voiceLanguageFromValue, voiceLanguageValue } from '@renderer/lib/voiceLanguage'
 import { UpdateActions } from '../UpdateBanner'
-import { Card, smallButton } from '../settings/ui'
-import { rowSelect, SectionFrame, SettingRow } from './parts'
+import { smallButton } from '../settings/ui'
+import { Tooltip } from '../ui/Tooltip'
+import { Block, rowSelect, SectionFrame, SettingRow, Switch } from './parts'
 
 const updatePrimary =
   'rounded border border-accent bg-accent px-2.5 py-1 font-medium text-bg hover:bg-accent/85 disabled:cursor-default disabled:opacity-80 tabular-nums'
@@ -14,16 +15,16 @@ function VersionsCard(): React.JSX.Element {
   const appInfo = useStore((s) => s.appInfo)
   const claudeVersion = appInfo?.claudeVersion?.split(' ')[0] ?? null
   return (
-    <Card title="Versiones">
-      <dl className="grid grid-cols-[120px_1fr] gap-x-4 gap-y-1.5 select-text">
-        <dt className="text-dim">Orquesta</dt>
+    <Block title="Versiones">
+      <dl className="grid grid-cols-[148px_1fr] gap-x-4 gap-y-1.5 select-text">
+        <dt className="text-muted">Orquesta</dt>
         <dd className="text-fg tabular-nums">{appInfo?.appVersion ?? '—'}</dd>
-        <dt className="text-dim">Claude Code</dt>
+        <dt className="text-muted">Claude Code</dt>
         <dd className={claudeVersion ? 'text-fg tabular-nums' : 'text-warn'}>
           {claudeVersion ?? (appInfo ? 'no encontrado' : '—')}
         </dd>
       </dl>
-    </Card>
+    </Block>
   )
 }
 
@@ -38,37 +39,38 @@ function UpdatesCard(): React.JSX.Element {
   const tone = result?.error && !checking ? 'text-warn' : result?.update && !checking ? 'text-accent' : 'text-dim'
 
   return (
-    <Card title="Actualizaciones">
-      <SettingRow title="Buscar al arrancar" help="Al abrir Orquesta, mira si hay una versión nueva.">
-        <input
-          type="checkbox"
-          aria-label="Buscar actualizaciones al arrancar"
+    <Block title="Actualizaciones">
+      <SettingRow title="Buscar al arrancar" tip="Al abrir Orquesta, mira si hay una versión nueva.">
+        <Switch
+          label="Buscar actualizaciones al arrancar"
           checked={checkUpdates}
-          onChange={(e) => updateClientPrefs({ checkUpdates: e.target.checked })}
+          onChange={(checked) => updateClientPrefs({ checkUpdates: checked })}
         />
       </SettingRow>
-      <SettingRow
-        title="Buscar ahora"
-        help={<span className={`break-words ${tone}`}>{status ?? 'Comprueba si hay una versión más nueva.'}</span>}
-      >
-        <button
-          type="button"
-          className={smallButton}
-          disabled={checking || isInstalling(install)}
-          onClick={() => void check()}
-        >
-          Buscar ahora
-        </button>
+      <SettingRow title="Comprobar">
+        <Tooltip content="Comprueba si hay una versión más nueva.">
+          <button
+            type="button"
+            className={smallButton}
+            disabled={checking || isInstalling(install)}
+            onClick={() => void check()}
+          >
+            Buscar ahora
+          </button>
+        </Tooltip>
+        {status && <span className={`min-w-0 break-words ${tone}`}>{status}</span>}
       </SettingRow>
       {result?.update && !checking && (
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 pl-[164px]">
           <UpdateActions primaryClass={updatePrimary} secondaryClass={updateSecondary} />
         </div>
       )}
       {install.phase === 'error' && install.error && (
-        <span className="text-[11px] text-danger select-text">No se pudo actualizar: {install.error}</span>
+        <span role="alert" className="text-[11px] text-danger select-text">
+          No se pudo actualizar: {install.error}
+        </span>
       )}
-    </Card>
+    </Block>
   )
 }
 
@@ -79,11 +81,10 @@ function VoiceLanguageCard(): React.JSX.Element {
   const known = VOICE_LANGUAGE_OPTIONS.some((o) => o.value === value)
 
   return (
-    <Card title="Idioma">
+    <Block title="Idioma">
       <SettingRow
         title="Idioma del dictado"
-        help="El de la voz y también el idioma en que te responden los agentes de Orquesta."
-        tooltip="También es el idioma en que te responden los agentes de Orquesta"
+        tip="El de la voz y también el idioma en que te responden los agentes de Orquesta."
       >
         <select
           aria-label="Idioma del dictado"
@@ -99,14 +100,14 @@ function VoiceLanguageCard(): React.JSX.Element {
           {!known && <option value={value}>{value}</option>}
         </select>
       </SettingRow>
-    </Card>
+    </Block>
   )
 }
 
 // «Parar este equipo» está en Ajustes → Máquinas (`MachinesSection.tsx`).
 export function GeneralSection(): React.JSX.Element {
   return (
-    <SectionFrame title="General" subtitle="Versiones, actualizaciones e idioma del dictado.">
+    <SectionFrame title="General">
       <VersionsCard />
       <UpdatesCard />
       <VoiceLanguageCard />

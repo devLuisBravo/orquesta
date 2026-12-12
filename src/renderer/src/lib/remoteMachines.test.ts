@@ -14,7 +14,7 @@ import {
   isMachineDown,
   isViewerDevice,
   machineNameOrDefault,
-  machinesCountText,
+  machineSummaryText,
   machineStatusLine,
   machineSystemText,
   machineVersionsText,
@@ -145,13 +145,15 @@ describe('Tus máquinas', () => {
     expect([canReconnect(denied), needsRepair(denied)]).toEqual([true, true])
   })
 
-  it('textos: cuántas, agentes abiertos y quitar', () => {
-    expect(machinesCountText(1)).toBe('1 en total')
-    expect(machinesCountText(3)).toBe('3 en total')
+  it('textos: agentes abiertos y quitar', () => {
     expect(openAgentsText(0, true)).toBe('Ningún agente abierto')
     expect(openAgentsText(1, true)).toBe('1 agente abierto')
     expect(openAgentsText(2, true)).toBe('2 agentes abiertos')
     expect(openAgentsText(2, false)).toBe('Sin datos en vivo')
+    expect(machineSummaryText(2, 6, true)).toBe('2 spaces · 6 agentes')
+    expect(machineSummaryText(1, 1, true)).toBe('1 space · 1 agente')
+    expect(machineSummaryText(0, 0, true)).toBe('0 spaces · 0 agentes')
+    expect(machineSummaryText(1, 3, false)).toBe('1 space · sin datos en vivo')
     expect(removeConfirmText('Torre')).toBe(
       '¿Quitar «Torre» de esta lista? Sus spaces dejarán de verse aquí. En esa máquina no se borra nada y sus agentes siguen corriendo.'
     )

@@ -10,8 +10,10 @@ import { terminalSource } from '@renderer/lib/terminalBus'
 import { CheckIcon, CloseIcon, LockIcon } from '../icons'
 import { useDialogFocus } from '../dialogs/useDialogFocus'
 import { TerminalView } from '../terminal/TerminalView'
-import { AccountChip, ClaudeLogo } from '../accounts/AccountChip'
+import { AccountChip } from '../accounts/AccountChip'
 import { buttonClass, iconButton, inputBase, Notice } from '../settings/ui'
+import { ProviderLogo } from '../ui/ProviderLogo'
+import { HelpTip, Tooltip } from '../ui/Tooltip'
 
 /** Añadir una cuenta (3 pasos) o volver a iniciar sesión en una que ya existe (2 pasos). */
 export type WizardTarget = { kind: 'add' } | { kind: 'login'; accountId: string }
@@ -261,19 +263,23 @@ export function AccountWizard({
   if (step === 1) {
     body = (
       <>
-        <div className="flex items-center gap-3 rounded-md border border-line px-3 py-2.5">
-          <ClaudeLogo size={30} />
-          <span className="flex min-w-0 flex-col gap-px">
-            <span className="text-[13px] text-fg">Cuenta de Claude</span>
-            <span className="text-[11px] text-dim">
-              Con tu suscripción (Pro, Max, Team o Enterprise). El inicio de sesión lo hace Claude Code.
-            </span>
-          </span>
+        <div className="flex items-center gap-2.5 rounded-md border border-line px-3 py-2.5">
+          <ProviderLogo provider="claude" size={22} />
+          <span className="text-[13px] text-fg">Cuenta de Claude</span>
+          <HelpTip label="Más información: cuenta de Claude">
+            Con tu suscripción (Pro, Max, Team o Enterprise). El inicio de sesión lo hace Claude Code.{'\n'}Las skills,
+            el <code>CLAUDE.md</code> y los ajustes de cada repositorio valen para todas las cuentas que trabajen en él.
+          </HelpTip>
         </div>
         <div className="flex flex-col gap-1.5">
-          <label htmlFor={nameId} className="text-muted">
-            Nombre de la cuenta <span className="text-dim">(obligatorio)</span>
-          </label>
+          <span className="flex items-center gap-1.5">
+            <label htmlFor={nameId} className="text-muted">
+              Nombre de la cuenta <span className="text-dim">(obligatorio)</span>
+            </label>
+            <HelpTip label="Más información: nombre de la cuenta">
+              Solo para ti: es lo que verás en el chip de cada agente y abajo a la izquierda.
+            </HelpTip>
+          </span>
           <span className="flex max-w-[380px] items-center gap-2.5">
             <input
               id={nameId}
@@ -297,20 +303,12 @@ export function AccountWizard({
             />
             <AccountChip name={displayName} />
           </span>
-          {nameError ? (
+          {nameError && (
             <span role="alert" className="text-[11px] text-danger">
               {nameError}
             </span>
-          ) : (
-            <span className="text-[11px] text-dim">
-              Solo para ti: es lo que verás en el chip de cada agente y abajo a la izquierda.
-            </span>
           )}
         </div>
-        <p className="mt-2 text-[11px] leading-snug text-dim">
-          Las skills, el <code>CLAUDE.md</code> y los ajustes de cada repositorio valen para todas las cuentas que
-          trabajen en él.
-        </p>
       </>
     )
     footer = (
@@ -333,9 +331,12 @@ export function AccountWizard({
           : 'en curso'
     body = (
       <>
-        <p className="leading-relaxed text-muted">
-          Orquesta abre el inicio de sesión del propio <code>claude</code> en una terminal, con la carpeta de
-          configuración de esta cuenta. Tú terminas en el navegador, como siempre.
+        <p className="flex items-center gap-1.5 text-muted">
+          Inicia sesión en la terminal y termina en el navegador, como siempre.
+          <HelpTip label="Más información: inicio de sesión">
+            Orquesta abre el inicio de sesión del propio <code>claude</code> en una terminal, con la carpeta de
+            configuración de esta cuenta. Tú terminas en el navegador, como siempre.
+          </HelpTip>
         </p>
         <dl className="grid grid-cols-[max-content_1fr] items-center gap-x-3.5 gap-y-1 rounded-md bg-raised px-3 py-2">
           <dt className="text-dim">Cuenta</dt>
@@ -385,9 +386,9 @@ export function AccountWizard({
                 >
                   Abrir en el navegador
                 </button>
-                <span className="min-w-0 truncate text-dim select-text" title={loginUrl}>
-                  {new URL(loginUrl).host}
-                </span>
+                <Tooltip content={loginUrl}>
+                  <span className="min-w-0 truncate text-dim select-text">{new URL(loginUrl).host}</span>
+                </Tooltip>
               </span>
             ) : (
               <span className="text-dim">Esperando la dirección de inicio de sesión…</span>
@@ -408,16 +409,13 @@ export function AccountWizard({
           </Notice>
         )}
         {failure && <Notice tone="error">{failure}</Notice>}
-        <Notice>
-          <span className="flex items-start gap-2">
-            <LockIcon className="mt-0.5 size-3 shrink-0" />
-            <span>
-              <span className="text-fg">Orquesta no ve tu contraseña: el inicio de sesión lo hace Claude Code. </span>
-              Las credenciales se quedan en la carpeta de la cuenta, en{' '}
-              {remote ? `«${machineName}»` : 'este equipo'}.
-            </span>
-          </span>
-        </Notice>
+        <p className="flex items-center gap-2 text-muted">
+          <LockIcon className="size-3 shrink-0" />
+          <span className="min-w-0">Orquesta no ve tu contraseña: el inicio de sesión lo hace Claude Code.</span>
+          <HelpTip label="Más información: credenciales">
+            Las credenciales se quedan en la carpeta de la cuenta, en {remote ? `«${machineName}»` : 'este equipo'}.
+          </HelpTip>
+        </p>
       </>
     )
     const mainLabel =
@@ -454,14 +452,21 @@ export function AccountWizard({
     body = (
       <>
         <div className="flex items-center gap-4">
-          <span className="relative flex">
-            <ClaudeLogo size={46} />
+          <span className="relative flex size-[46px] items-center justify-center rounded-full bg-raised">
+            <ProviderLogo provider="claude" size={26} />
             <span className="absolute -right-1 -bottom-1 flex size-[18px] items-center justify-center rounded-full border-2 border-panel bg-status-done text-bg">
               <CheckIcon className="size-2.5" />
             </span>
           </span>
           <span className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className="text-[11px] text-dim">{adding ? 'Cuenta añadida' : 'Sesión iniciada de nuevo'}</span>
+            <span className="flex items-center gap-1.5 text-[11px] text-dim">
+              {adding ? 'Cuenta añadida' : 'Sesión iniciada de nuevo'}
+              <HelpTip label="Más información: dónde usarla">
+                Ya aparece en Ajustes → Cuentas y abajo a la izquierda. Para que un agente la use, elígela en «Nuevo
+                agente con opciones…» o ponla por defecto en un repositorio (sus Ajustes) o en un space (su ⋯ en la
+                columna izquierda).
+              </HelpTip>
+            </span>
             <span className="flex items-center gap-2 text-[13px]">
               <AccountChip name={displayName} />
               <span className="text-[11px] text-dim">cuenta de Claude</span>
@@ -489,11 +494,6 @@ export function AccountWizard({
           </label>
         )}
         {failure && <Notice tone="error">{failure}</Notice>}
-        <p className="text-[11px] leading-snug text-dim">
-          Ya aparece en Ajustes → Cuentas y abajo a la izquierda. Para que un agente la use, elígela en «Nuevo agente
-          con opciones…» o ponla por defecto en un repositorio (sus Ajustes) o en un space (su ⋯ en la columna
-          izquierda).
-        </p>
       </>
     )
     footer = (
@@ -535,12 +535,14 @@ export function AccountWizard({
               Paso {stepIndex + 1} de {steps.length} · {steps[stepIndex]}
             </p>
           </div>
-          <button type="button" className={iconButton} aria-label="Cerrar" title="Cerrar (Esc)" onClick={onClose}>
-            <CloseIcon />
-          </button>
+          <Tooltip content="Cerrar (Esc)">
+            <button type="button" className={iconButton} aria-label="Cerrar" onClick={onClose}>
+              <CloseIcon />
+            </button>
+          </Tooltip>
         </div>
         <Steps steps={steps} current={stepIndex} />
-        <div className="flex min-h-[260px] flex-col gap-3.5 overflow-y-auto px-4 py-4">{body}</div>
+        <div className="flex min-h-[200px] flex-col gap-3.5 overflow-y-auto px-4 py-4">{body}</div>
         <div className="flex items-center gap-2 border-t border-line px-4 py-2.5">{footer}</div>
       </div>
     </div>,

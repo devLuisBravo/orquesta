@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import type { MachineInfo, PairedDevice } from '@shared/types'
 import { errorMessage, machineApi } from '@renderer/lib/api'
 import { orderMachines } from '@renderer/lib/machines'
+import { machineTone } from '@renderer/lib/machineIcons'
 import {
   DEVICES_EMPTY_REMOTE_TEXT,
-  devicesHelpText,
   devicesOfflineText,
   isMachineDown,
   isViewerDevice,
@@ -12,11 +12,12 @@ import {
   revokeConfirmText,
   revokeSelfTitle
 } from '@renderer/lib/remoteMachines'
-import { DEVICES_EMPTY_TEXT, deviceDetailText, sortDevices } from '@renderer/lib/thisMachine'
+import { deviceDetailText, sortDevices } from '@renderer/lib/thisMachine'
 import { useStore } from '@renderer/state/store'
 import { GlobeIcon, MonitorIcon } from '../icons'
-import { MachineKindIcon } from '../MachineBadge'
-import { buttonClass, Card, Notice } from '../settings/ui'
+import { buttonClass, Notice } from '../settings/ui'
+import { MachineIcon } from '../ui/MachineIcon'
+import { Tooltip } from '../ui/Tooltip'
 
 const SCOPE_FULL_HELP = 'Todo: lanzar y cerrar agentes, escribir en sus terminales y cambiar ajustes.'
 
@@ -134,38 +135,38 @@ function DeviceRow({
 
   return (
     <li className="border-b border-line last:border-b-0">
-      <div className="grid grid-cols-[24px_1fr_auto_auto] items-center gap-x-4 px-2 py-2.5">
-        <Icon className="size-4 text-muted" />
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-fg">{device.name}</span>
-            {self && (
-              <span className="shrink-0 rounded-md border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[10px] text-accent">
-                este equipo
-              </span>
-            )}
-          </span>
-          <span className="truncate text-[11px] text-dim select-text">{deviceDetailText(device, now)}</span>
-        </div>
-        <span
-          className="rounded-md border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[10.5px] text-accent"
-          title={SCOPE_FULL_HELP}
-        >
-          Todo
+      <div className="grid grid-cols-[16px_minmax(0,1fr)_auto_auto] items-center gap-x-3 py-1.5">
+        <Icon className="size-3.5 text-muted" />
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className="shrink-0 text-fg">{device.name}</span>
+          {self && (
+            <span className="shrink-0 rounded-full border border-line bg-raised px-1.5 py-px text-[10.5px] text-muted">
+              este equipo
+            </span>
+          )}
+          <span className="min-w-0 truncate text-[11px] text-dim select-text">{deviceDetailText(device, now)}</span>
         </span>
-        <button
-          type="button"
-          className={buttonClass.danger}
-          title={self ? revokeSelfTitle(machine.name) : REVOKE_TITLE}
-          aria-label={`Revocar ${device.name}`}
-          disabled={confirming || revoking || self || down}
-          onClick={() => setConfirming(true)}
-        >
-          Revocar
-        </button>
+        <Tooltip content={SCOPE_FULL_HELP}>
+          <span tabIndex={0} className="rounded-md border border-line px-1.5 py-px text-[10.5px] text-muted">
+            Todo
+          </span>
+        </Tooltip>
+        <Tooltip content={self ? revokeSelfTitle(machine.name) : REVOKE_TITLE}>
+          <span className="flex">
+            <button
+              type="button"
+              className={`${buttonClass.danger} px-2.5 py-1`}
+              aria-label={`Revocar ${device.name}`}
+              disabled={confirming || revoking || self || down}
+              onClick={() => setConfirming(true)}
+            >
+              Revocar
+            </button>
+          </span>
+        </Tooltip>
       </div>
       {confirming && (
-        <div role="alert" className="mx-2 mb-2.5 flex flex-wrap items-center gap-2.5 rounded-md bg-danger/7 px-3 py-2">
+        <div role="alert" className="mb-2 flex flex-wrap items-center gap-2.5 rounded-md bg-danger/7 px-3 py-2">
           <span className="flex-1 text-fg">{revokeConfirmText(device.name, machine)}</span>
           <button type="button" className={buttonClass.danger} disabled={revoking} onClick={() => void revoke()}>
             {revoking ? 'Revocando…' : 'Revocar'}
@@ -207,7 +208,7 @@ function MachinePicker({
               checked ? 'bg-accent/15 text-accent' : 'text-muted hover:bg-hover hover:text-fg'
             } ${isMachineDown(m) ? 'opacity-60' : ''}`}
           >
-            <MachineKindIcon kind={m.kind} className="size-3" />
+            <MachineIcon icon={m.icon} tone={machineTone(m)} size={12} />
             <span className="max-w-40 truncate">{m.name}</span>
             {count !== undefined && <span className="text-dim tabular-nums">{count}</span>}
           </button>
@@ -218,10 +219,11 @@ function MachinePicker({
 }
 
 /**
- * «Dispositivos emparejados»: quién puede conectarse a cada máquina (con un selector si hay más de una) y revocarlo.
- * Los de una remota van por su anfitrión; sin conexión, la lista de la última vez, atenuada y sin cambios.
+ * Dispositivos emparejados (fila «Dispositivos» de «Este equipo»): quién puede conectarse a cada máquina (con un
+ * selector si hay más de una) y revocarlo. Los de una remota van por su anfitrión; sin conexión, la lista de la última
+ * vez, atenuada y sin cambios.
  */
-export function PairedDevicesCard(): React.JSX.Element {
+export function PairedDevices(): React.JSX.Element {
   const machines = useMachines()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [tick, setTick] = useState(() => Date.now())
@@ -250,7 +252,7 @@ export function PairedDevicesCard(): React.JSX.Element {
   const down = machine ? isMachineDown(machine) : false
 
   return (
-    <Card title="Dispositivos emparejados" help={devicesHelpText(machines.length)}>
+    <div className="flex min-w-0 flex-1 flex-col gap-2">
       {machines.length > 1 && machine && (
         <MachinePicker machines={machines} selectedId={machine.machineId} counts={lists} onSelect={setSelectedId} />
       )}
@@ -263,11 +265,9 @@ export function PairedDevicesCard(): React.JSX.Element {
       {!machine ? null : devices === null ? (
         !error && !down && <span className="text-dim">Cargando…</span>
       ) : devices.length === 0 ? (
-        <span className={`text-dim ${down ? 'opacity-55' : ''}`}>
-          {machine.isLocal ? DEVICES_EMPTY_TEXT : DEVICES_EMPTY_REMOTE_TEXT}
-        </span>
+        <span className={`text-muted ${down ? 'opacity-55' : ''}`}>{DEVICES_EMPTY_REMOTE_TEXT}</span>
       ) : (
-        <ul aria-label="Dispositivos emparejados" className={`-my-2 flex flex-col ${down ? 'opacity-55' : ''}`}>
+        <ul aria-label="Dispositivos emparejados" className={`-mt-1 flex flex-col ${down ? 'opacity-55' : ''}`}>
           {sortDevices(devices).map((device) => (
             <DeviceRow
               key={device.id}
@@ -279,6 +279,6 @@ export function PairedDevicesCard(): React.JSX.Element {
           ))}
         </ul>
       )}
-    </Card>
+    </div>
   )
 }

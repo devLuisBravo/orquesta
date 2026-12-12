@@ -1,95 +1,55 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MachineInfo } from '@shared/types'
 import { errorMessage, getApi } from '@renderer/lib/api'
-import { agentColorVar } from '@renderer/lib/agentColors'
 import { useNow } from '@renderer/lib/clock'
+import { machineStatusText, machineTone } from '@renderer/lib/machineIcons'
 import { orderMachines, type MachineSpace } from '@renderer/lib/machines'
 import {
   ADDRESS_TITLE,
-  canDisconnect,
-  canReconnect,
-  DISCONNECT_TITLE,
   isMachineDown,
-  machinesCountText,
   machineStatusLine,
+  machineSummaryText,
   machineSystemText,
-  machineVersionsText,
   needsRepair,
   openAgentsCount,
   openAgentsText,
-  reconnectTitle,
   removeConfirmText,
-  removeTitle,
   renamedMachineName,
-  renameTitle,
-  spaceChipTitle,
   toggleHiddenSpace,
-  VERSIONS_TITLE,
-  type MachineDot
+  wizardVersionsText
 } from '@renderer/lib/remoteMachines'
 import { removeMachine, setHiddenSpaces } from '@renderer/state/remoteMachines'
 import { useStore } from '@renderer/state/store'
-import { CheckIcon, FolderIcon, PencilIcon, RestartIcon, TrashIcon, UnplugIcon } from '../icons'
-import { MachineKindIcon } from '../MachineBadge'
-import { buttonClass, Card, iconButton, smallButton } from '../settings/ui'
+import { Block } from '../appSettings/parts'
+import { CheckIcon, DotsIcon } from '../icons'
+import { buttonClass, iconButton, smallButton } from '../settings/ui'
+import { MachineIcon } from '../ui/MachineIcon'
+import { Tooltip } from '../ui/Tooltip'
+import { MachineIconPicker } from './MachineIconPicker'
+import { MachineMenu } from './MachineMenu'
 import { MachineNameInput } from './MachineNameField'
 
-const ROW_GRID = 'grid grid-cols-[36px_1.3fr_1.3fr_.9fr_96px] gap-x-4'
+/** Columnas de una fila: icono, nombre, dirección, resumen y «⋯». */
+const ROW_GRID = 'grid grid-cols-[28px_minmax(0,1.2fr)_minmax(0,1fr)_auto_24px] items-center gap-x-3'
 
-/** Punto de 8 px del estado: conectada, conectando (sin pulso), sin conexión (aro) o algo que arreglar. */
-function StatusDot({ dot }: { dot: MachineDot }): React.JSX.Element {
-  const cls =
-    dot === 'online'
-      ? 'bg-status-done'
-      : dot === 'connecting'
-        ? 'bg-status-working'
-        : dot === 'warn'
-          ? 'bg-warn'
-          : 'border-[1.5px] border-dim'
-  return <span aria-hidden="true" className={`inline-block size-2 shrink-0 rounded-full ${cls}`} />
-}
-
-/** Icono del tipo en su cuadro: servidor verde azulado, sobremesa acento y portátil apagado. */
-function KindBadge({ machine }: { machine: MachineInfo }): React.JSX.Element {
-  const kind = machine.kind ?? 'desktop'
-  const color = kind === 'server' ? undefined : kind === 'desktop' ? 'text-accent' : 'text-muted'
+/** Píldora gris «Este equipo» (la máquina de esta ventana). */
+export function ThisMachinePill(): React.JSX.Element {
   return (
-    <span
-      className={`flex size-9 items-center justify-center rounded-md bg-raised ${color ?? ''}`}
-      style={kind === 'server' ? { color: agentColorVar('teal') } : undefined}
-    >
-      <MachineKindIcon kind={machine.kind} className="size-5" />
+    <span className="shrink-0 rounded-full border border-line bg-raised px-1.5 py-px text-[10.5px] text-muted">
+      Este equipo
     </span>
   )
 }
 
-/**
- * El nombre: doble clic (o el lápiz) lo edita; Enter o salir del campo guarda (vacío no), Esc lo deja como estaba.
- * También el de este equipo (lo guarda su anfitrión).
- */
-function NameField({
-  machine,
-  editing,
-  onEdit,
-  onDone
-}: {
-  machine: MachineInfo
-  editing: boolean
-  onEdit(): void
-  onDone(name: string | null): void
-}): React.JSX.Element {
-  if (!editing) {
-    return (
-      <span className="truncate text-[13px] text-fg" onDoubleClick={onEdit} title={machine.name}>
-        {machine.name}
-      </span>
-    )
-  }
-  return <MachineNameInput name={machine.name} onDone={onDone} />
+/** Tooltip del resumen: cada space con su ruta (y si está oculto en la columna) y los agentes abiertos. */
+function summaryTooltip(spaces: readonly MachineSpace[], hidden: readonly string[], agents: string): string {
+  const lines = spaces.map((s) => `${s.name} · ${s.path}${hidden.includes(s.id) ? ' (oculto en la columna)' : ''}`)
+  return [...lines, agents].join('\n')
 }
 
 function MachineRow({
   machine,
+  address,
   spaces,
   openAgents,
   now,
@@ -97,6 +57,8 @@ function MachineRow({
   onRepair
 }: {
   machine: MachineInfo
+  /** Dirección en Tailscale: la guardada de una remota; la de este equipo, si Tailscale está en marcha. */
+  address: string | null
   spaces: MachineSpace[]
   openAgents: number
   now: number
@@ -107,14 +69,21 @@ function MachineRow({
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [menu, setMenu] = useState(false)
+  const [picker, setPicker] = useState<{ returnFocus: HTMLElement | null } | null>(null)
   const rowRef = useRef<HTMLLIElement>(null)
+  // El icono y el «⋯», para anclar el selector y el menú (en estado: se leen al pintar).
+  const [iconButtonEl, setIconButtonEl] = useState<HTMLButtonElement | null>(null)
+  const [menuButtonEl, setMenuButtonEl] = useState<HTMLButtonElement | null>(null)
   const status = machineStatusLine(machine, now)
   const down = isMachineDown(machine)
   const live = machine.isLocal || machine.status === 'online'
   const hidden = machine.remote?.hiddenSpaces ?? []
-  const system = machineSystemText(machine)
-  const versions = machineVersionsText(machine)
+  const about = [machineSystemText(machine), wizardVersionsText(machine)].filter(Boolean).join('\n')
   const warnMessage = status.dot === 'warn' ? (machine.remote?.message ?? null) : null
+  // El estado va en el tooltip del icono (y, sin conexión, que lo que se ve es la última foto).
+  const statusTip = `${machineStatusText(machine, now)}${down ? '\nSe ve la última foto, atenuada.' : ''}`
+  const dim = down ? 'opacity-50' : ''
 
   // La fila recién conectada, a la vista.
   useEffect(() => {
@@ -141,143 +110,77 @@ function MachineRow({
     void run(() => (machine.isLocal ? api.thisMachine.rename(next) : api.machines.rename(machine.machineId, next)))
   }
 
-  const dim = down ? 'opacity-50' : ''
-
   return (
     <li ref={rowRef} className="border-b border-line last:border-b-0" aria-label={machine.name}>
-      <div className={`${ROW_GRID} items-start px-2 py-3`}>
-        <span className={dim}>
-          <KindBadge machine={machine} />
-        </span>
+      <div className={`${ROW_GRID} px-2 py-2`}>
+        <Tooltip content={statusTip}>
+          <button
+            ref={setIconButtonEl}
+            type="button"
+            aria-label={`Cambiar el icono de ${machine.name}`}
+            aria-haspopup="dialog"
+            aria-expanded={picker !== null}
+            className="flex size-7 items-center justify-center rounded-md hover:bg-hover aria-expanded:bg-hover"
+            onClick={() => setPicker((open) => (open ? null : { returnFocus: null }))}
+          >
+            <MachineIcon icon={machine.icon} tone={machineTone(machine)} size={16} />
+          </button>
+        </Tooltip>
 
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className={`flex min-w-0 items-center gap-2 ${dim}`}>
-            <NameField
-              key={editing ? 'editing' : 'name'}
-              machine={machine}
-              editing={editing}
-              onEdit={() => setEditing(true)}
-              onDone={rename}
-            />
-            {machine.isLocal && (
-              <span className="shrink-0 rounded-md border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[10px] text-accent">
-                Este equipo
+        <span className="flex min-w-0 items-center gap-2">
+          {editing ? (
+            <MachineNameInput name={machine.name} onDone={rename} />
+          ) : (
+            <Tooltip content={about || null}>
+              <span
+                className={`min-w-0 truncate text-[13px] font-medium text-fg ${dim}`}
+                onDoubleClick={() => setEditing(true)}
+              >
+                {machine.name}
               </span>
-            )}
-          </span>
-          {system && <span className={`truncate text-[11px] text-muted ${dim}`}>{system}</span>}
-          {versions && (
-            <span className={`text-[11px] text-dim ${dim}`} title={VERSIONS_TITLE}>
-              {versions}
-            </span>
+            </Tooltip>
           )}
-        </div>
-
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="flex items-center gap-2">
-            <StatusDot dot={status.dot} />
-            <span className={status.dot === 'off' ? 'text-muted' : status.dot === 'warn' ? 'text-warn' : 'text-fg'}>
+          {machine.isLocal ? (
+            <ThisMachinePill />
+          ) : (
+            <span className="sr-only" data-machine-status>
               {status.text}
             </span>
+          )}
+        </span>
+
+        {address ? (
+          <Tooltip content={ADDRESS_TITLE}>
+            <span className={`min-w-0 truncate font-mono text-[11px] text-muted select-text ${dim}`}>{address}</span>
+          </Tooltip>
+        ) : (
+          <span />
+        )}
+
+        <Tooltip content={summaryTooltip(spaces, hidden, openAgentsText(openAgents, live))} maxWidth={420}>
+          <span tabIndex={0} className={`text-[11px] whitespace-nowrap text-muted ${dim}`} data-machine-summary>
+            {machineSummaryText(spaces.length, openAgents, live)}
           </span>
-          <span className="truncate text-[11px] text-dim">{status.sub}</span>
-          {machine.remote && (
-            <span className={`truncate font-mono text-[11px] text-dim select-text ${dim}`} title={ADDRESS_TITLE}>
-              {machine.remote.address}
-            </span>
-          )}
-        </div>
+        </Tooltip>
 
-        <div className={`flex min-w-0 flex-col gap-1 ${dim}`}>
-          {spaces.length === 0 ? (
-            <span className="text-[11px] text-dim">Sin spaces todavía</span>
-          ) : (
-            <ul aria-label={`Spaces de ${machine.name}`} className="flex flex-wrap gap-1">
-              {spaces.map((space) => {
-                const isHidden = hidden.includes(space.id)
-                const chip = `flex max-w-full items-center gap-1 rounded-md border border-line px-1.5 py-0.5 text-[11px] ${
-                  isHidden ? 'text-dim line-through' : 'text-muted'
-                }`
-                return (
-                  <li key={space.id} className="min-w-0">
-                    {machine.isLocal ? (
-                      <span className={chip} title={space.path}>
-                        <FolderIcon className="size-3 shrink-0" />
-                        <span className="truncate">{space.name}</span>
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        className={`${chip} hover:bg-hover hover:text-fg disabled:cursor-default disabled:hover:bg-transparent`}
-                        aria-pressed={!isHidden}
-                        title={spaceChipTitle(space.path, isHidden)}
-                        disabled={busy || !live}
-                        onClick={() =>
-                          void run(() => setHiddenSpaces(machine.machineId, toggleHiddenSpace(hidden, space.id)))
-                        }
-                      >
-                        <FolderIcon className="size-3 shrink-0" />
-                        <span className="truncate">{space.name}</span>
-                      </button>
-                    )}
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-          <span className="text-[11px] text-dim">{openAgentsText(openAgents, live)}</span>
-        </div>
-
-        <div className="flex items-center justify-end">
+        <Tooltip content="Más acciones">
           <button
+            ref={setMenuButtonEl}
             type="button"
-            className={iconButton}
-            title={renameTitle(machine.name)}
-            aria-label={renameTitle(machine.name)}
-            disabled={busy || editing}
-            onClick={() => setEditing(true)}
+            className={`${iconButton} aria-expanded:bg-hover aria-expanded:text-fg`}
+            aria-label={`Más acciones de ${machine.name}`}
+            aria-haspopup="menu"
+            aria-expanded={menu}
+            disabled={busy && !menu}
+            onClick={() => setMenu((open) => !open)}
           >
-            <PencilIcon className="size-[13px]" />
+            <DotsIcon className="size-3.5" />
           </button>
-          {!machine.isLocal && (
-            <>
-              <button
-                type="button"
-                className={iconButton}
-                title={reconnectTitle(machine.name)}
-                aria-label={reconnectTitle(machine.name)}
-                disabled={busy || !canReconnect(machine)}
-                onClick={() => void run(() => getApi().machines.reconnect(machine.machineId))}
-              >
-                <RestartIcon className="size-[13px]" />
-              </button>
-              <button
-                type="button"
-                className={iconButton}
-                title={DISCONNECT_TITLE}
-                aria-label={`Desconectar ${machine.name}`}
-                disabled={busy || !canDisconnect(machine)}
-                onClick={() => void run(() => getApi().machines.disconnect(machine.machineId))}
-              >
-                <UnplugIcon className="size-[13px]" />
-              </button>
-              <button
-                type="button"
-                className={`${iconButton} hover:text-danger`}
-                title={removeTitle(machine.name)}
-                aria-label={removeTitle(machine.name)}
-                disabled={busy || confirming}
-                onClick={() => setConfirming(true)}
-              >
-                <TrashIcon className="size-[13px]" />
-              </button>
-            </>
-          )}
-        </div>
+        </Tooltip>
       </div>
 
       {(warnMessage || needsRepair(machine)) && (
-        <div className="mx-2 mb-2.5 flex flex-wrap items-center gap-2.5 text-[11px]">
+        <div className="mb-2 ml-[48px] mr-2 flex flex-wrap items-center gap-2.5 text-[11px]">
           {warnMessage && <span className="min-w-0 flex-1 text-warn select-text">{warnMessage}</span>}
           {needsRepair(machine) && (
             <button type="button" className={smallButton} disabled={busy} onClick={() => onRepair(machine)}>
@@ -288,7 +191,7 @@ function MachineRow({
       )}
 
       {error && (
-        <p role="alert" className="mx-2 mb-2.5 text-[11px] text-danger select-text">
+        <p role="alert" className="mb-2 ml-[48px] mr-2 text-[11px] text-danger select-text">
           {error}
         </p>
       )}
@@ -314,29 +217,52 @@ function MachineRow({
           </button>
         </div>
       )}
+
+      {menu && menuButtonEl && (
+        <MachineMenu
+          machine={machine}
+          spaces={spaces}
+          hidden={hidden}
+          live={live && !busy}
+          anchor={menuButtonEl}
+          onClose={() => setMenu(false)}
+          actions={{
+            changeIcon: () => setPicker({ returnFocus: menuButtonEl }),
+            rename: () => setEditing(true),
+            repair: () => onRepair(machine),
+            reconnect: () => void run(() => getApi().machines.reconnect(machine.machineId)),
+            disconnect: () => void run(() => getApi().machines.disconnect(machine.machineId)),
+            remove: () => setConfirming(true),
+            toggleSpace: (spaceId) =>
+              void run(() => setHiddenSpaces(machine.machineId, toggleHiddenSpace(hidden, spaceId)))
+          }}
+        />
+      )}
+      {picker && iconButtonEl && (
+        <MachineIconPicker
+          machine={machine}
+          anchor={iconButtonEl}
+          returnFocus={picker.returnFocus}
+          onClose={() => setPicker(null)}
+        />
+      )}
     </li>
   )
 }
 
-function LegendItem({ dot, children }: { dot: MachineDot; children: React.ReactNode }): React.JSX.Element {
-  return (
-    <span className="flex items-center gap-1.5">
-      <StatusDot dot={dot} />
-      {children}
-    </span>
-  )
-}
-
 /**
- * «Tus máquinas»: este equipo y las emparejadas, con su estado, dirección, versiones, spaces y agentes abiertos, y
- * las acciones (renombrar, también este equipo; de las remotas, además, reconectar, desconectar y quitar). `connected`: la recién conectada (se
- * lleva a la vista y se avisa encima).
+ * «Tus máquinas»: una fila por máquina (este equipo y las emparejadas) con su icono del color de la conexión (el
+ * estado, en su tooltip), nombre, dirección y resumen; el icono abre el selector de icono y el «⋯», el resto de
+ * acciones. `connected`: la recién conectada (se lleva a la vista y se avisa encima). `localAddress`: el nombre
+ * MagicDNS de este equipo.
  */
 export function YourMachinesCard({
   connected,
+  localAddress,
   onRepair
 }: {
   connected: { machineId: string; text: string } | null
+  localAddress: string | null
   onRepair(machine: MachineInfo): void
 }): React.JSX.Element {
   const machines = useStore((s) => s.machines)
@@ -346,7 +272,7 @@ export function YourMachinesCard({
   const ordered = orderMachines(machines)
 
   return (
-    <Card title="Tus máquinas" help={machinesCountText(ordered.length)}>
+    <Block title="Tus máquinas">
       {connected && (
         <p role="status" className="flex items-center gap-2 text-fg">
           <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-status-done/20 text-status-done">
@@ -358,34 +284,21 @@ export function YourMachinesCard({
       {ordered.length === 0 ? (
         <span className="text-dim">Cargando…</span>
       ) : (
-        <div className="-my-2 flex flex-col">
-          <div aria-hidden="true" className={`${ROW_GRID} border-b border-line px-2 pb-1.5 text-[11px] text-dim`}>
-            <span />
-            <span>Máquina</span>
-            <span>Estado y dirección</span>
-            <span>Spaces</span>
-            <span />
-          </div>
-          <ul aria-label="Tus máquinas" className="flex flex-col">
-            {ordered.map((machine) => (
-              <MachineRow
-                key={machine.machineId}
-                machine={machine}
-                spaces={spaces.filter((s) => s.machineId === machine.machineId)}
-                openAgents={openAgentsCount(agents, machine.machineId)}
-                now={now}
-                highlighted={connected?.machineId === machine.machineId}
-                onRepair={onRepair}
-              />
-            ))}
-          </ul>
-        </div>
+        <ul aria-label="Tus máquinas" className="-mx-2 -my-2 flex flex-col">
+          {ordered.map((machine) => (
+            <MachineRow
+              key={machine.machineId}
+              machine={machine}
+              address={machine.remote?.address ?? (machine.isLocal ? localAddress : null)}
+              spaces={spaces.filter((s) => s.machineId === machine.machineId)}
+              openAgents={openAgentsCount(agents, machine.machineId)}
+              now={now}
+              highlighted={connected?.machineId === machine.machineId}
+              onRepair={onRepair}
+            />
+          ))}
+        </ul>
       )}
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-dim">
-        <LegendItem dot="online">Conectada</LegendItem>
-        <LegendItem dot="connecting">Conectando</LegendItem>
-        <LegendItem dot="off">Sin conexión: se ve la última foto, atenuada</LegendItem>
-      </div>
-    </Card>
+    </Block>
   )
 }

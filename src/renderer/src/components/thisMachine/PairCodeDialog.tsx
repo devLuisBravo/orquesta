@@ -11,6 +11,7 @@ import {
 import { CheckIcon, CloseIcon, CopyIcon, RestartIcon } from '../icons'
 import { useDialogFocus } from '../dialogs/useDialogFocus'
 import { buttonClass, iconButton, Notice, smallButton } from '../settings/ui'
+import { Tooltip } from '../ui/Tooltip'
 
 type View =
   | { kind: 'loading' }
@@ -146,7 +147,7 @@ export function PairCodeDialog({ onClose }: { onClose(): void }): React.JSX.Elem
   let body: React.ReactNode
   let footer: React.ReactNode
   const help = (
-    <p className="text-[11px] leading-snug text-dim">En el otro ordenador: Ajustes → Máquinas → Conectar una máquina.</p>
+    <p className="text-[11px] leading-snug text-dim">En el otro ordenador: Ajustes → Máquinas → Conectar máquina.</p>
   )
   const cancelButton = (
     <button type="button" className={buttonClass.ghost} onClick={() => void cancel()}>
@@ -279,15 +280,16 @@ export function PairCodeDialog({ onClose }: { onClose(): void }): React.JSX.Elem
           <h2 id={titleId} className="flex-1 truncate text-[13px] font-medium tracking-wide text-fg">
             Código para emparejar
           </h2>
-          <button
-            type="button"
-            className={iconButton}
-            aria-label={view.kind === 'paired' ? 'Cerrar' : 'Cancelar y cerrar'}
-            title="Cerrar (Esc)"
-            onClick={() => void cancel()}
-          >
-            <CloseIcon />
-          </button>
+          <Tooltip content="Cerrar (Esc)">
+            <button
+              type="button"
+              className={iconButton}
+              aria-label={view.kind === 'paired' ? 'Cerrar' : 'Cancelar y cerrar'}
+              onClick={() => void cancel()}
+            >
+              <CloseIcon />
+            </button>
+          </Tooltip>
         </div>
         <div className="flex min-h-[120px] flex-col gap-2.5 overflow-y-auto px-4 py-4">{body}</div>
         <div className="flex items-center gap-2 border-t border-line px-4 py-2.5">{footer}</div>

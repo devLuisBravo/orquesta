@@ -2,18 +2,21 @@ import { getApi } from '@renderer/lib/api'
 import { TAILSCALE_DOWNLOAD_URL, tailscaleLine } from '@renderer/lib/thisMachine'
 import { CheckIcon } from '../icons'
 import { smallButton } from '../settings/ui'
+import { HelpTip } from '../ui/Tooltip'
 import type { TailscaleState } from './useTailscale'
 
 /**
  * Estado de Tailscale en una línea: círculo verde con check si está en marcha; si no, qué le falta y, al lado,
- * «Descargar Tailscale ↗», «Iniciar sesión» o «Comprobar de nuevo».
+ * «Descargar Tailscale ↗», «Iniciar sesión» o «Comprobar de nuevo». `tip`: un «?» con qué es Tailscale.
  */
 export function TailscaleStatusLine({
   tailscale,
-  variant = 'settings'
+  variant = 'settings',
+  tip
 }: {
   tailscale: TailscaleState
   variant?: 'settings' | 'welcome'
+  tip?: React.ReactNode
 }): React.JSX.Element {
   const line = tailscaleLine(tailscale.result, variant)
   const note = tailscale.loginNote
@@ -40,6 +43,7 @@ export function TailscaleStatusLine({
         >
           {line.text}
         </span>
+        {tip && <HelpTip label="Más información: Tailscale">{tip}</HelpTip>}
         {line.action === 'download' && (
           <button
             type="button"

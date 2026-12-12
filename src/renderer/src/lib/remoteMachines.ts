@@ -117,7 +117,6 @@ export function removeTitle(name: string): string {
   return `Quitar ${name} de la lista`
 }
 
-export const VERSIONS_TITLE = 'Versiones de Orquesta y de Claude Code en esta máquina'
 export const ADDRESS_TITLE = 'Dirección en tu red de Tailscale'
 
 /** Title de un space en «Tus máquinas» (clic para ocultarlo o mostrarlo en la columna izquierda). */
@@ -139,15 +138,18 @@ export function removeConfirmText(name: string): string {
   )
 }
 
-export function machinesCountText(count: number): string {
-  return count === 1 ? '1 en total' : `${count} en total`
-}
-
 /** «2 agentes abiertos», «1 agente abierto», «Ningún agente abierto» o, sin conexión, «Sin datos en vivo». */
 export function openAgentsText(count: number, live: boolean): string {
   if (!live) return 'Sin datos en vivo'
   if (count === 0) return 'Ningún agente abierto'
   return count === 1 ? '1 agente abierto' : `${count} agentes abiertos`
+}
+
+/** Resumen de una fila: «2 spaces · 6 agentes»; sin conexión, «1 space · sin datos en vivo». */
+export function machineSummaryText(spaces: number, agents: number, live: boolean): string {
+  const spacesText = spaces === 1 ? '1 space' : `${spaces} spaces`
+  const agentsText = !live ? 'sin datos en vivo' : agents === 1 ? '1 agente' : `${agents} agentes`
+  return `${spacesText} · ${agentsText}`
 }
 
 // ── Asistente «Conectar una máquina» ──────────────────────────────────────────────────────────────────────

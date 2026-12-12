@@ -20,13 +20,15 @@ import {
   wizardVersionsText,
   type WizardStep
 } from '@renderer/lib/remoteMachines'
+import { machineTone } from '@renderer/lib/machineIcons'
 import { TAILSCALE_DOWNLOAD_URL, tailscaleReady } from '@renderer/lib/thisMachine'
 import { setHiddenSpaces } from '@renderer/state/remoteMachines'
 import { useStore } from '@renderer/state/store'
-import { CheckIcon, CloseIcon, FolderIcon, MonitorIcon, NetworkIcon } from '../icons'
-import { MachineKindIcon } from '../MachineBadge'
+import { CheckIcon, CloseIcon, FolderIcon, MonitorIcon } from '../icons'
 import { useDialogFocus } from '../dialogs/useDialogFocus'
 import { buttonClass, iconButton, inputBase } from '../settings/ui'
+import { MachineIcon } from '../ui/MachineIcon'
+import { HelpTip, Tooltip } from '../ui/Tooltip'
 import { TailscaleStatusLine } from '../thisMachine/TailscaleStatusLine'
 import { useTailscale, type TailscaleState } from '../thisMachine/useTailscale'
 
@@ -89,7 +91,21 @@ function ChooseStep({
 
   return (
     <>
-      <p className="text-[13px] text-fg">¿A qué máquina te conectas?</p>
+      <p className="flex items-center gap-2 text-[13px] text-fg">
+        ¿A qué máquina te conectas?
+        <HelpTip label="Más información: qué necesita la otra máquina" maxWidth={340}>
+          La otra máquina debe tener Orquesta abierto, «Permitir conexiones por Tailscale» activado y estar en tu red de
+          Tailscale.{'\n'}En el otro equipo: Ajustes → Máquinas → Este equipo → «Mostrar código» (6 caracteres, caduca
+          en 5 minutos).
+        </HelpTip>
+        <button
+          type="button"
+          className="ml-auto text-[12px] text-accent hover:underline"
+          onClick={() => void getApi().shell.openExternal(TAILSCALE_DOWNLOAD_URL)}
+        >
+          ↗ Instalar Tailscale
+        </button>
+      </p>
       <div className="flex flex-col gap-1.5">
         <span className="text-muted">En tu red de Tailscale:</span>
         {!ready ? (
@@ -107,20 +123,25 @@ function ChooseStep({
               const taken = peer.connectedAs !== null
               return (
                 <li key={peer.id}>
-                  <button
-                    type="button"
-                    aria-pressed={selected}
-                    disabled={taken}
-                    title={peerTitle(peer)}
-                    onClick={() => onAddress(peer.address)}
-                    className={`flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] disabled:cursor-default disabled:opacity-50 ${
-                      selected ? 'border-accent bg-accent/15 text-accent' : 'border-line text-muted hover:bg-hover hover:text-fg'
-                    }`}
-                  >
-                    <MonitorIcon className="size-3" />
-                    {peer.hostName || peer.dnsName}
-                    {taken && <span className="text-dim">· ya conectada</span>}
-                  </button>
+                  <Tooltip content={peerTitle(peer)}>
+                    <span className="flex">
+                      <button
+                        type="button"
+                        aria-pressed={selected}
+                        disabled={taken}
+                        onClick={() => onAddress(peer.address)}
+                        className={`flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] disabled:cursor-default disabled:opacity-50 ${
+                          selected
+                            ? 'border-accent bg-accent/15 text-accent'
+                            : 'border-line text-muted hover:bg-hover hover:text-fg'
+                        }`}
+                      >
+                        <MonitorIcon className="size-3" />
+                        {peer.hostName || peer.dnsName}
+                        {taken && <span className="text-dim">· ya conectada</span>}
+                      </button>
+                    </span>
+                  </Tooltip>
                 </li>
               )
             })}
@@ -149,25 +170,6 @@ function ChooseStep({
           </span>
         )}
       </label>
-      <div className="flex gap-2.5 rounded-md border border-line border-l-2 border-l-accent/60 bg-raised/60 px-3.5 py-2.5 leading-relaxed text-muted">
-        <NetworkIcon className="mt-0.5 size-3.5 shrink-0 text-accent" />
-        <div className="flex flex-col gap-1">
-          <span>
-            La otra máquina debe tener Orquesta abierto, «Permitir conexiones por Tailscale» activado y estar en tu red
-            de Tailscale.{' '}
-            <button
-              type="button"
-              className="text-accent hover:underline"
-              onClick={() => void getApi().shell.openExternal(TAILSCALE_DOWNLOAD_URL)}
-            >
-              ↗ Instalar Tailscale
-            </button>
-          </span>
-          <span className="text-[11px] text-dim">
-            En el otro equipo: Ajustes → Máquinas → Este equipo → «Mostrar código» (6 caracteres, caduca en 5 minutos).
-          </span>
-        </div>
-      </div>
     </>
   )
 }
@@ -197,9 +199,14 @@ function CodeStep({
     <>
       {repairName !== null && <p className="text-muted">{repairIntroText(repairName)}</p>}
       <div className="flex flex-col items-center gap-2 pt-4">
-        <label htmlFor={fieldId} className="text-muted">
-          Código de emparejamiento
-        </label>
+        <span className="flex items-center gap-1.5">
+          <label htmlFor={fieldId} className="text-muted">
+            Código de emparejamiento
+          </label>
+          <HelpTip label="Más información: código de emparejamiento">
+            El que muestra la otra máquina. Caduca a los 5 minutos y solo vale una vez.
+          </HelpTip>
+        </span>
         <input
           id={fieldId}
           className={`${inputBase} w-[200px] text-center font-mono text-[22px] tracking-[.35em] uppercase ${
@@ -219,9 +226,6 @@ function CodeStep({
             if (e.key === 'Enter') onSubmit()
           }}
         />
-        <span className="text-center text-[11px] text-dim">
-          El que muestra la otra máquina. Caduca a los 5 minutos y solo vale una vez.
-        </span>
         {busy && (
           <span role="status" className="flex items-center gap-2 text-[11px] text-muted">
             <span aria-hidden="true" className="inline-block size-2 rounded-full bg-status-working" />
@@ -267,8 +271,8 @@ function DoneStep({
   return (
     <>
       <div className="flex items-center gap-4">
-        <span className="relative flex size-14 shrink-0 items-center justify-center rounded-md bg-raised text-accent">
-          <MachineKindIcon kind={machine.kind} className="size-7" />
+        <span className="relative flex size-14 shrink-0 items-center justify-center rounded-md bg-raised">
+          <MachineIcon icon={machine.icon} tone={machineTone(machine)} size={28} />
           <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-full bg-status-done text-bg">
             <CheckIcon className="size-3" />
           </span>
@@ -314,9 +318,9 @@ function DoneStep({
                   />
                   <FolderIcon className="size-3.5 shrink-0 text-muted" />
                   <span className="shrink-0 text-fg">{space.name}</span>
-                  <span className="min-w-0 truncate font-mono text-[11px] text-dim" title={space.path}>
-                    {space.path}
-                  </span>
+                  <Tooltip content={space.path}>
+                    <span className="min-w-0 truncate font-mono text-[11px] text-dim">{space.path}</span>
+                  </Tooltip>
                 </label>
               </li>
             ))}
@@ -465,15 +469,18 @@ export function ConnectMachineWizard({
     footer = (
       <>
         <span className="flex-1" />
-        <button
-          type="button"
-          className={buttonClass.primary}
-          disabled={!tailscaleReady(tailscale.result)}
-          title={tailscaleReady(tailscale.result) ? undefined : 'Primero deja Tailscale conectado en este equipo.'}
-          onClick={next}
-        >
-          Siguiente
-        </button>
+        <Tooltip content={tailscaleReady(tailscale.result) ? null : 'Primero deja Tailscale conectado en este equipo.'}>
+          <span className="flex">
+            <button
+              type="button"
+              className={buttonClass.primary}
+              disabled={!tailscaleReady(tailscale.result)}
+              onClick={next}
+            >
+              Siguiente
+            </button>
+          </span>
+        </Tooltip>
       </>
     )
   } else if (step === 2 || !machine) {
@@ -547,12 +554,14 @@ export function ConnectMachineWizard({
             {repair ? 'Volver a emparejar' : 'Conectar una máquina'}
           </h2>
           <span className="min-w-0 flex-1 truncate text-[11px] text-dim">{wizardStepText(step)}</span>
-          <button type="button" className={iconButton} aria-label="Cerrar" title="Cerrar (Esc)" onClick={onClose}>
-            <CloseIcon />
-          </button>
+          <Tooltip content="Cerrar (Esc)">
+            <button type="button" className={iconButton} aria-label="Cerrar" onClick={onClose}>
+              <CloseIcon />
+            </button>
+          </Tooltip>
         </div>
         <StepBar step={step} />
-        <div className="flex min-h-[280px] flex-col gap-3.5 overflow-y-auto p-4">{body}</div>
+        <div className="flex min-h-[220px] flex-col gap-3.5 overflow-y-auto p-4">{body}</div>
         <div className="flex items-center gap-2 border-t border-line px-4 py-2.5">{footer}</div>
       </div>
     </div>,
