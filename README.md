@@ -39,7 +39,7 @@ Tú diriges y ellos ejecutan. Es trabajar en ola.
 2. Clic derecho en el ZIP → **Propiedades** → marca **Desbloquear** → Aceptar.
 3. Descomprímelo fuera de OneDrive, por ejemplo en `%LOCALAPPDATA%\Programs\Orquesta`.
 4. Abre `Orquesta.exe`. La primera vez crea su acceso en el menú Inicio.
-5. La bienvenida te guía: instalar Claude Code si no lo tienes, iniciar sesión con tu cuenta de Claude y elegir tu carpeta de repositorios.
+5. La bienvenida te guía: instalar Claude Code si no lo tienes, iniciar sesión con tu cuenta de Claude y elegir tu carpeta de repositorios. También puedes conectar GitHub y Tailscale; son opcionales, y Tailscale solo hace falta para manejar otro PC.
 
 **Necesitas** una cuenta de Claude con acceso a Claude Code (Pro, Max, Team…). Se recomienda tener [Git para Windows](https://git-scm.com).
 
@@ -55,6 +55,7 @@ Si vienes de la 1.0.3 o de una anterior, esta vez hazlo a mano: cierra Orquesta 
 
 - No hay servidor ni cuenta de Orquesta: todo se ejecuta en tu ordenador.
 - Orquesta **nunca lee tus credenciales de Claude**. El inicio de sesión lo hace Claude Code.
+- Si conectas GitHub, el inicio de sesión lo hace la CLI oficial `gh` de tu equipo. Orquesta solo pregunta si hay sesión y con qué cuenta: nunca lee ni guarda sus credenciales.
 - La única conexión propia de Orquesta es con GitHub: comprobar si hay una versión nueva y, si pulsas «Actualizar ahora», descargarla. No envía ningún dato tuyo y se puede desactivar.
 - El dictado por voz es el de Claude Code: el audio lo transcribe Anthropic con tu cuenta, igual que en la terminal. Orquesta no lo graba ni lo guarda.
 
