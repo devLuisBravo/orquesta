@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { hasConfigLevels } from '@shared/cascade'
 import type { DevServerInfo, MachineInfo } from '@shared/types'
 import { useStore } from '@renderer/state/store'
+import { useSettingsStore } from '@renderer/state/settingsStore'
 import { toggleMachineCollapsed } from '@renderer/state/remoteMachines'
 import { displayState, STATE_STYLE, type SeenDone, type VisibleState } from '@renderer/lib/agentState'
 import { samePath, spaceOfProject } from '@renderer/lib/paths'
@@ -36,7 +38,7 @@ import {
   type Attention
 } from '@renderer/lib/sidebar'
 import type { TooltipSide } from '@renderer/lib/tooltip'
-import { ChevronIcon, CloseIcon, FolderIcon, PanelLeftIcon, PlusIcon } from '../icons'
+import { ChevronIcon, CloseIcon, FolderIcon, GearIcon, PanelLeftIcon, PlusIcon } from '../icons'
 import { MachineIcon } from '../ui/MachineIcon'
 import { Tooltip } from '../ui/Tooltip'
 import { Popover } from '../Popover'
@@ -239,20 +241,23 @@ function withTip(button: React.JSX.Element, disabled: boolean, wrapperClass = 'b
  * Fila de una máquina: flecha de plegar, icono del color de la conexión (el estado, en el tooltip), nombre y «Este
  * equipo» en la de esta ventana; plegada, la suma de los avisos de sus spaces. Pulso: su salud (CPU, GPU, RAM, disco
  * y red), si la manda. «＋»: añadir un space en esa máquina (en otra, con el explorador de carpetas de su anfitrión);
- * sin conexión, desactivado.
+ * sin conexión, desactivado. Si su anfitrión tiene ajustes por nivel, un ⚙ al pasar el ratón abre los de la máquina.
  */
 function MachineRow({
   machine,
   collapsed,
   attention,
   onToggle,
-  onAddSpace
+  onAddSpace,
+  onOpenSettings
 }: {
   machine: MachineInfo
   collapsed: boolean
   attention: Attention
   onToggle(): void
   onAddSpace(): void
+  /** Sin él (anfitrión sin ajustes por nivel o sin conexión), no hay ⚙. */
+  onOpenSettings?: () => void
 }): React.JSX.Element {
   const now = useNow()
   const offline = isMachineOffline(machine)
@@ -273,8 +278,9 @@ function MachineRow({
       <PlusIcon className="size-3.5" />
     </button>
   )
+  const settingsLabel = `Ajustes de la máquina ${machine.name}`
   return (
-    <div className="flex h-7 items-center gap-1 rounded-md pr-1 hover:bg-hover">
+    <div className="group/machine flex h-7 items-center gap-1 rounded-md pr-1 hover:bg-hover">
       <Tooltip content={tip} side={TIP_SIDE}>
         <button
           type="button"
@@ -299,6 +305,19 @@ function MachineRow({
           )}
         </button>
       </Tooltip>
+      {onOpenSettings && (
+        // Ocupa su sitio siempre (invisible sin el ratón encima): al aparecer no mueve la salud ni el «＋».
+        <Tooltip content="Ajustes de la máquina: CLAUDE.md, agentes, skills, MCP… para todos sus spaces" side={TIP_SIDE}>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label={settingsLabel}
+            className="flex size-5 shrink-0 items-center justify-center rounded text-dim opacity-0 group-hover/machine:opacity-100 group-focus-within/machine:opacity-100 hover:bg-raised hover:text-fg focus-visible:opacity-100"
+          >
+            <GearIcon className="size-3.5" />
+          </button>
+        </Tooltip>
+      )}
       <HealthIndicator machine={machine} />
       <Tooltip content={`${addLabel} (una carpeta con varios repositorios)`} side={TIP_SIDE}>
         {withTip(add, offline, 'flex')}
@@ -620,6 +639,17 @@ export function LeftSidebar(): React.JSX.Element {
                     attention={folded ? sumAttention(items.map(attentionOfSpace)) : NO_ATTENTION}
                     onToggle={() => void toggleMachineCollapsed(machine)}
                     onAddSpace={() => void addSpace(machine.machineId)}
+                    onOpenSettings={
+                      hasConfigLevels(machine.hostCaps) && !offline
+                        ? () =>
+                            useSettingsStore.getState().open({
+                              machineId: machine.machineId,
+                              level: { kind: 'machine' },
+                              levels: true,
+                              context: selected
+                            })
+                        : undefined
+                    }
                   />
                   {!folded && items.length > 0 && (
                     <ul

@@ -234,21 +234,32 @@ test('10. ajustes de la app: el engranaje abre el modal y los límites van abajo
   await expect(dialog.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
   await expect(dialog.getByRole('combobox', { name: 'Idioma del dictado' })).toBeVisible()
 
-  await dialog.getByRole('button', { name: /^Nuevos agentes/ }).click()
-  await expect(dialog.getByRole('heading', { name: 'Nuevos agentes', exact: true })).toBeVisible()
-  await expect(dialog.getByRole('combobox', { name: 'Modelo', exact: true })).toBeVisible()
-
-  // Guardar sigue funcionando dentro de la sección.
-  const summary = dialog.getByRole('switch', { name: /Resumen al terminar/ })
-  const before = await summary.isChecked()
-  await summary.click()
-  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click()
-  await expect(dialog.getByText('Guardado', { exact: true })).toBeVisible()
-  await expect.poll(() => savedAgentDefaults(env)?.summary, { timeout: 10_000 }).toBe(!before)
+  // «Nuevos agentes» ya no está aquí: va en los ajustes de la máquina (con cambios por space y por repo).
+  await expect(dialog.getByRole('button', { name: /^Nuevos agentes/ })).toHaveCount(0)
 
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
   await expect(gear).toBeFocused()
+
+  // ⚙ de la máquina (aparece al pasar el ratón por su fila) → Nuevos agentes, en el centro.
+  const machineGear = page.getByRole('button', { name: /^Ajustes de la máquina / }).first()
+  await machineGear.hover()
+  await machineGear.click()
+  const sections = page.getByRole('navigation', { name: 'Secciones de ajustes' })
+  await sections.getByRole('button', { name: /^Nuevos agentes/ }).click()
+  await expect(page.getByRole('heading', { name: 'Nuevos agentes', exact: true })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Modelo', exact: true })).toBeVisible()
+
+  // Guardar sigue funcionando dentro de la sección (en la máquina, son los de `settings.agentDefaults`).
+  const summary = page.getByRole('switch', { name: /Resumen al terminar/ })
+  const before = await summary.isChecked()
+  await summary.click()
+  await page.getByRole('button', { name: 'Guardar', exact: true }).click()
+  await expect(page.getByText('Guardado', { exact: true })).toBeVisible()
+  await expect.poll(() => savedAgentDefaults(env)?.summary, { timeout: 10_000 }).toBe(!before)
+
+  await page.getByRole('button', { name: 'Volver a las terminales' }).click()
+  await expect(sections).toHaveCount(0)
 })
 
 test('11. cuentas: el agente nuevo queda en la cuenta principal', async () => {
@@ -323,26 +334,31 @@ test('12. cuentas: añadir «Trabajo» en Ajustes, verla abajo y al crear un age
   await expect(dialog.getByText(/Preseleccionada: global\. Queda fija/)).toBeVisible()
   await dialog.getByRole('button', { name: 'Cancelar' }).click()
 
-  // ⋯ del space: «Trabajo» para sus agentes nuevos.
+  // ⋯ del space → «Ajustes del space» → Cuenta: «Trabajo» para sus agentes nuevos.
   await page.getByRole('button', { name: 'space-e2e', exact: true }).hover()
-  await page.getByRole('button', { name: 'Ajustes del space space-e2e' }).click()
-  const pop = page.getByRole('dialog', { name: 'Ajustes del space space-e2e' })
-  await expect(pop.getByRole('radio', { name: 'Heredar la global (Principal)' })).toBeChecked()
-  await pop.getByRole('radio', { name: 'Trabajo' }).click()
-  await expect(pop.getByRole('radio', { name: 'Trabajo' })).toBeChecked()
-  await page.keyboard.press('Escape')
-  await expect(pop).toHaveCount(0)
+  await page.getByRole('button', { name: 'Opciones del space space-e2e' }).click()
+  await page.getByRole('menuitem', { name: 'Ajustes del space' }).click()
+  const spaceSections = page.getByRole('navigation', { name: 'Secciones de ajustes' })
+  await spaceSections.getByRole('button', { name: /^Cuenta\b/ }).click()
+  const spaceSelect = page.getByRole('combobox', { name: 'Cuenta para nuevos agentes' })
+  await expect(spaceSelect.locator('option').first()).toHaveText('Heredar la global (Principal)')
+  await expect(spaceSelect).toHaveValue('')
+  await spaceSelect.selectOption(trabajo!.id)
+  await expect(spaceSelect).toHaveValue(trabajo!.id)
   await expect.poll(() => savedSpaceAccounts(env), { timeout: 10_000 }).toContain(trabajo!.id)
+  await page.getByRole('button', { name: 'Volver a las terminales' }).click()
 
   // «Nuevo agente» dice con qué cuenta y de dónde sale.
   const line = page.locator('[data-new-agent-account]').last()
   await expect(line).toContainText('Trabajo')
   await expect(line).toContainText('· del space «space-e2e»')
 
-  // Ajustes del repo: hereda la del space.
+  // Ajustes del repo → Cuenta: hereda la del space.
   await page.getByRole('tab', { name: 'Ajustes' }).click()
+  await page.getByRole('button', { name: /^Cuenta\b/ }).click()
   const repoSelect = page.getByRole('combobox', { name: 'Cuenta para nuevos agentes' })
   await expect(repoSelect.locator('option').first()).toHaveText('Heredar del space «space-e2e» (Trabajo)')
+  await page.getByRole('button', { name: 'Volver a las terminales' }).click()
 
   // El agente nuevo queda en «Trabajo» y su tarjeta lo dice.
   await page.getByRole('tab', { name: 'Agentes' }).click()

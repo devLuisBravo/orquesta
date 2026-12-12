@@ -1,9 +1,11 @@
 import { useId, useState } from 'react'
 import { useStore } from '@renderer/state/store'
+import { useSettingsStore } from '@renderer/state/settingsStore'
 import type { MachineSpace } from '@renderer/lib/machines'
 import { errorMessage } from '@renderer/lib/api'
 import { hasSession, inheritSpaceLabel, spaceAccountId, spaceExceptions } from '@renderer/lib/account'
-import { DotsIcon, FolderIcon } from '../icons'
+import { machineLevels } from '@renderer/lib/settings/levels'
+import { DotsIcon, FolderIcon, GearIcon } from '../icons'
 import { Popover } from '../Popover'
 import { HelpTip, Tooltip } from '../ui/Tooltip'
 import { AccountChip } from './AccountChip'
@@ -45,6 +47,45 @@ function AccountOption({
       <span className="flex min-w-0 flex-1 items-center gap-1.5 leading-snug">{children}</span>
       {note && <span className="shrink-0 text-[10px] text-dim">{note}</span>}
     </label>
+  )
+}
+
+/**
+ * Con ajustes por nivel: el ⋯ lleva a los ajustes del space (Claude Code, «Nuevos agentes» y su cuenta) y a quitarlo.
+ */
+function SpaceLevelsMenuBody({ space, close }: { space: MachineSpace; close(): void }): React.JSX.Element {
+  const removeSpace = useStore((s) => s.removeSpace)
+  return (
+    <div role="menu" aria-label={`Opciones del space ${space.name}`} className="flex flex-col p-1.5">
+      <button
+        type="button"
+        role="menuitem"
+        className={`${MENU_ITEM} flex items-center gap-2 hover:text-fg`}
+        onClick={() => {
+          close()
+          useSettingsStore.getState().open({
+            machineId: space.machineId,
+            level: { kind: 'space', spaceId: space.id },
+            levels: true,
+            context: useStore.getState().selectedProject
+          })
+        }}
+      >
+        <GearIcon className="size-3.5 shrink-0" />
+        Ajustes del space
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className={MENU_ITEM}
+        onClick={() => {
+          close()
+          void removeSpace(space)
+        }}
+      >
+        Quitar space de Orquesta…
+      </button>
+    </div>
   )
 }
 
@@ -165,22 +206,27 @@ function SpaceMenuBody({ space, close }: { space: MachineSpace; close(): void })
 }
 
 /**
- * ⋯ de la cabecera de un space (columna izquierda): aparece al pasar el ratón o con el foco y abre, a la
- * derecha, la cuenta por defecto para sus agentes nuevos y «Quitar space».
+ * ⋯ de la cabecera de un space (columna izquierda): aparece al pasar el ratón o con el foco y abre, a la derecha, la
+ * cuenta por defecto para sus agentes nuevos y «Quitar space». Si su anfitrión tiene ajustes por nivel, en su lugar
+ * «Ajustes del space» (donde va también la cuenta) y «Quitar space».
  */
 export function SpaceMenu({ space }: { space: MachineSpace }): React.JSX.Element {
+  const levels = useStore((s) => machineLevels(s.machines, space.machineId))
+  const label = levels ? `Opciones del space ${space.name}` : `Ajustes del space ${space.name}`
   return (
     <Popover
-      label={`Ajustes del space ${space.name}`}
-      triggerTitle={`Ajustes del space «${space.name}»`}
-      triggerAriaLabel={`Ajustes del space ${space.name}`}
+      label={label}
+      triggerTitle={levels ? `Opciones del space «${space.name}»` : `Ajustes del space «${space.name}»`}
+      triggerAriaLabel={label}
       side="right"
       rootClassName="absolute top-1/2 right-1.5 -translate-y-1/2"
       triggerClassName="hidden size-5 items-center justify-center rounded text-dim group-focus-within:flex group-hover:flex hover:bg-hover hover:text-fg aria-expanded:flex aria-expanded:bg-hover aria-expanded:text-fg"
-      panelClassName="w-72"
+      panelClassName={levels ? 'w-52' : 'w-72'}
       trigger={<DotsIcon className="size-3" />}
     >
-      {(close) => <SpaceMenuBody space={space} close={close} />}
+      {(close) =>
+        levels ? <SpaceLevelsMenuBody space={space} close={close} /> : <SpaceMenuBody space={space} close={close} />
+      }
     </Popover>
   )
 }
