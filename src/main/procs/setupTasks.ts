@@ -1,6 +1,7 @@
 // Tareas de la bienvenida (instalar Claude Code, iniciar sesión) en una terminal visible.
 // Los comandos están fijos aquí: del renderer solo llega el nombre de la tarea (y, al iniciar sesión, la cuenta,
-// cuyo entorno con su `CLAUDE_CONFIG_DIR` lo pone main).
+// cuyo entorno con su `CLAUDE_CONFIG_DIR` lo pone main). Las de GitHub (`install-gh`, `gh-login`) traen su comando
+// y su entorno de `host/githubService.ts` (`SetupRunOptions.command`, `env` y `extraEnv`).
 
 import { randomUUID } from 'node:crypto'
 import type { SetupTask, SetupTaskInfo } from '@shared/types'
@@ -15,6 +16,9 @@ export const INSTALL_SH = 'curl -fsSL https://claude.ai/install.sh | bash'
 export const NO_CLAUDE_FOR_LOGIN =
   'No se encontró el ejecutable de claude. Instálalo primero y vuelve a comprobarlo.'
 
+/** Una tarea sin comando fijo aquí (las de GitHub) lanzada sin el suyo. */
+export const NO_COMMAND_FOR_TASK = 'Esta tarea no se puede lanzar así.'
+
 /** Ejecutable y argumentos de una tarea. Lanza (en español) si no se puede ejecutar. */
 export function setupCommand(
   task: SetupTask,
@@ -28,6 +32,7 @@ export function setupCommand(
     }
     return { file: '/bin/bash', args: ['-lc', INSTALL_SH] }
   }
+  if (task !== 'login') throw new Error(NO_COMMAND_FOR_TASK)
   if (!claudePath) throw new Error(NO_CLAUDE_FOR_LOGIN)
   return buildSpawnCommand(claudePath, LOGIN_ARGS, platform, comspec)
 }
@@ -38,8 +43,17 @@ export const LOGIN_ARGS = ['auth', 'login', '--claudeai']
 export interface SetupRunOptions {
   /** Inicio de sesión de una cuenta: una tarea por cuenta (en paralelo con las de otras cuentas). */
   accountId?: string
-  /** Entorno de la tarea (el de la cuenta, con su `CLAUDE_CONFIG_DIR`); omitido = `getEnv()`. */
+  /** Entorno de la tarea (el de la cuenta, con su `CLAUDE_CONFIG_DIR`); omitido = `getEnv()`. Pasa por `buildPtyEnv`. */
   env?: Env
+  /**
+   * Variables que se ponen después de `buildPtyEnv` (que quita las `ELECTRON_*` y `ORQUESTA_*`): p. ej. el
+   * `ELECTRON_RUN_AS_NODE` con el que se ejecuta una CLI de pruebas.
+   */
+  extraEnv?: Record<string, string>
+  /** Ejecutable y argumentos (las tareas de GitHub); omitido = el fijo de `setupCommand`. */
+  command?: Pick<ProcSpawn, 'file' | 'args'>
+  /** Salida en bruto de la terminal, tal como llega (p. ej. para leer el código del inicio de sesión de GitHub). */
+  onData?(data: string): void
   /** Al terminar (p. ej. para volver a comprobar la sesión de la cuenta). */
   onExit?(exitCode: number | null): void
 }
@@ -124,8 +138,11 @@ export class SetupManager {
     options: SetupRunOptions
   ): Promise<SetupTaskInfo> {
     const env = options.env ?? (await this.deps.getEnv())
-    const claudePath = task === 'login' ? await this.deps.getClaudePath() : null
-    const command = setupCommand(task, this.deps.platform, claudePath, env['ComSpec'] ?? env['COMSPEC'])
+    let command = options.command
+    if (!command) {
+      const claudePath = task === 'login' ? await this.deps.getClaudePath() : null
+      command = setupCommand(task, this.deps.platform, claudePath, env['ComSpec'] ?? env['COMSPEC'])
+    }
 
     const previous = this.tasks.get(key)
     if (previous) this.deps.procs.forget(previous.id)
@@ -135,8 +152,9 @@ export class SetupManager {
     try {
       this.deps.procs.start(
         info.id,
-        { ...command, cwd: this.deps.homeDir, env: buildPtyEnv(env), cols, rows },
+        { ...command, cwd: this.deps.homeDir, env: { ...buildPtyEnv(env), ...options.extraEnv }, cols, rows },
         {
+          onData: options.onData,
           onExit: (exitCode) => {
             info.status = 'exited'
             info.exitCode = exitCode

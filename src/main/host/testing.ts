@@ -16,6 +16,7 @@ import { encodeFrame, FrameDecoder, HOST_FRAME_MAX_BYTES } from '../net/framing'
 import type { PtyExitEvent, PtyProcess, PtySpawnOptions } from '../pty/ptyFactory'
 import { createHost } from './createHost'
 import type { Host, HostOptions } from './createHost'
+import type { GithubClient } from './github'
 
 /** PTY falso: sale al segundo Ctrl+C (la salida limpia de AgentManager). */
 export class FakePty implements PtyProcess {
@@ -52,6 +53,26 @@ export class FakePty implements PtyProcess {
 }
 
 export const FAKE_CLAUDE = process.platform === 'win32' ? 'C:\\fake\\claude.exe' : '/fake/claude'
+export const FAKE_GH = process.platform === 'win32' ? 'C:\\fake\\gh.exe' : '/fake/gh'
+export const FAKE_WINGET = 'C:\\fake\\winget.exe'
+
+/**
+ * Cliente de GitHub falso (sin ejecutar nada): sin `installed`, ni `gh` ni winget; con él, `gh` sin sesión y winget.
+ * `status` se puede cambiar en cada test.
+ */
+export function fakeGithubClient(installed = false): GithubClient & { status: ReturnType<typeof vi.fn> } {
+  const status = vi.fn(async () =>
+    installed
+      ? { installed: true, version: '2.106.1', loggedIn: false, host: 'github.com' as const, problem: 'not-logged-in' as const }
+      : { installed: false, loggedIn: false, host: 'github.com' as const, problem: 'not-installed' as const }
+  )
+  return {
+    findCli: async () => (installed ? FAKE_GH : null),
+    status,
+    loginCommand: async () => (installed ? { file: FAKE_GH, args: ['auth', 'login', '--web'], extraEnv: {} } : null),
+    installCommand: async () => ({ file: FAKE_WINGET, args: ['install', '--id', 'GitHub.cli'], extraEnv: {} })
+  }
+}
 export const FAKE_CLAUDE_VERSION = '2.1.200 (Claude Code)'
 
 export interface Emitted {
@@ -115,6 +136,8 @@ export function createTestHost(base: string, overrides: Partial<HostOptions> = {
       processEnv: { CLAUDE_CONFIG_DIR: join(base, 'claude-config') },
       // Sin PowerShell: el tipo de máquina, fijo.
       machineKind: async () => 'desktop',
+      // Nunca la `gh` real.
+      createGithub: () => fakeGithubClient(),
       ...systemOverrides
     },
     ...rest

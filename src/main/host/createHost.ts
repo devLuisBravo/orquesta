@@ -69,6 +69,9 @@ import { createDispatcher } from './dispatch'
 import type { HostDispatch, HostSendDispatch } from './dispatch'
 import { createHostHandlers } from './handlers'
 import { FolderBrowser } from './fsBrowse'
+import { createGithub } from './github'
+import type { GithubClient, GithubOptions } from './github'
+import { GithubService } from './githubService'
 import { detectMachineKind } from './machineKind'
 import type { HostNetworkApi } from './network'
 import { hostPaths } from './paths'
@@ -110,6 +113,8 @@ export interface HostSystem {
   processEnv: NodeJS.ProcessEnv
   /** Tipo de máquina (`machineKind.ts`); una vez, al crear el anfitrión. Nunca lanza. */
   machineKind(): Promise<MachineKind | null>
+  /** Cliente de la CLI de GitHub (`github.ts`): localiza `gh`, su estado y los comandos de instalar e iniciar sesión. */
+  createGithub(options: GithubOptions): GithubClient
 }
 
 export interface HostOptions {
@@ -160,6 +165,13 @@ export interface HostOptions {
    * (`machine:icon-changed`).
    */
   setMachineIcon?: (icon: MachineIconId | null) => Promise<MachineIconChoice>
+  /**
+   * Solo pruebas (`ORQUESTA_GH_CLI`, que lee `host/main.ts`): la CLI de GitHub en vez de buscarla; si el archivo no
+   * existe, no está instalada.
+   */
+  githubCli?: string
+  /** Solo pruebas (`ORQUESTA_WINGET_CLI`): el winget con el que se instala GitHub CLI. */
+  wingetCli?: string
   /** Solo tests: sustituye partes del sistema. */
   system?: Partial<HostSystem>
 }
@@ -251,7 +263,8 @@ function defaultSystem(platform: NodeJS.Platform): HostSystem {
       new Promise<void>((resolve, reject) => treeKill(pid, (error) => (error ? reject(error) : resolve()))),
     homeDir: homedir(),
     processEnv: process.env,
-    machineKind: () => detectMachineKind(platform)
+    machineKind: () => detectMachineKind(platform),
+    createGithub: (githubOptions) => createGithub(githubOptions)
   }
 }
 
@@ -314,13 +327,21 @@ export function createHost(options: HostOptions): Host {
   }
 
   /**
+   * Pone el PATH al día (en Windows, el `Path` actual del registro): un instalador pudo cambiarlo después de arrancar
+   * el anfitrión. Lo ven desde ya el anfitrión y los agentes nuevos. Nunca lanza.
+   */
+  async function refreshPath(): Promise<void> {
+    const previous = envPromise
+    envPromise = previous.then((env) => sys.refreshEnv(env)).catch(() => previous)
+    await envPromise
+  }
+
+  /**
    * Vacía la caché y vuelve a buscar `claude` (también en `~/.local/bin`), p. ej. tras instalarlo. Antes pone el PATH
    * al día: el instalador pudo cambiar el `Path` de usuario después de arrancar el anfitrión.
    */
   async function recheckClaude(): Promise<HostInfo> {
-    const previous = envPromise
-    envPromise = previous.then((env) => sys.refreshEnv(env)).catch(() => previous)
-    await envPromise
+    await refreshPath()
     hostInfoPromise = null
     const info = await getHostInfo()
     // Con otro `claude` (o recién instalado), la versión y las sesiones pueden ser otras.
@@ -414,6 +435,25 @@ export function createHost(options: HostOptions): Host {
     getEnv: () => envPromise,
     getClaudePath: async () => (await getHostInfo()).claudePath,
     emitUpdate: (info) => emit(HOST_EVENT.setupUpdate, info)
+  })
+
+  // GitHub con el `gh` de esta máquina: estado, instalar e iniciar sesión (en las terminales de `setup`).
+  const github = new GithubService({
+    client: sys.createGithub({
+      cliPath: options.githubCli,
+      wingetPath: options.wingetCli,
+      getEnv: () => envPromise,
+      platform
+    }),
+    setup,
+    getEnv: () => envPromise,
+    refreshPath,
+    emitChanged: (status) => emit(HOST_EVENT.githubChanged, status),
+    emitDevice: (event) => emit(HOST_EVENT.githubDevice, event),
+    platform,
+    execPath,
+    electron: options.runtime === 'electron-node',
+    testCli: options.githubCli !== undefined || options.wingetCli !== undefined
   })
 
   let lastGlobalAccountId: string | null = null
@@ -672,6 +712,7 @@ export function createHost(options: HostOptions): Host {
       autostart: () => options.autostart?.() ?? null,
       renameMachine,
       setMachineIcon,
+      github,
       // Nunca la carpeta de datos (cuentas, tokens) ni la de ninguna cuenta de Claude.
       folders: new FolderBrowser({
         platform,

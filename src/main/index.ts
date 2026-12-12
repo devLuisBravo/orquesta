@@ -540,6 +540,7 @@ if (isHostLaunch(process.argv)) {
       installer,
       clientInfo: { platform: platformName(), appVersion: app.getVersion() },
       prefs: store,
+      profile: store,
       stopMachine: () => stopMachine(true),
       remotes: () => remotes,
       machineAddress: (machineId) => remotes?.get(machineId)?.record.address ?? null

@@ -20,9 +20,13 @@
 // Con `--fail` en los argumentos, sale con 1.
 //
 // `auth login` imprime en stderr, como la de verdad, `! First copy your one-time code: CÓDIGO` y
-// `Press Enter to open URL in your browser... `; espera una línea (o el fin) de la entrada; con `device.exitCode`
-// distinto de 0 sale así; si no, apunta en el estado `login` (= `device.loginAs` o `fake-user`), `loginArgs` y
-// `loginCount`, y termina con `✓ Logged in as CUENTA`.
+// `Press Enter to open URL in your browser... `; espera una línea (o el fin) de la entrada; con `GH_BROWSER`, como la
+// de verdad, la parte como una shell y la ejecuta con la URL como un argumento más (sin shell; si falla, solo lo
+// avisa) y apunta en el estado `browser` (`{ launcher, status }`; sin `GH_BROWSER`, `launcher: null` y no abre nada);
+// con `device.exitCode` distinto de 0 sale así; si no, apunta en el estado `login` (= `device.loginAs` o
+// `fake-user`), `loginArgs`, `loginCount` y `loginTelemetry` (el `GH_TELEMETRY` que recibió), y termina con
+// `✓ Logged in as CUENTA`.
+import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
@@ -46,6 +50,36 @@ if (stateFile) {
 }
 const save = () => {
   if (stateFile) writeFileSync(stateFile, JSON.stringify(state, null, 2))
+}
+
+/** Como el `shlex` de gh: palabras separadas por espacios, con comillas simples (literales) y dobles (con `\`). */
+function shellWords(text) {
+  const words = []
+  let word = null
+  let quote = null
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (quote === "'") {
+      if (c === "'") quote = null
+      else word += c
+    } else if (quote === '"') {
+      if (c === '"') quote = null
+      else if (c === '\\' && i + 1 < text.length) word += text[++i]
+      else word += c
+    } else if (/\s/.test(c)) {
+      if (word !== null) words.push(word)
+      word = null
+    } else if (c === "'" || c === '"') {
+      quote = c
+      word ??= ''
+    } else if (c === '\\' && i + 1 < text.length) {
+      word = (word ?? '') + text[++i]
+    } else {
+      word = (word ?? '') + c
+    }
+  }
+  if (word !== null) words.push(word)
+  return words
 }
 
 if (args.includes('--fail') || state.fail) fail(typeof state.fail === 'string' ? state.fail : 'fake-gh: fallo pedido')
@@ -169,6 +203,18 @@ if (cmd === 'auth' && sub === 'status') {
     rl.once('close', resolve)
   })
   process.stderr.write('\n')
+  const launcher = process.env.GH_BROWSER || null
+  state.browser = { launcher, status: null }
+  if (launcher) {
+    const [file, ...rest] = shellWords(launcher)
+    const opened = spawnSync(file, [...rest, url], { stdio: 'inherit', windowsHide: true })
+    state.browser.status = opened.error ? String(opened.error.message) : opened.status
+    if (opened.error || opened.status !== 0) {
+      process.stderr.write(`! Failed opening a web browser at ${url}\n  Please try entering the URL in your browser manually\n`)
+    }
+  }
+  state.loginTelemetry = process.env.GH_TELEMETRY ?? null
+  save()
   if (typeof device.exitCode === 'number' && device.exitCode !== 0) {
     fail('error: authorization was denied by the user (fake)', device.exitCode)
   }

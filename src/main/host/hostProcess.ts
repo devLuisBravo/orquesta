@@ -108,6 +108,10 @@ export interface HostProcessOptions {
   buildId?: string
   /** Solo pruebas (`ORQUESTA_TAILSCALE_CLI`): la CLI de Tailscale. */
   tailscaleCli?: string
+  /** Solo pruebas (`ORQUESTA_GH_CLI`): la CLI de GitHub. */
+  githubCli?: string
+  /** Solo pruebas (`ORQUESTA_WINGET_CLI`): el winget con el que se instala GitHub CLI. */
+  wingetCli?: string
 }
 
 export interface HostProcessDeps {
@@ -256,7 +260,9 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
       setMachineIcon: (icon) => {
         if (!localServer) return Promise.reject(new Error(MACHINE_ICON_UNAVAILABLE_MESSAGE))
         return localServer.setIcon(icon)
-      }
+      },
+      ...(options.githubCli !== undefined ? { githubCli: options.githubCli } : {}),
+      ...(options.wingetCli !== undefined ? { wingetCli: options.wingetCli } : {})
     })
     host = created
     // Lo mismo que el anfitrión, pero sus canales con respuesta esperan a que esté cargado.

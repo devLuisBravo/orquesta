@@ -364,6 +364,17 @@ describe('createHostProcess (con dobles)', () => {
     expect(calls).toEqual(['network.stopListening', 'close', 'shutdown', 'network.close', 'release', 'exit'])
   })
 
+  it('las CLIs de GitHub de pruebas (`ORQUESTA_GH_CLI`, `ORQUESTA_WINGET_CLI`) llegan al anfitrión; sin ellas, nada', async () => {
+    const { options } = await ready({}, { githubCli: 'C:\\e2e\\gh.mjs', wingetCli: 'C:\\e2e\\winget.mjs' })
+    expect(options).toMatchObject({ githubCli: 'C:\\e2e\\gh.mjs', wingetCli: 'C:\\e2e\\winget.mjs' })
+  })
+
+  it('sin CLIs de GitHub de pruebas, el anfitrión busca las de verdad', async () => {
+    const { options } = await ready()
+    expect(options).not.toHaveProperty('githubCli')
+    expect(options).not.toHaveProperty('wingetCli')
+  })
+
   it('red: si no se puede abrir, sigue sin ella (sus canales dirán que no está disponible)', async () => {
     const openNetwork = vi.fn(async () => {
       throw new Error('disco lleno')

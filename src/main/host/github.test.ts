@@ -15,9 +15,11 @@ import {
   detailOf,
   existsOrAlias,
   findGhCli,
+  findNodeForTests,
   findWinget,
   ghInstallCommand,
   ghLoginCommand,
+  ghNoBrowserEnv,
   ghQueryEnv,
   ghTerminalEnv,
   isRejectedSession,
@@ -29,6 +31,7 @@ import {
   plainTerminalText,
   redactTokens,
   sessionSource,
+  shlexQuote,
   statusFromAuth
 } from './github'
 import type { GhAuthEntry, RunFn, RunResult } from './github'
@@ -384,6 +387,15 @@ describe('localizar gh y winget', () => {
   })
 })
 
+describe('node para los scripts de pruebas en una terminal', () => {
+  it('el del PATH (`node.exe` en Windows); null si no hay', () => {
+    const exists = (p: string): boolean => p === 'C:\\nodejs\\node.exe' || p === '/usr/local/bin/node'
+    expect(findNodeForTests({ env: { Path: 'C:\\x;"C:\\nodejs\\"' }, platform: 'win32', exists })).toBe('C:\\nodejs\\node.exe')
+    expect(findNodeForTests({ env: { PATH: '/usr/bin:/usr/local/bin' }, platform: 'linux', exists })).toBe('/usr/local/bin/node')
+    expect(findNodeForTests({ env: { Path: 'C:\\x' }, platform: 'win32', exists })).toBeNull()
+  })
+})
+
 describe('comandos (puros)', () => {
   it('iniciar sesión: los flags comprobados', () => {
     expect(GH_LOGIN_ARGS).toEqual(['auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--web'])
@@ -454,6 +466,16 @@ describe('comandos (puros)', () => {
     expect(terminal).not.toHaveProperty('gh_debug')
     expect(terminal).not.toHaveProperty('DEBUG')
     expect(terminal).toMatchObject({ Path: 'C:\\x', GH_NO_UPDATE_NOTIFIER: '1', GH_TELEMETRY: '0', no_color: '' })
+  })
+
+  it('sin navegador en el anfitrión: `GH_BROWSER` es su ejecutable en modo Node con `-e 0`, como una palabra de shell', () => {
+    expect(shlexQuote('C:\\Program Files\\Orquesta\\Orquesta.exe')).toBe('"C:\\\\Program Files\\\\Orquesta\\\\Orquesta.exe"')
+    expect(shlexQuote('/opt/Orq "beta"/orquesta')).toBe('"/opt/Orq \\"beta\\"/orquesta"')
+    expect(ghNoBrowserEnv('C:\\Program Files\\Orquesta\\Orquesta.exe', true)).toEqual({
+      GH_BROWSER: '"C:\\\\Program Files\\\\Orquesta\\\\Orquesta.exe" -e 0',
+      ELECTRON_RUN_AS_NODE: '1'
+    })
+    expect(ghNoBrowserEnv('/usr/bin/node', false)).toEqual({ GH_BROWSER: '"/usr/bin/node" -e 0' })
   })
 })
 
@@ -802,6 +824,27 @@ describe('con la gh falsa de verdad', () => {
     const saved = JSON.parse(readFileSync(f, 'utf8')) as { login: string; loginArgs: string[]; loginCount: number }
     expect(saved).toMatchObject({ login: 'octo-luis', loginArgs: [...GH_LOGIN_ARGS], loginCount: 1 })
     expect(await gh.status()).toMatchObject({ loggedIn: true, login: 'octo-luis' })
+  })
+
+  it('«Iniciar sesión» con el `GH_BROWSER` de Orquesta: tras Enter se ejecuta (sin abrir nada) y sale con 0', async () => {
+    const f = writeState({ login: null })
+    const cmd = (await client(f).loginCommand())!
+    // En los tests, el «ejecutable del anfitrión» es este Node.
+    const node = process.execPath
+    const child = spawn(cmd.file, cmd.args, {
+      env: { ...ghTerminalEnv(process.env), ...cmd.extraEnv, ...ghNoBrowserEnv(node, false), ORQUESTA_FAKE_GH_STATE: f },
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true
+    })
+    let err = ''
+    child.stderr.on('data', (c: Buffer) => (err += c.toString('utf8')))
+    child.stdin.write('\n')
+    const code = await new Promise<number | null>((done) => child.once('exit', done))
+    expect(code).toBe(0)
+    expect(err).not.toMatch(/Failed opening a web browser/)
+    const saved = JSON.parse(readFileSync(f, 'utf8')) as { browser: unknown; loginTelemetry: unknown }
+    expect(saved.browser).toEqual({ launcher: `${shlexQuote(node)} -e 0`, status: 0 })
+    expect(saved.loginTelemetry).toBe('0')
   })
 
   it('«Instalar» con el winget falso: de no instalada a instalada', async () => {

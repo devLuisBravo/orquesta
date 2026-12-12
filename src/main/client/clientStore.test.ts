@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { DEFAULT_CLIENT_PREFS } from '@shared/types'
+import { DEFAULT_CLIENT_PREFS, PROFILE_ALIAS_MAX } from '@shared/types'
 import { CLIENT_FILE, ClientStore } from './clientStore'
 
 let dir = ''
@@ -115,6 +115,47 @@ describe('ClientStore', () => {
     const saved = await readClient()
     expect(saved['deviceId']).toBe(store.deviceId)
     expect(saved['prefs']).toEqual({ ...DEFAULT_CLIENT_PREFS, volume: 0.3 })
+  })
+
+  it('alias del perfil: sin la clave, sin alias (y no se reescribe); se guarda recortado y se quita con vacío o null', async () => {
+    const store = await ClientStore.open(dir)
+    const saved = await readClient()
+    delete saved['profile']
+    const written = JSON.stringify(saved)
+    await fs.writeFile(join(dir, CLIENT_FILE), written, 'utf8')
+
+    const reopened = await ClientStore.open(dir)
+    expect(reopened.getProfile()).toEqual({ alias: null })
+    await reopened.flush()
+    // Sin la clave no hay nada que completar: el archivo, igual.
+    expect(await fs.readFile(join(dir, CLIENT_FILE), 'utf8')).toBe(written)
+
+    expect(reopened.setProfileAlias('  Luis  ')).toEqual({ alias: 'Luis' })
+    await reopened.flush()
+    expect((await readClient())['profile']).toEqual({ alias: 'Luis' })
+    expect((await ClientStore.open(dir)).getProfile()).toEqual({ alias: 'Luis' })
+
+    const max = 'ñ'.repeat(PROFILE_ALIAS_MAX)
+    expect(reopened.setProfileAlias(max)).toEqual({ alias: max })
+    expect(reopened.setProfileAlias('   ')).toEqual({ alias: null })
+    expect(reopened.setProfileAlias('Ana')).toEqual({ alias: 'Ana' })
+    expect(reopened.setProfileAlias(null)).toEqual({ alias: null })
+    await reopened.flush()
+    expect((await readClient())['profile']).toEqual({ alias: null })
+    expect(store.deviceId).toBe(reopened.deviceId)
+  })
+
+  it('alias del perfil: demasiado largo o con saltos de línea, error y no cambia; uno roto en el archivo, sin alias', async () => {
+    const store = await ClientStore.open(dir)
+    store.setProfileAlias('Luis')
+    expect(() => store.setProfileAlias('x'.repeat(PROFILE_ALIAS_MAX + 1))).toThrow(/demasiado largo/)
+    expect(() => store.setProfileAlias('Luis\nBravo')).toThrow(/caracteres de control/)
+    expect(store.getProfile()).toEqual({ alias: 'Luis' })
+    await store.flush()
+
+    const saved = await readClient()
+    await fs.writeFile(join(dir, CLIENT_FILE), JSON.stringify({ ...saved, profile: { alias: 42, foto: 'x' } }), 'utf8')
+    expect((await ClientStore.open(dir)).getProfile()).toEqual({ alias: null })
   })
 
   it('un client.json roto se aparta y se empieza como la primera vez', async () => {

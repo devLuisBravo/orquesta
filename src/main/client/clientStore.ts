@@ -1,6 +1,7 @@
 // Lo que guarda el visor de esta instalación en `<userData>/client.json`: sus preferencias (tema, sonido, volumen y
-// aviso de versiones), su `deviceId` y las marcas de lo que ya se le enseñó (el aviso de «tus agentes siguen» al
-// cerrar con trabajo vivo y el de «Arrancar con el sistema» a quien actualiza).
+// aviso de versiones), su `deviceId`, el «Perfil» de quien lo usa (el alias; sin la clave, sin alias) y las marcas de
+// lo que ya se le enseñó (el aviso de «tus agentes siguen» al cerrar con trabajo vivo y el de «Arrancar con el
+// sistema» a quien actualiza).
 //
 // Al abrirlo se sabe si es una instalación nueva (ni `client.json` ni `orquesta.json`), una actualización desde una
 // versión sin `client.json` (solo `orquesta.json`) o un visor que ya tenía el suyo (`installKind`).
@@ -16,9 +17,9 @@ import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { ClientPrefsSchema } from '@shared/schemas'
-import type { ClientPrefs } from '@shared/types'
-import { DEFAULT_CLIENT_PREFS } from '@shared/types'
+import { ClientPrefsSchema, ProfileAliasSchema } from '@shared/schemas'
+import type { ClientPrefs, ClientProfile } from '@shared/types'
+import { DEFAULT_CLIENT_PREFS, DEFAULT_CLIENT_PROFILE } from '@shared/types'
 import { normalizeClientPrefs, STORE_FILE, writeFileAtomic } from '../store/appStore'
 
 export const CLIENT_FILE = 'client.json'
@@ -53,6 +54,12 @@ function normalizeMarks(raw: unknown): ClientMarks {
     backgroundNoticeShown: src['backgroundNoticeShown'] === true,
     autostartOfferAnswered: src['autostartOfferAnswered'] === true
   }
+}
+
+/** El perfil guardado; un alias que no valga (largo, saltos de línea) se olvida. */
+function normalizeProfile(raw: unknown): ClientProfile {
+  const alias = ProfileAliasSchema.safeParse(asRecord(raw)?.['alias'] ?? null)
+  return { alias: alias.success ? alias.data : null }
 }
 
 function timestampForFile(date: Date): string {
@@ -94,6 +101,7 @@ export interface ClientStoreOptions {
 export class ClientStore {
   private deviceIdValue: string
   private prefs: ClientPrefs
+  private profile: ClientProfile
   private marks: ClientMarks
   /** Claves del archivo que este visor no conoce: se escriben tal cual. */
   private readonly extra: Record<string, unknown>
@@ -106,13 +114,20 @@ export class ClientStore {
 
   private constructor(
     file: string,
-    data: { deviceId: string; prefs: ClientPrefs; marks: ClientMarks; extra: Record<string, unknown> },
+    data: {
+      deviceId: string
+      prefs: ClientPrefs
+      profile: ClientProfile
+      marks: ClientMarks
+      extra: Record<string, unknown>
+    },
     installKind: InstallKind
   ) {
     this.file = file
     this.installKind = installKind
     this.deviceIdValue = data.deviceId
     this.prefs = data.prefs
+    this.profile = data.profile
     this.marks = data.marks
     this.extra = data.extra
   }
@@ -151,6 +166,7 @@ export class ClientStore {
         {
           deviceId: randomUUID(),
           prefs: await readLegacyClientPrefs(userDataDir),
+          profile: { ...DEFAULT_CLIENT_PROFILE },
           marks: { ...DEFAULT_CLIENT_MARKS },
           extra: {}
         },
@@ -160,11 +176,20 @@ export class ClientStore {
       return store
     }
 
-    const { version: _version, deviceId: rawDeviceId, prefs: rawPrefs, marks: rawMarks, ...extra } = parsed
+    const {
+      version: _version,
+      deviceId: rawDeviceId,
+      prefs: rawPrefs,
+      profile: rawProfile,
+      marks: rawMarks,
+      ...extra
+    } = parsed
     const deviceId = DeviceIdSchema.safeParse(rawDeviceId).success ? (rawDeviceId as string) : randomUUID()
     const prefs = normalizeClientPrefs(rawPrefs)
+    // Sin la clave (versiones anteriores), sin alias: no hace falta reescribir el archivo por eso.
+    const profile = normalizeProfile(rawProfile)
     const marks = normalizeMarks(rawMarks)
-    const store = new ClientStore(file, { deviceId, prefs, marks, extra }, 'existing')
+    const store = new ClientStore(file, { deviceId, prefs, profile, marks, extra }, 'existing')
     // Si algo no valía (o faltaba), se deja el archivo completo.
     const complete =
       deviceId === rawDeviceId &&
@@ -188,6 +213,18 @@ export class ClientStore {
     this.prefs = ClientPrefsSchema.parse(withPatch(this.prefs, patch))
     this.scheduleSave()
     return this.getClientPrefs()
+  }
+
+  /** «Perfil» de Ajustes de la app. */
+  getProfile(): ClientProfile {
+    return { ...this.profile }
+  }
+
+  /** Cambia el alias (recortado; vacío o null lo quita). Lanza con el motivo en español si no vale. */
+  setProfileAlias(alias: string | null): ClientProfile {
+    this.profile = { ...this.profile, alias: ProfileAliasSchema.parse(alias) }
+    this.scheduleSave()
+    return this.getProfile()
   }
 
   getMarks(): ClientMarks {
@@ -233,6 +270,7 @@ export class ClientStore {
       version: CLIENT_FILE_VERSION,
       deviceId: this.deviceIdValue,
       prefs: this.prefs,
+      profile: this.profile,
       marks: this.marks
     }
     return `${JSON.stringify(data, null, 2)}\n`

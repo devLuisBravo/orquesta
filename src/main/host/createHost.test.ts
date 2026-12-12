@@ -9,7 +9,8 @@ import { SESSION_SETTINGS_FILE } from '../hooks/sessionSettings'
 import { RESUME_ON_START_COLS, RESUME_ON_START_ROWS } from './createHost'
 import type { Host, HostOptions } from './createHost'
 import { SCOPE_DENIED_MESSAGE } from './dispatch'
-import { agentOutput, createTestHost, FAKE_CLAUDE, launchAgent } from './testing'
+import type { GithubOptions } from './github'
+import { agentOutput, createTestHost, FAKE_CLAUDE, FAKE_GH, fakeGithubClient, launchAgent } from './testing'
 import type { FakePty } from './testing'
 
 let base: string
@@ -289,6 +290,102 @@ describe('createHost', () => {
     value(await host.dispatch(HOST_INVOKE.claudeRecheck, [], 'full'))
     expect(seen.at(-1)).toBe('nuevo-3')
     expect(refreshEnv).toHaveBeenCalledTimes(3)
+  })
+
+  describe('GitHub', () => {
+    it('el cliente usa el entorno del anfitrión y, solo en pruebas, las CLIs de `ORQUESTA_GH_CLI`/`ORQUESTA_WINGET_CLI`', async () => {
+      const seen: GithubOptions[] = []
+      const createGithub = vi.fn((options: GithubOptions) => {
+        seen.push(options)
+        return fakeGithubClient(true)
+      })
+      setup({ githubCli: 'C:\\e2e\\gh.mjs', wingetCli: 'C:\\e2e\\winget.mjs', system: { createGithub } })
+      expect(seen).toHaveLength(1)
+      expect(seen[0]).toMatchObject({ cliPath: 'C:\\e2e\\gh.mjs', wingetPath: 'C:\\e2e\\winget.mjs' })
+      expect(await seen[0]?.getEnv?.()).toHaveProperty('PATH')
+    })
+
+    it('estado por `dispatch` (con caché) e inicio de sesión: terminal, código, Enter y estado nuevo', async () => {
+      const client = fakeGithubClient(true)
+      const { host, ptys, of } = setup({ system: { createGithub: () => client } })
+      await host.start()
+      expect(value(await host.dispatch(HOST_INVOKE.githubStatus, [], 'full'))).toMatchObject({
+        installed: true,
+        loggedIn: false
+      })
+      value(await host.dispatch(HOST_INVOKE.githubStatus, [], 'full'))
+      expect(client.status).toHaveBeenCalledTimes(1)
+
+      const info = value(await host.dispatch(HOST_INVOKE.setupRun, ['gh-login', 100, 20], 'full'))
+      expect(info).toMatchObject({ task: 'gh-login', status: 'running' })
+      const pty = ptys.at(-1) as FakePty
+      expect(pty.options.file).toBe(FAKE_GH)
+      // Sin navegador en el anfitrión: `GH_BROWSER` es su propio ejecutable con `-e 0` (aquí, `runtime: 'node'`).
+      expect(pty.options.env['GH_BROWSER']).toBe(`"${join(base, 'node-del-anfitrion').replace(/\\/g, '\\\\')}" -e 0`)
+      expect(pty.options.env['ELECTRON_RUN_AS_NODE']).toBeUndefined()
+      expect(pty.options.env['GH_TELEMETRY']).toBe('0')
+      expect(of(HOST_EVENT.setupUpdate).at(-1)).toEqual(info)
+
+      pty.emit('! First copy your one-time code: ABCD-1234\r\nPress Enter to open https://github.com/login/device in your browser... ')
+      expect(of(HOST_EVENT.githubDevice).at(-1)).toEqual({
+        taskId: info.id,
+        code: 'ABCD-1234',
+        url: 'https://github.com/login/device'
+      })
+      expect(value(await host.dispatch(HOST_INVOKE.githubTasks, [], 'full'))).toEqual({
+        install: null,
+        login: info,
+        device: { taskId: info.id, code: 'ABCD-1234', url: 'https://github.com/login/device' }
+      })
+      // El Enter del visor llega a la terminal de la tarea.
+      host.send(HOST_SEND.procWrite, [info.id, '\r'], 'full')
+      expect(pty.written).toEqual(['\r'])
+
+      client.status.mockResolvedValue({ installed: true, version: '2.106.1', loggedIn: true, login: 'octo', host: 'github.com' })
+      pty.exit(0)
+      await vi.waitFor(() =>
+        expect(of(HOST_EVENT.githubChanged)).toEqual([
+          { installed: true, version: '2.106.1', loggedIn: true, login: 'octo', host: 'github.com' }
+        ])
+      )
+      expect(value(await host.dispatch(HOST_INVOKE.githubTasks, [], 'full')).device).toBeNull()
+    })
+
+    it('tras instalar, el PATH se pone al día (para el anfitrión y los agentes nuevos) antes de comprobar', async () => {
+      const refreshEnv = vi.fn(async (env: Record<string, string>) => ({ ...env, ORQUESTA_TEST_PATH: 'con-gh' }))
+      const client = fakeGithubClient(false)
+      const envs: Array<string | undefined> = []
+      const { host, ptys, of } = setup({
+        system: {
+          refreshEnv,
+          createGithub: (options) => ({
+            ...client,
+            status: vi.fn(async () => {
+              envs.push((await options.getEnv?.())?.['ORQUESTA_TEST_PATH'])
+              return client.status()
+            })
+          })
+        }
+      })
+      await host.start()
+      value(await host.dispatch(HOST_INVOKE.githubStatus, [], 'full'))
+      value(await host.dispatch(HOST_INVOKE.setupRun, ['install-gh', 80, 24], 'full'))
+      ;(ptys.at(-1) as FakePty).exit(0)
+      await vi.waitFor(() => expect(of(HOST_EVENT.githubChanged)).toHaveLength(1))
+      expect(refreshEnv).toHaveBeenCalledTimes(1)
+      expect(envs).toEqual([undefined, 'con-gh'])
+    })
+
+    it('sin `gh`, iniciar sesión da un error claro y no lanza nada', async () => {
+      const { host, ptys } = setup()
+      await host.start()
+      const before = ptys.length
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      const result = await host.dispatch(HOST_INVOKE.setupRun, ['gh-login', 80, 24], 'full')
+      expect(result).toEqual({ ok: false, error: 'No se encontró GitHub CLI (gh) en esta máquina: instálala primero.' })
+      expect(ptys.length).toBe(before)
+      logged.mockRestore()
+    })
   })
 
   it('arranque con el sistema (solo ámbito local): sin la pieza, un error claro; con ella, se lee y se cambia', async () => {

@@ -64,6 +64,14 @@ export function createMachineApi(machineId: string, transport: MachineTransport)
       run: (task, cols, rows) => invoke(HOST_INVOKE.setupRun, task, cols, rows),
       onUpdate: (listener) => on(HOST_EVENT.setupUpdate, listener)
     },
+    github: {
+      // Sin opciones no se manda nada: por el protocolo, `[undefined]` llegaría como `[null]` y no vale.
+      status: (options) =>
+        options === undefined ? invoke(HOST_INVOKE.githubStatus) : invoke(HOST_INVOKE.githubStatus, options),
+      tasks: () => invoke(HOST_INVOKE.githubTasks),
+      onChanged: (listener) => on(HOST_EVENT.githubChanged, listener),
+      onDevice: (listener) => on(HOST_EVENT.githubDevice, listener)
+    },
     hostSettings: {
       get: () => invoke(HOST_INVOKE.hostSettingsGet),
       set: (patch) => invoke(HOST_INVOKE.hostSettingsSet, patch)

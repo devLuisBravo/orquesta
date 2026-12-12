@@ -1,5 +1,7 @@
 // Tipos del dominio. Sin Node ni DOM: los usan main, preload y renderer.
 
+import { GITHUB_SETUP_TASKS } from './github'
+
 export const MODEL_ALIASES = ['sonnet', 'opus', 'haiku', 'fable'] as const
 export type ModelAlias = (typeof MODEL_ALIASES)[number]
 
@@ -184,6 +186,20 @@ export const DEFAULT_CLIENT_PREFS: ClientPrefs = {
   checkUpdates: true
 }
 
+/** Largo máximo del alias del perfil. */
+export const PROFILE_ALIAS_MAX = 40
+
+/**
+ * «Perfil» de Ajustes de la app: lo que el visor guarda de quien lo usa, en su `client.json`. Sin cuenta de Orquesta
+ * ni servidor.
+ */
+export interface ClientProfile {
+  /** Cómo quiere que se le llame (recortado, hasta `PROFILE_ALIAS_MAX` caracteres); null = sin alias. */
+  alias: string | null
+}
+
+export const DEFAULT_CLIENT_PROFILE: ClientProfile = { alias: null }
+
 export const DEFAULT_HOST_SETTINGS: HostSettings = {
   agentDefaults: DEFAULT_AGENT_DEFAULTS,
   voiceLanguage: 'spanish'
@@ -241,8 +257,11 @@ export interface ClaudeAuthStatus {
   orgName: string | null
 }
 
-/** Tareas de la bienvenida que se ejecutan en una terminal visible. El comando lo fija main. */
-export const SETUP_TASKS = ['install-claude', 'login'] as const
+/**
+ * Tareas de la bienvenida que se ejecutan en una terminal visible. El comando lo fija main. Las de GitHub
+ * (`install-gh`, `gh-login`) están en `./github` (`GITHUB_SETUP_TASKS`).
+ */
+export const SETUP_TASKS = ['install-claude', 'login', ...GITHUB_SETUP_TASKS] as const
 export type SetupTask = (typeof SETUP_TASKS)[number]
 
 export interface SetupTaskInfo {

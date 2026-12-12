@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { basename, dirname, isAbsolute } from 'node:path'
+import { isGithubSetupTask } from '@shared/github'
 import { HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
 import { slugify, uniqueSlug } from '@shared/slug'
 import type {
@@ -37,6 +38,7 @@ import type { AppStore } from '../store/appStore'
 import type { HostAutostartApi } from './autostart/hostFlag'
 import type { HostHandlers, HostInvokeHandlers, HostSendHandlers } from './dispatch'
 import type { FolderBrowser } from './fsBrowse'
+import type { GithubService } from './githubService'
 import { NETWORK_UNAVAILABLE_MESSAGE } from './network'
 import type { HostNetworkApi } from './network'
 
@@ -96,6 +98,8 @@ export interface HostHandlerDeps {
   setMachineIcon?(icon: MachineIconId | null): Promise<MachineIconChoice>
   /** Explorador de carpetas con handles opacos (`fsBrowse.ts`), para elegir una carpeta desde otra máquina. */
   folders: Pick<FolderBrowser, 'browse' | 'resolve'>
+  /** GitHub con el `gh` de esta máquina: estado, tareas de instalar e iniciar sesión (`githubService.ts`). */
+  github: Pick<GithubService, 'status' | 'tasks' | 'run'>
 }
 
 export const HOST_STOP_UNAVAILABLE_MESSAGE = 'Este equipo no se puede parar desde aquí.'
@@ -318,9 +322,13 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
 
     [HOST_INVOKE.claudeRecheck]: () => deps.recheckClaude(),
     [HOST_INVOKE.claudeAuthStatus]: () => deps.claudeAuthStatus(),
-    // Compatibilidad: «Iniciar sesión» de la interfaz de una sola cuenta es el de la cuenta global.
-    [HOST_INVOKE.setupRun]: (task, cols, rows) =>
-      task === 'login' ? accounts.login(accounts.globalId(), cols, rows) : deps.setup.run(task, cols, rows),
+    // Compatibilidad: «Iniciar sesión» de la interfaz de una sola cuenta es el de la cuenta global. Las de GitHub
+    // calculan su comando y su entorno en `githubService.ts`.
+    [HOST_INVOKE.setupRun]: (task, cols, rows) => {
+      if (task === 'login') return accounts.login(accounts.globalId(), cols, rows)
+      if (isGithubSetupTask(task)) return deps.github.run(task, cols, rows)
+      return deps.setup.run(task, cols, rows)
+    },
 
     [HOST_INVOKE.accountsList]: () => accounts.state(),
     [HOST_INVOKE.accountsRefresh]: async () => {
@@ -380,6 +388,10 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     [HOST_INVOKE.devicesList]: () => network().listDevices(),
     [HOST_INVOKE.devicesRevoke]: (deviceId) => network().revokeDevice(deviceId),
     [HOST_INVOKE.tailscaleStatus]: () => network().tailscaleStatus(),
+
+    // GitHub de esta máquina (ámbito `full`, como las cuentas: también desde otro equipo).
+    [HOST_INVOKE.githubStatus]: (options) => deps.github.status(options),
+    [HOST_INVOKE.githubTasks]: () => deps.github.tasks(),
 
     // Ámbito `local`: solo el visor de esta máquina (la carpeta de su diálogo nativo y «Parar este equipo»).
     [HOST_LOCAL_INVOKE.spacesAddPath]: (path) => addSpacePath(requireAbsolute(path)),

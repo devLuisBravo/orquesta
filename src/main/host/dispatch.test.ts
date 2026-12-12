@@ -113,6 +113,33 @@ describe('dispatch', () => {
     expect(invoke[HOST_INVOKE.devicesRevoke]).toHaveBeenCalledOnce()
   })
 
+  it('GitHub: estado y tareas con ámbito `full` (también desde otro equipo); sus opciones, validadas', async () => {
+    const { dispatch, invokeMocks: invoke } = setup()
+    for (const channel of [HOST_INVOKE.githubStatus, HOST_INVOKE.githubTasks]) {
+      expect(await dispatch(channel, [], 'full')).toMatchObject({ ok: true })
+      expect(await dispatch(channel, [], 'local')).toMatchObject({ ok: true })
+      for (const scope of ['respond', 'view'] as const) {
+        expect(await dispatch(channel, [], scope)).toEqual({ ok: false, error: SCOPE_DENIED_MESSAGE })
+      }
+    }
+    expect(await dispatch(HOST_INVOKE.githubStatus, [{ refresh: true }], 'full')).toMatchObject({ ok: true })
+    expect(await dispatch(HOST_INVOKE.githubStatus, [{}], 'full')).toMatchObject({ ok: true })
+    expect(invoke[HOST_INVOKE.githubStatus]).toHaveBeenLastCalledWith({})
+    // Por el protocolo, `[undefined]` llega como `[null]`: no vale (la API no lo manda).
+    for (const args of [[null], [{ refresh: 'sí' }], [{ refresh: true, token: 'x' }], [{}, 'de más']]) {
+      expect(await dispatch(HOST_INVOKE.githubStatus, args, 'full')).toMatchObject({ ok: false })
+    }
+    expect(await dispatch(HOST_INVOKE.githubTasks, ['de más'], 'full')).toMatchObject({ ok: false })
+    expect(invoke[HOST_INVOKE.githubStatus]).toHaveBeenCalledTimes(4)
+
+    // Las tareas de GitHub van por `setup:run`; una que no existe, no.
+    for (const task of ['install-gh', 'gh-login']) {
+      expect(await dispatch(HOST_INVOKE.setupRun, [task, 80, 24], 'full')).toMatchObject({ ok: true })
+    }
+    expect(await dispatch(HOST_INVOKE.setupRun, ['gh-logout', 80, 24], 'full')).toMatchObject({ ok: false })
+    expect(await dispatch(HOST_INVOKE.setupRun, ['gh-login', 80, 24], 'view')).toEqual({ ok: false, error: SCOPE_DENIED_MESSAGE })
+  })
+
   it('`local` incluye a `full`; `respond` y `view` aún no llegan a ningún canal', async () => {
     const { dispatch } = setup()
     expect(await dispatch(HOST_INVOKE.agentsList, [], 'full')).toMatchObject({ ok: true })
@@ -207,6 +234,9 @@ describe('ámbitos', () => {
     // El nombre de este equipo, solo a sus visores locales; su icono, a todos (como el del `welcome`).
     expect(eventScope(HOST_EVENT.machineRenamed)).toBe('local')
     expect(eventScope(HOST_EVENT.machineIconChanged)).toBe('view')
+    // GitHub (cuenta y código del inicio de sesión): como las cuentas de Claude.
+    expect(eventScope(HOST_EVENT.githubChanged)).toBe('full')
+    expect(eventScope(HOST_EVENT.githubDevice)).toBe('full')
     // Uno que no está en la tabla (p. ej. de una versión más nueva): solo al visor local.
     expect(eventScope('evento:nuevo' as HostEventChannel)).toBe('local')
   })

@@ -18,8 +18,9 @@ import type {
   HostDispatchContract,
   IpcResult
 } from '@shared/ipc'
+import { githubHttpsUrl } from '@shared/github'
 import { clientInvokeArgSchemas } from '@shared/schemas'
-import type { ClientInfo, ClientPrefs, MachineInfo } from '@shared/types'
+import type { ClientInfo, ClientPrefs, ClientProfile, MachineInfo } from '@shared/types'
 import type { AutostartController } from './client/autostart'
 import type { LocalHost } from './client/localHost'
 import { isHostInvokeChannel, isHostSendChannel } from './client/machineRouter'
@@ -38,11 +39,26 @@ export interface ClientPrefsStore {
   setClientPrefs(patch: Partial<ClientPrefs>): ClientPrefs
 }
 
+/** Dónde guarda el visor el «Perfil» de Ajustes de la app (`client.json`). */
+export interface ClientProfileStore {
+  getProfile(): ClientProfile
+  setProfileAlias(alias: string | null): ClientProfile
+}
+
+/** La página del inicio de sesión de GitHub, si es https de github.com; si no, lanza sin abrir nada. */
+export function githubDeviceUrlToOpen(url: string): string {
+  const safe = githubHttpsUrl(url)
+  if (!safe) throw new Error('Solo se abren páginas https de github.com.')
+  return safe
+}
+
 /** Lo que necesitan los canales del visor (la ventana y su instalación). */
 export interface ClientIpcDeps {
   getWindow(): BrowserWindow | null
   clientInfo: ClientInfo
   prefs: ClientPrefsStore
+  /** «Perfil» de Ajustes de la app (el alias). */
+  profile: ClientProfileStore
   setBadge(count: number, pngDataUrl: string | null): void
   /** Aviso de versión nueva vía GitHub Releases. */
   updates: Pick<UpdateChecker, 'check' | 'open'>
@@ -216,6 +232,7 @@ export function registerClientIpc(deps: ClientIpcDeps, host: LocalHost): void {
     return next
   })
   handleClient(INVOKE.setBadge, getWindow, (count, pngDataUrl) => deps.setBadge(count, pngDataUrl))
+  registerProfileAndGithubIpc(deps)
 
   // La comprobación manual funciona aunque `checkUpdates` esté desactivado. Abrir solo usa URLs de main.
   handleClient(INVOKE.updatesCheck, getWindow, () => deps.updates.check())
@@ -247,6 +264,20 @@ export function registerClientIpc(deps: ClientIpcDeps, host: LocalHost): void {
   // El icono nuevo, igual: con `machine:icon-changed` (antes que esta respuesta).
   handleClient(INVOKE.thisMachineSetIcon, getWindow, async (icon) => {
     await callHost(host, HOST_LOCAL_INVOKE.machineSetIcon, [icon])
+  })
+}
+
+/**
+ * «Perfil» de Ajustes de la app (`profile:*`, en `client.json`) y la página del inicio de sesión de GitHub de
+ * cualquier máquina (`github:open-device`, la que da su `github:device`) en el navegador de este equipo: solo https
+ * de github.com (zod ya lo ha comprobado; aquí se vuelve a normalizar y se abre la normalizada).
+ */
+export function registerProfileAndGithubIpc(deps: Pick<ClientIpcDeps, 'getWindow' | 'profile'>): void {
+  const { getWindow } = deps
+  handleClient(INVOKE.profileGet, getWindow, () => deps.profile.getProfile())
+  handleClient(INVOKE.profileSet, getWindow, (alias) => deps.profile.setProfileAlias(alias))
+  handleClient(INVOKE.githubOpenDevice, getWindow, async (url) => {
+    await shell.openExternal(githubDeviceUrlToOpen(url))
   })
 }
 

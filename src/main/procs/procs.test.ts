@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProcDataEvent, SetupTaskInfo } from '@shared/types'
 import type { PtyExitEvent, PtyProcess, PtySpawnOptions } from '../pty/ptyFactory'
 import { ProcRunner } from './procRunner'
-import { NO_CLAUDE_FOR_LOGIN, SetupManager, setupCommand } from './setupTasks'
+import { NO_CLAUDE_FOR_LOGIN, NO_COMMAND_FOR_TASK, SetupManager, setupCommand } from './setupTasks'
 
 class FakePty implements PtyProcess {
   static nextPid = 1000
@@ -161,6 +161,54 @@ describe('tareas de la bienvenida', () => {
     expect(cmd.file).toBe('C:\\Windows\\cmd.exe')
     expect(cmd.args).toMatch(/^\/d \/s \/c "/)
     expect(() => setupCommand('login', 'win32', null)).toThrow(NO_CLAUDE_FOR_LOGIN)
+    // Las de GitHub no tienen comando fijo aquí (lo trae `githubService.ts`): nunca caen en el de `claude`.
+    expect(() => setupCommand('install-gh', 'win32', 'C:\\x\\claude.exe')).toThrow(NO_COMMAND_FOR_TASK)
+    expect(() => setupCommand('gh-login', 'linux', '/usr/bin/claude')).toThrow(NO_COMMAND_FOR_TASK)
+  })
+
+  it('con su comando y su entorno (las de GitHub): `extraEnv` después de limpiar y la salida en bruto a `onData`', async () => {
+    const { procs, ptys } = runner()
+    const chunks: string[] = []
+    const setup = new SetupManager({
+      procs,
+      platform: 'linux',
+      homeDir: '/home/l',
+      getEnv: async () => ({ PATH: '/nunca' }),
+      getClaudePath: async () => {
+        throw new Error('no hace falta claude')
+      },
+      emitUpdate: () => undefined,
+      newId: () => 'id-gh'
+    })
+    const info = await setup.run('gh-login', 90, 30, {
+      command: { file: '/usr/bin/gh', args: ['auth', 'login', '--web'] },
+      env: { PATH: '/usr/bin', ELECTRON_RUN_AS_NODE: '1', ORQUESTA_FAKE_GH_STATE: '/x' },
+      extraEnv: { ELECTRON_RUN_AS_NODE: '1', GH_BROWSER: '"/node" -e 0' },
+      onData: (data) => chunks.push(data)
+    })
+    expect(info).toEqual({ id: 'id-gh', task: 'gh-login', status: 'running', exitCode: null })
+    const pty = ptys[0] as FakePty
+    expect(pty.options).toMatchObject({ file: '/usr/bin/gh', args: ['auth', 'login', '--web'], cwd: '/home/l', cols: 90, rows: 30 })
+    expect(pty.options.env).toMatchObject({ PATH: '/usr/bin', ELECTRON_RUN_AS_NODE: '1', GH_BROWSER: '"/node" -e 0' })
+    // `buildPtyEnv` quita las `ORQUESTA_*` del entorno base; solo vuelve lo que trae `extraEnv`.
+    expect(pty.options.env['ORQUESTA_FAKE_GH_STATE']).toBeUndefined()
+    pty.emit('First copy your one-time code: ABCD-1234')
+    expect(chunks).toEqual(['First copy your one-time code: ABCD-1234'])
+    expect(setup.get('gh-login')).toEqual(info)
+  })
+
+  it('una tarea de GitHub sin su comando no se lanza', async () => {
+    const { procs, ptys } = runner()
+    const setup = new SetupManager({
+      procs,
+      platform: 'win32',
+      homeDir: 'C:\\Users\\l',
+      getEnv: async () => ({}),
+      getClaudePath: async () => 'C:\\x\\claude.exe',
+      emitUpdate: () => undefined
+    })
+    await expect(setup.run('install-gh', 80, 24)).rejects.toThrow(NO_COMMAND_FOR_TASK)
+    expect(ptys).toEqual([])
   })
 
   it('lanza en la carpeta del usuario con el entorno limpio, avisa al empezar y al salir, y no duplica', async () => {

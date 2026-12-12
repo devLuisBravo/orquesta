@@ -31,6 +31,7 @@ import type {
   ConfigPreview,
   ProjectConfigOverview
 } from './config'
+import type { GithubDeviceEvent, GithubStatus, GithubStatusOptions, GithubTasks } from './github'
 import type {
   AccountCreateResult,
   AccountsState,
@@ -46,6 +47,7 @@ import type {
   ClaudeAuthStatus,
   ClientInfo,
   ClientPrefs,
+  ClientProfile,
   DevServerConfigInput,
   DevServerInfo,
   DevServerOpenTarget,
@@ -220,7 +222,15 @@ export const HOST_INVOKE = {
    * ejecutar lo que quiera aquí (los agentes lanzan comandos), así que verlo no le da nada nuevo, y le sirve para
    * mostrar el estado de esa máquina. El renderer local lo usa para la bienvenida y «Este equipo».
    */
-  tailscaleStatus: 'tailscale:status'
+  tailscaleStatus: 'tailscale:status',
+  /**
+   * GitHub de esta máquina con su `gh`: instalado, versión y sesión (`GithubStatus`, nunca tokens). Con una caché
+   * corta (la comprobación va a la red); `{ refresh: true }` la salta. Ámbito `full`, como las cuentas: vale también
+   * para las máquinas remotas. Instalar e iniciar sesión son tareas de `setupRun` (`install-gh` y `gh-login`).
+   */
+  githubStatus: 'github:status',
+  /** Las tareas de GitHub de esta ejecución (instalar e iniciar sesión) y el código del inicio de sesión en marcha. */
+  githubTasks: 'github:tasks'
 } as const
 
 /**
@@ -360,7 +370,16 @@ export const CLIENT_INVOKE = {
   /** Plegada o no en la columna izquierda (también la de esta ventana). */
   machinesSetCollapsed: 'machines:set-collapsed',
   /** Spaces de una remota que no se enseñan aquí. */
-  machinesSetHiddenSpaces: 'machines:set-hidden-spaces'
+  machinesSetHiddenSpaces: 'machines:set-hidden-spaces',
+  /**
+   * Abre en el navegador de este equipo la página del inicio de sesión de GitHub (la de `github:device`, de cualquier
+   * máquina). Solo https de github.com (`githubHttpsUrl`): lo que llega de otra máquina nunca abre otra cosa.
+   */
+  githubOpenDevice: 'github:open-device',
+  /** «Perfil» de Ajustes de la app: lo guarda este visor en `client.json` (hoy, el alias). */
+  profileGet: 'profile:get',
+  /** Cambia el alias (recortado; vacío o null lo quita). Devuelve el perfil guardado. */
+  profileSet: 'profile:set'
 } as const
 
 /** Canales renderer → main con respuesta: unión de los dos lados. */
@@ -406,7 +425,14 @@ export const HOST_EVENT = {
   /** Cambió el nombre de esta máquina («Este equipo»): `{ machineId, name }` (solo al visor local). */
   machineRenamed: 'machine:renamed',
   /** Cambió el icono de esta máquina: `{ machineId, icon }` (a todos sus visores, también los de otros equipos). */
-  machineIconChanged: 'machine:icon-changed'
+  machineIconChanged: 'machine:icon-changed',
+  /**
+   * El estado de GitHub de esta máquina, nuevo: siempre al terminar `install-gh` o `gh-login`, y cuando una
+   * comprobación da otro que el que había.
+   */
+  githubChanged: 'github:changed',
+  /** Código y página del `gh-login` en marcha, en cuanto salen en su terminal (`{ taskId, code, url }`). */
+  githubDevice: 'github:device'
 } as const
 
 /** Eventos del visor: los emite el main de la ventana. */
@@ -530,6 +556,8 @@ export interface HostInvokeContract {
   [HOST_INVOKE.devicesList]: { args: []; result: PairedDevice[] }
   [HOST_INVOKE.devicesRevoke]: { args: [deviceId: string]; result: PairedDevice[] }
   [HOST_INVOKE.tailscaleStatus]: { args: []; result: TailscaleResult }
+  [HOST_INVOKE.githubStatus]: { args: [options?: GithubStatusOptions]; result: GithubStatus }
+  [HOST_INVOKE.githubTasks]: { args: []; result: GithubTasks }
 }
 
 /** Argumentos y resultado de cada canal del anfitrión de ámbito `local`. */
@@ -589,6 +617,9 @@ export interface ClientInvokeContract {
   [CLIENT_INVOKE.machinesRemove]: { args: [machineId: string]; result: void }
   [CLIENT_INVOKE.machinesSetCollapsed]: { args: [machineId: string, collapsed: boolean]; result: void }
   [CLIENT_INVOKE.machinesSetHiddenSpaces]: { args: [machineId: string, spaceIds: string[]]; result: void }
+  [CLIENT_INVOKE.githubOpenDevice]: { args: [url: string]; result: void }
+  [CLIENT_INVOKE.profileGet]: { args: []; result: ClientProfile }
+  [CLIENT_INVOKE.profileSet]: { args: [alias: string | null]; result: ClientProfile }
 }
 
 /** Argumentos y resultado de cada canal invoke (los dos lados). */
@@ -619,6 +650,8 @@ export interface HostEventContract {
   [HOST_EVENT.devicesChanged]: PairedDevice[]
   [HOST_EVENT.machineRenamed]: MachineIdentity
   [HOST_EVENT.machineIconChanged]: MachineIconChoice
+  [HOST_EVENT.githubChanged]: GithubStatus
+  [HOST_EVENT.githubDevice]: GithubDeviceEvent
 }
 
 export interface ClientEventContract {
@@ -671,14 +704,43 @@ export interface OrquestaApi {
     setRepo(projectPath: string, accountId: string | null): Promise<AccountsState>
     onChanged(listener: (state: AccountsState) => void): () => void
   }
+  /**
+   * Tareas en una terminal visible (`install-claude`, `login`, y las de GitHub: `install-gh` y `gh-login`). Si ya hay
+   * una igual en marcha, devuelve esa. Su terminal es `procs` con el `id` de la tarea.
+   */
   setup: {
     run(task: SetupTask, cols: number, rows: number): Promise<SetupTaskInfo>
     onUpdate(listener: (info: SetupTaskInfo) => void): () => void
+  }
+  /**
+   * GitHub de la máquina de esta ventana (su `gh`). Instalar e iniciar sesión: `setup.run('install-gh' | 'gh-login')`.
+   * Con el código de `onDevice`: `openDevice(url)` y Enter a su terminal (`procs.write(taskId, '\r')`).
+   */
+  github: {
+    /** Instalado, versión y sesión. Caché corta; `{ refresh: true }` vuelve a preguntar a `gh`. Nunca tokens. */
+    status(options?: GithubStatusOptions): Promise<GithubStatus>
+    /** Las tareas de GitHub de esta ejecución del anfitrión y el código del inicio de sesión en marcha. */
+    tasks(): Promise<GithubTasks>
+    /** El estado nuevo (tras instalar o iniciar sesión, o si cambia al comprobarlo). */
+    onChanged(listener: (status: GithubStatus) => void): () => void
+    /** Código y página del inicio de sesión en marcha, en cuanto salen en su terminal. */
+    onDevice(listener: (event: GithubDeviceEvent) => void): () => void
+    /**
+     * Abre en el navegador de este equipo la página del inicio de sesión (la de `onDevice`, de cualquier máquina).
+     * Solo https de github.com; con otra cosa, falla sin abrir nada. No manda el Enter.
+     */
+    openDevice(url: string): Promise<void>
   }
   /** Preferencias del visor (sonido, volumen, tema, aviso de versiones). */
   clientPrefs: {
     get(): Promise<ClientPrefs>
     set(patch: Partial<ClientPrefs>): Promise<ClientPrefs>
+  }
+  /** «Perfil» de Ajustes de la app, de este visor (`client.json`): el alias. */
+  profile: {
+    get(): Promise<ClientProfile>
+    /** Recortado y hasta `PROFILE_ALIAS_MAX` caracteres (si no, falla); vacío o null lo quita. */
+    set(alias: string | null): Promise<ClientProfile>
   }
   /** Ajustes del anfitrión (cómo nacen los agentes, idioma del dictado). */
   hostSettings: {
@@ -858,6 +920,8 @@ export interface MachineApi {
   claude: OrquestaApi['claude']
   accounts: OrquestaApi['accounts']
   setup: OrquestaApi['setup']
+  /** Sin `openDevice`: abrir la página es del visor (`window.orquesta.github.openDevice`), valga de qué máquina. */
+  github: Omit<OrquestaApi['github'], 'openDevice'>
   hostSettings: OrquestaApi['hostSettings']
   limits: OrquestaApi['limits']
   /** Sin `add`: el diálogo de carpeta es del visor y solo para su máquina. */

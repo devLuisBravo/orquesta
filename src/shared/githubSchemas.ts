@@ -1,5 +1,5 @@
-// Esquemas zod de GitHub (`./github`). Aparte de `schemas.ts` hasta cablearlo: se pueden reexportar desde allí.
-// Validan lo que da el anfitrión de otra máquina antes de mostrarlo (estado y código del inicio de sesión).
+// Esquemas zod de GitHub (`./github`), reexportados desde `schemas.ts`. Validan lo que el anfitrión da a sus visores
+// (estado y código del inicio de sesión) y la página que el visor abre en su navegador (`github:open-device`).
 // No importar desde el preload (arrastraría zod al bundle con sandbox).
 
 import { z } from 'zod'

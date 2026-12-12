@@ -2,6 +2,8 @@
 // Sin Node ni DOM. Orquesta nunca lee, copia ni guarda credenciales: aquí solo hay datos públicos de la cuenta
 // (el login), nunca tokens ni sus permisos (scopes).
 
+import type { SetupTaskInfo } from './types'
+
 /** El único host que ofrece Orquesta. */
 export const GITHUB_HOST = 'github.com'
 export type GithubHost = typeof GITHUB_HOST
@@ -55,6 +57,43 @@ export interface GithubDeviceLogin {
   code: string | null
   /** Página donde se escribe (solo https de github.com). */
   url: string | null
+}
+
+/**
+ * Tareas de GitHub en una terminal visible (las lanza `setup:run`, como las de Claude Code):
+ * - `install-gh`: instalar GitHub CLI con winget (solo Windows).
+ * - `gh-login`: `gh auth login --hostname github.com --git-protocol https --web`.
+ */
+export const GITHUB_SETUP_TASKS = ['install-gh', 'gh-login'] as const
+export type GithubSetupTask = (typeof GITHUB_SETUP_TASKS)[number]
+
+export function isGithubSetupTask(task: unknown): task is GithubSetupTask {
+  return typeof task === 'string' && (GITHUB_SETUP_TASKS as readonly string[]).includes(task)
+}
+
+/**
+ * Evento `github:device`: el código y la página del inicio de sesión que está en marcha (terminal `taskId`), en
+ * cuanto aparecen en su salida. El visor enseña el código, abre la página en su navegador (`github:open-device`) y
+ * manda Enter a esa terminal (`procs.write(taskId, '\r')`) para que `gh` empiece a esperar la autorización.
+ */
+export interface GithubDeviceEvent extends GithubDeviceLogin {
+  /** Id de la tarea `gh-login` (su terminal, en `procs`). */
+  taskId: string
+}
+
+/** `github:status`: con `refresh`, sin la caché corta (vuelve a preguntar a `gh`). */
+export interface GithubStatusOptions {
+  refresh?: boolean
+}
+
+/** Las tareas de GitHub de esta ejecución del anfitrión (para volver a pintarlas al abrir la interfaz). */
+export interface GithubTasks {
+  /** Última `install-gh` (en marcha o terminada); null si no hubo. */
+  install: SetupTaskInfo | null
+  /** Último `gh-login` (en marcha o terminado); null si no hubo. */
+  login: SetupTaskInfo | null
+  /** Código y página del `gh-login` en marcha; null si no hay o aún no han salido. */
+  device: GithubDeviceEvent | null
 }
 
 /**

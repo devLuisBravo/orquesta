@@ -68,7 +68,10 @@ export const EVENT_SCOPES: Record<HostEventChannel, HostScope> = {
   [HOST_EVENT.machineRenamed]: 'local',
   // El icono, en cambio, lo enseñan todos los visores (salvo los que le pusieron uno suyo), como el del `welcome`, que
   // va a cualquier ámbito: solo es un id del catálogo.
-  [HOST_EVENT.machineIconChanged]: 'view'
+  [HOST_EVENT.machineIconChanged]: 'view',
+  // GitHub de esta máquina (cuenta y código del inicio de sesión): como las cuentas de Claude.
+  [HOST_EVENT.githubChanged]: 'full',
+  [HOST_EVENT.githubDevice]: 'full'
 }
 
 /** Ámbito de un evento; uno desconocido, el más exigente. */

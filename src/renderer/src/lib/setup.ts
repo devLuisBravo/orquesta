@@ -2,7 +2,9 @@ import type { SetupTask, SetupTaskInfo } from '@shared/types'
 
 export const SETUP_TASK_LABEL: Record<SetupTask, string> = {
   'install-claude': 'Instalar Claude Code',
-  login: 'Iniciar sesión en Claude'
+  login: 'Iniciar sesión en Claude',
+  'install-gh': 'Instalar GitHub CLI',
+  'gh-login': 'Iniciar sesión en GitHub'
 }
 
 /** Clave de una tarea en el store: `install-claude` va sola; cada inicio de sesión, por cuenta (`login:<id>`). */

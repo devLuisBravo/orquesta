@@ -39,7 +39,7 @@ import type { GithubDeviceLogin, GithubSessionSource, GithubStatus } from '@shar
 export type { GithubDeviceLogin, GithubStatus }
 
 /**
- * Solo pruebas: ruta fija de la CLI de GitHub. La leerá `host/main.ts` y la quitará del entorno (los agentes no la
+ * Solo pruebas: ruta fija de la CLI de GitHub. La lee `host/main.ts` y la quita del entorno (los agentes no la
  * heredan). Si el archivo no existe, `gh` cuenta como no instalada (así los e2e prueban «Instalar»). Con un script
  * (`.mjs`, `.cjs`, `.js`), se ejecuta con el propio ejecutable del anfitrión en modo Node.
  */
@@ -162,6 +162,32 @@ export function ghTerminalEnv(base: EnvIn): Record<string, string> {
   return env
 }
 
+/**
+ * Una ruta como palabra para el lanzador de `GH_BROWSER`: `gh` lo parte como una shell (`shlex`: entre comillas
+ * dobles, `\\` y `\"` son `\` y `"`).
+ */
+export function shlexQuote(word: string): string {
+  return `"${word.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+}
+
+/**
+ * Variables de la terminal de «Iniciar sesión» para que `gh`, al pulsar Enter, no abra un navegador en esta máquina:
+ * la página la abre el visor en el suyo (`github:open-device`), que puede ser otro equipo (en esta, saldría una
+ * pestaña repetida; en otra, un navegador que no ve nadie). `GH_BROWSER` es una orden que no hace nada: el propio
+ * ejecutable del anfitrión en modo Node con `-e 0` (con Electron, con `ELECTRON_RUN_AS_NODE=1`, como el anfitrión).
+ *
+ * Comprobado con gh 2.106.1 sin iniciar sesión (`gh search repos … --web` con una configuración vacía y un token de
+ * mentira): `GH_BROWSER` manda (`gh help environment`), gh parte la orden como una shell y le añade la URL como un
+ * argumento más, sin pasar por ninguna shell; la orden sale con 0 sin escribir nada. Si fallara, `gh auth login` solo
+ * lo avisa y sigue esperando la autorización (`internal/authflow/flow.go`). Nada de `cmd.exe /c rem`: cmd interpreta
+ * los `&` de la URL (y con `/?` en ella, `rem` no la ignora).
+ */
+export function ghNoBrowserEnv(execPath: string, electron: boolean): Record<string, string> {
+  const env: Record<string, string> = { GH_BROWSER: `${shlexQuote(execPath)} -e 0` }
+  if (electron) env['ELECTRON_RUN_AS_NODE'] = '1'
+  return env
+}
+
 // ---------- Localizar la CLI ----------
 
 /** Dónde suele quedar `gh` aunque el PATH de este proceso aún no lo incluya (recién instalada). */
@@ -255,6 +281,16 @@ export function findWinget(opts: FindGhOptions = {}): string | null {
   if (!localAppData) return null
   const alias = win32.join(localAppData, 'Microsoft', 'WindowsApps', 'winget.exe')
   return exists(alias) ? alias : null
+}
+
+/**
+ * Solo para las CLIs de pruebas en una terminal: el `node` del PATH (`node.exe` en Windows). Electron en modo Node es
+ * una aplicación de ventana en Windows y en una pseudoconsola (ConPTY) no saca nada por la terminal. Null si no hay.
+ */
+export function findNodeForTests(opts: FindGhOptions = {}): string | null {
+  const env = opts.env ?? process.env
+  const win = (opts.platform ?? process.platform) === 'win32'
+  return searchPath(env, win, win ? 'node.exe' : 'node', opts.exists ?? existsSync)
 }
 
 /** ¿Es la CLI un script de Node (solo las de pruebas)? */

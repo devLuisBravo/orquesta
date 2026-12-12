@@ -12,6 +12,8 @@ import {
   type JsonValue,
   type McpServerConfig
 } from './config'
+import type { GithubStatusOptions } from './github'
+import { GithubUrlSchema } from './githubSchemas'
 import {
   CLIENT_INVOKE,
   HOST_INVOKE,
@@ -41,6 +43,7 @@ import {
   MACHINE_ICONS,
   MACHINE_NAME_MAX,
   PERMISSION_MODES,
+  PROFILE_ALIAS_MAX,
   PROJECT_NAME_MAX,
   type AccountRecord,
   type AgentRecord,
@@ -57,6 +60,9 @@ import {
   UPDATE_OPEN_KINDS,
   type Space
 } from './types'
+
+// GitHub (`./githubSchemas`): estado y código del inicio de sesión, y las páginas que se abren.
+export { GithubDeviceLoginSchema, GithubLoginSchema, GithubStatusSchema, GithubUrlSchema } from './githubSchemas'
 
 // Caracteres de control (incluye saltos de línea): no se admiten en títulos ni rutas.
 // eslint-disable-next-line no-control-regex
@@ -236,6 +242,20 @@ export const HostSettingsPatchSchema: z.ZodType<Partial<HostSettings>> = z.objec
 
 /** Opciones de «Parar este equipo» (`host:stop`). */
 export const HostStopOptionsSchema: z.ZodType<HostStopOptions> = z.object({ forUpdate: z.boolean().optional() }).strict()
+
+/** `github:status`: `refresh` salta la caché corta. */
+export const GithubStatusOptionsSchema: z.ZodType<GithubStatusOptions> = z
+  .object({ refresh: z.boolean().optional() })
+  .strict()
+
+/** Alias del perfil (`profile:set`): recortado y sin saltos de línea; vacío (o null) = sin alias. */
+export const ProfileAliasSchema = z
+  .string()
+  .trim()
+  .max(PROFILE_ALIAS_MAX, `El alias es demasiado largo (máx. ${PROFILE_ALIAS_MAX} caracteres).`)
+  .refine((s) => !CONTROL_CHARS.test(s), 'El alias no puede tener saltos de línea ni caracteres de control.')
+  .nullable()
+  .transform((s) => (s === '' ? null : s))
 
 /** Escucha por Tailscale (`listen:set`): puerto 0 = uno libre cualquiera (pruebas). */
 export const ListenPatchSchema: z.ZodType<ListenPatch> = z
@@ -590,7 +610,10 @@ export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.accountSetRepo]: z.tuple([PathSchema, IdSchema.nullable()]),
   [HOST_INVOKE.devicesList]: z.tuple([]),
   [HOST_INVOKE.devicesRevoke]: z.tuple([DeviceIdSchema]),
-  [HOST_INVOKE.tailscaleStatus]: z.tuple([])
+  [HOST_INVOKE.tailscaleStatus]: z.tuple([]),
+  // Sin argumentos sigue valiendo. Por el protocolo va en JSON: `[undefined]` llega como `[null]` y no vale.
+  [HOST_INVOKE.githubStatus]: z.tuple([GithubStatusOptionsSchema.optional()]),
+  [HOST_INVOKE.githubTasks]: z.tuple([])
 }
 
 /** Canales de ámbito `local` (visor de esta máquina): las rutas salen de su diálogo nativo (ya absolutas). */
@@ -653,7 +676,10 @@ export const clientInvokeArgSchemas: ArgSchemas<ClientInvokeChannel> = {
   [CLIENT_INVOKE.machinesReconnect]: z.tuple([MachineIdSchema]),
   [CLIENT_INVOKE.machinesRemove]: z.tuple([MachineIdSchema]),
   [CLIENT_INVOKE.machinesSetCollapsed]: z.tuple([MachineIdSchema, z.boolean()]),
-  [CLIENT_INVOKE.machinesSetHiddenSpaces]: z.tuple([MachineIdSchema, HiddenSpacesSchema])
+  [CLIENT_INVOKE.machinesSetHiddenSpaces]: z.tuple([MachineIdSchema, HiddenSpacesSchema]),
+  [CLIENT_INVOKE.githubOpenDevice]: z.tuple([GithubUrlSchema]),
+  [CLIENT_INVOKE.profileGet]: z.tuple([]),
+  [CLIENT_INVOKE.profileSet]: z.tuple([ProfileAliasSchema])
 }
 
 /** Validación de los argumentos de cada canal invoke (los dos lados). */

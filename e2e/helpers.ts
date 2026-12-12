@@ -4,7 +4,7 @@ import { _electron as electron } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, rmSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
@@ -22,6 +22,9 @@ const require = createRequire(__filename)
 export const electronPath: string = require('electron')
 export const ROOT = resolve(__dirname, '..')
 const FAKE_CLAUDE_DIR = join(__dirname, 'fixtures', 'fake-claude')
+/** GitHub CLI y winget falsos (`ORQUESTA_GH_CLI`, `ORQUESTA_WINGET_CLI`): ningún test usa la `gh` real. */
+export const FAKE_GH = join(__dirname, 'fixtures', 'fake-gh', 'fake-gh.mjs')
+export const FAKE_WINGET = join(__dirname, 'fixtures', 'fake-gh', 'fake-winget.mjs')
 
 /** Todos los temporales creados (un test puede crear más de un perfil). */
 const created: string[] = []
@@ -114,10 +117,41 @@ export interface Env {
    * que recibe por su entrada (una línea JSON `{ "input": … }`).
    */
   claudeLog: string
+  /**
+   * La `gh` falsa de este perfil (`ORQUESTA_GH_CLI`): una copia de `fake-gh.mjs`, o una ruta que aún no existe si
+   * está «no instalada» (la winget falsa la copia ahí: `ORQUESTA_FAKE_GH_INSTALL_TO`).
+   */
+  ghCli: string
+  /** Estado de la `gh` falsa (`ORQUESTA_FAKE_GH_STATE`, ver la cabecera de `fake-gh.mjs`). */
+  ghState: string
+}
+
+/** Estado de la `gh` falsa (lo que no se pase, como en la cabecera de `fake-gh.mjs`). */
+export interface FakeGhState {
+  version?: string
+  login?: string | null
+  source?: string
+  check?: 'ok' | 'invalid' | 'offline' | 'timeout' | 'refresh-expired' | 'hang'
+  legacy?: boolean
+  device?: { code?: string; url?: string; loginAs?: string; exitCode?: number }
+  fail?: boolean | string
+}
+
+export interface CreateEnvOptions {
+  /**
+   * GitHub CLI falsa del perfil. Por defecto, instalada y sin sesión. `installed: false`, «no instalada» (hasta que
+   * la «instale» la winget falsa); `state`, su estado inicial.
+   */
+  github?: { installed?: boolean; state?: FakeGhState }
+}
+
+/** El estado de la `gh` falsa de ese perfil (lo reescribe `auth login`). */
+export function readGhState(env: Env): Record<string, unknown> {
+  return JSON.parse(readFileSync(env.ghState, 'utf8')) as Record<string, unknown>
 }
 
 /** Perfil y repo nuevos: space con `repo-e2e` (git real con un commit). */
-export function createEnv(agents: SeedAgent[] = []): Env {
+export function createEnv(agents: SeedAgent[] = [], options: CreateEnvOptions = {}): Env {
   // Nativo: con nombres largos, como las rutas que da la app (en la CI la carpeta temporal llega como `RUNNER~1`).
   const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'orquesta-e2e-')))
   created.push(base)
@@ -166,7 +200,15 @@ export function createEnv(agents: SeedAgent[] = []): Env {
       settings: { soundEnabled: false, volume: 0, theme: 'dark' }
     })
   )
-  return { base, spaceDir, repoDir, userData, claudeLog: join(base, 'fake-claude.log') }
+  // GitHub CLI falsa: instalada y sin sesión, salvo que el test pida otra cosa.
+  const ghCli = join(base, 'fake-gh', 'gh.mjs')
+  const ghState = join(base, 'fake-gh-state.json')
+  if (options.github?.installed !== false) {
+    mkdirSync(join(base, 'fake-gh'), { recursive: true })
+    copyFileSync(FAKE_GH, ghCli)
+  }
+  writeFileSync(ghState, JSON.stringify({ version: '2.106.1', login: null, check: 'ok', ...options.github?.state }))
+  return { base, spaceDir, repoDir, userData, claudeLog: join(base, 'fake-claude.log'), ghCli, ghState }
 }
 
 export interface Launched {
@@ -176,9 +218,10 @@ export interface Launched {
 
 /**
  * Entorno de la app (y del anfitrión) en los e2e: sin variables `CLAUDE*` ni `ELECTRON_RUN_AS_NODE`, con el `claude`
- * falso delante en el PATH y su registro, y sin tocar nunca el arranque con Windows (`ORQUESTA_AUTOSTART=off`: la
- * clave Run registraría un Electron de desarrollo con un perfil temporal). `extraEnv` va después de quitar las
- * `CLAUDE*` (p. ej. un `CLAUDE_CONFIG_DIR` temporal).
+ * falso delante en el PATH y su registro, siempre con la `gh` y la winget falsas del perfil (nunca la `gh` real ni la
+ * cuenta de GitHub del usuario) y sin tocar nunca el arranque con Windows (`ORQUESTA_AUTOSTART=off`: la clave Run
+ * registraría un Electron de desarrollo con un perfil temporal). `extraEnv` va después de quitar las `CLAUDE*` (p. ej.
+ * un `CLAUDE_CONFIG_DIR` temporal).
  */
 export function appEnv(env: Env, extraEnv: Record<string, string> = {}): Record<string, string> {
   const clean: Record<string, string> = {}
@@ -192,6 +235,12 @@ export function appEnv(env: Env, extraEnv: Record<string, string> = {}): Record<
     .filter((dir) => dir && !['claude', 'claude.exe', 'claude.cmd'].some((f) => existsSync(join(dir, f))))
   clean[pathKey] = [FAKE_CLAUDE_DIR, ...others].join(delimiter)
   clean.FAKE_CLAUDE_LOG = env.claudeLog
+  // Ni un token de GitHub del usuario llega a la app (la `gh` falsa no lo mira, pero así tampoco lo heredan).
+  for (const k of Object.keys(clean)) if (/^(GH|GITHUB)_(ENTERPRISE_)?TOKEN$/i.test(k)) delete clean[k]
+  clean.ORQUESTA_GH_CLI = env.ghCli
+  clean.ORQUESTA_WINGET_CLI = FAKE_WINGET
+  clean.ORQUESTA_FAKE_GH_STATE = env.ghState
+  clean.ORQUESTA_FAKE_GH_INSTALL_TO = env.ghCli
   Object.assign(clean, extraEnv)
   clean.ORQUESTA_AUTOSTART = 'off'
   delete clean.ELECTRON_RUN_AS_NODE

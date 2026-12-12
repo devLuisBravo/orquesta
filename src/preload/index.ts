@@ -126,9 +126,18 @@ const api: OrquestaApi = {
   claude: local.claude,
   accounts: local.accounts,
   setup: local.setup,
+  github: {
+    ...local.github,
+    // Del visor: la página de cualquier máquina se abre en este navegador (main solo abre https de github.com).
+    openDevice: (url) => invoke(CLIENT_INVOKE.githubOpenDevice, url)
+  },
   clientPrefs: {
     get: () => invoke(CLIENT_INVOKE.clientPrefsGet),
     set: (patch) => invoke(CLIENT_INVOKE.clientPrefsSet, patch)
+  },
+  profile: {
+    get: () => invoke(CLIENT_INVOKE.profileGet),
+    set: (alias) => invoke(CLIENT_INVOKE.profileSet, alias)
   },
   hostSettings: local.hostSettings,
   limits: local.limits,
