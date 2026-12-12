@@ -31,7 +31,7 @@ import { INITIAL_ACTIVITY, MAIN_ORIGIN, nextActivity, nextWorkSpan, sameWaiting 
 import type { ActivityResult, ActivityState, HookEventName } from './activity'
 import { InterruptWatcher, INTERRUPT_POLL_MS } from './interruptWatcher'
 import { appendedSystemPrompt, mergeEnv, orchestratorEnv } from './orchestrator'
-import { buildClaudeArgs, buildResumeArgs, buildSpawnCommand, isConversationMissing, resumeSessionId } from './buildArgs'
+import { buildClaudeArgs, buildResumeArgs, buildSpawnCommand, isConversationMissing, isSessionInBackground, resumeSessionId } from './buildArgs'
 import type { ProcInfo, ProcessTreeOps } from './processTree'
 import { reapSurvivors, snapshotTree } from './processTree'
 import { RequestQueue, REQUEST_EXPIRE_MS } from './requests'
@@ -73,6 +73,11 @@ export const DEFAULT_AGENT_OPTIONS: AgentManagerOptions = {
 /** Error de un agente reanudado cuya conversación ya no existe. */
 export const CONVERSATION_MISSING_MESSAGE =
   'La conversación ya no existe (Claude Code borra las conversaciones de más de 30 días). Puedes archivar este agente.'
+
+/** Error de una reanudación rechazada porque la sesión sigue viva en segundo plano; `claude stop` acepta el id corto. */
+export function sessionInBackgroundMessage(sessionId: string): string {
+  return `Esta conversación sigue abierta en segundo plano en Claude Code. Ciérrala con \`claude stop ${sessionId.slice(0, 8)}\` en una terminal y vuelve a reanudar.`
+}
 
 /** Caracteres de salida que se guardan para encontrar el aviso aunque llegue partido en varios trozos. */
 const MISSING_TAIL_CHARS = 512
@@ -210,6 +215,10 @@ interface AgentEntry {
   conversationMissing: boolean
   /** Solo al reanudar: hasta cuándo (`Date.now()`) una salida cuenta como «la conversación no existe». */
   resumeDeadline: number | null
+  /** Se vio que la sesión sigue viva en segundo plano (misma ventana y misma regla de salida que `conversationMissing`). */
+  sessionInBackground: boolean
+  /** Sesión que se reanuda (para el id del mensaje); null si no es una reanudación. */
+  resumedSessionId: string | null
   /** Permisos, preguntas y planes retenidos (hook `PermissionRequest`) que se pueden responder desde la app. */
   requests: RequestQueue
   /** Esc en la terminal sin petición retenida (no manda ningún hook); null si no se puede leer el transcript. */
@@ -421,6 +430,7 @@ export class AgentManager {
       appendSystemPromptFile: orch.instructionsPath ?? null
     })
     entry.missingTail = ''
+    entry.resumedSessionId = sessionId
     entry.resumeDeadline = Date.now() + this.opts.resumeCheckMs
     entry.missingTimer = setTimeout(() => this.stopMissingCheck(entry), this.opts.resumeCheckMs)
     return this.start(entry, { ...plan, args, extraEnv: orch.env }, worktree)
@@ -492,6 +502,8 @@ export class AgentManager {
       missingTimer: null,
       conversationMissing: false,
       resumeDeadline: null,
+      sessionInBackground: false,
+      resumedSessionId: null,
       requests: new RequestQueue({
         expireMs: this.opts.requestExpireMs,
         newId: this.newRequestId,
@@ -1084,14 +1096,16 @@ export class AgentManager {
   /** Reanudación: «No conversation found» en los primeros `resumeCheckMs`. */
   private checkMissing(e: AgentEntry, data: string): void {
     const tail = ((e.missingTail ?? '') + data).slice(-MISSING_TAIL_CHARS)
-    if (!isConversationMissing(tail)) {
+    const missing = isConversationMissing(tail)
+    if (!missing && !isSessionInBackground(tail)) {
       e.missingTail = tail
       return
     }
     // Solo se anota: la propia conversación puede contener la frase y la TUI la repinta al reanudar.
     // Decide la salida (ver `onExit`); mientras siga vivo no hay error.
     this.stopMissingCheck(e)
-    e.conversationMissing = true
+    if (missing) e.conversationMissing = true
+    else e.sessionInBackground = true
   }
 
   private stopMissingCheck(e: AgentEntry): void {
@@ -1127,11 +1141,15 @@ export class AgentManager {
     e.runtime.exitCode = exitCode
     const { state, alert } = nextActivity(e.activityState, { type: 'exit', exitCode, closedByUs: e.closedByUs })
     this.setActivity(e, state)
-    const missing =
-      e.conversationMissing && !e.closedByUs && e.resumeDeadline !== null && Date.now() <= e.resumeDeadline
+    const early = !e.closedByUs && e.resumeDeadline !== null && Date.now() <= e.resumeDeadline
+    const missing = e.conversationMissing && early
+    const inBackground = e.sessionInBackground && early
     if (missing) {
       // Vio el aviso y salió enseguida sin que lo cerráramos: no se pudo reanudar (aunque saliera con 0).
       e.runtime.errorMessage = CONVERSATION_MISSING_MESSAGE
+      this.setStatus(e, 'error')
+    } else if (inBackground) {
+      e.runtime.errorMessage = sessionInBackgroundMessage(e.resumedSessionId ?? e.record.id)
       this.setStatus(e, 'error')
     } else if (e.closedByUs || exitCode === 0) {
       e.runtime.errorMessage = null

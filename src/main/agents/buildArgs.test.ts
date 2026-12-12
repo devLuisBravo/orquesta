@@ -11,6 +11,7 @@ import {
   escapeCmdArg,
   escapeCmdCommand,
   isConversationMissing,
+  isSessionInBackground,
   quoteWindowsArg,
   resumeSessionId,
   stripAnsi
@@ -221,6 +222,17 @@ describe('isConversationMissing', () => {
     expect(isConversationMissing('\x1b[31mNo conversation found\x1b[39m')).toBe(true)
     expect(isConversationMissing('No\x1b[1Cconversation\x1b[1Cfound')).toBe(true)
     expect(isConversationMissing('Resuming conversation…')).toBe(false)
+  })
+
+  it('isSessionInBackground reconoce el rechazo por sesión viva en segundo plano', () => {
+    expect(
+      isSessionInBackground(
+        'Run `claude attach abcd1234` to open it, or `claude stop abcd1234` first to resume it here. Add --fork-session to branch off a copy instead.'
+      )
+    ).toBe(true)
+    expect(isSessionInBackground('Run \x1b[1m`claude agents`\x1b[0m to find it and open it, or stop\x1b[1Cit\x1b[1Cthere\x1b[1Cfirst to resume it here')).toBe(true)
+    expect(isSessionInBackground('Resuming conversation…')).toBe(false)
+    expect(isSessionInBackground('use claude stop to end it')).toBe(false)
   })
 
   it('stripAnsi quita CSI y OSC', () => {

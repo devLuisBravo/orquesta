@@ -89,6 +89,16 @@ export function isConversationMissing(output: string): boolean {
 }
 
 /**
+ * ¿La salida dice que la sesión sigue viva en segundo plano (Claude Code rechaza reanudarla)? Busca las
+ * partes estables de «Run `claude attach <id>` … or `claude stop <id>` first … --fork-session» y de la
+ * variante «or stop it there first to resume it here». Sin ANSI y sin espacios, como `isConversationMissing`.
+ */
+export function isSessionInBackground(output: string): boolean {
+  const text = stripAnsi(output).replace(/\s+/g, '')
+  return (text.includes('claudestop') && text.includes('--fork-session')) || text.includes('stopittherefirst')
+}
+
+/**
  * Entrecomillado de un argumento según las reglas de `CommandLineToArgvW` / MSVCRT:
  * las barras invertidas solo son especiales delante de una comilla o del cierre.
  */

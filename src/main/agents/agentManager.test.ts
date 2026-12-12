@@ -831,6 +831,35 @@ describe('AgentManager: reanudar y cierre de la app (Fase 5)', () => {
     expect(after.record.lastStatus).toBe('error')
   })
 
+  it('sesión viva en segundo plano y sale pronto con 1: error con el id corto', () => {
+    const { manager, ptys } = setup()
+    manager.resume(PLAIN, { ...RESUME, worktreeExists: false })
+    const pty = ptys[0] as FakePty
+    pty.emit('\x1b[31mRun `claude attach x` to open it, or `claude st')
+    pty.emit('op x` first to resume it here. Add --fork-session to branch off a copy.\x1b[39m\r\n')
+    vi.advanceTimersByTime(2000)
+    pty.exit(1)
+    const after = manager.get(PLAIN.id)
+    const shortId = (PLAIN.currentSessionId ?? PLAIN.id).slice(0, 8)
+    expect(after.runtime.status).toBe('error')
+    expect(after.runtime.errorMessage).toBe(
+      `Esta conversación sigue abierta en segundo plano en Claude Code. Ciérrala con \`claude stop ${shortId}\` en una terminal y vuelve a reanudar.`
+    )
+    expect(after.record.lastStatus).toBe('error')
+  })
+
+  it('el texto de segundo plano con el proceso vivo o pasados 15 s no es ese error', () => {
+    const { manager, ptys } = setup()
+    manager.resume(PLAIN, { ...RESUME, worktreeExists: false })
+    const pty = ptys[0] as FakePty
+    pty.emit('`claude stop x` first ... --fork-session')
+    vi.advanceTimersByTime(2000)
+    expect(manager.get(PLAIN.id).runtime).toMatchObject({ status: 'running', errorMessage: null })
+    vi.advanceTimersByTime(14000)
+    pty.exit(1)
+    expect(manager.get(PLAIN.id).runtime.errorMessage).toBe('claude terminó con código 1.')
+  })
+
   it('la frase en la propia conversación con el proceso vivo no es un error', () => {
     const { manager, ptys, updates } = setup()
     manager.resume(PLAIN, { ...RESUME, worktreeExists: false })
