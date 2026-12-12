@@ -258,7 +258,9 @@ test('otra máquina: avisos «en Torre B» (ninguno desconectada) y su servidor 
     return bound.endsWith(`:${server.runtime.port}`) ? bound : null
   }
   const portOf = (bound: string | null): number => Number(bound?.split(':').pop())
-  const open = page.getByRole('button', { name: 'Abrir', exact: true }).first()
+  // Los botones del servidor, los de la pestaña «Servidor» de la derecha (los últimos): los de la cabecera de su panel
+  // no ocupan sitio en un panel estrecho hasta pasar el ratón por ella.
+  const open = page.getByRole('button', { name: 'Abrir', exact: true }).last()
 
   await page.getByRole('tab', { name: 'Servidor' }).click()
   await page.getByRole('button', { name: 'Levantar', exact: true }).click()
@@ -276,7 +278,7 @@ test('otra máquina: avisos «en Torre B» (ninguno desconectada) y su servidor 
   await page.getByRole('button', { name: 'Cerrar aviso' }).click()
   await expect(notice).toBeHidden()
   writeFileSync(join(envB.repoDir, 'listen-tailscale'), '')
-  await page.getByRole('button', { name: 'Reiniciar', exact: true }).first().click()
+  await page.getByRole('button', { name: 'Reiniciar', exact: true }).last().click()
   await expect.poll(listeningOnB, { timeout: 30_000 }).toMatch(/^127\.0\.0\.1,127\.0\.0\.2:\d+$/)
   const tailscalePort = portOf(await listeningOnB())
   await expect(page.getByText(`:${tailscalePort}`, { exact: true }).first()).toBeVisible({ timeout: 15_000 })
@@ -285,6 +287,6 @@ test('otra máquina: avisos «en Torre B» (ninguno desconectada) y su servidor 
   await expect.poll(() => openedUrls(app!), { timeout: 15_000 }).toEqual([`http://${B_IP}:${tailscalePort}`])
   await expect(notice).toBeHidden()
 
-  await page.getByRole('button', { name: 'Parar', exact: true }).first().click()
+  await page.getByRole('button', { name: 'Parar', exact: true }).last().click()
   await expect.poll(async () => (await serversOn(localB))[0]?.runtime.status, { timeout: 20_000 }).toBe('stopped')
 })
