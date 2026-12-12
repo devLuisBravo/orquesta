@@ -8,6 +8,7 @@ import { STATE_STYLE, seenState, stateElapsed, waitingDetail, type VisibleState 
 import { cardStatus } from '@renderer/lib/agentsView'
 import { accountChipTitle } from '@renderer/lib/account'
 import { baseName } from '@renderer/lib/format'
+import { agentColor, agentColorVar, stateOutlineColor } from '@renderer/lib/agentColors'
 import { spaceOfProject } from '@renderer/lib/paths'
 import { agentKey, findAgent, type MachineAgent } from '@renderer/lib/machines'
 import { peekBody, placePeek } from '@renderer/lib/peek'
@@ -43,7 +44,12 @@ function closeAndFocusCard(agentId: string): void {
  */
 export function AgentPopover({ agentId }: { agentId: string }): React.JSX.Element | null {
   const title = useStore((s) => findAgent(s.agents, agentId)?.record.title)
-  // Contorno de color solo si te quiere decir algo (te necesita, error o listo).
+  const color = useStore((s) => {
+    const agent = findAgent(s.agents, agentId)
+    return agent ? agentColor(agent.record) : null
+  })
+  // Como su tarjeta: relleno con el tinte del agente; contorno de color solo si te quiere decir algo (te necesita,
+  // error o listo).
   const outline = useStore((s) => {
     const agent = findAgent(s.agents, agentId)
     return agent ? STATE_STYLE[seenState(agent.runtime, s.seenDone[agentId])].outline : null
@@ -130,7 +136,11 @@ export function AgentPopover({ agentId }: { agentId: string }): React.JSX.Elemen
         left: position?.left ?? 0,
         width: POP_WIDTH,
         maxHeight: `min(70vh, calc(100vh - ${2 * POP_GAP}px))`,
-        borderColor: outline ? `color-mix(in srgb, ${outline} 60%, transparent)` : undefined
+        borderColor: outline ? stateOutlineColor(outline) : undefined,
+        // El tinte va en el color de fondo: la imagen de fondo es el brillo de `floating`.
+        backgroundColor: color
+          ? `color-mix(in srgb, ${agentColorVar(color)} var(--agent-tint), var(--color-panel))`
+          : undefined
       }}
     >
       <PopoverContent agentId={agentId} />

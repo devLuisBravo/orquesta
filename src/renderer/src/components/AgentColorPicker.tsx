@@ -43,20 +43,22 @@ export function ColorSwatches({
 }
 
 /**
- * Muestra pequeña con el color del agente que abre un selector de los 8 colores. El panel va en una
- * capa fija (no lo recortan la tarjeta ni el panel de la terminal). `bar`: una barrita vertical delante del nombre
- * (tarjeta y cabecera del panel), que no se confunde con el punto redondo del estado.
+ * Muestra pequeña (un cuadrado, que no se confunde con el punto redondo del estado) con el color del agente que abre
+ * un selector de los 8 colores. El panel va en una capa fija (no lo recortan la tarjeta ni el panel de la terminal).
+ * `className`: p. ej. para que solo aparezca con el ratón encima de la tarjeta o la cabecera.
  */
 export function AgentColorPicker({
   color,
   agentTitle,
   onChange,
-  variant = 'swatch'
+  sizeClass = 'size-5',
+  className = ''
 }: {
   color: AgentColor
   agentTitle: string
   onChange(color: AgentColor): void
-  variant?: 'swatch' | 'bar'
+  sizeClass?: string
+  className?: string
 }): React.JSX.Element {
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -114,14 +116,12 @@ export function AgentColorPicker({
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-label={`Color de ${agentTitle}: ${label}. Cambiar`}
-          className={`flex shrink-0 items-center justify-center rounded hover:bg-hover ${
-            variant === 'bar' ? 'h-5 w-3' : 'size-5'
+          // Abierto, sigue a la vista aunque el ratón salga de la tarjeta.
+          className={`flex shrink-0 items-center justify-center rounded hover:bg-hover ${sizeClass} ${
+            open ? '' : className
           }`}
         >
-          <span
-            className={variant === 'bar' ? 'h-3.5 w-[3px] rounded-full' : 'size-2.5 rounded-sm'}
-            style={{ backgroundColor: agentColorVar(color) }}
-          />
+          <span className="size-2.5 rounded-sm" style={{ backgroundColor: agentColorVar(color) }} />
         </button>
       </Tooltip>
       {position &&

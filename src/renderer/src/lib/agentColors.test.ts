@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { AGENT_COLORS } from '@shared/types'
-import { AGENT_COLOR_HEX, AGENT_COLOR_HEX_LIGHT, agentColor, agentPalette, pickNewAgentColor, withAlpha } from './agentColors'
+import {
+  AGENT_COLOR_HEX,
+  AGENT_COLOR_HEX_LIGHT,
+  agentColor,
+  agentPalette,
+  pickNewAgentColor,
+  stateOutlineColor,
+  withAlpha
+} from './agentColors'
 
 /** Colores de estado de styles.css: trabajando, te necesita, terminado y error. */
 const STATUS_HEX = ['#7aa2f7', '#ff9e3b', '#9ece6a', '#f7768e']
@@ -79,6 +87,25 @@ describe('pickNewAgentColor', () => {
     expect(pickNewAgentColor(all, () => 0)).toBe('cyan')
     expect(pickNewAgentColor(all, () => 0.999)).toBe('lime')
     expect(pickNewAgentColor(AGENT_COLORS, () => 0)).toBe(AGENT_COLORS[0])
+  })
+
+  it('entre los libres, mejor uno que no esté en los secundarios (cerrados)', () => {
+    const secondary = AGENT_COLORS.filter((c) => c !== 'violet' && c !== 'coral' && c !== 'indigo')
+    for (let i = 0; i < 20; i++) {
+      expect(['coral', 'indigo']).toContain(pickNewAgentColor(['violet'], () => i / 20, secondary))
+    }
+  })
+
+  it('un vivo pesa más que cualquier número de cerrados', () => {
+    const secondary = AGENT_COLORS.filter((c) => c !== 'violet').flatMap((c) => [c, c, c])
+    for (let i = 0; i < 20; i++) expect(pickNewAgentColor(['violet'], () => i / 20, secondary)).not.toBe('violet')
+  })
+})
+
+describe('stateOutlineColor', () => {
+  it('el color del estado al 80 %', () => {
+    const outline = 'var(--color-status-needs-input)'
+    expect(stateOutlineColor(outline)).toBe(`color-mix(in srgb, ${outline} 80%, transparent)`)
   })
 })
 

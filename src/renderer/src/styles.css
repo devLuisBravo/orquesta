@@ -61,6 +61,9 @@
   --sheen: rgb(255 255 255 / 0.75);
   --edge: rgb(255 255 255 / 0.9);
   --shade: rgb(31 36 48 / 0.12);
+  --agent-tint: 6%;
+  --agent-tint-hover: 8%;
+  --agent-tint-active: 10%;
 }
 
 /* Tema intermedio: gris pizarra medio (referencia: GitHub «dark dimmed»). Colores de estado algo más
@@ -93,6 +96,9 @@
   --sheen: rgb(255 255 255 / 0.035);
   --edge: rgb(255 255 255 / 0.06);
   --shade: rgb(0 0 0 / 0.45);
+  --agent-tint: 10%;
+  --agent-tint-hover: 12%;
+  --agent-tint-active: 14%;
 }
 
 :root {
@@ -103,6 +109,11 @@
   --sheen: rgb(255 255 255 / 0.03);
   --edge: rgb(255 255 255 / 0.05);
   --shade: rgb(0 0 0 / 0.6);
+  /* Tinte del color del agente en el fondo de su tarjeta o cabecera (`.agent-tint`): en reposo, con el ratón encima y
+     activa. Menos en el tema claro. */
+  --agent-tint: 9%;
+  --agent-tint-hover: 11%;
+  --agent-tint-active: 13%;
 }
 
 html,
@@ -229,9 +240,29 @@ textarea {
   }
 }
 
-/* Vista «Agentes»: tarjetas de estado. --s es el color del estado (el de `STATE_STYLE`). Contorno de color solo en
-   te necesita, error y listo (lo que te quiere decir algo); el resto, borde neutro. Sin tintes ni brillos. Visto y en
-   espera, atenuados. Altura fija (ni el estado ni el borrador la cambian). Estático: sin transiciones ni animaciones. */
+/* Cada color, un canal: el del agente es el relleno y el contorno es del estado. `.agent-tint`: tinte del color del
+   agente (--agent, en línea) encima del fondo que ya tenga (tarjetas, fichas de la vista «Agentes» y cabeceras de los
+   paneles; nunca el cuerpo de la terminal). Sube un poco con el ratón y en el activo (`is-active`). */
+@layer components {
+  .agent-tint {
+    --agent-tint-level: var(--agent-tint);
+    background-image: linear-gradient(
+      color-mix(in srgb, var(--agent) var(--agent-tint-level), transparent),
+      color-mix(in srgb, var(--agent) var(--agent-tint-level), transparent)
+    );
+  }
+  .agent-tint:hover {
+    --agent-tint-level: var(--agent-tint-hover);
+  }
+  .agent-tint.is-active {
+    --agent-tint-level: var(--agent-tint-active);
+  }
+}
+
+/* Vista «Agentes»: tarjetas de estado. --s es el color del estado (el de `STATE_STYLE`). Relleno con el tinte del
+   agente (`.agent-tint`); borde neutro, salvo en te necesita, error y listo (lo que te quiere decir algo): su color al
+   80 % y de 2 px (`stateOutlineColor`). Sin brillos. Visto y en espera, atenuados. Altura fija (ni el estado ni el
+   borrador la cambian). Estático: sin transiciones ni animaciones. */
 @layer components {
   .tone-needs {
     --s: var(--color-status-needs-input);
@@ -265,24 +296,28 @@ textarea {
     border-radius: 8px;
     padding: 9px 12px;
     text-align: left;
-    background: var(--color-panel);
-    box-shadow: inset 0 0 0 1px var(--color-line);
+    /* Solo el color de fondo: la imagen de fondo es el tinte del agente. */
+    background-color: var(--color-panel);
+    --tile-edge: var(--color-line);
+    --tile-edge-width: 1px;
+    box-shadow: inset 0 0 0 var(--tile-edge-width) var(--tile-edge);
   }
   .agent-tile:hover {
-    background: var(--color-raised);
+    background-color: var(--color-raised);
   }
   .agent-tile.tone-needs,
   .agent-tile.tone-error,
   .agent-tile.tone-done {
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--s) 70%, transparent);
+    --tile-edge: color-mix(in srgb, var(--s) 80%, transparent);
+    --tile-edge-width: 2px;
   }
   .agent-tile.tone-idle,
   .agent-tile.tone-closed {
-    background: color-mix(in srgb, var(--color-panel) 70%, var(--color-bg));
+    background-color: color-mix(in srgb, var(--color-panel) 70%, var(--color-bg));
   }
   .agent-tile.tone-idle:hover,
   .agent-tile.tone-closed:hover {
-    background: var(--color-raised);
+    background-color: var(--color-raised);
   }
   .agent-tile.tone-idle .agent-tile-name,
   .agent-tile.tone-closed .agent-tile-name {
@@ -291,15 +326,17 @@ textarea {
   .agent-tile.tone-closed {
     opacity: 0.6;
   }
-  /* Abierta en el minimodal: fondo y borde claros (sin cambiar el tamaño); los de color, en su color entero. */
+  /* Abierta en el minimodal: fondo y tinte más claros y borde neutro claro (sin cambiar el tamaño); los de estado, en
+     su color entero. */
   .agent-tile.is-open {
-    background: var(--color-raised);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-fg) 50%, transparent);
+    background-color: var(--color-raised);
+    --agent-tint-level: var(--agent-tint-active);
+    --tile-edge: color-mix(in srgb, var(--color-fg) 50%, transparent);
   }
   .agent-tile.is-open.tone-needs,
   .agent-tile.is-open.tone-error,
   .agent-tile.is-open.tone-done {
-    box-shadow: inset 0 0 0 1px var(--s);
+    --tile-edge: var(--s);
   }
   .agent-tile-name {
     min-width: 0;
@@ -364,4 +401,11 @@ input[type='range'].volume {
 .agent-field:focus-visible {
   outline: none;
   box-shadow: none;
+}
+/* Tarjeta de la vista «Agentes» con el foco del teclado: el halo del foco se suma a su contorno (la regla general de
+   `:focus-visible` lo quitaría, y el contorno de estado debe seguir viéndose). */
+.agent-tile:focus-visible {
+  box-shadow:
+    inset 0 0 0 var(--tile-edge-width) var(--tile-edge),
+    0 0 0 3px color-mix(in srgb, var(--color-accent) 22%, transparent);
 }

@@ -11,7 +11,7 @@ import { agentsOfProject, useStore } from '@renderer/state/store'
 import { agentDefaults, AGENT_TITLE_MAX, defaultWorktree } from '@renderer/lib/newAgent'
 import { isolationToSave } from '@renderer/lib/agentDefaults'
 import { errorMessage, machineApi } from '@renderer/lib/api'
-import { agentKey, type ProjectRef } from '@renderer/lib/machines'
+import type { ProjectRef } from '@renderer/lib/machines'
 import { getLastTerminalSize } from '@renderer/lib/terminalBus'
 import {
   BASE_SOURCE_LABELS,
@@ -109,13 +109,15 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
   })
   // Predeterminados de la app al abrir (Ajustes de la app → Nuevos agentes).
   const [prefs] = useState(() => useStore.getState().hostSettings.agentDefaults)
-  // Colores de los agentes vivos de los demás proyectos, fijados al abrir para que el color aleatorio no cambie.
-  const [usedElsewhere] = useState(() => {
-    const state = useStore.getState()
-    const own = new Set(agentsOfProject(state.agents, target, state.windowsOf(machineId)).map(agentKey))
-    return state.agents.filter((a) => isAlive(a.runtime.status) && !own.has(agentKey(a))).map((a) => agentColor(a.record))
-  })
-  const [initial] = useState(() => agentDefaults(null, projectAgents, prefs, usedElsewhere))
+  // Colores de todos los agentes vivos (de este proyecto y de los demás), fijados al abrir para que el color aleatorio
+  // no cambie.
+  const [liveColors] = useState(() =>
+    useStore
+      .getState()
+      .agents.filter((a) => isAlive(a.runtime.status))
+      .map((a) => agentColor(a.record))
+  )
+  const [initial] = useState(() => agentDefaults(null, projectAgents, prefs, liveColors))
   const [title, setTitle] = useState(initial.title)
   const [color, setColor] = useState<AgentColor>(initial.color)
   const [kind, setKind] = useState<AgentKind>('claude')

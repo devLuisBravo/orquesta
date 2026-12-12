@@ -11,7 +11,7 @@ import { useNow } from '@renderer/lib/clock'
 import { setupStatusText, setupTaskLabel } from '@renderer/lib/setup'
 import { findAccount } from '@renderer/lib/account'
 import { clampPercent, CONTEXT_TOOLTIP } from '@renderer/lib/metrics'
-import { agentColor } from '@renderer/lib/agentColors'
+import { agentColor, agentColorVar, stateOutlineColor } from '@renderer/lib/agentColors'
 import { paneIndex, paneRects, type CellRect, type Pane } from '@renderer/lib/panes'
 import { BranchIcon, CloseIcon, MaximizeIcon, PowerIcon, RestoreIcon } from '../icons'
 import { StateDot } from '../StateDot'
@@ -35,8 +35,11 @@ const iconButton =
  */
 const headerControls =
   'flex shrink-0 items-center @max-xs:w-0 @max-xs:overflow-hidden group-hover/header:w-auto group-focus-within/header:w-auto'
-/** Borde neutro del panel con foco: el foco no se confunde con un estado (los de color son te necesita, error y listo). */
-const FOCUSED_BORDER = 'color-mix(in srgb, var(--color-fg) 32%, transparent)'
+/**
+ * Borde neutro y más claro del panel con foco: el foco no se confunde con un estado (los de color son te necesita,
+ * error y listo) ni con el agente (su color va en el tinte de la cabecera).
+ */
+const FOCUSED_BORDER = 'color-mix(in srgb, var(--color-fg) 42%, transparent)'
 
 /** Separación entre paneles (px a cada lado de la celda). */
 const PANE_GAP = 2
@@ -137,9 +140,10 @@ function PaneControls({ index, maximized, closable, title }: PaneControlsProps):
 }
 
 /**
- * Cabecera del panel de un agente: color, nombre y, detrás, el estado (punto + palabra) y, si caben, esfuerzo,
- * modelo, contexto y rama. El nombre manda: lo que no cabe tras él pasa a una segunda línea oculta (nunca se corta a
- * medias) y del estado queda solo el punto, con la palabra en su tooltip. Nada se sale del panel.
+ * Cabecera del panel de un agente, con el tinte de su color (más intenso con el foco): nombre y, detrás, el estado
+ * (punto + palabra) y, si caben, esfuerzo, modelo, contexto y rama. El nombre manda: lo que no cabe tras él pasa a una
+ * segunda línea oculta (nunca se corta a medias) y del estado queda solo el punto, con la palabra en su tooltip. El
+ * selector de color aparece con los botones al pasar el ratón. Nada se sale del panel.
  */
 function AgentPaneHeader({
   agent,
@@ -168,17 +172,11 @@ function AgentPaneHeader({
   return (
     <div
       // @container: en paneles estrechos los botones solo aparecen con el ratón encima o con el foco.
-      className={`group/header @container flex shrink-0 items-center gap-1.5 overflow-hidden border-b border-line pr-1 pl-1 ${
-        focused ? 'bg-raised' : 'bg-panel'
-      }`}
-      style={{ height: HEADER_HEIGHT }}
+      className={`group/header agent-tint @container flex shrink-0 items-center gap-1.5 overflow-hidden border-b ${
+        focused ? 'is-active bg-raised' : 'bg-panel'
+      } border-line pr-1 pl-3`}
+      style={{ height: HEADER_HEIGHT, '--agent': agentColorVar(color) } as React.CSSProperties}
     >
-      <AgentColorPicker
-        color={color}
-        agentTitle={record.title}
-        onChange={(next) => void setAgentColor(key, next)}
-        variant="bar"
-      />
       {editing ? (
         <TitleEditor
           initial={record.title}
@@ -237,6 +235,14 @@ function AgentPaneHeader({
         )}
       </div>
       <div className={headerControls}>
+        {/* Su color: un cuadradito que solo aparece con el ratón encima (no se confunde con el punto del estado). */}
+        <AgentColorPicker
+          color={color}
+          agentTitle={record.title}
+          onChange={(next) => void setAgentColor(key, next)}
+          sizeClass="size-6"
+          className="opacity-0 group-hover/header:opacity-100 focus-visible:opacity-100"
+        />
         <VoiceButton agentId={key} agentTitle={record.title} sizeClass="size-6" />
         <PaneControls {...controls} />
         <Tooltip content={closeTitle}>
@@ -423,13 +429,12 @@ function PaneFrame({
   const title = agent ? agent.record.title : resolved.kind === 'server' ? `Servidor ${resolved.server.config.name}` : ''
   const controls: PaneControlsProps = { index, maximized, closable, title }
   const state = agent ? seenState(agent.runtime, seenSince) : null
-  // Contorno de color solo si el agente te quiere decir algo (te necesita, error o listo); si no, neutro.
+  // El borde es del estado: de color y doble (1 px más por fuera, en el hueco entre paneles) solo si el agente te
+  // quiere decir algo (te necesita, error o listo); si no, neutro, más claro con el foco. El color del agente va en
+  // el tinte de la cabecera.
   const outline = state ? STATE_STYLE[state].outline : null
-  const borderColor = outline
-    ? `color-mix(in srgb, ${outline} 75%, transparent)`
-    : focused
-      ? FOCUSED_BORDER
-      : 'var(--color-line)'
+  const borderColor = outline ? stateOutlineColor(outline) : focused ? FOCUSED_BORDER : 'var(--color-line)'
+  const ring = outline ? `0 0 0 ${PANE_BORDER}px ${borderColor}` : undefined
   const banner = agent
     ? agentBanner(agent)
     : resolved.kind === 'server' && resolved.server.runtime.errorMessage
@@ -441,7 +446,7 @@ function PaneFrame({
       aria-label={title}
       data-state={state ?? undefined}
       className="absolute flex flex-col overflow-hidden rounded-sm bg-bg"
-      style={{ ...rectStyle(rect, FRAME_INSET), border: `${PANE_BORDER}px solid ${borderColor}` }}
+      style={{ ...rectStyle(rect, FRAME_INSET), border: `${PANE_BORDER}px solid ${borderColor}`, boxShadow: ring }}
       onMouseDown={() => focusPane(index)}
     >
       {agent && state ? (

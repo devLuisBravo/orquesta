@@ -12,7 +12,7 @@ import {
   METER_TEXT_CLASS,
   meterLevel
 } from '@renderer/lib/metrics'
-import { agentColor } from '@renderer/lib/agentColors'
+import { agentColor, agentColorVar, stateOutlineColor } from '@renderer/lib/agentColors'
 import { requestTileStatus, requestTileTitle } from '@renderer/lib/agentRequest'
 import { agentKey, type MachineAgent } from '@renderer/lib/machines'
 import { doneSummary } from '@renderer/lib/summary'
@@ -100,11 +100,12 @@ function permissionText(record: AgentRecord): string | null {
 }
 
 /**
- * Tarjeta de un agente en el panel derecho, por filas: color, nombre y acciones; estado con su tiempo y la cuenta;
- * rama o worktree; modelo, esfuerzo, modo de permisos y tokens; contexto; parte del límite de 5 h; resumen o lo que
- * pide; y subagentes. Contorno de color solo si te quiere decir algo (te necesita, error o listo). La parte de en
- * medio es el botón que muestra el agente; el color, las acciones, el resumen y los subagentes van aparte (sin
- * botones anidados). Un clic en el nombre muestra el agente y entra a renombrarlo.
+ * Tarjeta de un agente en el panel derecho, por filas: nombre y acciones; estado con su tiempo y la cuenta; rama o
+ * worktree; modelo, esfuerzo, modo de permisos y tokens; contexto; parte del límite de 5 h; resumen o lo que pide; y
+ * subagentes. Cada color, un canal: el del agente es el relleno (un tinte que sube con el ratón y en la activa) y el
+ * contorno es del estado, de color (2 px) solo si te quiere decir algo (te necesita, error o listo). La parte de en
+ * medio es el botón que muestra el agente; el color (aparece con el ratón encima), las acciones, el resumen y los
+ * subagentes van aparte (sin botones anidados). Un clic en el nombre muestra el agente y entra a renombrarlo.
  */
 export function AgentCard({
   agent,
@@ -141,16 +142,22 @@ export function AgentCard({
   const asks = request ? requestTileStatus(request) : null
   const where = whereText(record)
   const permission = permissionText(record)
-  // Hueco a la derecha de la primera fila para los botones (voz, «abrir al lado» y papelera): 1.25rem cada uno con
-  // 0.125rem entre ellos, a 0.375rem del borde, y un margen para el texto.
-  const buttonsPad = onOpenBeside ? 'pr-[4.75rem]' : 'pr-[3.5rem]'
-  const border = style.outline
+  // Hueco a la derecha de la primera fila para los botones (voz, «abrir al lado», color y papelera): 1.25rem cada uno
+  // con 0.125rem entre ellos, a 0.375rem del borde, y un margen para el texto.
+  const buttonsPad = onOpenBeside ? 'pr-[6.125rem]' : 'pr-[4.75rem]'
+  // Borde neutro (más claro si su terminal se ve o tiene el foco); de color, doble, solo si te quiere decir algo.
+  const outline = style.outline ? stateOutlineColor(style.outline) : null
+  const border = outline
     ? undefined
     : active
       ? 'border-muted/45'
       : shown
         ? 'border-dim/60'
         : 'border-line hover:border-dim'
+  const cardStyle = {
+    '--agent': agentColorVar(color),
+    ...(outline ? { borderColor: outline, boxShadow: `0 0 0 1px ${outline}` } : {})
+  } as React.CSSProperties
 
   const title = editing ? (
     <TitleEditor
@@ -183,20 +190,21 @@ export function AgentCard({
     <div
       data-agent-card
       data-state={state}
-      className={`group relative overflow-hidden rounded-md border ${border ?? ''} ${active ? 'bg-raised' : 'bg-panel'} ${
-        alive ? '' : 'opacity-60'
-      }`}
-      style={style.outline ? { borderColor: `color-mix(in srgb, ${style.outline} 70%, transparent)` } : undefined}
+      className={`group agent-tint relative overflow-hidden rounded-md border ${border ?? ''} ${
+        active ? 'is-active bg-raised' : 'bg-panel'
+      } ${alive ? '' : 'opacity-60'}`}
+      style={cardStyle}
     >
       {/* Al renombrar, la fila del título sale del botón: un campo de texto no puede ir dentro. */}
-      {editing && <div className={`flex items-center gap-2 pt-2 pl-5 ${buttonsPad}`}>{title}</div>}
+      {editing && <div className={`flex items-center gap-2 pt-2 pl-4 ${buttonsPad}`}>{title}</div>}
       <button
         type="button"
         onClick={onActivate}
         aria-current={active ? 'true' : undefined}
-        className={`block w-full pr-2.5 pb-2 pl-2.5 text-left ${editing ? 'pt-1' : 'pt-2'} ${active ? '' : 'hover:bg-hover'}`}
+        // Sin fondo propio al pasar el ratón: lo marca el tinte de la tarjeta, que sube.
+        className={`block w-full pr-2.5 pb-2 pl-1.5 text-left ${editing ? 'pt-1' : 'pt-2'}`}
       >
-        {/* 1. Nombre (a la izquierda, fuera del botón, el color; a la derecha, voz, «abrir al lado» y papelera). */}
+        {/* 1. Nombre (a la derecha, fuera del botón: voz, «abrir al lado», color y papelera). */}
         {!editing && <span className={`flex h-5 items-center gap-2 pl-2.5 ${buttonsPad}`}>{title}</span>}
 
         {/* 2. Estado con su tiempo; a la derecha, la cuenta. */}
@@ -288,13 +296,13 @@ export function AgentCard({
 
       {/* 7. O su resumen (al pasar el ratón, entero y con el 🎤 para contestar). */}
       {!asks && summary && (
-        <div className="flex items-center pr-2.5 pb-2 pl-5 text-[11px]">
+        <div className="flex items-center pr-2.5 pb-2 pl-4 text-[11px]">
           <SummaryPopover agentId={key} summary={summary} />
         </div>
       )}
 
       {onDelete && (
-        <div className="flex items-center gap-2 pr-2.5 pb-2 pl-5 text-[11px]">
+        <div className="flex items-center gap-2 pr-2.5 pb-2 pl-4 text-[11px]">
           <span className="flex-1 text-dim">No se puede reanudar.</span>
           <button
             type="button"
@@ -307,11 +315,6 @@ export function AgentCard({
       )}
 
       {runtime.subagents.length > 0 && <SubagentList agentId={key} subagents={runtime.subagents} now={now} />}
-
-      {/* Color propio del agente: una barrita delante del nombre (abre el selector). */}
-      <div className="absolute top-2 left-1">
-        <AgentColorPicker color={color} agentTitle={record.title} onChange={onColorChange} variant="bar" />
-      </div>
 
       <div className="absolute top-2 right-1.5 flex items-center gap-0.5">
         <VoiceButton agentId={key} agentTitle={record.title} />
@@ -327,6 +330,13 @@ export function AgentCard({
             </button>
           </Tooltip>
         )}
+        {/* Su color: un cuadradito que solo aparece con el ratón encima (no se confunde con el punto del estado). */}
+        <AgentColorPicker
+          color={color}
+          agentTitle={record.title}
+          onChange={onColorChange}
+          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+        />
         <Tooltip content={alive ? 'Eliminar (antes se cierra)' : 'Eliminar'}>
           <button
             type="button"

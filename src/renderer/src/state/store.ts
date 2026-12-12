@@ -1290,13 +1290,10 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       try {
         const inspection = await machineApi(project.machineId).projects.inspect(project.path)
         const state = get()
-        const own = agentsOfProject(state.agents, project, windows)
-        const records = own.map((a) => a.record)
-        // Colores de los agentes vivos de otros proyectos: el nuevo evita también esos.
-        const usedElsewhere = state.agents
-          .filter((a) => isAlive(a.runtime.status) && !own.includes(a))
-          .map((a) => agentColor(a.record))
-        const defaults = agentDefaults(inspection, records, state.hostSettings.agentDefaults, usedElsewhere)
+        const records = agentsOfProject(state.agents, project, windows).map((a) => a.record)
+        // Colores de todos los agentes vivos (de este proyecto y de los demás): el nuevo no repite ninguno si puede.
+        const liveColors = state.agents.filter((a) => isAlive(a.runtime.status)).map((a) => agentColor(a.record))
+        const defaults = agentDefaults(inspection, records, state.hostSettings.agentDefaults, liveColors)
         const size = getLastTerminalSize()
         await get().launchAgent(project.machineId, {
           ...launchRequest(project.path, defaults),
@@ -2220,6 +2217,14 @@ export function connectUiMemory(): () => void {
   }
 }
 
-// Solo en desarrollo: un cambio en este archivo recarga la página entera. El estado y las conexiones con el
-// proceso principal viven en este store, y un reemplazo en caliente dejaría la interfaz sin datos.
-if (import.meta.hot) import.meta.hot.accept(() => window.location.reload())
+// Solo en desarrollo: si una actualización en caliente toca este store (o algo que importa), se recarga la página
+// entera antes de aplicarla. El estado y las conexiones con el proceso principal viven aquí, y un reemplazo a medias
+// deja dos copias del store: unos componentes con datos y otros vacíos.
+if (import.meta.hot) {
+  import.meta.hot.on('vite:beforeUpdate', (payload) => {
+    if (payload.updates.some((u) => u.path.includes('/state/store') || u.acceptedPath.includes('/state/store'))) {
+      window.location.reload()
+    }
+  })
+  import.meta.hot.accept(() => window.location.reload())
+}

@@ -7,6 +7,7 @@ import { cardStatus, hasDraft } from '@renderer/lib/agentsView'
 import { accountChipTitle } from '@renderer/lib/account'
 import { requestTileStatus, requestTileTitle } from '@renderer/lib/agentRequest'
 import { baseName } from '@renderer/lib/format'
+import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { findAgent, isMachineOffline } from '@renderer/lib/machines'
 import { AccountChip } from '../accounts/AccountChip'
 import { openAgentTerminal } from './openTerminal'
@@ -16,8 +17,9 @@ import { Tooltip } from '../ui/Tooltip'
 /**
  * Tarjeta de un agente en la vista «Agentes»: título (y ✎ si hay borrador), punto y palabra del estado (la del
  * vocabulario único) con su tiempo y, si pide algo, qué pide en breve, y repo (con el chip de la cuenta si hay más
- * de una). Sin avatar. El estado se ve por el estilo (`agent-tile tone-*`: contorno de color solo en te necesita,
- * error y listo), nunca por la posición. Clic: minimodal; doble clic: su terminal.
+ * de una). Sin avatar. El color del agente es el relleno (`agent-tint`); el estado se ve por el estilo (`agent-tile
+ * tone-*`: contorno de color solo en te necesita, error y listo), nunca por la posición. Clic: minimodal; doble clic:
+ * su terminal.
  * Memo y selectores estrechos: solo se repinta si cambia su agente, lo suyo de la vista o el reloj.
  */
 export const AgentTile = memo(function AgentTile({
@@ -65,7 +67,8 @@ export const AgentTile = memo(function AgentTile({
         }}
         onDoubleClick={() => openAgentTerminal(id)}
         onFocus={() => useAgentsViewStore.getState().select(id)}
-        className={`agent-tile tone-${status.tone}${open ? ' is-open' : ''}${offline ? ' opacity-55' : ''}`}
+        className={`agent-tile agent-tint tone-${status.tone}${open ? ' is-open' : ''}${offline ? ' opacity-55' : ''}`}
+        style={{ '--agent': agentColorVar(agentColor(record)) } as React.CSSProperties}
       >
         <span className="flex min-w-0 items-center gap-2">
           <span className="agent-tile-name">{record.title}</span>

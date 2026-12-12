@@ -3,7 +3,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { DevServerInfo, MachineInfo } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { toggleMachineCollapsed } from '@renderer/state/remoteMachines'
-import { displayState, type SeenDone } from '@renderer/lib/agentState'
+import { displayState, STATE_STYLE, type SeenDone, type VisibleState } from '@renderer/lib/agentState'
 import { samePath, spaceOfProject } from '@renderer/lib/paths'
 import { sortProjectsByUse, sortSpacesByUse, type UsedAt } from '@renderer/lib/recent'
 import { projectServerState, SERVER_STYLE, type ProjectServerState } from '@renderer/lib/servers'
@@ -29,6 +29,7 @@ import {
   attentionOf,
   attentionText,
   attentionTone,
+  type DotTone,
   NO_ATTENTION,
   parseAttentionKey,
   sumAttention,
@@ -44,13 +45,13 @@ import { AccountFooter } from '../AccountFooter'
 import { SpaceMenu } from '../accounts/SpaceMenu'
 import { ThisMachinePill } from '../machines/YourMachinesCard'
 
-/** Los avisos (texto «nº|nº», ver `attentionKey`) de un grupo de agentes. */
+/** Los avisos (texto texto, ver `attentionKey`) de un grupo de agentes. */
 function summarize(agents: MachineAgent[], seenDone: SeenDone): string {
   return attentionKey(attentionOf(agents.map((a) => displayState(a, seenDone))))
 }
 
 /**
- * Avisos (te necesitan + errores) de cada space (`s:<spaceKey>`) y repo (`p:<machineId|ruta>`). Cada agente cuenta
+ * Avisos (punto y contador) de cada space (`s:<spaceKey>`) y repositorio (`p:<machineId|ruta>`). Cada agente cuenta
  * en un space de su máquina; los de las máquinas sin conexión no cuentan. Con `useShallow`, la columna solo se
  * repinta cuando cambia un punto o un contador, no con cada `agentUpdate`.
  */
@@ -134,19 +135,23 @@ function Truncated({ text, className = '' }: { text: string; className?: string 
   )
 }
 
-/** Título de un bloque: «Repos · proyectos» (el nombre en el color del texto) y su acción a la derecha. */
+/** Título de un bloque: «Máquinas · nombre» (el nombre en el color del texto) y su acción a la derecha. */
 function BlockHeader({
   label,
+  parent,
   name,
   action
 }: {
   label: string
+  /** Nombre del padre, pequeño y atenuado delante del título: «self / Repositorios». */
+  parent?: string | null
   name?: string | null
   action?: React.ReactNode
 }): React.JSX.Element {
   return (
     <div className="flex h-8 items-center gap-2 px-3">
       <h2 className="flex min-w-0 flex-1 items-center gap-1 text-[12px] font-normal">
+        {parent && <Truncated text={`${parent} /`} className="max-w-24 shrink text-[11px] text-dim" />}
         <span className="shrink-0 text-muted">{label}</span>
         {name && (
           <>
@@ -162,20 +167,23 @@ function BlockHeader({
   )
 }
 
-const DOT_CLASS: Record<'needs' | 'error', string> = {
-  needs: 'bg-status-needs-input',
-  error: 'bg-status-error'
+// Mismas clases de punto que el resto de la app (`STATE_STYLE`).
+const DOT_STATE: Record<DotTone, VisibleState> = {
+  error: 'failed',
+  needs: 'needs-input',
+  done: 'done',
+  work: 'working',
+  wait: 'waiting'
 }
 
-/** Punto delante de un repo: naranja si alguno te necesita, rojo si solo hay errores, aro vacío si nada. */
-function AttentionDot({ attention }: { attention: Attention }): React.JSX.Element {
-  const tone = attentionTone(attention)
-  return (
-    <span
-      aria-hidden
-      className={`inline-block size-2 shrink-0 rounded-full ${tone ? DOT_CLASS[tone] : 'border border-status-closed'}`}
-    />
-  )
+/**
+ * Punto de un grupo de agentes: rojo (error), naranja (te necesita), verde (listo sin ver), azul (trabajando; aro
+ * hueco si esperan). Apagado: aro gris en un repositorio; en un space o una máquina plegada, nada (`hideOff`).
+ */
+function AttentionDot({ attention, hideOff = false }: { attention: Attention; hideOff?: boolean }): React.JSX.Element | null {
+  if (!attention.dot && hideOff) return null
+  const dot = attention.dot ? STATE_STYLE[DOT_STATE[attention.dot]].dot : 'border border-status-closed'
+  return <span aria-hidden className={`inline-block size-2 shrink-0 rounded-full ${dot}`} />
 }
 
 const BADGE_CLASS: Record<'needs' | 'error', string> = {
@@ -281,10 +289,15 @@ function MachineRow({
           {machine.isLocal && (
             <ThisMachinePill />
           )}
-          {collapsed && <AttentionBadge attention={attention} className="ml-auto" />}
+          {collapsed && (
+            <span className="ml-auto flex shrink-0 items-center gap-1.5">
+              <AttentionBadge attention={attention} />
+              <AttentionDot attention={attention} hideOff />
+            </span>
+          )}
         </button>
       </Tooltip>
-      <Tooltip content={`${addLabel} (una carpeta con varios repos)`} side={TIP_SIDE}>
+      <Tooltip content={`${addLabel} (una carpeta con varios repositorios)`} side={TIP_SIDE}>
         {withTip(add, offline, 'flex')}
       </Tooltip>
     </div>
@@ -331,7 +344,10 @@ function SpaceRow({
       <FolderIcon className={`size-3.5 shrink-0 ${active && !offline ? 'text-accent' : ''}`} />
       <span className={`min-w-0 truncate ${active ? 'font-semibold' : ''}`}>{space.name}</span>
       {/* El `pr-8` del botón deja sitio al ⋯ del space: no se solapan. */}
-      <AttentionBadge attention={attention} className="ml-auto" />
+      <span className="ml-auto flex shrink-0 items-center gap-1.5">
+        <AttentionBadge attention={attention} />
+        <AttentionDot attention={attention} hideOff />
+      </span>
     </button>
   )
   return (
@@ -346,7 +362,7 @@ function SpaceRow({
 
 const MENU_ITEM = 'block w-full rounded-md px-2.5 py-1.5 text-left text-muted hover:bg-hover hover:text-fg'
 
-/** «+» de Repos: crear uno nuevo o añadir una carpeta existente al space activo. */
+/** «+» de Repositorios: crear uno nuevo o añadir una carpeta existente al space activo. */
 function AddProjectMenu(): React.JSX.Element {
   const addExistingProject = useStore((s) => s.addExistingProject)
   const [creating, setCreating] = useState(false)
@@ -392,7 +408,7 @@ function AddProjectMenu(): React.JSX.Element {
   )
 }
 
-/** Un repo del space activo: punto de avisos, nombre, contador y su servidor; si es externo, «×» para quitarlo. */
+/** Un repositorio del space activo: punto de estado, nombre, contador y su servidor; si es externo, «×» para quitarlo. */
 function ProjectRow({
   project,
   selected,
@@ -531,7 +547,7 @@ export function LeftSidebar(): React.JSX.Element {
       onClick={() => void addSpace()}
       className="mt-1 mb-1 ml-6 w-[calc(100%-1.5rem)] rounded-md border border-dashed border-line px-2.5 py-2 text-left text-muted hover:border-accent/50 hover:bg-accent/5 hover:text-fg"
     >
-      Añade una carpeta con tus repos
+      Añade una carpeta con tus repositorios
     </button>
   )
 
@@ -626,20 +642,20 @@ export function LeftSidebar(): React.JSX.Element {
         </div>
       </nav>
 
-      <section aria-label="Repos" className="min-h-0 flex-1 overflow-y-auto border-t border-line pt-1.5 pb-3">
+      <section aria-label="Repositorios" className="min-h-0 flex-1 overflow-y-auto border-t border-line pt-1.5 pb-3">
         <BlockHeader
-          label="Repos"
-          name={activeSpace?.name}
+          label="Repositorios"
+          parent={activeSpace?.name}
           action={activeSpaceKey && !projectsOffline ? <AddProjectMenu /> : undefined}
         />
         {!activeSpaceKey ? (
           <p className="px-3 text-dim">Sin space activo.</p>
         ) : projectsLoading && projects.length === 0 ? (
-          <p className="px-3 text-dim">Buscando repos…</p>
+          <p className="px-3 text-dim">Buscando repositorios…</p>
         ) : projectsError ? (
           <p className="px-3 text-danger">{projectsError}</p>
         ) : projects.length === 0 ? (
-          <p className="px-3 text-dim">No hay repos git en este space.</p>
+          <p className="px-3 text-dim">No hay repositorios git en este space.</p>
         ) : (
           <ul className="flex flex-col gap-px px-1.5">
             {sortedProjects.map((project) => {

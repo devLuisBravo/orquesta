@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_AGENT_DEFAULTS, type AgentDefaults, type ProjectInspection } from '@shared/types'
+import { AGENT_COLORS, DEFAULT_AGENT_DEFAULTS, type AgentDefaults, type ProjectInspection } from '@shared/types'
 import { agentDefaults, defaultWorktree, launchRequest, nextAgentTitle, renamedTitle } from './newAgent'
 
 const NO_PREFS: AgentDefaults = {
@@ -89,6 +89,15 @@ describe('agentDefaults', () => {
     for (let i = 0; i < 10; i++) {
       const d = agentDefaults(inspection(), agents, NO_PREFS, ['teal', 'pink'], () => i / 10)
       expect(['violet', 'teal', 'pink']).not.toContain(d.color)
+    }
+  })
+
+  it('nunca repite el color de un vivo aunque los cerrados del proyecto ocupen el resto', () => {
+    // Un vivo (violeta) y siete cerrados con los demás colores: antes contaban igual y salía violeta 1 de cada 8.
+    const closed = AGENT_COLORS.filter((c) => c !== 'violet').map((color, i) => ({ id: `c${i}`, title: `C${i}`, color }))
+    const agents = [{ id: 'v', title: 'Agente 1', color: 'violet' as const }, ...closed]
+    for (let i = 0; i < 16; i++) {
+      expect(agentDefaults(inspection(), agents, NO_PREFS, ['violet'], () => i / 16).color).not.toBe('violet')
     }
   })
 })

@@ -1,35 +1,67 @@
-// Columna izquierda: los avisos de cada repo, space y máquina plegada. Un aviso es un agente que te necesita o con
-// error; «Listo», «Trabajando», «Visto» y los demás no dejan marca. Funciones puras.
+// Columna izquierda: los avisos de cada repositorio, space y máquina plegada. El punto se enciende según el estado de
+// los agentes (rojo, naranja, verde, azul; «Visto», «En espera» y cerrados no lo encienden) y el contador cuenta los
+// que te necesitan o con error. Funciones puras.
 import type { VisibleState } from './agentState'
 
-/** Agentes de un grupo que te necesitan y con error. */
+/** Tono del punto de un grupo, de mayor a menor prioridad: error, te necesita, listo sin ver, trabajando, esperando. */
+export type DotTone = 'error' | 'needs' | 'done' | 'work' | 'wait'
+
+const DOT_ORDER: readonly DotTone[] = ['error', 'needs', 'done', 'work', 'wait']
+
+const DOT_OF_STATE: Partial<Record<VisibleState, DotTone>> = {
+  failed: 'error',
+  'needs-input': 'needs',
+  done: 'done',
+  working: 'work',
+  waiting: 'wait'
+}
+
+/** El tono del punto según el estado que se pinta de cada agente; null si ninguno enciende nada. */
+export function dotToneOf(states: Iterable<VisibleState>): DotTone | null {
+  let best = DOT_ORDER.length
+  for (const state of states) {
+    const tone = DOT_OF_STATE[state]
+    if (tone) best = Math.min(best, DOT_ORDER.indexOf(tone))
+  }
+  return DOT_ORDER[best] ?? null
+}
+
+/** Agentes de un grupo que te necesitan y con error, y el tono del punto. */
 export interface Attention {
   needs: number
   errors: number
+  dot: DotTone | null
 }
 
-export const NO_ATTENTION: Attention = { needs: 0, errors: 0 }
+export const NO_ATTENTION: Attention = { needs: 0, errors: 0, dot: null }
+
+function makeAttention(needs: number, errors: number, dot: DotTone | null): Attention {
+  return needs === 0 && errors === 0 && !dot ? NO_ATTENTION : { needs, errors, dot }
+}
 
 /** Los avisos de un grupo de agentes según el estado que se pinta de cada uno. */
 export function attentionOf(states: Iterable<VisibleState>): Attention {
+  const list = [...states]
   let needs = 0
   let errors = 0
-  for (const state of states) {
+  for (const state of list) {
     if (state === 'needs-input') needs++
     else if (state === 'failed') errors++
   }
-  return needs === 0 && errors === 0 ? NO_ATTENTION : { needs, errors }
+  return makeAttention(needs, errors, dotToneOf(list))
 }
 
-/** La suma de los avisos de varios grupos (una máquina plegada: los de sus spaces). */
+/** La suma de los avisos de varios grupos (una máquina plegada: los de sus spaces); el punto, el más prioritario. */
 export function sumAttention(list: Iterable<Attention>): Attention {
   let needs = 0
   let errors = 0
+  let best = DOT_ORDER.length
   for (const item of list) {
     needs += item.needs
     errors += item.errors
+    if (item.dot) best = Math.min(best, DOT_ORDER.indexOf(item.dot))
   }
-  return needs === 0 && errors === 0 ? NO_ATTENTION : { needs, errors }
+  return makeAttention(needs, errors, DOT_ORDER[best] ?? null)
 }
 
 /** El número del contador: te necesitan + errores. */
@@ -56,11 +88,12 @@ export function attentionText(attention: Attention): string {
 
 /** Para guardar en el store como texto (con `useShallow`, la columna solo se repinta si cambia algún contador). */
 export function attentionKey(attention: Attention): string {
-  return `${attention.needs}|${attention.errors}`
+  return `${attention.needs}|${attention.errors}|${attention.dot ?? ''}`
 }
 
 export function parseAttentionKey(key: string | undefined): Attention {
   if (!key) return NO_ATTENTION
-  const [needs, errors] = key.split('|').map((n) => Number(n) || 0)
-  return sumAttention([{ needs: needs ?? 0, errors: errors ?? 0 }])
+  const [needs, errors, dot] = key.split('|')
+  const tone = DOT_ORDER.find((t) => t === dot) ?? null
+  return makeAttention(Number(needs) || 0, Number(errors) || 0, tone)
 }

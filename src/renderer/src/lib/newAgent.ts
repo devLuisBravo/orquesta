@@ -55,21 +55,22 @@ export function defaultWorktree(inspection: ProjectInspection | null, isolation:
 /**
  * Valores por defecto para un agente nuevo del proyecto. `agents` son los del proyecto en el store
  * (vivos y cerrados); `prefs`, los predeterminados de la app (Ajustes de la app → Nuevos agentes).
- * `usedElsewhere` son los colores de los agentes vivos de otros proyectos: el color nuevo es aleatorio
- * entre los que no usa ninguno. Sin inspección todavía: Claude normal y sin worktree.
+ * `liveColors` son los colores de todos los agentes vivos (de este proyecto y de los demás): el color nuevo es
+ * aleatorio entre los que no lleva ninguno y, si puede, tampoco uno de los cerrados del proyecto. Sin inspección
+ * todavía: Claude normal y sin worktree.
  */
 export function agentDefaults(
   inspection: ProjectInspection | null,
   agents: Pick<AgentRecord, 'id' | 'title' | 'color'>[],
   prefs: AgentDefaults = DEFAULT_AGENT_DEFAULTS,
-  usedElsewhere: readonly AgentColor[] = [],
+  liveColors: readonly AgentColor[] = [],
   random: () => number = Math.random
 ): NewAgentValues {
   return {
     title: nextAgentTitle(agents.map((a) => a.title)),
     kind: inspection?.orchestrator ? 'orchestrator' : 'claude',
     worktree: defaultWorktree(inspection, prefs.isolation),
-    color: pickNewAgentColor([...agents.map((a) => agentColor(a)), ...usedElsewhere], random),
+    color: pickNewAgentColor(liveColors, random, agents.map((a) => agentColor(a))),
     model: prefs.model,
     effort: prefs.effort,
     permissionMode: prefs.permissionMode,
