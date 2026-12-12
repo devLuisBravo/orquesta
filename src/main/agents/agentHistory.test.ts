@@ -180,6 +180,41 @@ describe('AgentHistory', () => {
     await expect(history.resume(ARCHIVED, 100, 30)).rejects.toThrow('ya está en marcha')
   })
 
+  it('reanudar con la cascada: la de ahora, con el registro y la sesión de hooks', async () => {
+    const seen: [string, string | undefined][] = []
+    const { history, ptys } = setup({
+      prepareResume: async (record, session) => {
+        seen.push([record.id, session?.settingsPath])
+        return {
+          settingsPath: '/o/run/abc/settings.json',
+          mcpConfigPath: '/o/run/abc/mcp.json',
+          addDir: null,
+          promptPath: '/o/run/abc/prompt.md',
+          env: {},
+          runDir: '/o/run/abc'
+        }
+      }
+    })
+    await history.resume(ARCHIVED, 100, 30)
+    expect(seen).toEqual([[ARCHIVED, '/o/session.json']])
+    expect(ptys[0]?.options.args).toEqual([
+      '--resume', ARCHIVED,
+      '--settings', '/o/run/abc/settings.json',
+      '--mcp-config', '/o/run/abc/mcp.json',
+      '--append-system-prompt-file', '/o/run/abc/prompt.md'
+    ])
+  })
+
+  it('reanudar: si la cascada no se puede preparar, no arranca', async () => {
+    const { history, ptys } = setup({
+      prepareResume: async () => {
+        throw new Error('No se pudo leer el settings de sesión')
+      }
+    })
+    await expect(history.resume(ARCHIVED, 100, 30)).rejects.toThrow('No se pudo leer')
+    expect(ptys).toHaveLength(0)
+  })
+
   it('reanudar: la última sesión, sin endedWithApp, y detecta «No conversation found»', async () => {
     const { history, ptys, manager } = setup()
     const info = await history.resume(SLEEPY, 80, 24)

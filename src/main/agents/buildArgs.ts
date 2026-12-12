@@ -12,15 +12,31 @@ export interface ClaudeArgsInput {
   model?: string | null
   effort?: EffortLevel | null
   permissionMode?: PermissionMode | null
-  /** Settings de sesión de Orquesta (hooks y status line) para `--settings`. */
+  /** Settings de sesión de Orquesta (hooks y status line) para `--settings`; con cascada, combinado con lo heredado. */
   settingsPath?: string | null
-  /** Instrucciones de orquestador para `--append-system-prompt-file`. */
+  /** Servidores MCP heredados (equipo y space) para `--mcp-config`. */
+  mcpConfigPath?: string | null
+  /** Carpeta con las copias de los agentes y las skills heredados para `--add-dir`. */
+  addDir?: string | null
+  /** Instrucciones de orquestador (y lo heredado) para `--append-system-prompt-file`. */
   appendSystemPromptFile?: string | null
+}
+
+/** Archivos de la cascada: `[--settings] [--mcp-config] [--add-dir] [--append-system-prompt-file]`, en ese orden. */
+function pushFileArgs(
+  args: string[],
+  input: Pick<ClaudeArgsInput, 'settingsPath' | 'mcpConfigPath' | 'addDir' | 'appendSystemPromptFile'>
+): void {
+  if (input.settingsPath) args.push('--settings', input.settingsPath)
+  // `--mcp-config` y `--add-dir` admiten varios valores: siempre van seguidos de otra opción o al final.
+  if (input.mcpConfigPath) args.push('--mcp-config', input.mcpConfigPath)
+  if (input.addDir) args.push('--add-dir', input.addDir)
+  if (input.appendSystemPromptFile) args.push('--append-system-prompt-file', input.appendSystemPromptFile)
 }
 
 /**
  * `--session-id <uuid> --name <título> [--agent <n>] [-w <slug>] [--model] [--effort] [--permission-mode]
- * [--settings <ruta>] [--append-system-prompt-file <ruta>]`
+ * [--settings <ruta>] [--mcp-config <ruta>] [--add-dir <ruta>] [--append-system-prompt-file <ruta>]`
  */
 export function buildClaudeArgs(input: ClaudeArgsInput): string[] {
   const args = ['--session-id', input.sessionId, '--name', input.title]
@@ -29,8 +45,7 @@ export function buildClaudeArgs(input: ClaudeArgsInput): string[] {
   if (input.model) args.push('--model', input.model)
   if (input.effort) args.push('--effort', input.effort)
   if (input.permissionMode) args.push('--permission-mode', input.permissionMode)
-  if (input.settingsPath) args.push('--settings', input.settingsPath)
-  if (input.appendSystemPromptFile) args.push('--append-system-prompt-file', input.appendSystemPromptFile)
+  pushFileArgs(args, input)
   return args
 }
 
@@ -42,14 +57,17 @@ export interface ClaudeResumeArgsInput {
   permissionMode?: PermissionMode | null
   /** El esfuerzo no se conserva al reanudar (vuelve el de los ajustes de Claude): se pasa otra vez. Probado con 2.1.335. */
   effort?: EffortLevel | null
-  /** `--settings` no se restaura al reanudar: hay que volver a pasarlo. */
+  /** `--settings`, `--mcp-config` y `--add-dir` no se restauran al reanudar: hay que volver a pasarlos. */
   settingsPath?: string | null
+  mcpConfigPath?: string | null
+  addDir?: string | null
   /** Se vuelve a pasar: con `--resume` se aplica a partir de la siguiente compactación. */
   appendSystemPromptFile?: string | null
 }
 
 /**
- * `[--worktree <slug>] --resume <id> [--permission-mode] [--effort] [--settings <ruta>] [--append-system-prompt-file <ruta>]`.
+ * `[--worktree <slug>] --resume <id> [--permission-mode] [--effort] [--settings <ruta>] [--mcp-config <ruta>]
+ * [--add-dir <ruta>] [--append-system-prompt-file <ruta>]`.
  * Nunca `--session-id` (reutiliza el mismo id), ni `--model` (se conserva), ni `--agent` o `--name`
  * (no está documentado combinarlos con `--resume`). `--effort` sí: comprobado que funciona y que sin él
  * se pierde.
@@ -60,8 +78,7 @@ export function buildResumeArgs(input: ClaudeResumeArgsInput): string[] {
   args.push('--resume', input.sessionId)
   if (input.permissionMode) args.push('--permission-mode', input.permissionMode)
   if (input.effort) args.push('--effort', input.effort)
-  if (input.settingsPath) args.push('--settings', input.settingsPath)
-  if (input.appendSystemPromptFile) args.push('--append-system-prompt-file', input.appendSystemPromptFile)
+  pushFileArgs(args, input)
   return args
 }
 

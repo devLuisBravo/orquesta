@@ -216,6 +216,75 @@ describe('buildResumeArgs', () => {
   })
 })
 
+describe('archivos de la cascada', () => {
+  const SETTINGS = 'C:\\Users\\Luis B\\AppData\\Roaming\\orquesta\\claude-session-settings.json'
+  const RUN = 'C:\\Users\\Luis B\\AppData\\Roaming\\orquesta\\cascade\\run\\0123456789abcdef'
+  const PROMPT = `${RUN}\\prompt.md`
+
+  it('sin nada heredado, el mismo argv de siempre: solo cambia la ruta del prompt (por contenido)', () => {
+    const legacy = buildClaudeArgs({
+      sessionId: ID,
+      title: 't',
+      model: 'opus',
+      settingsPath: SETTINGS,
+      appendSystemPromptFile: '/u/orchestrator-instructions.md'
+    })
+    const now = buildClaudeArgs({
+      sessionId: ID,
+      title: 't',
+      model: 'opus',
+      settingsPath: SETTINGS,
+      mcpConfigPath: null,
+      addDir: null,
+      appendSystemPromptFile: PROMPT
+    })
+    expect(now).toEqual([...legacy.slice(0, -1), PROMPT])
+    expect(now).toEqual(['--session-id', ID, '--name', 't', '--model', 'opus', '--settings', SETTINGS, '--append-system-prompt-file', PROMPT])
+    expect(buildClaudeArgs({ sessionId: ID, title: 't', mcpConfigPath: '', addDir: '' })).toEqual(['--session-id', ID, '--name', 't'])
+  })
+
+  it('con todo: --settings, --mcp-config, --add-dir y el prompt al final; los variádicos nunca son los últimos sin otra opción detrás', () => {
+    const args = buildClaudeArgs({
+      sessionId: ID,
+      title: 't',
+      model: 'opus',
+      settingsPath: `${RUN}\\settings.json`,
+      mcpConfigPath: `${RUN}\\mcp.json`,
+      addDir: `${RUN}\\heredado`
+    })
+    expect(args).toEqual([
+      '--session-id', ID,
+      '--name', 't',
+      '--model', 'opus',
+      '--settings', `${RUN}\\settings.json`,
+      '--mcp-config', `${RUN}\\mcp.json`,
+      '--add-dir', `${RUN}\\heredado`
+    ])
+    // Con espacios en la ruta: una sola palabra cada una en la línea de cmd.
+    expect(buildSpawnCommand('C:\\x\\claude.exe', args, 'win32').args).toContain(`--add-dir "${RUN}\\heredado"`)
+  })
+
+  it('al reanudar, lo mismo detrás de --resume', () => {
+    expect(
+      buildResumeArgs({
+        sessionId: ID,
+        effort: 'high',
+        settingsPath: '/r/settings.json',
+        mcpConfigPath: '/r/mcp.json',
+        addDir: '/r/heredado',
+        appendSystemPromptFile: '/r/prompt.md'
+      })
+    ).toEqual([
+      '--resume', ID,
+      '--effort', 'high',
+      '--settings', '/r/settings.json',
+      '--mcp-config', '/r/mcp.json',
+      '--add-dir', '/r/heredado',
+      '--append-system-prompt-file', '/r/prompt.md'
+    ])
+  })
+})
+
 describe('isConversationMissing', () => {
   it('encuentra el aviso con colores, sin ellos y con el cursor en vez de espacios', () => {
     expect(isConversationMissing(`No conversation found with session ID: ${ID}`)).toBe(true)

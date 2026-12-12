@@ -4,7 +4,7 @@
 import type { AgentExpiry, AgentInfo, AgentRecord, WorktreeStatus } from '@shared/types'
 import type { Env } from '../env/shellEnv'
 import type { AppStore } from '../store/appStore'
-import type { AgentManager, AgentSessionHooks } from './agentManager'
+import type { AgentCascadeLaunch, AgentManager, AgentSessionHooks } from './agentManager'
 import { getWorktreeStatus, NO_WORKTREE_STATUS, removeWorktree } from './worktreeStatus'
 import { samePath } from '../spaces/scanRepos'
 
@@ -22,6 +22,11 @@ export interface AgentHistoryDeps {
   getExpiry?(record: AgentRecord): Promise<AgentExpiry | null>
   /** `--settings` y entorno de los hooks; null si el servidor de hooks no está disponible. */
   getSessionHooks(): Promise<AgentSessionHooks | null>
+  /**
+   * La cascada de ahora para reanudar (`CascadeService.prepareResume`): `--settings`, `--mcp-config` y `--add-dir`
+   * no se restauran con `--resume`. Omitido: como antes de la cascada.
+   */
+  prepareResume?(record: AgentRecord, session: AgentSessionHooks | null): Promise<AgentCascadeLaunch>
   pathExists(path: string): Promise<boolean>
   now?: () => Date
 }
@@ -83,7 +88,8 @@ export class AgentHistory {
       if (!(await this.deps.pathExists(record.projectPath))) throw new Error('La carpeta del proyecto ya no existe.')
       const worktreeExists = record.worktree ? await this.deps.pathExists(record.worktree.path) : false
       const [account, session] = await Promise.all([this.agentAccount(record), this.deps.getSessionHooks()])
-      return this.deps.manager.resume(record, { claudePath, ...account, worktreeExists, cols, rows, session })
+      const cascade = this.deps.prepareResume ? await this.deps.prepareResume(record, session) : null
+      return this.deps.manager.resume(record, { claudePath, ...account, worktreeExists, cols, rows, session, cascade })
     } finally {
       this.resuming.delete(id)
     }

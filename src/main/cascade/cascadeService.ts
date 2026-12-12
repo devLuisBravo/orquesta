@@ -1,0 +1,405 @@
+// La cascada en el anfitrión: lo que conectan los canales `cascade:*` y `agent-defaults:*`, y lo que prepara cada
+// lanzamiento y cada reanudación de un agente. Lee los niveles con `config/` (`ConfigLevels.chain` y
+// `ConfigService.overviewAt`/`readAt`, con sus protecciones), resuelve con `resolve.ts` y deja los archivos con
+// `launchFiles.ts`. Nunca escribe en los repos, en los spaces ni en `~/.claude`.
+
+import { promises as fs } from 'node:fs'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import {
+  agentDefaultsView,
+  applyAgentDefaultsChange,
+  LEVEL_SETTINGS_SCOPES,
+  MACHINE_LEVEL,
+  repoFileDefaults,
+  resolveAgentDefaults,
+  type AgentDefaultsChange,
+  type AgentDefaultsView,
+  type CascadeSection,
+  type CascadeView,
+  type ConfigLevel,
+  type InheritingLevel,
+  type UpperLevel
+} from '@shared/cascade'
+import type { ConfigFileRef } from '@shared/config'
+import type { AgentDefaultsPatch, AgentKind, AgentRecord, HostSettings } from '@shared/types'
+import type { AgentCascadeLaunch, AgentLaunchPlan, AgentSessionHooks } from '../agents/agentManager'
+import { appendedSystemPrompt, composeSystemPrompt, orchestratorEnv } from '../agents/orchestrator'
+import type { ConfigLevels } from '../config/levels'
+import type { ConfigService } from '../config/configService'
+import { repoConfigRoot } from '../config/paths'
+import type { ConfigRoot } from '../config/paths'
+import { findRegisteredRepoSpace, samePath } from '../spaces/scanRepos'
+import type { AppStore } from '../store/appStore'
+import type { LaunchFiles } from './launchFiles'
+import {
+  emptySnapshot,
+  launchFlags,
+  mcpFingerprint,
+  mergeSettings,
+  resolveCascade,
+  type CascadeInput,
+  type JsonObject,
+  type LaunchFlags,
+  type LevelSnapshot,
+  type ResolvedCascade
+} from './resolve'
+
+export const MCP_GONE_MESSAGE = 'Ese servidor ya no está en el .mcp.json de ese nivel. Recarga los ajustes.'
+export const MCP_CHANGED_MESSAGE = 'El servidor cambió desde que lo viste. Recarga los ajustes y vuelve a aprobarlo.'
+export const SESSION_SETTINGS_ERROR = 'No se pudo leer el settings de sesión de Orquesta para combinarlo con lo heredado.'
+
+/** Cada cuánto, como mucho, se podan las carpetas `run/<sha>` que ya no usa nadie (al preparar un lanzamiento). */
+export const PRUNE_EVERY_MS = 10 * 60_000
+
+export type CascadeStore = Pick<
+  AppStore,
+  | 'getSpace'
+  | 'getSpaces'
+  | 'getHostSettings'
+  | 'setHostSettings'
+  | 'getAgentDefaultsPatch'
+  | 'setAgentDefaultsPatch'
+  | 'getCascadeOptOuts'
+  | 'setCascadeOptOut'
+  | 'getMcpApprovals'
+  | 'setMcpApproval'
+>
+
+export interface CascadeServiceDeps {
+  store: CascadeStore
+  /** Raíces de los niveles (`config/levels.ts`). */
+  levels: Pick<ConfigLevels, 'chain' | 'canonical'>
+  /** Lectura de los archivos de una raíz, con las carpetas prohibidas y los límites de su nivel. */
+  config: Pick<ConfigService, 'overviewAt' | 'readAt'>
+  launchFiles: Pick<LaunchFiles, 'ensure' | 'prune'>
+  /** Carpetas `run/<sha>` de los agentes vivos (`AgentManager.cascadeDirsInUse`): no se podan. */
+  dirsInUse?(): Iterable<string>
+  /** Tras cambiar «Nuevos agentes» del equipo, como `host-settings:set` (para avisar a los visores). */
+  onHostSettingsChanged?(patch: Partial<HostSettings>, settings: HostSettings): void
+  now?: () => number
+}
+
+/** Un lanzamiento: el repo (ruta canónica, ya comprobada), el tipo y lo elegido a mano en el diálogo. */
+export interface PrepareLaunchInput {
+  projectPath: string
+  kind: AgentKind
+  /** Capa `dialog`: solo lo que trae la petición (`dialogLayer`). */
+  dialog: AgentDefaultsPatch
+  session: AgentSessionHooks | null
+}
+
+export interface PreparedLaunch {
+  /** Para `AgentManager.launch`: `{ ...lo demás, ...prepared.plan }` (flags ya resueltos y archivos). */
+  plan: Required<Pick<AgentLaunchPlan, 'model' | 'effort' | 'permissionMode' | 'orchestrate'>> & { cascade: AgentCascadeLaunch }
+  /** `--agent` del `orquestador.md` heredado, si el repo no tiene el suyo; null si no hay. */
+  orchestratorAgent: string | null
+  /** La vista de la cascada desde el repo (lo que recibe este agente). */
+  view: CascadeView
+}
+
+async function isDirectory(path: string): Promise<boolean> {
+  const st = await fs.stat(path).catch(() => null)
+  return st?.isDirectory() ?? false
+}
+
+async function isFile(path: string): Promise<boolean> {
+  const st = await fs.stat(path).catch(() => null)
+  return st?.isFile() ?? false
+}
+
+function isObject(value: unknown): value is JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Las raíces de `chain` por nivel. */
+function split(roots: readonly ConfigRoot[]): { machine: ConfigRoot | null; space: ConfigRoot | null; repo: ConfigRoot | null } {
+  return {
+    machine: roots.find((r) => r.level.kind === 'machine') ?? null,
+    space: roots.find((r) => r.level.kind === 'space') ?? null,
+    repo: roots.find((r) => r.level.kind === 'repo') ?? null
+  }
+}
+
+/** ¿`child` está dentro de `parent` (o es ella)? Para saber si Claude Code lee solo el CLAUDE.md del space. */
+function isInsideDir(parent: string, child: string): boolean {
+  const rel = relative(resolve(parent), resolve(child))
+  return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`) && !rel.startsWith('../'))
+}
+
+export class CascadeService {
+  private readonly now: () => number
+  private lastPrune = Number.NEGATIVE_INFINITY
+
+  constructor(private readonly deps: CascadeServiceDeps) {
+    this.now = deps.now ?? Date.now
+  }
+
+  // ── Canales ──
+
+  /** `cascade:view`: lo heredado en ese nivel y de dónde sale cada cosa (la misma resolución que al lanzar). */
+  async view(level: ConfigLevel): Promise<CascadeView> {
+    return (await this.resolve(await this.deps.levels.chain(level), null)).view
+  }
+
+  /** `cascade:set-opt-out`: «No usar aquí» (`off`) o volver a usar un elemento heredado. Devuelve la vista nueva. */
+  async setOptOut(level: InheritingLevel, section: CascadeSection, name: string, off: boolean): Promise<CascadeView> {
+    const canonical = (await this.deps.levels.canonical(level)) as InheritingLevel
+    this.deps.store.setCascadeOptOut(canonical, section, name, off)
+    return this.view(canonical)
+  }
+
+  /**
+   * `cascade:approve-mcp`: aprueba un servidor MCP del equipo o de un space con la huella que se vio. Si el archivo
+   * cambió desde entonces (otra huella) o el servidor ya no está, falla. Devuelve la vista de ese nivel.
+   */
+  async approveMcp(level: UpperLevel, name: string, fingerprint: string): Promise<CascadeView> {
+    const roots = await this.deps.levels.chain(level)
+    const own = roots[roots.length - 1] as ConfigRoot
+    const server = (await this.snapshot(own)).mcp.find((s) => s.name === name)
+    if (!server) throw new Error(MCP_GONE_MESSAGE)
+    if (mcpFingerprint(server.config) !== fingerprint) throw new Error(MCP_CHANGED_MESSAGE)
+    this.deps.store.setMcpApproval(own.level as UpperLevel, name, fingerprint)
+    return (await this.resolve(roots, null)).view
+  }
+
+  /** `agent-defaults:get-level`: «Nuevos agentes» en ese nivel (solo lee los settings del repo, no toda la cascada). */
+  async agentDefaults(level: ConfigLevel): Promise<AgentDefaultsView> {
+    const roots = split(await this.deps.levels.chain(level))
+    const canonical = (roots.repo ?? roots.space ?? roots.machine)?.level ?? level
+    const spaceId = await this.spaceIdOf(roots)
+    const repoSettings = roots.repo ? await this.readSettings(roots.repo) : null
+    const { store } = this.deps
+    return agentDefaultsView(
+      canonical,
+      {
+        machine: store.getHostSettings().agentDefaults,
+        space: spaceId ? store.getAgentDefaultsPatch({ kind: 'space', spaceId }) : null,
+        repo: roots.repo ? store.getAgentDefaultsPatch(roots.repo.level as InheritingLevel) : null,
+        repoFile: repoSettings ? repoFileDefaults(repoSettings) : null
+      },
+      spaceId ? (store.getSpace(spaceId)?.name ?? null) : null
+    )
+  }
+
+  /**
+   * `agent-defaults:set-level`: fija o quita campos en ese nivel. En el equipo cambia `HostSettings.agentDefaults` (un
+   * campo quitado vuelve al de fábrica) y avisa con `onHostSettingsChanged`; en un space o un repo, su parche.
+   */
+  async setAgentDefaults(level: ConfigLevel, change: AgentDefaultsChange): Promise<AgentDefaultsView> {
+    const canonical = await this.deps.levels.canonical(level)
+    const { store } = this.deps
+    if (canonical.kind === 'machine') {
+      const current = store.getHostSettings().agentDefaults
+      const next = resolveAgentDefaults({ machine: applyAgentDefaultsChange(current, change) }).value
+      const settings = store.setHostSettings({ agentDefaults: next })
+      this.deps.onHostSettingsChanged?.({ agentDefaults: next }, settings)
+    } else {
+      store.setAgentDefaultsPatch(canonical, applyAgentDefaultsChange(store.getAgentDefaultsPatch(canonical), change))
+    }
+    return this.agentDefaults(canonical)
+  }
+
+  // ── Lanzar y reanudar ──
+
+  /**
+   * Lo que recibe un agente nuevo del repo: flags resueltos (`--model`, `--effort` y `--permission-mode` solo si no los
+   * fija el settings del repo) y los archivos por lanzamiento. Lanza si no se pueden escribir.
+   */
+  async prepareLaunch(input: PrepareLaunchInput): Promise<PreparedLaunch> {
+    const roots = await this.deps.levels.chain({ kind: 'repo', projectPath: input.projectPath })
+    const { resolved, flags, cascade } = await this.prepare(roots, input.kind, input.dialog, input.session)
+    return {
+      plan: {
+        model: flags.model,
+        effort: flags.effort,
+        permissionMode: flags.permissionMode,
+        orchestrate: flags.orchestrate,
+        cascade
+      },
+      orchestratorAgent: resolved.launch.orchestratorAgent,
+      view: resolved.view
+    }
+  }
+
+  /**
+   * La cascada de ahora para reanudar un agente guardado (`--settings`, `--mcp-config` y `--add-dir` no se restauran),
+   * con su modo orquestador. Los flags siguen siendo los del registro. Si el repo ya no es de ningún space, solo el
+   * equipo y el propio repo.
+   */
+  async prepareResume(record: AgentRecord, session: AgentSessionHooks | null): Promise<AgentCascadeLaunch> {
+    let roots: ConfigRoot[]
+    try {
+      roots = await this.deps.levels.chain({ kind: 'repo', projectPath: record.projectPath })
+    } catch {
+      roots = [...(await this.deps.levels.chain(MACHINE_LEVEL)), repoConfigRoot(record.projectPath)]
+    }
+    const dialog: AgentDefaultsPatch = { orchestrate: record.orchestrate === true }
+    return (await this.prepare(roots, record.kind, dialog, session)).cascade
+  }
+
+  private async prepare(
+    roots: readonly ConfigRoot[],
+    kind: AgentKind,
+    dialog: AgentDefaultsPatch,
+    session: AgentSessionHooks | null
+  ): Promise<{ resolved: ResolvedCascade; flags: LaunchFlags; cascade: AgentCascadeLaunch }> {
+    const resolved = await this.resolve(roots, dialog)
+    const flags = launchFlags(resolved.agentDefaults)
+    const { launch } = resolved
+    const prompt = composeSystemPrompt(launch.instructions, appendedSystemPrompt(kind, flags.orchestrate, flags.defaults))
+    // Un solo `--settings`: lo heredado debajo y lo de Orquesta (hooks http, status line, dictado) encima.
+    const settings =
+      Object.keys(launch.settings).length > 0 ? mergeSettings(launch.settings, await this.sessionSettings(session)) : null
+    const paths = await this.deps.launchFiles.ensure({
+      settings,
+      mcpServers: launch.mcpServers,
+      agents: launch.agents,
+      skills: launch.skills,
+      prompt
+    })
+    this.maybePrune()
+    return {
+      resolved,
+      flags,
+      cascade: {
+        settingsPath: paths.settingsPath,
+        mcpConfigPath: paths.mcpConfigPath,
+        addDir: paths.addDir,
+        promptPath: paths.promptPath,
+        env: flags.orchestrate ? orchestratorEnv(flags.defaults) : {},
+        runDir: paths.dir
+      }
+    }
+  }
+
+  /** El settings de sesión de Orquesta, para combinarlo. Sin él, los hooks de la app no llegarían: se falla. */
+  private async sessionSettings(session: AgentSessionHooks | null): Promise<JsonObject> {
+    if (!session) return {}
+    try {
+      const parsed = JSON.parse((await fs.readFile(session.settingsPath, 'utf8')).replace(/^\uFEFF/, '')) as unknown
+      if (isObject(parsed)) return parsed
+    } catch (error) {
+      throw new Error(SESSION_SETTINGS_ERROR, { cause: error })
+    }
+    throw new Error(SESSION_SETTINGS_ERROR)
+  }
+
+  private maybePrune(): void {
+    const now = this.now()
+    if (now - this.lastPrune < PRUNE_EVERY_MS) return
+    this.lastPrune = now
+    void this.deps.launchFiles
+      .prune(this.deps.dirsInUse?.() ?? [])
+      .catch((error) => console.warn('[cascade] No se pudo podar run/:', error))
+  }
+
+  // ── Lectura de los niveles ──
+
+  /** Space del nivel: el de `chain` o, si su carpeta ya no existe, el que registra el repo (cuenta su parche y lo demás). */
+  private async spaceIdOf(roots: ReturnType<typeof split>): Promise<string | null> {
+    if (roots.space?.level.kind === 'space') return roots.space.level.spaceId
+    if (!roots.repo) return null
+    return (await findRegisteredRepoSpace(roots.repo.dir, this.deps.store.getSpaces()).catch(() => null))?.spaceId ?? null
+  }
+
+  private async resolve(chain: readonly ConfigRoot[], dialog: AgentDefaultsPatch | null): Promise<ResolvedCascade> {
+    const roots = split(chain)
+    const level = (chain[chain.length - 1] as ConfigRoot).level
+    const spaceId = await this.spaceIdOf(roots)
+    const space = spaceId ? (this.deps.store.getSpace(spaceId) ?? null) : null
+    // Un space cuya carpeta es el propio repo: su settings y su CLAUDE.md son los del repo, no se heredan.
+    const sameAsRepo = !!roots.space && !!roots.repo && samePath(roots.space.dir, roots.repo.dir)
+    const [machine, spaceFiles, repo] = await Promise.all([
+      roots.machine ? this.snapshot(roots.machine) : null,
+      roots.space && !sameAsRepo ? this.snapshot(roots.space) : null,
+      roots.repo ? this.snapshot(roots.repo) : null
+    ])
+    const { store } = this.deps
+    const spaceLevel = spaceId ? ({ kind: 'space', spaceId } as const) : null
+    const repoLevel = roots.repo ? (roots.repo.level as InheritingLevel) : null
+    const input: CascadeInput = {
+      level,
+      machine,
+      space:
+        spaceId && space
+          ? {
+              spaceId,
+              name: space.name,
+              files: spaceFiles,
+              containsRepo: roots.repo && roots.space ? isInsideDir(roots.space.dir, roots.repo.dir) : true
+            }
+          : null,
+      repo,
+      optOuts: {
+        space: spaceLevel ? store.getCascadeOptOuts(spaceLevel) : null,
+        repo: repoLevel ? store.getCascadeOptOuts(repoLevel) : null
+      },
+      approvals: {
+        machine: store.getMcpApprovals(MACHINE_LEVEL),
+        space: spaceLevel ? store.getMcpApprovals(spaceLevel) : {}
+      },
+      agentDefaults: {
+        machine: store.getHostSettings().agentDefaults,
+        space: spaceLevel ? store.getAgentDefaultsPatch(spaceLevel) : null,
+        repo: repoLevel ? store.getAgentDefaultsPatch(repoLevel) : null,
+        dialog
+      }
+    }
+    return resolveCascade(input)
+  }
+
+  /** Lo que hay en una raíz. Lo que no se puede leer cuenta como que no está (con aviso en la consola). */
+  private async snapshot(root: ConfigRoot): Promise<LevelSnapshot> {
+    const { dir, level } = root
+    if (!(await isDirectory(dir))) return emptySnapshot(dir)
+    const [overview, settings, claudeMd, hasAgentsMd] = await Promise.all([
+      this.deps.config.overviewAt(root).catch((error: unknown) => {
+        console.warn(`[cascade] No se pudo leer la configuración de ${dir}:`, error)
+        return null
+      }),
+      this.readSettings(root),
+      level.kind === 'repo' ? Promise.resolve(null) : this.readText(root, { kind: 'claudeMd', file: 'CLAUDE.md' }),
+      level.kind === 'repo' ? isFile(join(dir, 'AGENTS.md')) : Promise.resolve(false)
+    ])
+    return {
+      root: dir,
+      claudeMd,
+      hasClaudeMd:
+        level.kind === 'repo'
+          ? (overview?.claudeMd.some((f) => f.exists && f.file !== 'CLAUDE.local.md') ?? false)
+          : claudeMd !== null,
+      hasAgentsMd,
+      settings,
+      agents: overview ? [...(overview.orchestrator ? [overview.orchestrator] : []), ...overview.agents] : [],
+      skills: overview?.skills ?? [],
+      mcp: overview?.mcp.servers ?? [],
+      hooks: overview?.hooks ?? []
+    }
+  }
+
+  /** Los settings que cuentan en el nivel, de menos a más prioridad (null: no existe o no es un objeto JSON). */
+  private readSettings(root: ConfigRoot): Promise<(JsonObject | null)[]> {
+    return Promise.all(
+      LEVEL_SETTINGS_SCOPES[root.level.kind].map(async (scope) => {
+        const text = await this.readText(root, { kind: 'settings', scope })
+        if (text === null) return null
+        try {
+          const parsed = JSON.parse(text.replace(/^\uFEFF/, '')) as unknown
+          return isObject(parsed) ? parsed : null
+        } catch {
+          return null
+        }
+      })
+    )
+  }
+
+  private async readText(root: ConfigRoot, ref: ConfigFileRef): Promise<string | null> {
+    try {
+      const file = await this.deps.config.readAt(root, ref)
+      return file.exists ? file.content : null
+    } catch (error) {
+      console.warn(`[cascade] No se pudo leer ${ref.kind} de ${root.dir}:`, error)
+      return null
+    }
+  }
+}

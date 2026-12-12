@@ -139,6 +139,28 @@ export interface AgentLaunchPlan {
   rows?: number
   /** Hooks y status line de Orquesta. null si el servidor de hooks no arrancó. */
   session?: AgentSessionHooks | null
+  /**
+   * Cascada ya resuelta (`cascade/cascadeService.ts`): sus archivos y variables sustituyen a las instrucciones y los
+   * límites de `agentDefaults` (que entonces no se miran). Quien la prepara pone también `model`, `effort`,
+   * `permissionMode` y `orchestrate` ya resueltos. Omitida: como antes de la cascada.
+   */
+  cascade?: AgentCascadeLaunch | null
+}
+
+/** Archivos y variables de la cascada para un lanzamiento o una reanudación. */
+export interface AgentCascadeLaunch {
+  /** `--settings` con la sesión de Orquesta y lo heredado; null = el de `session` tal cual (nada heredado). */
+  settingsPath: string | null
+  /** `--mcp-config` con los MCP heredados y aprobados; null = ninguno. */
+  mcpConfigPath: string | null
+  /** `--add-dir` con las copias de solo lectura de los agentes y las skills heredados; null = ninguno. */
+  addDir: string | null
+  /** `--append-system-prompt-file` (nombre por contenido); null = no se pasa. */
+  promptPath: string | null
+  /** Límites de subagentes para el entorno del PTY, sin los que fija el repo (solo con el modo orquestador). */
+  env: Env
+  /** `run/<sha>` que usa el agente: no se borra mientras siga vivo (`cascadeDirsInUse`). null si no hay. */
+  runDir: string | null
 }
 
 /** Reanudación de un agente guardado (`claude --resume`), ya resuelta por quien llama. */
@@ -155,6 +177,8 @@ export interface AgentResumePlan {
   cols?: number
   rows?: number
   session?: AgentSessionHooks | null
+  /** La cascada de ahora (los archivos no se restauran al reanudar). Omitida: como antes de la cascada. */
+  cascade?: AgentCascadeLaunch | null
 }
 
 /** Lo que necesita el PTY para informar a Orquesta: `--settings` y el entorno. */
@@ -223,6 +247,18 @@ interface AgentEntry {
   requests: RequestQueue
   /** Esc en la terminal sin petición retenida (no manda ningún hook); null si no se puede leer el transcript. */
   interrupts: InterruptWatcher | null
+  /** Carpeta `run/<sha>` de la cascada que usa; null si no hay. */
+  runDir: string | null
+}
+
+/** Archivos y variables que se añaden a un lanzamiento o una reanudación (con o sin cascada). */
+interface LaunchExtras {
+  settingsPath: string | null
+  mcpConfigPath: string | null
+  addDir: string | null
+  promptPath: string | null
+  env: Env | undefined
+  runDir: string | null
 }
 
 /** Eventos tras los que no queda nada que responder en ese agente: 204 a todo lo retenido. */
@@ -344,11 +380,12 @@ export class AgentManager {
       color
     }
     if (plan.accountId) record.accountId = plan.accountId
-    const defaults = this.deps.agentDefaults?.() ?? null
+    const defaults = plan.cascade ? null : (this.deps.agentDefaults?.() ?? null)
     const orchestrate = plan.orchestrate ?? defaults?.orchestrate ?? false
-    const orch = this.orchestration(plan.kind, orchestrate, defaults)
+    const extras = this.launchExtras(plan.kind, orchestrate, defaults, plan.cascade ?? null, plan.session ?? null)
     if (orchestrate) record.orchestrate = true
     const entry = this.newEntry(record, id)
+    entry.runDir = extras.runDir
     this.agents.set(id, entry)
 
     const args = buildClaudeArgs({
@@ -359,10 +396,21 @@ export class AgentManager {
       model: plan.model,
       effort: plan.effort,
       permissionMode: plan.permissionMode,
-      settingsPath: plan.session?.settingsPath ?? null,
-      appendSystemPromptFile: orch.instructionsPath ?? null
+      settingsPath: extras.settingsPath,
+      mcpConfigPath: extras.mcpConfigPath,
+      addDir: extras.addDir,
+      appendSystemPromptFile: extras.promptPath
     })
-    return this.start(entry, { ...plan, args, extraEnv: orch.env }, plan.worktree)
+    return this.start(entry, { ...plan, args, extraEnv: extras.env }, plan.worktree)
+  }
+
+  /** Carpetas `run/<sha>` de la cascada que usan los agentes vivos (no se pueden borrar). */
+  cascadeDirsInUse(): Set<string> {
+    const dirs = new Set<string>()
+    for (const e of this.agents.values()) {
+      if (e.runDir && (e.runtime.status === 'running' || e.runtime.status === 'closing')) dirs.add(e.runDir)
+    }
+    return dirs
   }
 
   /** Cuenta del agente de la sesión; null si no está o si su registro es anterior a las cuentas (la 1). */
@@ -419,21 +467,62 @@ export class AgentManager {
     this.agents.set(record.id, entry)
 
     const worktree = record.worktree
-    // Con los predeterminados actuales (pueden haber cambiado desde que se lanzó).
-    const orch = this.orchestration(record.kind, record.orchestrate === true, this.deps.agentDefaults?.() ?? null)
+    // Con los predeterminados (o la cascada) de ahora: pueden haber cambiado desde que se lanzó.
+    const extras = this.launchExtras(
+      record.kind,
+      record.orchestrate === true,
+      plan.cascade ? null : (this.deps.agentDefaults?.() ?? null),
+      plan.cascade ?? null,
+      plan.session ?? null
+    )
+    entry.runDir = extras.runDir
     const args = buildResumeArgs({
       sessionId,
       worktreeSlug: worktree?.slug ?? null,
       permissionMode: record.permissionMode,
       effort: record.effort,
-      settingsPath: plan.session?.settingsPath ?? null,
-      appendSystemPromptFile: orch.instructionsPath ?? null
+      settingsPath: extras.settingsPath,
+      mcpConfigPath: extras.mcpConfigPath,
+      addDir: extras.addDir,
+      appendSystemPromptFile: extras.promptPath
     })
     entry.missingTail = ''
     entry.resumedSessionId = sessionId
     entry.resumeDeadline = Date.now() + this.opts.resumeCheckMs
     entry.missingTimer = setTimeout(() => this.stopMissingCheck(entry), this.opts.resumeCheckMs)
-    return this.start(entry, { ...plan, args, extraEnv: orch.env }, worktree)
+    return this.start(entry, { ...plan, args, extraEnv: extras.env }, worktree)
+  }
+
+  /**
+   * Archivos y variables del lanzamiento: los de la cascada si viene; si no, como antes (settings de la sesión,
+   * instrucciones por `instructionsFile` y límites de `agentDefaults`).
+   */
+  private launchExtras(
+    kind: AgentKind,
+    orchestrate: boolean,
+    defaults: AgentDefaults | null,
+    cascade: AgentCascadeLaunch | null,
+    session: AgentSessionHooks | null
+  ): LaunchExtras {
+    if (cascade) {
+      return {
+        settingsPath: cascade.settingsPath ?? session?.settingsPath ?? null,
+        mcpConfigPath: cascade.mcpConfigPath,
+        addDir: cascade.addDir,
+        promptPath: cascade.promptPath,
+        env: cascade.env,
+        runDir: cascade.runDir
+      }
+    }
+    const orch = this.orchestration(kind, orchestrate, defaults)
+    return {
+      settingsPath: session?.settingsPath ?? null,
+      mcpConfigPath: null,
+      addDir: null,
+      promptPath: orch.instructionsPath,
+      env: orch.env,
+      runDir: null
+    }
   }
 
   /**
@@ -518,7 +607,8 @@ export class AgentManager {
             intervalMs: this.opts.interruptPollMs,
             now: () => this.now().getTime()
           })
-        : null
+        : null,
+      runDir: null
     }
     return entry
   }

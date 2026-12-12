@@ -1,0 +1,317 @@
+import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_AGENT_DEFAULTS, SUMMARY_INSTRUCTION, type AgentRecord, type HostSettings, type Space } from '@shared/types'
+import { ConfigService } from '../config/configService'
+import { ConfigWatcher } from '../config/configWatcher'
+import { ConfigLevels, machineConfigDir } from '../config/levels'
+import { AppStore } from '../store/appStore'
+import { CascadeService, MCP_CHANGED_MESSAGE, MCP_GONE_MESSAGE, PRUNE_EVERY_MS, SESSION_SETTINGS_ERROR } from './cascadeService'
+import { cascadePaths, LaunchFiles } from './launchFiles'
+import { mcpFingerprint } from './resolve'
+
+const SPACE_ID = '31111111-2222-4333-8444-555555555555'
+const AGENT_ID = 'aaaaaaaa-2222-4333-8444-555555555555'
+const GITHUB = { command: 'gh-mcp', args: ['--stdio'] }
+
+let tmp: string
+let userData: string
+let equipo: string
+let spaceDir: string
+let repo: string
+let store: AppStore
+let watcher: ConfigWatcher
+let launchFiles: LaunchFiles
+let service: CascadeService
+let sessionPath: string
+let changed: [Partial<HostSettings>, HostSettings][]
+let now: number
+let inUse: string[]
+
+const SESSION = () => ({ settingsPath: sessionPath, token: 't', port: 9 })
+const repoLevel = () => ({ kind: 'repo', projectPath: repo }) as const
+const SPACE = { kind: 'space', spaceId: SPACE_ID } as const
+
+async function writeIn(dir: string, rel: string, content: string): Promise<void> {
+  const abs = join(dir, ...rel.split('/'))
+  await fs.mkdir(join(abs, '..'), { recursive: true })
+  await fs.writeFile(abs, content, 'utf8')
+}
+
+const json = async (path: string | null): Promise<unknown> => JSON.parse(await fs.readFile(path as string, 'utf8'))
+
+function newService(): CascadeService {
+  const config = new ConfigService({ getDisabledHooks: () => [], setDisabledHooks: () => undefined })
+  const levels = new ConfigLevels({ userDataDir: userData, getSpaces: () => store.getSpaces(), config, watcher })
+  return new CascadeService({
+    store,
+    levels,
+    config,
+    launchFiles,
+    dirsInUse: () => inUse,
+    onHostSettingsChanged: (patch, settings) => changed.push([patch, settings]),
+    now: () => now
+  })
+}
+
+beforeEach(async () => {
+  tmp = await fs.mkdtemp(join(tmpdir(), 'orq-cascade-'))
+  userData = join(tmp, 'userData')
+  equipo = machineConfigDir(userData)
+  spaceDir = join(tmp, 'mi space')
+  repo = join(spaceDir, 'app')
+  await fs.mkdir(join(repo, '.git'), { recursive: true })
+  sessionPath = join(userData, 'claude-session-settings.json')
+  await writeIn(userData, 'claude-session-settings.json', JSON.stringify({
+    hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:9/hook' }] }] },
+    statusLine: { type: 'command', command: 'orquesta-status' }
+  }))
+  store = new AppStore(userData)
+  await store.load()
+  const space: Space = { id: SPACE_ID, path: spaceDir, name: 'self', addedAt: '2026-12-12T00:00:00.000Z' }
+  store.addSpace(space)
+  watcher = new ConfigWatcher({ emit: () => undefined, debounceMs: 50 })
+  launchFiles = new LaunchFiles({ dir: cascadePaths(userData).run })
+  changed = []
+  now = 1_000_000
+  inUse = []
+  service = newService()
+})
+
+afterEach(async () => {
+  await watcher.close()
+  await launchFiles.clearAll()
+  await store.flush()
+  await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+})
+
+/** Equipo y space con un poco de todo; el repo, con AGENTS.md y su propio model. */
+async function configureLevels(): Promise<void> {
+  await writeIn(equipo, 'CLAUDE.md', 'Usa pnpm.\n')
+  await writeIn(equipo, '.claude/settings.json', JSON.stringify({
+    env: { EQUIPO: '1', COMPARTIDA: 'equipo' },
+    permissions: { deny: ['Read(./.env)'] },
+    hooks: { PostToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: 'fmt' }] }] }
+  }))
+  await writeIn(equipo, '.claude/agents/revisor.md', '---\nname: revisor\ndescription: Revisa\n---\nRevisa.')
+  await writeIn(equipo, '.claude/skills/deploy/SKILL.md', '---\nname: deploy\ndescription: Despliega\n---\nDespliega.')
+  await writeIn(equipo, '.mcp.json', JSON.stringify({ mcpServers: { github: GITHUB, otro: { command: 'x' } } }))
+  await writeIn(spaceDir, 'CLAUDE.md', 'Commits en inglés.\n')
+  await writeIn(spaceDir, '.claude/settings.json', JSON.stringify({ env: { COMPARTIDA: 'space' }, permissions: { allow: ['Bash(git *)'] } }))
+  await writeIn(repo, 'AGENTS.md', '# Agentes\n')
+  await writeIn(repo, '.claude/settings.json', JSON.stringify({ model: 'sonnet', env: { EQUIPO: 'repo' } }))
+  store.setMcpApproval({ kind: 'machine' }, 'github', mcpFingerprint(GITHUB))
+}
+
+describe('CascadeService.prepareLaunch', () => {
+  it('sin nada heredado: el settings de la sesión, sin --mcp-config ni --add-dir, y el prompt de siempre por contenido', async () => {
+    const prepared = await service.prepareLaunch({ projectPath: repo, kind: 'claude', dialog: {}, session: SESSION() })
+    expect(prepared.plan).toMatchObject({ model: 'opus', effort: 'high', permissionMode: null, orchestrate: true })
+    const cascade = prepared.plan.cascade
+    expect(cascade).toMatchObject({ settingsPath: null, mcpConfigPath: null, addDir: null })
+    expect(cascade.env).toEqual({ CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '3' })
+    expect(await fs.readFile(cascade.promptPath as string, 'utf8')).toBe(
+      `${DEFAULT_AGENT_DEFAULTS.instructions.trim()}\n\n${SUMMARY_INSTRUCTION}`
+    )
+    expect(prepared.orchestratorAgent).toBeNull()
+    expect(prepared.view.inherited).toEqual([])
+  })
+
+  it('con equipo y space: un --settings con todo, MCP aprobados, copias para --add-dir y las instrucciones del equipo', async () => {
+    await configureLevels()
+    const prepared = await service.prepareLaunch({ projectPath: repo, kind: 'claude', dialog: {}, session: SESSION() })
+    const { plan } = prepared
+    // El model lo fija el settings del repo: no se pasa --model.
+    expect(plan).toMatchObject({ model: null, effort: 'high', orchestrate: true })
+
+    expect(await json(plan.cascade.settingsPath)).toEqual({
+      env: { COMPARTIDA: 'space' },
+      permissions: { deny: ['Read(./.env)'], allow: ['Bash(git *)'] },
+      hooks: {
+        PostToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: 'fmt' }] }],
+        Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:9/hook' }] }]
+      },
+      // El repo tiene AGENTS.md y el equipo/space un CLAUDE.md: se pide que lo siga leyendo.
+      pluginConfigs: { 'cc-plugin-agents-md@builtin': { options: { instructionFiles: 'claude-md-and-agents-md' } } },
+      statusLine: { type: 'command', command: 'orquesta-status' }
+    })
+    expect(await json(plan.cascade.mcpConfigPath)).toEqual({ mcpServers: { github: GITHUB } })
+    const addDir = plan.cascade.addDir as string
+    expect(await fs.readdir(join(addDir, '.claude', 'agents'))).toEqual(['revisor.md'])
+    expect(await fs.readFile(join(addDir, '.claude', 'skills', 'deploy', 'SKILL.md'), 'utf8')).toContain('Despliega.')
+
+    const prompt = await fs.readFile(plan.cascade.promptPath as string, 'utf8')
+    expect(prompt.startsWith('# Instrucciones del equipo')).toBe(true)
+    expect(prompt).toContain('Usa pnpm.')
+    // El repo está dentro de la carpeta del space: su CLAUDE.md lo lee Claude Code solo.
+    expect(prompt).not.toContain('Commits en inglés.')
+    expect(prompt.endsWith(SUMMARY_INSTRUCTION)).toBe(true)
+
+    const mcp = prepared.view.inherited.filter((i) => i.section === 'mcp').map((i) => [i.name, i.section === 'mcp' && i.approved])
+    expect(mcp).toEqual([['github', true], ['otro', false]])
+  })
+
+  it('el diálogo manda; «No usar aquí» del repo quita lo heredado del lanzamiento', async () => {
+    await configureLevels()
+    await service.setOptOut(repoLevel(), 'agents', 'revisor', true)
+    await service.setOptOut(repoLevel(), 'mcp', 'github', true)
+    const prepared = await service.prepareLaunch({
+      projectPath: repo,
+      kind: 'claude',
+      dialog: { model: 'opus', orchestrate: false },
+      session: SESSION()
+    })
+    expect(prepared.plan).toMatchObject({ model: 'opus', orchestrate: false })
+    expect(prepared.plan.cascade.mcpConfigPath).toBeNull()
+    expect(prepared.plan.cascade.env).toEqual({})
+    const addDir = prepared.plan.cascade.addDir as string
+    await expect(fs.stat(join(addDir, '.claude', 'agents'))).rejects.toThrow()
+    expect(prepared.view.optOuts.agents).toEqual(['revisor'])
+  })
+
+  it('un orquestador.md heredado se ofrece para --agent', async () => {
+    await writeIn(equipo, '.claude/agents/orquestador.md', '---\nname: orquestador\ndescription: Reparte\n---\nReparte.')
+    const prepared = await service.prepareLaunch({ projectPath: repo, kind: 'orchestrator', dialog: {}, session: SESSION() })
+    expect(prepared.orchestratorAgent).toBe('orquestador')
+    // Con --agent no van las instrucciones del orquestador; el resumen sí.
+    expect(await fs.readFile(prepared.plan.cascade.promptPath as string, 'utf8')).toBe(SUMMARY_INSTRUCTION)
+  })
+
+  it('un space cuya carpeta es el repo: su settings y su CLAUDE.md son del repo, no se repiten', async () => {
+    await fs.mkdir(join(spaceDir, '.git'), { recursive: true })
+    await writeIn(spaceDir, 'CLAUDE.md', 'Del repo.\n')
+    await writeIn(spaceDir, '.claude/settings.json', JSON.stringify({ env: { A: '1' } }))
+    const prepared = await service.prepareLaunch({ projectPath: spaceDir, kind: 'claude', dialog: {}, session: SESSION() })
+    expect(prepared.plan.cascade.settingsPath).toBeNull()
+    expect(await fs.readFile(prepared.plan.cascade.promptPath as string, 'utf8')).not.toContain('Del repo.')
+    expect(prepared.view.settings).toEqual([])
+    expect(prepared.view.claudeMd).toEqual([])
+  })
+
+  it('sin el settings de la sesión, con settings heredados, no lanza', async () => {
+    await configureLevels()
+    await fs.rm(sessionPath)
+    await expect(service.prepareLaunch({ projectPath: repo, kind: 'claude', dialog: {}, session: SESSION() })).rejects.toThrow(
+      SESSION_SETTINGS_ERROR
+    )
+  })
+
+  it('poda run/ de vez en cuando, sin tocar las carpetas de los agentes vivos', async () => {
+    const prune = vi.spyOn(launchFiles, 'prune')
+    inUse = ['/vivo']
+    await service.prepareLaunch({ projectPath: repo, kind: 'claude', dialog: {}, session: SESSION() })
+    await service.prepareLaunch({ projectPath: repo, kind: 'claude', dialog: {}, session: SESSION() })
+    expect(prune).toHaveBeenCalledTimes(1)
+    expect(prune).toHaveBeenCalledWith(['/vivo'])
+    now += PRUNE_EVERY_MS
+    await service.prepareLaunch({ projectPath: repo, kind: 'claude', dialog: {}, session: SESSION() })
+    expect(prune).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('CascadeService.prepareResume', () => {
+  const record = (extra: Partial<AgentRecord> = {}): AgentRecord => ({
+    id: AGENT_ID,
+    title: 'a',
+    projectPath: repo,
+    kind: 'claude',
+    agentName: null,
+    worktree: null,
+    branch: 'main',
+    model: null,
+    effort: null,
+    permissionMode: null,
+    createdAt: '2026-12-12T00:00:00.000Z',
+    lastStatus: 'closed',
+    ...extra
+  })
+
+  it('la cascada de ahora con el modo orquestador del registro', async () => {
+    await configureLevels()
+    const orch = await service.prepareResume(record({ orchestrate: true }), SESSION())
+    expect(orch.env).toEqual({ CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '3' })
+    expect(orch.mcpConfigPath).not.toBeNull()
+    expect(await fs.readFile(orch.promptPath as string, 'utf8')).toContain(DEFAULT_AGENT_DEFAULTS.instructions.trim())
+    const plain = await service.prepareResume(record(), SESSION())
+    expect(plain.env).toEqual({})
+    expect(await fs.readFile(plain.promptPath as string, 'utf8')).not.toContain(DEFAULT_AGENT_DEFAULTS.instructions.trim())
+  })
+
+  it('un repo que ya no es de ningún space: el equipo y el repo', async () => {
+    await configureLevels()
+    store.removeSpace(SPACE_ID)
+    const cascade = await service.prepareResume(record(), SESSION())
+    const settings = (await json(cascade.settingsPath)) as Record<string, unknown>
+    expect(settings['env']).toEqual({ COMPARTIDA: 'equipo' })
+    expect(settings['permissions']).toEqual({ deny: ['Read(./.env)'] })
+  })
+})
+
+describe('CascadeService: canales', () => {
+  it('cascade:view en el equipo, el space y el repo', async () => {
+    await configureLevels()
+    const machine = await service.view({ kind: 'machine' })
+    expect(machine.inherited).toEqual([])
+    expect(machine.ownMcp.map((m) => [m.name, m.approved])).toEqual([['github', true], ['otro', false]])
+    const space = await service.view(SPACE)
+    expect(space.inherited.map((i) => [i.section, i.name])).toEqual([
+      ['agents', 'revisor'],
+      ['skills', 'deploy'],
+      ['mcp', 'github'],
+      ['mcp', 'otro'],
+      ['hooks', expect.stringMatching(/^[0-9a-f]{64}$/)]
+    ])
+    const repoView = await service.view(repoLevel())
+    expect(repoView.claudeMd.map((c) => c.from.kind)).toEqual(['machine', 'space'])
+    expect(repoView.agentDefaults.resolved.model).toBe('sonnet')
+    expect(repoView.agentDefaults.origin.model).toBe('repoFile')
+  })
+
+  it('«No usar aquí» en el space vale para sus repos; volver a usar lo devuelve', async () => {
+    await configureLevels()
+    const view = await service.setOptOut(SPACE, 'skills', 'deploy', true)
+    expect(view.optOuts.skills).toEqual(['deploy'])
+    const fromRepo = (await service.view(repoLevel())).inherited.find((i) => i.section === 'skills')
+    expect(fromRepo?.optedOutAt).toBe('space')
+    await service.setOptOut(SPACE, 'skills', 'deploy', false)
+    expect((await service.view(repoLevel())).inherited.find((i) => i.section === 'skills')?.optedOutAt).toBeNull()
+  })
+
+  it('cascade:approve-mcp con la huella vista; si cambió o ya no está, falla', async () => {
+    await configureLevels()
+    const otro = mcpFingerprint({ command: 'x' })
+    await expect(service.approveMcp({ kind: 'machine' }, 'otro', 'f'.repeat(64))).rejects.toThrow(MCP_CHANGED_MESSAGE)
+    await expect(service.approveMcp({ kind: 'machine' }, 'nada', otro)).rejects.toThrow(MCP_GONE_MESSAGE)
+    const view = await service.approveMcp({ kind: 'machine' }, 'otro', otro)
+    expect(view.ownMcp.find((m) => m.name === 'otro')?.approved).toBe(true)
+    // Cambia fuera de la app: deja de estar aprobado.
+    await writeIn(equipo, '.mcp.json', JSON.stringify({ mcpServers: { github: GITHUB, otro: { command: 'y' } } }))
+    expect((await service.view({ kind: 'machine' })).ownMcp.find((m) => m.name === 'otro')?.approved).toBe(false)
+  })
+
+  it('agent-defaults: en el equipo cambia HostSettings y avisa; en el space y el repo, su parche', async () => {
+    const machine = await service.setAgentDefaults({ kind: 'machine' }, { set: { model: 'sonnet' }, unset: ['effort'] })
+    expect(store.getHostSettings().agentDefaults).toMatchObject({ model: 'sonnet', effort: DEFAULT_AGENT_DEFAULTS.effort })
+    expect(changed).toHaveLength(1)
+    expect(changed[0]?.[0]).toEqual({ agentDefaults: store.getHostSettings().agentDefaults })
+    expect(machine.resolved.model).toBe('sonnet')
+    expect(machine.origin.model).toBe('machine')
+
+    const space = await service.setAgentDefaults(SPACE, { set: { effort: 'max' }, unset: [] })
+    expect(store.getAgentDefaultsPatch(SPACE)).toEqual({ effort: 'max' })
+    expect(space.resolved.effort).toBe('max')
+    expect(space.origin.effort).toBe('space')
+
+    await writeIn(repo, '.claude/settings.json', JSON.stringify({ permissions: { defaultMode: 'plan' } }))
+    const repoView = await service.setAgentDefaults(repoLevel(), { set: { permissionMode: 'acceptEdits' }, unset: [] })
+    expect(repoView.resolved.permissionMode).toBe('plan')
+    expect(repoView.origin.permissionMode).toBe('repoFile')
+    expect(repoView.spaceName).toBe('self')
+    expect(await service.agentDefaults(repoLevel())).toEqual(repoView)
+    const cleared = await service.setAgentDefaults(repoLevel(), { set: {}, unset: ['permissionMode'] })
+    expect(store.getAgentDefaultsPatch(repoLevel())).toEqual({})
+    expect(cleared.resolved.effort).toBe('max')
+    expect(cleared.origin.effort).toBe('space')
+  })
+})

@@ -6,7 +6,7 @@ import type { AgentAlert, AgentDataEvent, AgentDefaults, AgentInfo, AgentRecord 
 import { AGENT_COLORS, DEFAULT_AGENT_DEFAULTS, SUMMARY_INSTRUCTION } from '@shared/types'
 import type { PtyExitEvent, PtyProcess, PtySpawnOptions } from '../pty/ptyFactory'
 import { AgentManager, buildPtyEnv, pickAgentColor } from './agentManager'
-import type { AgentHookEvent, AgentLaunchPlan, AgentManagerDeps } from './agentManager'
+import type { AgentCascadeLaunch, AgentHookEvent, AgentLaunchPlan, AgentManagerDeps } from './agentManager'
 import type { ProcessTreeOps } from './processTree'
 import type { RequestInput } from './requests'
 import { createSubagentFiles } from './subagents'
@@ -1107,6 +1107,79 @@ describe('AgentManager: prompt de sistema añadido (orquestador y resumen)', () 
     expect(args).toContain('--resume')
     expect(args.slice(-2)).toEqual(['--append-system-prompt-file', FILE])
     expect(ensured).toEqual([SUMMARY_INSTRUCTION, SUMMARY_INSTRUCTION])
+  })
+})
+
+describe('AgentManager: cascada (archivos por lanzamiento)', () => {
+  const RUN = '/u/cascade/run/0123456789abcdef'
+  const SESSION = { settingsPath: '/u/claude-session-settings.json', token: 't0k3n', port: 4321 }
+  const CASCADE: AgentCascadeLaunch = {
+    settingsPath: `${RUN}/settings.json`,
+    mcpConfigPath: `${RUN}/mcp.json`,
+    addDir: `${RUN}/heredado`,
+    promptPath: `${RUN}/prompt.md`,
+    env: { CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '4' },
+    runDir: RUN
+  }
+
+  function cascadeSetup() {
+    const ensured: string[] = []
+    const ctx = setup({
+      platform: 'linux',
+      agentDefaults: () => ({ ...DEFAULT_AGENT_DEFAULTS, orchestrate: true, maxConcurrentSubagents: 9 }),
+      instructionsFile: { ensure: (text) => (ensured.push(text), '/u/prompts/x.md') }
+    })
+    return { ...ctx, ensured }
+  }
+  const argsOf = (pty: FakePty): string[] => pty.options.args as string[]
+
+  it('con la cascada: sus archivos y su entorno, sin leer agentDefaults ni escribir el prompt aparte', () => {
+    const { manager, ptys, ensured } = cascadeSetup()
+    const info = manager.launch({ ...PLAN, model: 'opus', orchestrate: true, session: SESSION, cascade: CASCADE })
+    const pty = ptys[0] as FakePty
+    expect(argsOf(pty).slice(4)).toEqual([
+      '--model', 'opus',
+      '--settings', `${RUN}/settings.json`,
+      '--mcp-config', `${RUN}/mcp.json`,
+      '--add-dir', `${RUN}/heredado`,
+      '--append-system-prompt-file', `${RUN}/prompt.md`
+    ])
+    expect(ensured).toEqual([])
+    expect(pty.options.env).toMatchObject({ CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '4', ORQUESTA_TOKEN: 't0k3n', ORQUESTA_PORT: '4321' })
+    expect(pty.options.env['CLAUDE_CODE_DISABLE_AGENT_VIEW']).toBe('1')
+    expect(info.record.orchestrate).toBe(true)
+    expect(manager.cascadeDirsInUse()).toEqual(new Set([RUN]))
+    pty.exit(0)
+    expect(manager.cascadeDirsInUse()).toEqual(new Set())
+  })
+
+  it('sin nada heredado: el settings de la sesión tal cual y el prompt por contenido', () => {
+    const { manager, ptys } = cascadeSetup()
+    manager.launch({
+      ...PLAN,
+      orchestrate: false,
+      session: SESSION,
+      cascade: { settingsPath: null, mcpConfigPath: null, addDir: null, promptPath: `${RUN}/prompt.md`, env: {}, runDir: RUN }
+    })
+    const pty = ptys[0] as FakePty
+    expect(argsOf(pty).slice(4)).toEqual(['--settings', SESSION.settingsPath, '--append-system-prompt-file', `${RUN}/prompt.md`])
+    expect(pty.options.env['CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS']).toBeUndefined()
+  })
+
+  it('al reanudar con la cascada: sus archivos detrás de --resume, y los flags del registro', () => {
+    const { manager, ptys } = cascadeSetup()
+    const info = manager.launch({ ...PLAN, effort: 'high', permissionMode: 'plan', orchestrate: true, cascade: CASCADE })
+    ;(ptys[0] as FakePty).exit(0)
+    const next = { ...CASCADE, mcpConfigPath: null, addDir: null, runDir: '/u/cascade/run/fedcba9876543210' }
+    manager.resume(info.record, { claudePath: '/x/claude', env: { PATH: '/x' }, worktreeExists: false, session: SESSION, cascade: next })
+    expect(argsOf(ptys[1] as FakePty)).toEqual([
+      '--resume', IDS[0],
+      '--permission-mode', 'plan',
+      '--effort', 'high',
+      '--settings', `${RUN}/settings.json`,
+      '--append-system-prompt-file', `${RUN}/prompt.md`
+    ])
+    expect(manager.cascadeDirsInUse()).toEqual(new Set(['/u/cascade/run/fedcba9876543210']))
   })
 })
 
