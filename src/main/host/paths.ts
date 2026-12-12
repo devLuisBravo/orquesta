@@ -5,9 +5,14 @@
 // - `orquesta.json`: spaces, agentes, cuentas, servidores, límites y, hasta que el visor tenga su `client.json`,
 //   también sus preferencias (`AppStore`).
 // - `accounts/<id>/`: carpeta de configuración de cada cuenta añadida en Orquesta (`AccountService`).
-// - `orchestrator-instructions.md`: instrucciones del modo orquestador (`InstructionsFile`).
-// - `claude-session-settings.json`, `statusline.cjs` y su envoltorio: lo que se pasa a cada agente con
-//   `--settings` (`writeSessionFiles`).
+// - `cascade/equipo/`: los ajustes del equipo, con el formato real de Claude Code (`CLAUDE.md`, `.claude/…`,
+//   `.mcp.json`): el nivel más alto de la cascada (`config/levels.ts`).
+// - `cascade/run/<sha>/`: lo que recibe cada lanzamiento por la línea de comandos, con nombre por contenido:
+//   `--settings` (sesión + heredado), `--mcp-config`, `--add-dir` (copias de solo lectura) y
+//   `--append-system-prompt-file` (instrucciones del orquestador, resumen y CLAUDE.md de encima). Se vacía al arrancar
+//   (`cascade/launchFiles.ts`). El `orchestrator-instructions.md` y la carpeta `prompts/` de antes se borran entonces.
+// - `claude-session-settings.json`, `statusline.cjs` y su envoltorio: hooks, status line y dictado de Orquesta
+//   (`writeSessionFiles`). Se pasa tal cual con `--settings` si no hay nada heredado; si no, va dentro del de `run/`.
 // - `usage-probe/`: carpeta vacía donde corre `claude -p /usage`.
 // - `host.json` (identidad de la máquina), `host.lock` (quién escucha ahora) y `local-client.token` (token del visor
 //   local): `hostLock.ts`. En macOS y Linux, también el socket `host.sock` (`localEndpoint.ts`).

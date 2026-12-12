@@ -1,7 +1,8 @@
 // Anfitrión: todo lo de esta máquina (spaces, repos, agentes, historial, cuentas y límites, servidores de
-// desarrollo, tareas de la bienvenida, config de los repos y su vigilancia, hooks y `--settings`, sondeo de
-// `/usage`) sin Electron. Hoy lo crea la ventana en su mismo proceso (`index.ts`); más adelante correrá aparte
-// y le hablarán el visor local por un pipe y los remotos por Tailscale, siempre a través de `dispatch`.
+// desarrollo, tareas de la bienvenida, config de los repos y su vigilancia, ajustes por nivel y su cascada, hooks y
+// `--settings`, sondeo de `/usage`) sin Electron. Hoy lo crea la ventana en su mismo proceso (`index.ts`); más
+// adelante correrá aparte y le hablarán el visor local por un pipe y los remotos por Tailscale, siempre a través de
+// `dispatch`.
 //
 // Lo que antes venía de Electron llega por opciones: carpeta de datos, versión, plataforma, ejecutable,
 // cómo emitir los eventos y si hay algún visor que pueda responder a una petición.
@@ -20,6 +21,7 @@ import type {
   ClaudeAuthStatus,
   HostInfo,
   HostLiveWork,
+  HostSettings,
   HostStatus,
   HostStopOptions,
   MachineIconChoice,
@@ -33,14 +35,17 @@ import { AccountService } from '../accounts/accountService'
 import { AgentHistory } from '../agents/agentHistory'
 import { AgentManager, buildPtyEnv } from '../agents/agentManager'
 import type { AgentSessionHooks } from '../agents/agentManager'
-import { InstructionsFile } from '../agents/orchestrator'
+import { PROMPTS_DIR } from '../agents/orchestrator'
 import { unixProcessOps, windowsProcessOps } from '../agents/processTree'
 import type { ProcessTreeOps } from '../agents/processTree'
 import { createSubagentFiles } from '../agents/subagents'
 import { expiryOf } from '../agents/transcriptExpiry'
 import { currentBranch } from '../agents/worktree'
+import { CascadeService } from '../cascade/cascadeService'
+import { cascadePaths, LaunchFiles } from '../cascade/launchFiles'
 import { ConfigService } from '../config/configService'
 import { ConfigWatcher } from '../config/configWatcher'
+import { ConfigLevels } from '../config/levels'
 import { claudeAuthLogout, claudeAuthStatus } from '../env/claudeAuth'
 import { claudeVersion, findClaude } from '../env/claudeBin'
 import { cleanEnv, resolveShellEnv } from '../env/shellEnv'
@@ -283,6 +288,23 @@ async function pathExists(path: string): Promise<boolean> {
   }
 }
 
+/** Instrucciones de orquestador de antes de la cascada (un solo archivo compartido en la carpeta de datos). */
+export const LEGACY_INSTRUCTIONS_FILE = 'orchestrator-instructions.md'
+
+/**
+ * Borra los prompts añadidos de antes de la cascada, que ya no usa nadie: `orchestrator-instructions.md` y la carpeta
+ * `prompts/` (`InstructionsFile`). Hoy cada prompt va en `cascade/run/<sha>/prompt.md`. Nunca lanza.
+ */
+async function removeLegacyPromptFiles(userDataDir: string): Promise<void> {
+  await Promise.all(
+    [LEGACY_INSTRUCTIONS_FILE, PROMPTS_DIR].map((name) =>
+      fs
+        .rm(join(userDataDir, name), { recursive: true, force: true })
+        .catch((error: unknown) => console.warn(`[host] No se pudo borrar ${name}, que ya no se usa:`, error))
+    )
+  )
+}
+
 export function createHost(options: HostOptions): Host {
   const platform = options.platform ?? process.platform
   const execPath = options.execPath ?? process.execPath
@@ -394,6 +416,8 @@ export function createHost(options: HostOptions): Host {
     knownResets: (accountId) => limits.knownResets(accountId)
   })
 
+  // Sin `agentDefaults` ni `instructionsFile`: cada lanzamiento y cada reanudación traen su cascada (`cascade`), con
+  // «Nuevos agentes» ya resueltos y el prompt en `cascade/run/<sha>/`.
   const manager: AgentManager = new AgentManager({
     ptyFactory: sys.ptyFactory,
     platform,
@@ -413,9 +437,7 @@ export function createHost(options: HostOptions): Host {
     subagentFilesFor: (record) => {
       const dir = accounts.projectsDirOf(record.accountId)
       return dir === null ? null : createSubagentFiles(() => dir)
-    },
-    agentDefaults: () => store.getHostSettings().agentDefaults,
-    instructionsFile: new InstructionsFile(paths.userDataDir)
+    }
   })
 
   const history = new AgentHistory({
@@ -426,6 +448,8 @@ export function createHost(options: HostOptions): Host {
     getClaudePath: async () => (await getHostInfo()).claudePath,
     getExpiry: (record) => expiryOf(record, accounts.configDirOf(record.accountId)),
     getSessionHooks: () => getSessionHooks(),
+    // `--settings`, `--mcp-config` y `--add-dir` no se restauran con `--resume`: la cascada de ahora.
+    prepareResume: (record, session) => cascade.prepareResume(record, session),
     pathExists
   })
 
@@ -509,15 +533,35 @@ export function createHost(options: HostOptions): Host {
 
   // Fase 4: archivos de configuración de Claude Code de los repos. Nunca `~/.claude`, `CLAUDE_CONFIG_DIR` ni la
   // carpeta de ninguna cuenta (la lista se consulta en cada operación: las cuentas cambian con la app abierta).
+  const forbiddenDirs = (): string[] => [
+    join(sys.homeDir, '.claude'),
+    ...(sys.processEnv['CLAUDE_CONFIG_DIR'] ? [sys.processEnv['CLAUDE_CONFIG_DIR']] : []),
+    ...accounts.configDirs()
+  ]
   const configWatcher = new ConfigWatcher({ emit: (event) => emit(HOST_EVENT.configChanged, event) })
   const config = new ConfigService({
     getDisabledHooks: () => store.getDisabledHooks(),
     setDisabledHooks: (list) => store.setDisabledHooks(list),
-    forbiddenDirs: () => [
-      join(sys.homeDir, '.claude'),
-      ...(sys.processEnv['CLAUDE_CONFIG_DIR'] ? [sys.processEnv['CLAUDE_CONFIG_DIR']] : []),
-      ...accounts.configDirs()
-    ]
+    forbiddenDirs
+  })
+
+  // Ajustes en cascada equipo → space → repo (`docs/plan-cascada-ajustes.md`): las raíces de cada nivel, los archivos
+  // por lanzamiento (`cascade/run/<sha>/`, que nunca copian nada de las carpetas prohibidas) y la resolución.
+  const configLevels = new ConfigLevels({
+    userDataDir: paths.userDataDir,
+    getSpaces: () => store.getSpaces(),
+    config,
+    watcher: configWatcher
+  })
+  const launchFiles = new LaunchFiles({ dir: cascadePaths(paths.userDataDir).run, forbiddenDirs })
+  const cascade = new CascadeService({
+    store,
+    levels: configLevels,
+    config,
+    launchFiles,
+    dirsInUse: () => manager.cascadeDirsInUse(),
+    // «Nuevos agentes» del equipo son `HostSettings.agentDefaults`: lo mismo que tras `host-settings:set`.
+    onHostSettingsChanged
   })
 
   /** Cierre de agentes y servidores en paralelo, con el tope total de los servidores. */
@@ -671,6 +715,11 @@ export function createHost(options: HostOptions): Host {
       .catch((error) => console.error('[hooks] No se pudo regenerar el settings de sesión:', error))
   }
 
+  /** Tras guardar los ajustes del anfitrión (`host-settings:set` o «Nuevos agentes» del equipo): lo que depende. */
+  function onHostSettingsChanged(patch: Partial<HostSettings>): void {
+    if (patch.voiceLanguage !== undefined) refreshSessionSettings()
+  }
+
   // Salud de la máquina (`machine:health`): solo se mide con algún visor conectado (local o remoto).
   const health = new HealthMonitor({
     source: sys.createHealthSource({
@@ -720,9 +769,9 @@ export function createHost(options: HostOptions): Host {
       procs,
       config,
       configWatcher,
-      onHostSettingsChanged: (patch) => {
-        if (patch.voiceLanguage !== undefined) refreshSessionSettings()
-      },
+      configLevels,
+      cascade,
+      onHostSettingsChanged,
       requestStop: options.requestStop,
       hostStatus,
       network: () => options.network?.() ?? null,
@@ -741,11 +790,15 @@ export function createHost(options: HostOptions): Host {
   )
 
   async function start(): Promise<void> {
+    // Sin agentes vivos todavía: fuera los archivos por lanzamiento de la vez anterior (va antes, en la cola de
+    // `launchFiles`, que cualquier lanzamiento) y los prompts de antes de la cascada.
+    const clearing = Promise.all([launchFiles.clearAll(), removeLegacyPromptFiles(paths.userDataDir)])
     try {
       await store.load()
     } catch (error) {
       console.error('[app] No se pudo cargar orquesta.json:', error)
     }
+    await clearing
     limits.restore(store.getAllRateLimits())
     void getHostInfo()
     void getSessionHooks()

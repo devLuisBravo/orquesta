@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
-import { PROTOCOL } from '@shared/protocol'
+import { CAP_CONFIG_LEVELS, PROTOCOL } from '@shared/protocol'
 import type { BufferMessage } from '@shared/protocol'
 import type { AgentDataEvent, AgentInfo, HostInfo, SpacesState } from '@shared/types'
 import { DEV_BUILD_ID } from '../buildInfo'
@@ -107,7 +107,7 @@ describe('hostServer: saludo', () => {
       buildId: DEV_BUILD_ID,
       claudeVersion: FAKE_CLAUDE_VERSION,
       scope: 'local',
-      caps: []
+      caps: [CAP_CONFIG_LEVELS]
     })
     expect(welcome.now).toBeGreaterThanOrEqual(before - 1000)
     expect(server.server.viewerCount).toBe(1)

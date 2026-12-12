@@ -2,17 +2,23 @@ import { mkdtempSync, promises as fs, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LEVEL_SETTINGS_LOCAL_MESSAGE } from '@shared/cascade'
+import type { AgentDefaultsChange, ConfigLevel } from '@shared/cascade'
+import type { ConfigEdit, JsonValue } from '@shared/config'
 import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
-import type { AgentDataEvent, AgentInfo, MachineIconId } from '@shared/types'
+import { DEFAULT_AGENT_DEFAULTS, SUMMARY_INSTRUCTION } from '@shared/types'
+import type { AgentDataEvent, AgentInfo, LaunchRequest, MachineIconId } from '@shared/types'
+import { PROMPTS_DIR } from '../agents/orchestrator'
 import { DEV_BUILD_ID } from '../buildInfo'
+import { NO_SPACE_MESSAGE, NOT_A_REPO_MESSAGE } from '../config/levels'
 import { SESSION_SETTINGS_FILE } from '../hooks/sessionSettings'
-import { RESUME_ON_START_COLS, RESUME_ON_START_ROWS } from './createHost'
+import { LEGACY_INSTRUCTIONS_FILE, RESUME_ON_START_COLS, RESUME_ON_START_ROWS } from './createHost'
 import type { Host, HostOptions } from './createHost'
 import { SCOPE_DENIED_MESSAGE } from './dispatch'
-import { CONFIG_LEVELS_UNAVAILABLE_MESSAGE } from './handlers'
+import { NO_ORCHESTRATOR_MESSAGE } from './handlers'
 import type { GithubOptions } from './github'
 import { agentOutput, createTestHost, FAKE_CLAUDE, FAKE_GH, fakeGithubClient, launchAgent } from './testing'
-import type { FakePty } from './testing'
+import type { FakePty, TestHost } from './testing'
 
 let base: string
 let host: Host | null
@@ -66,20 +72,6 @@ describe('createHost', () => {
   it('si la detección del tipo falla, null', async () => {
     const { host } = setup({ system: { machineKind: () => Promise.reject(new Error('sin CIM')) } })
     expect(value(await host.dispatch(HOST_INVOKE.hostMachineKind, [], 'full'))).toBeNull()
-  })
-
-  it('los ajustes por nivel aún no están cableados: responden con un error claro', async () => {
-    const { host } = setup()
-    await host.start()
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-    for (const [channel, args] of [
-      [HOST_INVOKE.configLevelOverview, [{ kind: 'machine' }]],
-      [HOST_INVOKE.cascadeView, [{ kind: 'machine' }]],
-      [HOST_INVOKE.agentDefaultsGetLevel, [{ kind: 'machine' }]]
-    ] as const) {
-      expect(await host.dispatch(channel, args, 'full')).toEqual({ ok: false, error: CONFIG_LEVELS_UNAVAILABLE_MESSAGE })
-    }
-    error.mockRestore()
   })
 
   it('exige una carpeta de datos absoluta', () => {
@@ -577,6 +569,270 @@ describe('createHost', () => {
       await third.host.start()
       expect(third.ptys).toHaveLength(0)
       expect(third.host.agentInfo(plain.id)).toBeNull()
+    })
+  })
+
+  describe('ajustes por nivel y cascada', () => {
+    const MACHINE = { kind: 'machine' } as const
+    const CLAUDE_MD = { kind: 'claudeMd', file: 'CLAUDE.md' } as const
+
+    /** Un cambio en un nivel como lo hace la interfaz: vista previa y, con sus huellas, aplicar. */
+    async function applyAt(h: Host, level: ConfigLevel, edit: ConfigEdit): Promise<void> {
+      const preview = value(await h.dispatch(HOST_INVOKE.configLevelPreview, [level, edit], 'full'))
+      value(await h.dispatch(HOST_INVOKE.configLevelApply, [level, edit, preview.baseHashes], 'full'))
+    }
+
+    /** Los argumentos del PTY. En Windows llegan en una línea ya entrecomillada (reglas de `CommandLineToArgvW`). */
+    function argsOf(pty: FakePty): string[] {
+      const line = pty.options.args
+      if (Array.isArray(line)) return line
+      const out: string[] = []
+      let current = ''
+      let started = false
+      let quoted = false
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i] as string
+        if (ch === '\\') {
+          let n = 0
+          while (line[i] === '\\') {
+            n++
+            i++
+          }
+          if (line[i] === '"') {
+            current += '\\'.repeat(Math.floor(n / 2))
+            if (n % 2 === 1) current += '"'
+            else quoted = !quoted
+          } else {
+            current += '\\'.repeat(n)
+            i--
+          }
+          started = true
+        } else if (ch === '"') {
+          quoted = !quoted
+          started = true
+        } else if (/\s/.test(ch) && !quoted) {
+          if (started) out.push(current)
+          current = ''
+          started = false
+        } else {
+          current += ch
+          started = true
+        }
+      }
+      if (started) out.push(current)
+      return out
+    }
+
+    /** El valor de un flag en la línea de comandos del PTY; null si no va. */
+    function flag(pty: FakePty, name: string): string | null {
+      const args = argsOf(pty)
+      const i = args.indexOf(name)
+      return i === -1 ? null : (args[i + 1] ?? null)
+    }
+
+    async function spaceAndRepo(th: TestHost, name: string): Promise<{ spaceId: string; repo: string }> {
+      const space = value(await th.host.dispatch(HOST_LOCAL_INVOKE.spacesAddPath, [th.spaceDir], 'local'))
+      const project = value(await th.host.dispatch(HOST_INVOKE.projectCreate, [space.id, name], 'full'))
+      return { spaceId: space.id, repo: project.path }
+    }
+
+    /** Un `settingsSet` en el settings compartido del nivel. */
+    const setting = (path: string[], v: JsonValue): ConfigEdit => ({
+      kind: 'settingsSet',
+      scope: 'shared',
+      changes: [{ path, value: v }]
+    })
+
+    const readJson = async (path: string): Promise<unknown> => JSON.parse(await fs.readFile(path, 'utf8')) as unknown
+
+    it('los canales responden con el nivel resuelto en main (equipo en userData; space, en su carpeta)', async () => {
+      const th = setup()
+      await th.host.start()
+      const h = th.host
+      const { spaceId, repo } = await spaceAndRepo(th, 'repo-niveles')
+      const SPACE = { kind: 'space', spaceId } as const
+      const REPO = { kind: 'repo', projectPath: repo } as const
+
+      expect(value(await h.dispatch(HOST_INVOKE.configLevelOverview, [MACHINE], 'full')).level).toEqual(MACHINE)
+      await applyAt(th.host, MACHINE, { kind: 'text', ref: CLAUDE_MD, content: 'Usa pnpm.\n' })
+      expect(await fs.readFile(join(th.userData, 'cascade', 'equipo', 'CLAUDE.md'), 'utf8')).toContain('Usa pnpm.')
+      const read = value(await h.dispatch(HOST_INVOKE.configLevelRead, [MACHINE, CLAUDE_MD], 'full'))
+      expect(read).toMatchObject({ exists: true, content: expect.stringContaining('Usa pnpm.') })
+      await applyAt(th.host, SPACE, setting(['env', 'SPACE_VAR'], '1'))
+      expect(await readJson(join(th.spaceDir, '.claude', 'settings.json'))).toEqual({ env: { SPACE_VAR: '1' } })
+      expect(value(await h.dispatch(HOST_INVOKE.configLevelOverview, [SPACE], 'full')).level).toEqual(SPACE)
+
+      // Desde el repo: lo heredado del equipo y del space.
+      const view = value(await h.dispatch(HOST_INVOKE.cascadeView, [REPO], 'full'))
+      expect(view.claudeMd).toEqual([{ from: MACHINE, fromName: null, lines: 1 }])
+      expect(view.settings).toEqual([{ from: SPACE, fromName: 'space', keys: ['env'] }])
+
+      // MCP del equipo: pendiente hasta aprobarlo con la huella que se vio; «No usar aquí» en el repo.
+      await applyAt(th.host, MACHINE, { kind: 'mcpSet', name: 'docs', server: { command: 'docs-mcp' } })
+      const [pending] = value(await h.dispatch(HOST_INVOKE.cascadeView, [MACHINE], 'full')).ownMcp
+      expect(pending).toEqual({ name: 'docs', fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/), approved: false })
+      const approve = [MACHINE, 'docs', pending!.fingerprint] as const
+      const approved = value(await h.dispatch(HOST_INVOKE.cascadeApproveMcp, [...approve], 'full'))
+      expect(approved.ownMcp).toEqual([{ ...pending, approved: true }])
+      const optedOut = value(await h.dispatch(HOST_INVOKE.cascadeSetOptOut, [REPO, 'mcp', 'docs', true], 'full'))
+      expect(optedOut.optOuts.mcp).toEqual(['docs'])
+      expect(optedOut.inherited.find((i) => i.section === 'mcp')).toMatchObject({ approved: true, optedOutAt: 'repo' })
+
+      // «Nuevos agentes»: los del equipo son los ajustes del anfitrión; los del space, su parche.
+      const sonnet: AgentDefaultsChange = { set: { model: 'sonnet' }, unset: [] }
+      const machineDefaults = value(await h.dispatch(HOST_INVOKE.agentDefaultsSetLevel, [MACHINE, sonnet], 'full'))
+      expect(machineDefaults.origin.model).toBe('machine')
+      expect(value(await h.dispatch(HOST_INVOKE.hostSettingsGet, [], 'full')).agentDefaults.model).toBe('sonnet')
+      value(await h.dispatch(HOST_INVOKE.agentDefaultsSetLevel, [SPACE, { set: { effort: 'max' }, unset: [] }], 'full'))
+      const repoDefaults = value(await h.dispatch(HOST_INVOKE.agentDefaultsGetLevel, [REPO], 'full'))
+      expect(repoDefaults).toMatchObject({ spaceName: 'space', resolved: { model: 'sonnet', effort: 'max' } })
+      expect(repoDefaults.origin).toMatchObject({ model: 'machine', effort: 'space' })
+
+      // Vigilar un nivel (y los de encima) o ninguno.
+      expect((await h.dispatch(HOST_INVOKE.configLevelWatch, [SPACE], 'full')).ok).toBe(true)
+      expect((await h.dispatch(HOST_INVOKE.configLevelWatch, [null], 'full')).ok).toBe(true)
+    })
+
+    it('nunca otra carpeta: un space que no existe, un repo que no es suyo, una ruta suelta o sin ámbito', async () => {
+      const th = setup()
+      await th.host.start()
+      await spaceAndRepo(th, 'repo-x')
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      const unknownSpace = { kind: 'space', spaceId: 'cccccccc-2222-4333-8444-555555555555' }
+      expect(await th.host.dispatch(HOST_INVOKE.cascadeView, [unknownSpace], 'full')).toEqual({
+        ok: false,
+        error: NO_SPACE_MESSAGE
+      })
+      const notARepo = { kind: 'repo', projectPath: base }
+      expect(await th.host.dispatch(HOST_INVOKE.configLevelOverview, [notARepo], 'full')).toEqual({
+        ok: false,
+        error: NOT_A_REPO_MESSAGE
+      })
+      for (const raw of [{ kind: 'space', path: th.spaceDir }, { kind: 'machine', dir: base }, base]) {
+        const result = await th.host.dispatch(HOST_INVOKE.configLevelOverview, [raw], 'full')
+        expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/^Datos no válidos/) })
+      }
+      // «Solo yo» (settings.local.json) solo existe en un repo: la vista previa no vale y no se escribe nada.
+      const local: ConfigEdit = { kind: 'settingsSet', scope: 'local', changes: [{ path: ['model'], value: 'opus' }] }
+      const preview = value(await th.host.dispatch(HOST_INVOKE.configLevelPreview, [MACHINE, local], 'full'))
+      expect(preview.errors).toEqual([LEVEL_SETTINGS_LOCAL_MESSAGE])
+      const applied = await th.host.dispatch(HOST_INVOKE.configLevelApply, [MACHINE, local, preview.baseHashes], 'full')
+      expect(applied.ok).toBe(false)
+      expect(await th.host.dispatch(HOST_INVOKE.cascadeView, [MACHINE], 'view')).toEqual({
+        ok: false,
+        error: SCOPE_DENIED_MESSAGE
+      })
+      error.mockRestore()
+    })
+
+    it('al lanzar, lo heredado va en --settings, el prompt y --add-dir; sin nada heredado, como antes', async () => {
+      const th = setup()
+      await th.host.start()
+      // Sin nada heredado: el settings de la sesión tal cual, sin --mcp-config ni --add-dir, y el prompt de siempre.
+      const plain = await launchAgent(th)
+      expect(flag(plain.pty, '--settings')).toBe(join(th.userData, SESSION_SETTINGS_FILE))
+      expect(argsOf(plain.pty)).not.toContain('--add-dir')
+      expect(argsOf(plain.pty)).not.toContain('--mcp-config')
+      expect(flag(plain.pty, '--model')).toBe(DEFAULT_AGENT_DEFAULTS.model)
+      const plainPrompt = flag(plain.pty, '--append-system-prompt-file') as string
+      expect(plainPrompt.startsWith(join(th.userData, 'cascade', 'run'))).toBe(true)
+      expect(await fs.readFile(plainPrompt, 'utf8')).toBe(
+        `${DEFAULT_AGENT_DEFAULTS.instructions.trim()}\n\n${SUMMARY_INSTRUCTION}`
+      )
+      // Límites de subagentes del modo orquestador, en el entorno del PTY.
+      expect(plain.pty.options.env['CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS']).toBe(
+        String(DEFAULT_AGENT_DEFAULTS.maxConcurrentSubagents)
+      )
+
+      // Equipo con CLAUDE.md, una skill y un model en su settings; space con `env` en su settings.
+      const spaceId = value(await th.host.dispatch(HOST_INVOKE.spacesList, [], 'full')).spaces[0]!.id
+      await applyAt(th.host, MACHINE, { kind: 'text', ref: CLAUDE_MD, content: 'Usa pnpm.\n' })
+      await applyAt(th.host, MACHINE, {
+        kind: 'skillSave',
+        dir: 'deploy',
+        frontmatter: { name: 'deploy', description: 'Despliega' },
+        body: 'Despliega.\n'
+      })
+      await applyAt(th.host, MACHINE, setting(['model'], 'sonnet'))
+      await applyAt(th.host, { kind: 'space', spaceId }, setting(['env', 'SPACE_VAR'], '1'))
+
+      const inherited = await launchAgent(th)
+      const settingsPath = flag(inherited.pty, '--settings') as string
+      expect(settingsPath.startsWith(join(th.userData, 'cascade', 'run'))).toBe(true)
+      const settings = JSON.parse(await fs.readFile(settingsPath, 'utf8')) as Record<string, unknown>
+      // Lo heredado y, encima, lo de Orquesta (hooks y status line).
+      expect(settings).toMatchObject({ model: 'sonnet', env: { SPACE_VAR: '1' }, statusLine: expect.any(Object) })
+      expect(Object.keys(settings['hooks'] as object)).toContain('Stop')
+      // El model sale del settings del equipo: va en --settings, sin --model.
+      expect(flag(inherited.pty, '--model')).toBeNull()
+      const prompt = await fs.readFile(flag(inherited.pty, '--append-system-prompt-file') as string, 'utf8')
+      expect(prompt.startsWith('# Instrucciones del equipo')).toBe(true)
+      expect(prompt).toContain('Usa pnpm.')
+      const addDir = flag(inherited.pty, '--add-dir') as string
+      expect(await fs.readFile(join(addDir, '.claude', 'skills', 'deploy', 'SKILL.md'), 'utf8')).toContain('Despliega.')
+      expect(argsOf(inherited.pty)).not.toContain('--mcp-config')
+
+      // Reanudar el primero: con la cascada de ahora (--settings, --add-dir y prompt no se restauran solos).
+      value(await th.host.dispatch(HOST_INVOKE.agentClose, [plain.id], 'full'))
+      value(await th.host.dispatch(HOST_INVOKE.agentResume, [plain.id, 80, 24], 'full'))
+      const resumed = th.ptys.at(-1) as FakePty
+      expect(flag(resumed, '--resume')).toBe(plain.id)
+      expect(flag(resumed, '--add-dir')).toBe(addDir)
+      expect(await readJson(flag(resumed, '--settings') as string)).toMatchObject({ model: 'sonnet' })
+    })
+
+    it('el orquestador.md heredado vale para --agent; sin ninguno, un error claro', async () => {
+      const th = setup()
+      await th.host.start()
+      const { repo } = await spaceAndRepo(th, 'repo-orq')
+      const request: LaunchRequest = {
+        projectPath: repo,
+        title: 'Orquestador',
+        kind: 'orchestrator',
+        worktree: false,
+        cols: 80,
+        rows: 24
+      }
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      expect(await th.host.dispatch(HOST_INVOKE.agentLaunch, [request], 'full')).toEqual({
+        ok: false,
+        error: NO_ORCHESTRATOR_MESSAGE
+      })
+      error.mockRestore()
+      expect(th.ptys).toHaveLength(0)
+
+      await applyAt(th.host, MACHINE, {
+        kind: 'agentSave',
+        file: 'orquestador',
+        frontmatter: { name: 'orquestador', description: 'Reparte el trabajo' },
+        body: 'Reparte.\n'
+      })
+      const agent = value(await th.host.dispatch(HOST_INVOKE.agentLaunch, [request], 'full'))
+      expect(agent.record.agentName).toBe('orquestador')
+      const pty = th.ptys.at(-1) as FakePty
+      expect(flag(pty, '--agent')).toBe('orquestador')
+      expect(await fs.readdir(join(flag(pty, '--add-dir') as string, '.claude', 'agents'))).toEqual(['orquestador.md'])
+      // Con --agent no van las instrucciones de orquestador; el resumen sí.
+      expect(await fs.readFile(flag(pty, '--append-system-prompt-file') as string, 'utf8')).toBe(SUMMARY_INSTRUCTION)
+    })
+
+    it('al arrancar, vacía run/ y borra los prompts de antes de la cascada; los ajustes del equipo, no', async () => {
+      const th = setup()
+      const run = join(th.userData, 'cascade', 'run')
+      await fs.mkdir(join(run, 'viejo'), { recursive: true })
+      await fs.writeFile(join(run, 'viejo', 'prompt.md'), 'viejo')
+      await fs.chmod(join(run, 'viejo', 'prompt.md'), 0o444)
+      await fs.mkdir(join(th.userData, PROMPTS_DIR), { recursive: true })
+      await fs.writeFile(join(th.userData, PROMPTS_DIR, 'abc.md'), 'viejo')
+      await fs.writeFile(join(th.userData, LEGACY_INSTRUCTIONS_FILE), 'viejo')
+      await fs.mkdir(join(th.userData, 'cascade', 'equipo'), { recursive: true })
+      await fs.writeFile(join(th.userData, 'cascade', 'equipo', 'CLAUDE.md'), 'Usa pnpm.\n')
+      await th.host.start()
+      const exists = (path: string) => fs.stat(path).then(() => true, () => false)
+      expect(await exists(run)).toBe(false)
+      expect(await exists(join(th.userData, PROMPTS_DIR))).toBe(false)
+      expect(await exists(join(th.userData, LEGACY_INSTRUCTIONS_FILE))).toBe(false)
+      expect(await fs.readFile(join(th.userData, 'cascade', 'equipo', 'CLAUDE.md'), 'utf8')).toBe('Usa pnpm.\n')
     })
   })
 

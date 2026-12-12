@@ -26,8 +26,11 @@ import type { AccountService } from '../accounts/accountService'
 import type { AgentHistory } from '../agents/agentHistory'
 import type { AgentManager, AgentSessionHooks } from '../agents/agentManager'
 import { inspectProject, worktreePath } from '../agents/worktree'
+import type { CascadeService } from '../cascade/cascadeService'
+import { dialogLayer } from '../cascade/resolve'
 import type { ConfigService } from '../config/configService'
 import type { ConfigWatcher } from '../config/configWatcher'
+import type { ConfigLevels } from '../config/levels'
 import type { Env } from '../env/shellEnv'
 import type { ProcRunner } from '../procs/procRunner'
 import type { SetupManager } from '../procs/setupTasks'
@@ -70,6 +73,16 @@ export interface HostHandlerDeps {
   /** Fase 4: archivos de configuración de Claude Code de los repos. */
   config: ConfigService
   configWatcher: ConfigWatcher
+  /** Ajustes por nivel (equipo, space y repo): de cada `ConfigLevel` a su raíz, con sus archivos y su vigilancia. */
+  configLevels: Pick<ConfigLevels, 'overview' | 'read' | 'preview' | 'apply' | 'watch'>
+  /**
+   * La cascada: lo heredado en cada nivel, «No usar aquí», aprobación de MCP, «Nuevos agentes» por nivel y lo que
+   * recibe cada agente al lanzarlo (`prepareLaunch`).
+   */
+  cascade: Pick<
+    CascadeService,
+    'view' | 'setOptOut' | 'approveMcp' | 'agentDefaults' | 'setAgentDefaults' | 'prepareLaunch'
+  >
   /** Tras guardar ajustes (p. ej. para regenerar el settings de sesión si cambia el idioma del dictado). */
   onHostSettingsChanged?(patch: Partial<HostSettings>, settings: HostSettings): void
   /**
@@ -109,16 +122,8 @@ export const HOST_STOP_UNAVAILABLE_MESSAGE = 'Este equipo no se puede parar desd
 export const AUTOSTART_UNAVAILABLE_MESSAGE = 'El arranque con el sistema no está disponible en este anfitrión.'
 export const MACHINE_RENAME_UNAVAILABLE_MESSAGE = 'El nombre de este equipo no se puede cambiar ahora.'
 export const MACHINE_ICON_UNAVAILABLE_MESSAGE = 'El icono de este equipo no se puede cambiar ahora.'
-export const CONFIG_LEVELS_UNAVAILABLE_MESSAGE = 'Los ajustes por nivel todavía no están disponibles en este equipo.'
-
-/**
- * TODO(cascada, paso final de `docs/plan-cascada-ajustes.md`): los canales de niveles y cascada responden esto hasta
- * que se cableen aquí y en `createHost.ts` con `config/levels.ts` (A) y `cascade/` y el store (B). El anfitrión aún no
- * anuncia `CAP_CONFIG_LEVELS` en el `welcome` (`hostServer.ts`), así que la interfaz no los llama.
- */
-const configLevelsUnavailable = (): never => {
-  throw new Error(CONFIG_LEVELS_UNAVAILABLE_MESSAGE)
-}
+export const NO_ORCHESTRATOR_MESSAGE =
+  'Este repo no tiene .claude/agents/orquestador.md, y tampoco lo hereda de su space ni del equipo.'
 
 const NOT_A_REPO_MESSAGE = 'Esa carpeta no es un repo de ninguno de tus spaces.'
 
@@ -143,7 +148,7 @@ function requireAbsolute(path: string): string {
 
 /** Todos los canales del anfitrión: los del renderer y los de ámbito `local` del visor de esta máquina. */
 export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
-  const { store, manager, accounts, history, config, configWatcher, servers, procs } = deps
+  const { store, manager, accounts, history, config, configWatcher, configLevels, cascade, servers, procs } = deps
   const liveIn = (repo: string) => manager.liveAgents((r) => samePath(r.projectPath, repo))
   const network = (): HostNetworkApi => {
     const net = deps.network?.() ?? null
@@ -284,11 +289,22 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
         env,
         liveAgents: liveIn(repo).map((r) => ({ worktreeSlug: r.worktree?.slug ?? null }))
       })
+      const session = await deps.getSessionHooks()
+      // Cascada equipo → space → repo: «Nuevos agentes» resueltos (lo elegido en el diálogo manda y lo que fija un
+      // settings no va por flag) y los archivos de este lanzamiento (`--settings`, `--mcp-config`, `--add-dir` y
+      // `--append-system-prompt-file`).
+      const prep = await cascade.prepareLaunch({
+        projectPath: repo,
+        kind: request.kind,
+        dialog: dialogLayer(request),
+        session
+      })
 
       let agentName: string | null = null
       if (request.kind === 'orchestrator') {
-        if (!inspection.orchestrator) throw new Error('Este repo no tiene .claude/agents/orquestador.md.')
-        agentName = inspection.orchestrator.agentName
+        // El `orquestador.md` del repo o, si no tiene, el heredado (va en la carpeta de `--add-dir`).
+        agentName = inspection.orchestrator?.agentName ?? prep.orchestratorAgent
+        if (agentName === null) throw new Error(NO_ORCHESTRATOR_MESSAGE)
       }
 
       let worktree = null
@@ -308,14 +324,12 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
         agentName,
         worktree,
         branch: inspection.currentBranch,
-        model: request.model ?? null,
-        effort: request.effort ?? null,
-        permissionMode: request.permissionMode ?? null,
         color: request.color ?? null,
-        orchestrate: request.orchestrate,
         cols: request.cols,
         rows: request.rows,
-        session: await deps.getSessionHooks()
+        // `model`, `effort`, `permissionMode`, `orchestrate` y `cascade`, ya resueltos.
+        ...prep.plan,
+        session
       })
       accounts.emit() // un agente más en esa cuenta
       return info
@@ -387,17 +401,18 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     [HOST_INVOKE.configWatch]: async (projectPath) =>
       configWatcher.watch(projectPath === null ? null : await requireRepo(store, projectPath)),
 
-    // Ajustes por nivel y cascada: sin cablear todavía (ver `configLevelsUnavailable`).
-    [HOST_INVOKE.configLevelOverview]: configLevelsUnavailable,
-    [HOST_INVOKE.configLevelRead]: configLevelsUnavailable,
-    [HOST_INVOKE.configLevelPreview]: configLevelsUnavailable,
-    [HOST_INVOKE.configLevelApply]: configLevelsUnavailable,
-    [HOST_INVOKE.configLevelWatch]: configLevelsUnavailable,
-    [HOST_INVOKE.cascadeView]: configLevelsUnavailable,
-    [HOST_INVOKE.cascadeSetOptOut]: configLevelsUnavailable,
-    [HOST_INVOKE.cascadeApproveMcp]: configLevelsUnavailable,
-    [HOST_INVOKE.agentDefaultsGetLevel]: configLevelsUnavailable,
-    [HOST_INVOKE.agentDefaultsSetLevel]: configLevelsUnavailable,
+    // Ajustes por nivel y cascada (ámbito `full`). El nivel trae el id del space o la ruta de un repo registrado, nunca
+    // otra carpeta: `ConfigLevels` resuelve la raíz (y lanza si el space no existe o la ruta no es un repo suyo).
+    [HOST_INVOKE.configLevelOverview]: (level) => configLevels.overview(level),
+    [HOST_INVOKE.configLevelRead]: (level, ref) => configLevels.read(level, ref),
+    [HOST_INVOKE.configLevelPreview]: (level, edit) => configLevels.preview(level, edit),
+    [HOST_INVOKE.configLevelApply]: (level, edit, baseHashes) => configLevels.apply(level, edit, baseHashes),
+    [HOST_INVOKE.configLevelWatch]: (level) => configLevels.watch(level),
+    [HOST_INVOKE.cascadeView]: (level) => cascade.view(level),
+    [HOST_INVOKE.cascadeSetOptOut]: (level, section, name, off) => cascade.setOptOut(level, section, name, off),
+    [HOST_INVOKE.cascadeApproveMcp]: (level, name, fingerprint) => cascade.approveMcp(level, name, fingerprint),
+    [HOST_INVOKE.agentDefaultsGetLevel]: (level) => cascade.agentDefaults(level),
+    [HOST_INVOKE.agentDefaultsSetLevel]: (level, change) => cascade.setAgentDefaults(level, change),
 
     [HOST_INVOKE.serversList]: () => servers.list(),
     [HOST_INVOKE.serverSave]: (input) => servers.save(input),

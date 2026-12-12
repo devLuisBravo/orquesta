@@ -28,7 +28,7 @@ import { createServer } from 'node:net'
 import type { Server, Socket } from 'node:net'
 import { HOST_EVENT, HOST_INVOKE } from '@shared/ipc'
 import type { HostEventChannel, IpcResult } from '@shared/ipc'
-import { MIN_PROTOCOL, PROTOCOL, streamKey } from '@shared/protocol'
+import { CAP_CONFIG_LEVELS, MIN_PROTOCOL, PROTOCOL, streamKey } from '@shared/protocol'
 import type {
   FailCode,
   HelloMessage,
@@ -613,8 +613,8 @@ export class HostServer {
       claudeVersion: description.claudeVersion,
       now: Date.now(),
       scope,
-      // TODO(cascada): `[CAP_CONFIG_LEVELS]` cuando los canales de niveles estén cableados (ver `handlers.ts`).
-      caps: []
+      // Ajustes por nivel y su cascada (`config:level-*`, `cascade:*` y `agent-defaults:*-level`).
+      caps: [CAP_CONFIG_LEVELS]
     })
     this.countViewers()
   }
