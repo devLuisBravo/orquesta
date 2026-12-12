@@ -4,7 +4,16 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_AGENT_DEFAULTS, SUMMARY_INSTRUCTION } from '@shared/types'
 import { buildClaudeArgs, buildResumeArgs } from './buildArgs'
-import { appendedSystemPrompt, InstructionsFile, mergeEnv, ORCHESTRATOR_INSTRUCTIONS_FILE, orchestratorEnv, wantsInstructions } from './orchestrator'
+import {
+  appendedSystemPrompt,
+  composeSystemPrompt,
+  InstructionsFile,
+  mergeEnv,
+  orchestratorEnv,
+  promptFileName,
+  PROMPTS_DIR,
+  wantsInstructions
+} from './orchestrator'
 
 let dir = ''
 
@@ -61,12 +70,44 @@ describe('--append-system-prompt-file', () => {
   })
 })
 
+describe('composeSystemPrompt', () => {
+  const MACHINE = { from: { kind: 'machine' as const }, fromName: null, text: '  Usa pnpm.\n' }
+  const SPACE = { from: { kind: 'space' as const, spaceId: 's' }, fromName: 'self', text: 'Commits en inglés.' }
+
+  it('sin nada heredado, exactamente lo de siempre', () => {
+    expect(composeSystemPrompt([], 'Reparte.')).toBe('Reparte.')
+    expect(composeSystemPrompt([], '')).toBe('')
+    expect(composeSystemPrompt([{ ...MACHINE, text: ' \n' }], 'Reparte.')).toBe('Reparte.')
+  })
+
+  it('equipo y space con su cabecera (manda el repo) y después lo propio tras ---', () => {
+    const text = composeSystemPrompt([MACHINE, SPACE], 'Reparte.')
+    expect(text).toBe(
+      [
+        '# Instrucciones del equipo',
+        '> Vienen de los ajustes del equipo en Orquesta. Si el CLAUDE.md del repo o del space dice otra cosa, manda ese.',
+        'Usa pnpm.',
+        '# Instrucciones del space self',
+        '> Vienen de los ajustes del space en Orquesta. Si el CLAUDE.md del repo dice otra cosa, manda ese.',
+        'Commits en inglés.',
+        '---',
+        'Reparte.'
+      ].join('\n\n')
+    )
+    expect(composeSystemPrompt([MACHINE], '')).toBe(
+      '# Instrucciones del equipo\n\n> Vienen de los ajustes del equipo en Orquesta. Si el CLAUDE.md del repo o del space dice otra cosa, manda ese.\n\nUsa pnpm.'
+    )
+  })
+})
+
 describe('InstructionsFile', () => {
-  it('escribe el archivo y no lo reescribe si no cambió', async () => {
+  it('un archivo por contenido: no lo reescribe y otro texto va a otro archivo', async () => {
     const file = new InstructionsFile(join(dir, 'userData'))
-    const path = file.ensure('Hola\nvarias líneas "con comillas"')
-    expect(path).toBe(join(dir, 'userData', ORCHESTRATOR_INSTRUCTIONS_FILE))
-    expect(await fs.readFile(path as string, 'utf8')).toBe('Hola\nvarias líneas "con comillas"')
+    const text = 'Hola\nvarias líneas "con comillas"'
+    const path = file.ensure(text)
+    expect(path).toBe(join(dir, 'userData', PROMPTS_DIR, promptFileName(text)))
+    expect(promptFileName(text)).toMatch(/^[0-9a-f]{16}\.md$/)
+    expect(await fs.readFile(path as string, 'utf8')).toBe(text)
     const before = (await fs.stat(path as string)).mtimeMs
 
     const spy = vi.fn()
@@ -78,14 +119,17 @@ describe('InstructionsFile', () => {
       mkdirSync: spy
     })
     // Otra instancia (otro arranque) con el mismo texto: lo lee y no escribe.
-    expect(fresh.ensure('Hola\nvarias líneas "con comillas"')).toBe(path)
+    expect(fresh.ensure(text)).toBe(path)
     expect(spy).not.toHaveBeenCalled()
-    expect(file.ensure('Hola\nvarias líneas "con comillas"')).toBe(path)
+    expect(file.ensure(text)).toBe(path)
     expect((await fs.stat(path as string)).mtimeMs).toBe(before)
 
-    expect(file.ensure('Otro texto')).toBe(path)
-    expect(await fs.readFile(path as string, 'utf8')).toBe('Otro texto')
-    expect((await fs.readdir(join(dir, 'userData'))).filter((n) => n.includes('.tmp-'))).toEqual([])
+    // Otro texto no pisa el del agente que ya lo usa.
+    const other = file.ensure('Otro texto')
+    expect(other).not.toBe(path)
+    expect(await fs.readFile(other as string, 'utf8')).toBe('Otro texto')
+    expect(await fs.readFile(path as string, 'utf8')).toBe(text)
+    expect((await fs.readdir(join(dir, 'userData', PROMPTS_DIR))).filter((n) => n.includes('.tmp-'))).toEqual([])
   })
 
   it('si no se puede escribir, devuelve null', () => {
