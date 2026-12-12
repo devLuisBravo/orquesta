@@ -11,14 +11,12 @@ import type { TailscaleState } from './useTailscale'
  */
 export function TailscaleStatusLine({
   tailscale,
-  variant = 'settings',
   tip
 }: {
   tailscale: TailscaleState
-  variant?: 'settings' | 'welcome'
   tip?: React.ReactNode
 }): React.JSX.Element {
-  const line = tailscaleLine(tailscale.result, variant)
+  const line = tailscaleLine(tailscale.result)
   const note = tailscale.loginNote
 
   return (

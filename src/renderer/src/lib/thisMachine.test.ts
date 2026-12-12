@@ -46,7 +46,7 @@ describe('tailscaleLine', () => {
       text: 'Tailscale detectado · 100.64.0.5 · torre.tail1234.ts.net',
       action: null
     })
-    expect(tailscaleLine(running, 'welcome').text).toBe('Tailscale conectado · torre.tail1234.ts.net')
+    expect(tailscaleLine(running, 'welcome').text).toBe('Conectado · torre.tail1234.ts.net')
     expect(tailscaleLine({ kind: 'running', status: status({ self: null }) }).text).toBe('Tailscale detectado')
   })
   it('lo que le falta, con qué ofrecer al lado', () => {
@@ -55,7 +55,18 @@ describe('tailscaleLine', () => {
       text: 'Tailscale no está instalado',
       action: 'download'
     })
-    expect(tailscaleLine({ kind: 'not-installed' }, 'welcome').text).toBe('Tailscale no está instalado.')
+    // En la bienvenida, sin instalar o sin sesión: para qué sirve (el botón dice qué hacer).
+    expect(tailscaleLine({ kind: 'not-installed' }, 'welcome')).toMatchObject({
+      text: 'Para usar tus agentes desde otro PC.',
+      action: 'download'
+    })
+    expect(tailscaleLine({ kind: 'needs-login', machineAuth: false }, 'welcome')).toMatchObject({
+      text: 'Para usar tus agentes desde otro PC.',
+      action: 'login'
+    })
+    expect(tailscaleLine({ kind: 'needs-login', machineAuth: true }, 'welcome').text).toBe(
+      'Falta aprobar este equipo en Tailscale.'
+    )
     expect(tailscaleLine({ kind: 'needs-login', machineAuth: false })).toMatchObject({
       text: 'Tailscale no ha iniciado sesión',
       action: 'login'
@@ -79,14 +90,16 @@ describe('tailscaleLine', () => {
 })
 
 describe('listenBlockedReason', () => {
-  it('apagada: solo se puede activar con Tailscale en marcha', () => {
+  it('apagada: solo se puede activar con Tailscale en marcha (y lo dice: es para conectar otro PC)', () => {
     expect(listenBlockedReason(running, listen(false))).toBeNull()
-    expect(listenBlockedReason({ kind: 'not-installed' }, listen(false))).toBe('Instala Tailscale para poder activarlo.')
-    expect(listenBlockedReason({ kind: 'needs-login', machineAuth: false }, listen(false))).toBe(
-      'Inicia sesión en Tailscale para poder activarlo.'
+    expect(listenBlockedReason({ kind: 'not-installed' }, listen(false))).toBe(
+      'Para conectar otro PC necesitas Tailscale: instálalo.'
     )
-    expect(listenBlockedReason({ kind: 'needs-login', machineAuth: true }, listen(false))).toMatch(/Aprueba/)
-    expect(listenBlockedReason({ kind: 'stopped' }, listen(false))).toMatch(/en marcha/)
+    expect(listenBlockedReason({ kind: 'needs-login', machineAuth: false }, listen(false))).toBe(
+      'Para conectar otro PC necesitas Tailscale: inicia sesión.'
+    )
+    expect(listenBlockedReason({ kind: 'needs-login', machineAuth: true }, listen(false))).toMatch(/aprueba este equipo/)
+    expect(listenBlockedReason({ kind: 'stopped' }, listen(false))).toMatch(/ponlo en marcha/)
     expect(listenBlockedReason({ kind: 'error', message: 'x' }, listen(false))).toMatch(/no responde/)
     expect(listenBlockedReason(null, listen(false))).toBe('Comprobando Tailscale…')
     expect(listenBlockedReason(running, null)).toBe('Comprobando…')

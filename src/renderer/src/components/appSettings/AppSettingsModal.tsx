@@ -15,6 +15,7 @@ import { AccountsSection } from './AccountsSection'
 import { AgentDefaultsSection } from './AgentDefaultsSection'
 import { GeneralSection } from './GeneralSection'
 import { MachinesSection } from './MachinesSection'
+import { ProfileSection } from './ProfileSection'
 import { ShortcutsSection } from './ShortcutsSection'
 import { SoundThemeSection } from './SoundThemeSection'
 import { useAgentDefaultsDraft, type AgentDefaultsDraft } from './useAgentDefaultsDraft'
@@ -151,6 +152,8 @@ function SectionNav({
 
 function SectionBody({ section, draft }: { section: AppSettingsSection; draft: AgentDefaultsDraft }): React.JSX.Element {
   switch (section) {
+    case 'profile':
+      return <ProfileSection />
     case 'general':
       return <GeneralSection />
     case 'machines':

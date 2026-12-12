@@ -32,19 +32,34 @@ function primaryIp(ips: readonly string[]): string | null {
   return ips.find((ip) => ip.includes('.')) ?? ips[0] ?? null
 }
 
+/** Para qué sirve Tailscale (la línea del paso de la bienvenida mientras falta). */
+export const TAILSCALE_PURPOSE = 'Para usar tus agentes desde otro PC.'
+
+/** Lo que dice la app donde hace falta Tailscale: solo para conectar otro PC (para usar este equipo, no). */
+export const TAILSCALE_REQUIRED = 'Para conectar otro PC necesitas Tailscale.'
+
+/** Qué es Tailscale. */
+export const TAILSCALE_ABOUT =
+  'Une tus equipos en una red privada, estés donde estés, sin abrir puertos en el router. Gratis para uso personal.'
+
+/** Qué es y cuándo hace falta (el «?» de «Este equipo» y del aviso del asistente). */
+export const TAILSCALE_HELP = `Recomendado; obligatorio para conectar otro PC. ${TAILSCALE_ABOUT}`
+
 /**
- * Para Ajustes: «Tailscale detectado · 100.x.y.z · nombre.tailnet.ts.net», o qué le falta. `welcome`: los textos de la
- * bienvenida («Tailscale conectado · nombre», con punto final cuando falta algo).
+ * Para Ajustes: «Tailscale detectado · 100.x.y.z · nombre.tailnet.ts.net», o qué le falta. `welcome`: los textos del
+ * paso de la bienvenida (bajo su título «Tailscale»): «Conectado · nombre»; sin instalar o sin sesión, para qué sirve
+ * (el botón ya dice qué hacer); lo demás, con punto final.
  */
 export function tailscaleLine(result: TailscaleResult | null, variant: 'settings' | 'welcome' = 'settings'): TailscaleLine {
-  const end = variant === 'welcome' ? '.' : ''
+  const welcome = variant === 'welcome'
+  const end = welcome ? '.' : ''
   if (result === null) return { tone: 'pending', text: 'Comprobando Tailscale…', action: null }
   switch (result.kind) {
     case 'running': {
       const self = result.status.self
-      if (variant === 'welcome') {
+      if (welcome) {
         const name = self?.dnsName || self?.hostName
-        return { tone: 'ok', text: name ? `Tailscale conectado · ${name}` : 'Tailscale conectado', action: null }
+        return { tone: 'ok', text: name ? `Conectado · ${name}` : 'Conectado', action: null }
       }
       const parts = ['Tailscale detectado']
       const ip = primaryIp(self?.tailscaleIPs ?? [])
@@ -53,11 +68,10 @@ export function tailscaleLine(result: TailscaleResult | null, variant: 'settings
       return { tone: 'ok', text: parts.join(' · '), action: null }
     }
     case 'not-installed':
-      return { tone: 'warn', text: `Tailscale no está instalado${end}`, action: 'download' }
+      return { tone: 'warn', text: welcome ? TAILSCALE_PURPOSE : 'Tailscale no está instalado', action: 'download' }
     case 'needs-login':
-      return result.machineAuth
-        ? { tone: 'warn', text: `Falta aprobar este equipo en Tailscale${end}`, action: 'login' }
-        : { tone: 'warn', text: `Tailscale no ha iniciado sesión${end}`, action: 'login' }
+      if (result.machineAuth) return { tone: 'warn', text: `Falta aprobar este equipo en Tailscale${end}`, action: 'login' }
+      return { tone: 'warn', text: welcome ? TAILSCALE_PURPOSE : 'Tailscale no ha iniciado sesión', action: 'login' }
     case 'stopped':
       return { tone: 'warn', text: `Tailscale está parado${end}`, action: 'login' }
     case 'error':
@@ -77,8 +91,9 @@ export function magicDnsName(result: TailscaleResult | null): string | null {
 // ── Permitir conexiones por Tailscale ─────────────────────────────────────────────────────────────────────
 
 /**
- * Por qué no se puede activar «Permitir conexiones por Tailscale» (null si se puede). Ya activada, nunca se bloquea:
- * siempre se puede apagar.
+ * Por qué no se puede activar «Permitir conexiones por Tailscale» (null si se puede): sin Tailscale listo, qué falta
+ * (el botón para arreglarlo está en la fila «Tailscale», justo encima). Ya activada, nunca se bloquea: siempre se
+ * puede apagar.
  */
 export function listenBlockedReason(tailscale: TailscaleResult | null, listen: ListenInfo | null): string | null {
   if (listen === null) return 'Comprobando…'
@@ -88,13 +103,13 @@ export function listenBlockedReason(tailscale: TailscaleResult | null, listen: L
     case 'running':
       return null
     case 'not-installed':
-      return 'Instala Tailscale para poder activarlo.'
+      return 'Para conectar otro PC necesitas Tailscale: instálalo.'
     case 'needs-login':
       return tailscale.machineAuth
-        ? 'Aprueba este equipo en Tailscale para poder activarlo.'
-        : 'Inicia sesión en Tailscale para poder activarlo.'
+        ? 'Para conectar otro PC necesitas Tailscale: aprueba este equipo.'
+        : 'Para conectar otro PC necesitas Tailscale: inicia sesión.'
     case 'stopped':
-      return 'Pon Tailscale en marcha para poder activarlo.'
+      return 'Para conectar otro PC necesitas Tailscale: ponlo en marcha.'
     case 'error':
       return 'Tailscale no responde: no se puede activar ahora.'
   }

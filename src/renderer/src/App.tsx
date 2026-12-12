@@ -11,6 +11,7 @@ import { connectCenterMode, connectShortcuts, connectTheme } from '@renderer/sta
 import { connectUpdates } from '@renderer/state/updateStore'
 import { connectMachineStatus } from '@renderer/state/machineStore'
 import { connectMachineSnapshots } from '@renderer/state/remoteMachines'
+import { useWelcomeVisible } from '@renderer/state/welcomeStore'
 import { errorMessage } from '@renderer/lib/api'
 import { machineKey } from '@renderer/lib/machines'
 import { HostOfflineBanner } from '@renderer/components/HostOfflineBanner'
@@ -33,7 +34,7 @@ import { AutostartOfferBanner } from '@renderer/components/thisMachine/Autostart
 export default function App(): React.JSX.Element {
   const newAgentFor = useStore((s) => s.newAgentFor)
   const initialized = useStore((s) => s.initialized)
-  const welcome = useStore((s) => s.initialized && s.spaces.length === 0)
+  const welcome = useWelcomeVisible()
 
   useEffect(() => {
     const disconnects: (() => void)[] = []
@@ -72,9 +73,16 @@ export default function App(): React.JSX.Element {
       {initialized && <UpdateBanner />}
       {initialized && !welcome && <AutostartOfferBanner />}
       <div className="flex min-h-0 flex-1">
-        <LeftSidebar />
-        {welcome ? <WelcomeScreen /> : <CenterView />}
-        <RightPanel />
+        {/* La bienvenida va a pantalla completa, sin las columnas. */}
+        {welcome ? (
+          <WelcomeScreen />
+        ) : (
+          <>
+            <LeftSidebar />
+            <CenterView />
+            <RightPanel />
+          </>
+        )}
       </div>
       {newAgentFor && (
         <NewAgentDialog key={machineKey(newAgentFor.machineId, newAgentFor.path)} project={newAgentFor} />

@@ -21,7 +21,7 @@ import {
   type WizardStep
 } from '@renderer/lib/remoteMachines'
 import { machineTone } from '@renderer/lib/machineIcons'
-import { TAILSCALE_DOWNLOAD_URL, tailscaleReady } from '@renderer/lib/thisMachine'
+import { TAILSCALE_DOWNLOAD_URL, TAILSCALE_REQUIRED, tailscaleReady } from '@renderer/lib/thisMachine'
 import { setHiddenSpaces } from '@renderer/state/remoteMachines'
 import { useStore } from '@renderer/state/store'
 import { CheckIcon, CloseIcon, FolderIcon, MonitorIcon } from '../icons'
@@ -29,7 +29,7 @@ import { useDialogFocus } from '../dialogs/useDialogFocus'
 import { buttonClass, iconButton, inputBase } from '../settings/ui'
 import { MachineIcon } from '../ui/MachineIcon'
 import { HelpTip, Tooltip } from '../ui/Tooltip'
-import { TailscaleStatusLine } from '../thisMachine/TailscaleStatusLine'
+import { TailscaleRequired } from '../thisMachine/TailscaleRequired'
 import { useTailscale, type TailscaleState } from '../thisMachine/useTailscale'
 
 const STEPS: WizardStep[] = [1, 2, 3]
@@ -89,6 +89,16 @@ function ChooseStep({
   const fieldId = useId()
   const errorId = useId()
 
+  // Sin Tailscale listo en este equipo no se llega a ninguna: se dice aquí mismo, con el botón para arreglarlo, y no
+  // se deja seguir hasta que esté (se vuelve a mirar solo).
+  if (!ready) {
+    return tailscale.result === null ? (
+      <span className="text-dim">Comprobando Tailscale…</span>
+    ) : (
+      <TailscaleRequired tailscale={tailscale} />
+    )
+  }
+
   return (
     <>
       <p className="flex items-center gap-2 text-[13px] text-fg">
@@ -108,9 +118,7 @@ function ChooseStep({
       </p>
       <div className="flex flex-col gap-1.5">
         <span className="text-muted">En tu red de Tailscale:</span>
-        {!ready ? (
-          <TailscaleStatusLine tailscale={tailscale} />
-        ) : peersError ? (
+        {peersError ? (
           <span className="text-[11px] text-danger select-text">{peersError}</span>
         ) : peers === null ? (
           <span className="text-[11px] text-dim">Buscando equipos…</span>
@@ -381,7 +389,7 @@ export function ConnectMachineWizard({
   }, [])
 
   function next(): void {
-    // Sin Tailscale en marcha en este equipo no se llega a ninguna (se dice arriba, en «En tu red de Tailscale»).
+    // Sin Tailscale en marcha en este equipo no se llega a ninguna (lo dice el paso, con el botón para arreglarlo).
     if (!tailscaleReady(tailscale.result)) return
     const error = addressError(address)
     setAddressErr(error)
@@ -469,7 +477,7 @@ export function ConnectMachineWizard({
     footer = (
       <>
         <span className="flex-1" />
-        <Tooltip content={tailscaleReady(tailscale.result) ? null : 'Primero deja Tailscale conectado en este equipo.'}>
+        <Tooltip content={tailscaleReady(tailscale.result) ? null : TAILSCALE_REQUIRED}>
           <span className="flex">
             <button
               type="button"

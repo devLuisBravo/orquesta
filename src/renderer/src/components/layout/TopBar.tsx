@@ -1,4 +1,5 @@
 import { useStore } from '@renderer/state/store'
+import { useWelcomeVisible } from '@renderer/state/welcomeStore'
 import { needsYouCount } from '@renderer/lib/agentsView'
 import { forAttention } from '@renderer/lib/machines'
 import { isMacPlatform, toggleCenterKeys } from '@renderer/lib/shortcuts'
@@ -82,8 +83,8 @@ export function TopBar(): React.JSX.Element {
   const appInfo = useStore((s) => s.appInfo)
   const settingsOpen = useStore((s) => s.appSettingsOpen)
   const openAppSettings = useStore((s) => s.openAppSettings)
-  // En la bienvenida (sin spaces) el centro es la bienvenida: no hay nada que alternar.
-  const welcome = useStore((s) => s.initialized && s.spaces.length === 0)
+  // En la bienvenida no hay nada que alternar.
+  const welcome = useWelcomeVisible()
 
   return (
     <header className="flex h-9 shrink-0 items-center gap-6 border-b border-line bg-panel px-4">

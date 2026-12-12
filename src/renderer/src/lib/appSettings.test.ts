@@ -15,6 +15,7 @@ const base: AppSettingsSummary = {
 describe('secciones de los ajustes de la app', () => {
   it('en orden y con nombre', () => {
     expect(APP_SETTINGS_SECTIONS.map((s) => APP_SETTINGS_LABELS[s])).toEqual([
+      'Perfil',
       'General',
       'Máquinas',
       'Nuevos agentes',
