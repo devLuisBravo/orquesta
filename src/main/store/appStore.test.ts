@@ -635,3 +635,148 @@ describe('AppStore: agentes que reanudar al arrancar (anfitrión que se paró pa
     expect(normalizeResumeOnStart(undefined)).toEqual([])
   })
 })
+
+describe('AppStore: ajustes en cascada (Nuevos agentes por nivel, «No usar aquí» y MCP aprobados)', () => {
+  const REPO = 'C:\\dev\\a'
+  const FP = 'a'.repeat(64)
+  const HOOK_FP = 'b'.repeat(64)
+  const spaceLevel = { kind: 'space', spaceId: space.id } as const
+  const repoLevel = { kind: 'repo', projectPath: REPO } as const
+  const read = async (): Promise<Record<string, unknown>> =>
+    JSON.parse(await fs.readFile(join(dir, STORE_FILE), 'utf8')) as Record<string, unknown>
+
+  it('un orquesta.json anterior no los tiene: vacíos', async () => {
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify({ version: 1, spaces: [space], activeSpaceId: null, agents: [] }))
+    const s = new AppStore(dir)
+    await s.load()
+    expect(s.getAgentDefaultsPatch(spaceLevel)).toEqual({})
+    expect(s.getAgentDefaultsPatch(repoLevel)).toEqual({})
+    expect(s.getCascadeOptOuts(repoLevel)).toEqual({ agents: [], skills: [], mcp: [], hooks: [] })
+    expect(s.getMcpApprovals({ kind: 'machine' })).toEqual({})
+  })
+
+  it('ida y vuelta de lo de cada nivel', async () => {
+    const a = new AppStore(dir)
+    await a.load()
+    a.addSpace(space)
+    expect(a.setAgentDefaultsPatch(spaceLevel, { model: 'sonnet', maxSpawnDepth: null })).toEqual({ model: 'sonnet', maxSpawnDepth: null })
+    a.setAgentDefaultsPatch(repoLevel, { effort: 'low' })
+    a.setCascadeOptOut(spaceLevel, 'skills', 'deploy', true)
+    a.setCascadeOptOut(repoLevel, 'hooks', HOOK_FP, true)
+    a.setCascadeOptOut(repoLevel, 'mcp', 'github', true)
+    a.setMcpApproval({ kind: 'machine' }, 'github', FP)
+    a.setMcpApproval(spaceLevel, 'db', FP)
+    await a.flush()
+    const saved = await read()
+    expect(saved['agentDefaultsBySpace']).toEqual({ [space.id]: { model: 'sonnet', maxSpawnDepth: null } })
+    expect(saved['cascadeOptOuts']).toHaveProperty(`repo:${REPO}`)
+    expect(saved['mcpApprovals']).toEqual({ machine: { github: FP }, [`space:${space.id}`]: { db: FP } })
+
+    const b = new AppStore(dir)
+    await b.load()
+    expect(b.getAgentDefaultsPatch(spaceLevel)).toEqual({ model: 'sonnet', maxSpawnDepth: null })
+    expect(b.getAgentDefaultsPatch(repoLevel)).toEqual({ effort: 'low' })
+    expect(b.getCascadeOptOuts(spaceLevel).skills).toEqual(['deploy'])
+    expect(b.getCascadeOptOuts(repoLevel)).toEqual({ agents: [], skills: [], mcp: ['github'], hooks: [HOOK_FP] })
+    expect(b.getMcpApprovals({ kind: 'machine' })).toEqual({ github: FP })
+    expect(b.getMcpApprovals(spaceLevel)).toEqual({ db: FP })
+  })
+
+  it('volver a usar, quitar una aprobación o dejar un parche vacío quita la entrada', async () => {
+    const s = new AppStore(dir)
+    await s.load()
+    s.addSpace(space)
+    s.setCascadeOptOut(repoLevel, 'agents', 'revisor', true)
+    s.setCascadeOptOut(repoLevel, 'agents', 'revisor', true)
+    expect(s.getCascadeOptOuts(repoLevel).agents).toEqual(['revisor'])
+    s.setCascadeOptOut(repoLevel, 'agents', 'revisor', false)
+    s.setMcpApproval(spaceLevel, 'db', FP)
+    s.setMcpApproval(spaceLevel, 'db', null)
+    s.setAgentDefaultsPatch(spaceLevel, { model: 'opus' })
+    s.setAgentDefaultsPatch(spaceLevel, {})
+    await s.flush()
+    const saved = await read()
+    expect(saved['cascadeOptOuts']).toEqual({})
+    expect(saved['mcpApprovals']).toEqual({})
+    expect(saved['agentDefaultsBySpace']).toEqual({})
+  })
+
+  it('las rutas de repo se comparan como en el resto de la app', async () => {
+    const s = new AppStore(dir)
+    await s.load()
+    s.setAgentDefaultsPatch(repoLevel, { effort: 'low' })
+    s.setCascadeOptOut(repoLevel, 'skills', 'x', true)
+    const other = { kind: 'repo', projectPath: 'c:\\DEV\\a' } as const
+    if (process.platform === 'win32') {
+      expect(s.getAgentDefaultsPatch(other)).toEqual({ effort: 'low' })
+      expect(s.getCascadeOptOuts(other).skills).toEqual(['x'])
+      s.setAgentDefaultsPatch(other, { effort: 'max' })
+      s.setCascadeOptOut(other, 'skills', 'y', true)
+      await s.flush()
+      const saved = await read()
+      expect(saved['agentDefaultsByRepo']).toEqual({ 'c:\\DEV\\a': { effort: 'max' } })
+      expect(Object.keys(saved['cascadeOptOuts'] as object)).toEqual(['repo:c:\\DEV\\a'])
+      expect(s.getCascadeOptOuts(repoLevel).skills).toEqual(['x', 'y'])
+    }
+  })
+
+  it('valida: campos y nombres raros, huellas, spaces que no existen', async () => {
+    const s = new AppStore(dir)
+    await s.load()
+    expect(() => s.setAgentDefaultsPatch(spaceLevel, { model: 'opus' })).toThrow('Ese space no existe.')
+    expect(() => s.setAgentDefaultsPatch(repoLevel, { effort: 'mucho' } as never)).toThrow()
+    expect(() => s.setAgentDefaultsPatch(repoLevel, { otro: 1 } as never)).toThrow()
+    expect(() => s.setCascadeOptOut(repoLevel, 'hooks', 'no-es-huella', true)).toThrow('Nombre no válido.')
+    expect(() => s.setCascadeOptOut(repoLevel, 'skills', ' ', true)).toThrow('Nombre no válido.')
+    expect(() => s.setMcpApproval({ kind: 'machine' }, 'github', 'corta')).toThrow('Huella no válida.')
+    expect(() => s.setMcpApproval(spaceLevel, 'github', FP)).toThrow('Ese space no existe.')
+  })
+
+  it('lo guardado que no vale se descarta uno a uno, sin apartar el archivo', async () => {
+    const other = 'ffffffff-2222-4333-8444-555555555555'
+    await fs.writeFile(
+      join(dir, STORE_FILE),
+      JSON.stringify({
+        version: 1,
+        spaces: [space],
+        activeSpaceId: null,
+        agents: [],
+        agentDefaultsBySpace: { [space.id]: { model: 'sonnet', effort: 'mucho', raro: 1 }, [other]: { model: 'opus' } },
+        agentDefaultsByRepo: { [REPO]: { summary: false }, relativa: { summary: true }, 'C:\\dev\\b': 'no' },
+        cascadeOptOuts: {
+          [`space:${space.id}`]: { skills: ['deploy', 'deploy', 3], hooks: ['no-es-huella', HOOK_FP], otra: ['x'] },
+          [`space:${other}`]: { skills: ['x'] },
+          machine: { skills: ['x'] },
+          [`repo:${REPO}`]: 'no'
+        },
+        mcpApprovals: {
+          machine: { github: FP, db: 'corta' },
+          [`repo:${REPO}`]: { github: FP },
+          [`space:${other}`]: { github: FP }
+        }
+      })
+    )
+    const s = new AppStore(dir)
+    await s.load()
+    expect(s.getAgentDefaultsPatch(spaceLevel)).toEqual({ model: 'sonnet' })
+    expect(s.getAgentDefaultsPatch(repoLevel)).toEqual({ summary: false })
+    expect(s.getCascadeOptOuts(spaceLevel)).toEqual({ agents: [], skills: ['deploy'], mcp: [], hooks: [HOOK_FP] })
+    expect(s.getCascadeOptOuts(repoLevel)).toEqual({ agents: [], skills: [], mcp: [], hooks: [] })
+    expect(s.getMcpApprovals({ kind: 'machine' })).toEqual({ github: FP })
+    expect(s.getAgents()).toEqual([])
+  })
+
+  it('quitar un space quita lo suyo', async () => {
+    const s = new AppStore(dir)
+    await s.load()
+    s.addSpace(space)
+    s.setAgentDefaultsPatch(spaceLevel, { model: 'opus' })
+    s.setCascadeOptOut(spaceLevel, 'agents', 'a', true)
+    s.setMcpApproval(spaceLevel, 'db', FP)
+    s.removeSpace(space.id)
+    s.addSpace(space)
+    expect(s.getAgentDefaultsPatch(spaceLevel)).toEqual({})
+    expect(s.getCascadeOptOuts(spaceLevel).agents).toEqual([])
+    expect(s.getMcpApprovals(spaceLevel)).toEqual({})
+  })
+})

@@ -4,12 +4,26 @@ import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
+import {
+  CASCADE_SECTIONS,
+  emptyOptOuts,
+  FINGERPRINT_PATTERN,
+  levelKey,
+  parseLevelKey,
+  type CascadeOptOuts,
+  type CascadeSection,
+  type ConfigLevel,
+  type InheritingLevel,
+  type UpperLevel
+} from '@shared/cascade'
 import { SETTINGS_SCOPES } from '@shared/config'
 import type { DisabledHook } from '@shared/config'
 import {
   AccountRecordSchema,
+  AgentDefaultsPatchSchema,
   AgentDefaultsSchema,
   AgentRecordSchema,
+  CascadeItemNameSchema,
   ClientPrefsSchema,
   ConfigLevelSchema,
   DevServerConfigSchema,
@@ -22,6 +36,7 @@ import {
 import type {
   AccountRecord,
   AgentDefaults,
+  AgentDefaultsPatch,
   AgentRecord,
   ClientPrefs,
   DevServerConfig,
@@ -31,7 +46,13 @@ import type {
   Space,
   SpacesState
 } from '@shared/types'
-import { DEFAULT_AGENT_DEFAULTS, DEFAULT_CLIENT_PREFS, DEFAULT_HOST_SETTINGS, PRIMARY_ACCOUNT_NAME } from '@shared/types'
+import {
+  AGENT_DEFAULTS_KEYS,
+  DEFAULT_AGENT_DEFAULTS,
+  DEFAULT_CLIENT_PREFS,
+  DEFAULT_HOST_SETTINGS,
+  PRIMARY_ACCOUNT_NAME
+} from '@shared/types'
 import { samePath } from '../spaces/scanRepos'
 
 export const STORE_FILE = 'orquesta.json'
@@ -60,7 +81,12 @@ const StoreFileSchema = z.object({
   spaceAccounts: z.unknown().optional(),
   repoAccounts: z.unknown().optional(),
   // Anfitrión aparte: agentes vivos al parar para actualizar, que el siguiente arranque reanuda. Laxo.
-  resumeOnStart: z.unknown().optional()
+  resumeOnStart: z.unknown().optional(),
+  // Ajustes en cascada (`@shared/cascade`). Opcionales y laxos: lo que no valga se descarta uno a uno.
+  agentDefaultsBySpace: z.unknown().optional(),
+  agentDefaultsByRepo: z.unknown().optional(),
+  cascadeOptOuts: z.unknown().optional(),
+  mcpApprovals: z.unknown().optional()
 })
 
 type NormalizedKeys =
@@ -73,6 +99,10 @@ type NormalizedKeys =
   | 'spaceAccounts'
   | 'repoAccounts'
   | 'resumeOnStart'
+  | 'agentDefaultsBySpace'
+  | 'agentDefaultsByRepo'
+  | 'cascadeOptOuts'
+  | 'mcpApprovals'
 
 /**
  * `settings` de `orquesta.json`: las preferencias del visor y los ajustes del anfitrión en un solo objeto plano
@@ -99,6 +129,14 @@ export type StoreData = Omit<z.infer<typeof StoreFileSchema>, NormalizedKeys> & 
    * y vacía la lista. Sin ninguno, la clave no se escribe.
    */
   resumeOnStart?: string[]
+  /** «Nuevos agentes» propios de cada space (id → solo los campos que cambia; el resto se hereda del equipo). */
+  agentDefaultsBySpace: Record<string, AgentDefaultsPatch>
+  /** Los de cada repo (ruta canónica de `findRegisteredRepo` → campos que cambia). */
+  agentDefaultsByRepo: Record<string, AgentDefaultsPatch>
+  /** «No usar aquí» de cada space o repo (`levelKey`), por sección. Vale para ese nivel y los de debajo. */
+  cascadeOptOuts: Record<string, CascadeOptOuts>
+  /** MCP del equipo o de un space aprobados en Orquesta (`levelKey` → nombre → huella de lo aprobado). */
+  mcpApprovals: Record<string, Record<string, string>>
 }
 
 /** La cuenta 1: el entorno heredado (`configDir: null`). */
@@ -120,7 +158,11 @@ export function emptyStoreData(): StoreData {
     accounts: [primary],
     defaultAccountId: primary.id,
     spaceAccounts: {},
-    repoAccounts: {}
+    repoAccounts: {},
+    agentDefaultsBySpace: {},
+    agentDefaultsByRepo: {},
+    cascadeOptOuts: {},
+    mcpApprovals: {}
   }
 }
 
@@ -327,6 +369,86 @@ export function normalizeResumeOnStart(raw: unknown): string[] {
   return [...new Set(ids)]
 }
 
+// ── Ajustes en cascada ──
+
+/** Como mucho, tantos «No usar aquí» por sección y tantas aprobaciones de MCP por nivel (lo de más se descarta). */
+export const MAX_OPT_OUTS_PER_SECTION = 500
+export const MAX_MCP_APPROVALS_PER_LEVEL = 500
+
+/** Parche de «Nuevos agentes» guardado, campo a campo: lo que no valga (o no se conozca) se descarta. */
+export function normalizeAgentDefaultsPatch(raw: unknown): AgentDefaultsPatch {
+  const patch: AgentDefaultsPatch = {}
+  const src = plainObject(raw)
+  if (!src) return patch
+  for (const key of AGENT_DEFAULTS_KEYS) {
+    if (!Object.hasOwn(src, key) || src[key] === undefined) continue
+    if (AgentDefaultsPatchSchema.safeParse({ [key]: src[key] }).success) Object.assign(patch, { [key]: src[key] })
+  }
+  return patch
+}
+
+/** Parches por space o por repo: claves válidas (`keyOk`) y parches con algún campo; lo demás se descarta. */
+export function normalizeAgentDefaultsPatches(
+  raw: unknown,
+  keyOk: (key: string) => boolean
+): Record<string, AgentDefaultsPatch> {
+  const out: Record<string, AgentDefaultsPatch> = {}
+  for (const [key, value] of Object.entries(plainObject(raw) ?? {})) {
+    if (!keyOk(key)) continue
+    const patch = normalizeAgentDefaultsPatch(value)
+    if (Object.keys(patch).length > 0) out[key] = patch
+  }
+  return out
+}
+
+/** Un nombre de «No usar aquí» válido para su sección (los hooks van por su huella). */
+function validOptOutName(section: CascadeSection, name: unknown): name is string {
+  if (!CascadeItemNameSchema.safeParse(name).success) return false
+  return section !== 'hooks' || FINGERPRINT_PATTERN.test(name as string)
+}
+
+/** ¿Clave de un space que existe o de un repo con ruta válida? (los que heredan: «No usar aquí»). */
+function inheritingKeyOk(key: string, spaceIds: ReadonlySet<string>): boolean {
+  const level = parseLevelKey(key)
+  if (level?.kind === 'space') return spaceIds.has(level.spaceId)
+  if (level?.kind === 'repo') return PathSchema.safeParse(level.projectPath).success
+  return false
+}
+
+/** «No usar aquí» guardados: niveles space (que existan) o repo, nombres válidos, sin repetir; vacíos fuera. */
+export function normalizeCascadeOptOuts(raw: unknown, spaceIds: ReadonlySet<string>): Record<string, CascadeOptOuts> {
+  const out: Record<string, CascadeOptOuts> = {}
+  for (const [key, value] of Object.entries(plainObject(raw) ?? {})) {
+    if (!inheritingKeyOk(key, spaceIds)) continue
+    const src = plainObject(value) ?? {}
+    const optOuts = emptyOptOuts()
+    for (const section of CASCADE_SECTIONS) {
+      const list = Array.isArray(src[section]) ? (src[section] as unknown[]) : []
+      const names = list.filter((name): name is string => validOptOutName(section, name))
+      optOuts[section] = [...new Set(names)].slice(0, MAX_OPT_OUTS_PER_SECTION)
+    }
+    if (CASCADE_SECTIONS.some((section) => optOuts[section].length > 0)) out[key] = optOuts
+  }
+  return out
+}
+
+/** Aprobaciones de MCP guardadas: niveles equipo o space (que exista), nombre válido y huella sha256. */
+export function normalizeMcpApprovals(raw: unknown, spaceIds: ReadonlySet<string>): Record<string, Record<string, string>> {
+  const out: Record<string, Record<string, string>> = {}
+  for (const [key, value] of Object.entries(plainObject(raw) ?? {})) {
+    const level = parseLevelKey(key)
+    if (!level || level.kind === 'repo' || (level.kind === 'space' && !spaceIds.has(level.spaceId))) continue
+    const approved: Record<string, string> = {}
+    for (const [name, fingerprint] of Object.entries(plainObject(value) ?? {}).slice(0, MAX_MCP_APPROVALS_PER_LEVEL)) {
+      if (CascadeItemNameSchema.safeParse(name).success && typeof fingerprint === 'string' && FINGERPRINT_PATTERN.test(fingerprint)) {
+        approved[name] = fingerprint
+      }
+    }
+    if (Object.keys(approved).length > 0) out[key] = approved
+  }
+  return out
+}
+
 /**
  * El `settings` de `orquesta.json` con los dos lados normalizados. Un archivo antiguo puede traer más claves
  * (p. ej. `showCost`): se ignoran al cargar.
@@ -403,6 +525,7 @@ export class AppStore {
       // La migración (cuenta 1 nueva, límites antiguos) se guarda con el siguiente cambio, que llega enseguida.
       const accounts = normalizeAccounts(parsed, new Set(parsed.spaces.map((sp) => sp.id)))
       const resumeOnStart = normalizeResumeOnStart(parsed.resumeOnStart)
+      const spaceIds = new Set(parsed.spaces.map((sp) => sp.id))
       this.data = {
         ...parsed,
         settings: normalizeSettings(parsed.settings),
@@ -413,7 +536,14 @@ export class AppStore {
         defaultAccountId: accounts.defaultAccountId,
         spaceAccounts: accounts.spaceAccounts,
         repoAccounts: accounts.repoAccounts,
-        resumeOnStart: resumeOnStart.length > 0 ? resumeOnStart : undefined
+        resumeOnStart: resumeOnStart.length > 0 ? resumeOnStart : undefined,
+        agentDefaultsBySpace: normalizeAgentDefaultsPatches(parsed.agentDefaultsBySpace, (id) => spaceIds.has(id)),
+        agentDefaultsByRepo: normalizeAgentDefaultsPatches(
+          parsed.agentDefaultsByRepo,
+          (path) => PathSchema.safeParse(path).success
+        ),
+        cascadeOptOuts: normalizeCascadeOptOuts(parsed.cascadeOptOuts, spaceIds),
+        mcpApprovals: normalizeMcpApprovals(parsed.mcpApprovals, spaceIds)
       }
     } catch (error) {
       const backup = `${this.file}.corrupt-${timestampForFile(new Date())}`
@@ -459,6 +589,11 @@ export class AppStore {
     this.data.spaces = this.data.spaces.filter((s) => s.id !== id)
     if (this.data.activeSpaceId === id) this.data.activeSpaceId = this.data.spaces[0]?.id ?? null
     delete this.data.spaceAccounts[id]
+    // Lo de la cascada de ese space (sus repos guardan lo suyo por ruta: sigue valiendo si se vuelve a añadir).
+    const key = levelKey({ kind: 'space', spaceId: id })
+    delete this.data.agentDefaultsBySpace[id]
+    delete this.data.cascadeOptOuts[key]
+    delete this.data.mcpApprovals[key]
     this.scheduleSave()
   }
 
@@ -667,6 +802,95 @@ export class AppStore {
     const ids = this.getResumeOnStart()
     this.setResumeOnStart([])
     return ids
+  }
+
+  // ── Ajustes en cascada ──
+
+  /** Clave guardada de un nivel: la que ya hay para esa ruta de repo (comparando rutas como el resto de la app) o la nueva. */
+  private storedLevelKey(map: Record<string, unknown>, level: ConfigLevel): string {
+    const key = levelKey(level)
+    if (level.kind !== 'repo') return key
+    for (const stored of Object.keys(map)) {
+      const parsed = parseLevelKey(stored)
+      if (parsed?.kind === 'repo' && samePath(parsed.projectPath, level.projectPath)) return stored
+    }
+    return key
+  }
+
+  /** La clave guardada en `agentDefaultsBySpace` o `agentDefaultsByRepo` y el mapa que toca. */
+  private patchSlot(level: InheritingLevel): { map: Record<string, AgentDefaultsPatch>; key: string } {
+    if (level.kind === 'space') return { map: this.data.agentDefaultsBySpace, key: level.spaceId }
+    const map = this.data.agentDefaultsByRepo
+    const key = Object.keys(map).find((path) => samePath(path, level.projectPath)) ?? level.projectPath
+    return { map, key }
+  }
+
+  /** «Nuevos agentes» propios de un space o un repo (copia; `{}` si no cambia nada). */
+  getAgentDefaultsPatch(level: InheritingLevel): AgentDefaultsPatch {
+    const { map, key } = this.patchSlot(level)
+    return structuredClone(map[key] ?? {})
+  }
+
+  /**
+   * Sustituye lo propio de un space o un repo (ruta canónica, ya comprobada por quien llama). Lanza si no valida o si
+   * el space no existe; un parche vacío quita la entrada.
+   */
+  setAgentDefaultsPatch(level: InheritingLevel, patch: AgentDefaultsPatch): AgentDefaultsPatch {
+    if (level.kind === 'space' && !this.getSpace(level.spaceId)) throw new Error('Ese space no existe.')
+    const next = AgentDefaultsPatchSchema.parse(patch)
+    const { map, key } = this.patchSlot(level)
+    delete map[key]
+    if (Object.keys(next).length > 0) map[level.kind === 'space' ? level.spaceId : level.projectPath] = next
+    this.scheduleSave()
+    return this.getAgentDefaultsPatch(level)
+  }
+
+  /** «No usar aquí» de un space o un repo (copia; vacíos si no hay). */
+  getCascadeOptOuts(level: InheritingLevel): CascadeOptOuts {
+    const key = this.storedLevelKey(this.data.cascadeOptOuts, level)
+    return structuredClone(this.data.cascadeOptOuts[key] ?? emptyOptOuts())
+  }
+
+  /** «No usar aquí» (`off`) o volver a usar un elemento heredado en un space o un repo. Devuelve los de ese nivel. */
+  setCascadeOptOut(level: InheritingLevel, section: CascadeSection, name: string, off: boolean): CascadeOptOuts {
+    if (level.kind === 'space' && !this.getSpace(level.spaceId)) throw new Error('Ese space no existe.')
+    if (!validOptOutName(section, name)) throw new Error('Nombre no válido.')
+    const stored = this.storedLevelKey(this.data.cascadeOptOuts, level)
+    const optOuts = this.data.cascadeOptOuts[stored] ?? emptyOptOuts()
+    delete this.data.cascadeOptOuts[stored]
+    const list = optOuts[section].filter((n) => n !== name)
+    if (off) {
+      if (list.length >= MAX_OPT_OUTS_PER_SECTION) throw new Error('Demasiados elementos sin usar en esta sección.')
+      list.push(name)
+    }
+    optOuts[section] = list
+    if (CASCADE_SECTIONS.some((s) => optOuts[s].length > 0)) this.data.cascadeOptOuts[levelKey(level)] = optOuts
+    this.scheduleSave()
+    return this.getCascadeOptOuts(level)
+  }
+
+  /** MCP aprobados del equipo o de un space (nombre → huella; copia). */
+  getMcpApprovals(level: UpperLevel): Record<string, string> {
+    return { ...(this.data.mcpApprovals[levelKey(level)] ?? {}) }
+  }
+
+  /** Aprueba un servidor MCP con su huella (null: quita la aprobación). */
+  setMcpApproval(level: UpperLevel, name: string, fingerprint: string | null): void {
+    if (level.kind === 'space' && !this.getSpace(level.spaceId)) throw new Error('Ese space no existe.')
+    if (!CascadeItemNameSchema.safeParse(name).success) throw new Error('Nombre de servidor no válido.')
+    if (fingerprint !== null && !FINGERPRINT_PATTERN.test(fingerprint)) throw new Error('Huella no válida.')
+    const key = levelKey(level)
+    const approved = { ...(this.data.mcpApprovals[key] ?? {}) }
+    if (fingerprint === null) delete approved[name]
+    else {
+      if (!Object.hasOwn(approved, name) && Object.keys(approved).length >= MAX_MCP_APPROVALS_PER_LEVEL) {
+        throw new Error('Demasiados servidores aprobados en este nivel.')
+      }
+      approved[name] = fingerprint
+    }
+    if (Object.keys(approved).length > 0) this.data.mcpApprovals[key] = approved
+    else delete this.data.mcpApprovals[key]
+    this.scheduleSave()
   }
 
   /** Preferencias del visor (hasta que pasen a `client.json`, se guardan aquí). */
