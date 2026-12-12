@@ -11,6 +11,7 @@ import { connectCenterMode, connectShortcuts, connectTheme } from '@renderer/sta
 import { connectUpdates } from '@renderer/state/updateStore'
 import { connectMachineStatus } from '@renderer/state/machineStore'
 import { connectMachineSnapshots } from '@renderer/state/remoteMachines'
+import { connectHealth } from '@renderer/state/healthStore'
 import { useWelcomeVisible } from '@renderer/state/welcomeStore'
 import { errorMessage } from '@renderer/lib/api'
 import { machineKey } from '@renderer/lib/machines'
@@ -51,7 +52,8 @@ export default function App(): React.JSX.Element {
         connectUpdates,
         connectVoice,
         connectMachineStatus,
-        connectMachineSnapshots
+        connectMachineSnapshots,
+        connectHealth
       ]) {
         disconnects.push(connect())
       }

@@ -362,3 +362,12 @@ export function KeyboardIcon({ className }: IconProps): React.JSX.Element {
     </svg>
   )
 }
+
+/** Pulso: salud de una máquina (CPU, memoria, discos y red). */
+export function PulseIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M1.5 8.5h2.75l1.5-4 3 7.5 1.75-5 1 1.5h3" />
+    </svg>
+  )
+}

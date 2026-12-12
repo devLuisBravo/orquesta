@@ -16,6 +16,8 @@
 //   se entiende, se copia a `devices.json.bad` y se sigue sin dispositivos.
 // - `logs/audit.log` (y `audit.1.log`): registro de seguridad de la red: códigos creados y anulados, intentos de
 //   emparejar, emparejados, revocados y tokens rechazados por TCP, sin secretos (`audit.ts`).
+// - `health-probe.ps1`: en Windows, el script del PowerShell de larga vida que mide la salud de la máquina
+//   (`health/windowsProbe.ts`); se reescribe en cada arranque.
 
 import { isAbsolute, join } from 'node:path'
 import { STORE_FILE } from '../store/appStore'

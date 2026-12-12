@@ -44,6 +44,7 @@ import { NewProjectDialog } from '../dialogs/NewProjectDialog'
 import { AccountFooter } from '../AccountFooter'
 import { SpaceMenu } from '../accounts/SpaceMenu'
 import { ThisMachinePill } from '../machines/YourMachinesCard'
+import { HealthIndicator } from '../health/HealthIndicator'
 
 /** Los avisos (texto texto, ver `attentionKey`) de un grupo de agentes. */
 function summarize(agents: MachineAgent[], seenDone: SeenDone): string {
@@ -236,8 +237,9 @@ function withTip(button: React.JSX.Element, disabled: boolean, wrapperClass = 'b
 
 /**
  * Fila de una máquina: flecha de plegar, icono del color de la conexión (el estado, en el tooltip), nombre y «Este
- * equipo» en la de esta ventana; plegada, la suma de los avisos de sus spaces. «＋»: añadir un space en esa máquina
- * (en otra, con el explorador de carpetas de su anfitrión); sin conexión, desactivado.
+ * equipo» en la de esta ventana; plegada, la suma de los avisos de sus spaces. Pulso: su salud (CPU, GPU, RAM, disco
+ * y red), si la manda. «＋»: añadir un space en esa máquina (en otra, con el explorador de carpetas de su anfitrión);
+ * sin conexión, desactivado.
  */
 function MachineRow({
   machine,
@@ -297,6 +299,7 @@ function MachineRow({
           )}
         </button>
       </Tooltip>
+      <HealthIndicator machine={machine} />
       <Tooltip content={`${addLabel} (una carpeta con varios repositorios)`} side={TIP_SIDE}>
         {withTip(add, offline, 'flex')}
       </Tooltip>
@@ -555,7 +558,7 @@ export function LeftSidebar(): React.JSX.Element {
   const groups = groupByMachine(sortedSpaces, (s) => s.machineId, machines, true)
 
   if (collapsed) {
-    // Plegada: una franja con el botón de desplegar.
+    // Plegada: una franja con el botón de desplegar y la salud de cada máquina.
     return (
       <aside className="surface flex w-10 shrink-0 flex-col items-center border-r border-line bg-panel pt-1.5">
         <Tooltip content="Desplegar panel" side={TIP_SIDE}>
@@ -568,6 +571,11 @@ export function LeftSidebar(): React.JSX.Element {
             <PanelLeftIcon className="size-3.5" />
           </button>
         </Tooltip>
+        <div className="mt-2 flex flex-col items-center gap-1.5">
+          {orderMachines(machines).map((machine) => (
+            <HealthIndicator key={machine.machineId} machine={machine} />
+          ))}
+        </div>
       </aside>
     )
   }

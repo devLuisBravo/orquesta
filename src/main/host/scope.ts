@@ -71,7 +71,9 @@ export const EVENT_SCOPES: Record<HostEventChannel, HostScope> = {
   [HOST_EVENT.machineIconChanged]: 'view',
   // GitHub de esta máquina (cuenta y código del inicio de sesión): como las cuentas de Claude.
   [HOST_EVENT.githubChanged]: 'full',
-  [HOST_EVENT.githubDevice]: 'full'
+  [HOST_EVENT.githubDevice]: 'full',
+  // Salud de la máquina (CPU, GPU, discos, red): datos de la máquina, como sus cuentas y servidores.
+  [HOST_EVENT.machineHealth]: 'full'
 }
 
 /** Ámbito de un evento; uno desconocido, el más exigente. */

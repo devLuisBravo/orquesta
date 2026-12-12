@@ -613,7 +613,9 @@ export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.tailscaleStatus]: z.tuple([]),
   // Sin argumentos sigue valiendo. Por el protocolo va en JSON: `[undefined]` llega como `[null]` y no vale.
   [HOST_INVOKE.githubStatus]: z.tuple([GithubStatusOptionsSchema.optional()]),
-  [HOST_INVOKE.githubTasks]: z.tuple([])
+  [HOST_INVOKE.githubTasks]: z.tuple([]),
+  [HOST_INVOKE.healthGet]: z.tuple([]),
+  [HOST_INVOKE.healthWatch]: z.tuple([])
 }
 
 /** Canales de ámbito `local` (visor de esta máquina): las rutas salen de su diálogo nativo (ya absolutas). */

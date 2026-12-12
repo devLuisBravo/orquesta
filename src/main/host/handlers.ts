@@ -39,6 +39,7 @@ import type { HostAutostartApi } from './autostart/hostFlag'
 import type { HostHandlers, HostInvokeHandlers, HostSendHandlers } from './dispatch'
 import type { FolderBrowser } from './fsBrowse'
 import type { GithubService } from './githubService'
+import type { HealthMonitor } from './health/healthMonitor'
 import { NETWORK_UNAVAILABLE_MESSAGE } from './network'
 import type { HostNetworkApi } from './network'
 
@@ -100,6 +101,8 @@ export interface HostHandlerDeps {
   folders: Pick<FolderBrowser, 'browse' | 'resolve'>
   /** GitHub con el `gh` de esta máquina: estado, tareas de instalar e iniciar sesión (`githubService.ts`). */
   github: Pick<GithubService, 'status' | 'tasks' | 'run'>
+  /** Salud de esta máquina (`health/healthMonitor.ts`): lo último medido y el muestreo rápido mientras se mira. */
+  health: Pick<HealthMonitor, 'snapshot' | 'watch'>
 }
 
 export const HOST_STOP_UNAVAILABLE_MESSAGE = 'Este equipo no se puede parar desde aquí.'
@@ -392,6 +395,11 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     // GitHub de esta máquina (ámbito `full`, como las cuentas: también desde otro equipo).
     [HOST_INVOKE.githubStatus]: (options) => deps.github.status(options),
     [HOST_INVOKE.githubTasks]: () => deps.github.tasks(),
+
+    // Salud de esta máquina (ámbito `full`: también desde otro equipo). Un anfitrión antiguo no los tiene: el visor
+    // trata «Canal desconocido» como «sin métricas».
+    [HOST_INVOKE.healthGet]: () => deps.health.snapshot(),
+    [HOST_INVOKE.healthWatch]: () => deps.health.watch(),
 
     // Ámbito `local`: solo el visor de esta máquina (la carpeta de su diálogo nativo y «Parar este equipo»).
     [HOST_LOCAL_INVOKE.spacesAddPath]: (path) => addSpacePath(requireAbsolute(path)),

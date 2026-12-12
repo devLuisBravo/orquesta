@@ -152,6 +152,11 @@ export function createMachineApi(machineId: string, transport: MachineTransport)
       list: () => invoke(HOST_INVOKE.devicesList),
       revoke: (deviceId) => invoke(HOST_INVOKE.devicesRevoke, deviceId),
       onChanged: (listener) => on(HOST_EVENT.devicesChanged, listener)
+    },
+    health: {
+      get: () => invoke(HOST_INVOKE.healthGet),
+      watch: () => invoke(HOST_INVOKE.healthWatch),
+      onSample: (listener) => on(HOST_EVENT.machineHealth, listener)
     }
   }
 }

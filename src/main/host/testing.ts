@@ -17,6 +17,7 @@ import type { PtyExitEvent, PtyProcess, PtySpawnOptions } from '../pty/ptyFactor
 import { createHost } from './createHost'
 import type { Host, HostOptions } from './createHost'
 import type { GithubClient } from './github'
+import type { HealthSource } from './health/systemHealth'
 
 /** PTY falso: sale al segundo Ctrl+C (la salida limpia de AgentManager). */
 export class FakePty implements PtyProcess {
@@ -74,6 +75,21 @@ export function fakeGithubClient(installed = false): GithubClient & { status: Re
   }
 }
 export const FAKE_CLAUDE_VERSION = '2.1.200 (Claude Code)'
+
+/** Salud fija (sin medir nada del sistema). */
+export function fakeHealthSource(): HealthSource {
+  return {
+    read: async () => ({
+      at: Date.now(),
+      cpu: { usage: 10, temp: 50, model: 'CPU de prueba', cores: 8 },
+      gpus: [],
+      memory: { used: 4 * 1024 ** 3, total: 16 * 1024 ** 3 },
+      disks: [{ name: 'C:', label: null, free: 200 * 1024 ** 3, total: 500 * 1024 ** 3 }],
+      net: { rxRate: 1000, txRate: 500, adapter: null, latencyMs: null }
+    }),
+    release: () => undefined
+  }
+}
 
 export interface Emitted {
   channel: HostEventChannel
@@ -138,6 +154,8 @@ export function createTestHost(base: string, overrides: Partial<HostOptions> = {
       machineKind: async () => 'desktop',
       // Nunca la `gh` real.
       createGithub: () => fakeGithubClient(),
+      // Sin PowerShell ni `nvidia-smi`: una salud fija.
+      createHealthSource: () => fakeHealthSource(),
       ...systemOverrides
     },
     ...rest

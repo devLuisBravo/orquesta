@@ -22,12 +22,14 @@ import { join } from 'node:path'
 import { app, BrowserWindow, dialog, nativeTheme, safeStorage, session, shell } from 'electron'
 import type { MessageBoxOptions } from 'electron'
 import treeKill from 'tree-kill'
+import { parseMachineHealth } from '@shared/health'
 import { CLIENT_EVENT, HOST_EVENT, HOST_INVOKE, LOCAL_MACHINE_ARG, MACHINE_IPC } from '@shared/ipc'
 import type { EventContract } from '@shared/ipc'
 import type { AgentAlert, AgentInfo, Platform } from '@shared/types'
 import { BUILD_ID } from './buildInfo'
 import { AgentDirectory } from './client/agentDirectory'
 import { alertMachine } from './client/alertText'
+import { HealthAlertWatch, healthNotificationText } from './client/healthAlerts'
 import { runHostOnly } from './client/autostart'
 import { createAutostart } from './client/autostartElectron'
 import { ClientStore } from './client/clientStore'
@@ -147,10 +149,28 @@ async function notifyAlert(machineId: string, alert: AgentAlert): Promise<void> 
   }
 }
 
+const healthAlerts = new HealthAlertWatch()
+
+/** Alertas de salud (disco, memoria, temperatura) de una máquina conectada: una notificación por cruce de umbral. */
+function notifyHealth(machineId: string, payload: unknown): void {
+  try {
+    const health = parseMachineHealth(payload)
+    const machine = router.list().find((m) => m.machineId === machineId)
+    if (!health || !machine || machine.status !== 'online') return
+    for (const alert of healthAlerts.update(machineId, health.alerts)) {
+      const { title, body } = healthNotificationText(alert, machine.name)
+      notifier.system(title, body)
+    }
+  } catch (error) {
+    console.error('[notify] No se pudo mostrar la alerta de salud:', error)
+  }
+}
+
 /** Los avisos de cualquier máquina van también a las notificaciones del sistema. */
 router.onEvent((machineId, channel, payload) => {
   if (channel === HOST_EVENT.agentUpdate) directoryOf(machineId).update(payload as AgentInfo)
   else if (channel === HOST_EVENT.agentAlert) void notifyAlert(machineId, payload as AgentAlert)
+  else if (channel === HOST_EVENT.machineHealth) notifyHealth(machineId, payload)
 })
 
 // Tras cada `welcome`, la lista de agentes de esa máquina para el texto de las notificaciones.

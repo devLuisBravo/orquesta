@@ -237,6 +237,8 @@ describe('ámbitos', () => {
     // GitHub (cuenta y código del inicio de sesión): como las cuentas de Claude.
     expect(eventScope(HOST_EVENT.githubChanged)).toBe('full')
     expect(eventScope(HOST_EVENT.githubDevice)).toBe('full')
+    // La salud de la máquina, a todos los visores de escritorio (también los de otros equipos).
+    expect(eventScope(HOST_EVENT.machineHealth)).toBe('full')
     // Uno que no está en la tabla (p. ej. de una versión más nueva): solo al visor local.
     expect(eventScope('evento:nuevo' as HostEventChannel)).toBe('local')
   })

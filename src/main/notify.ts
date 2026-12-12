@@ -1,4 +1,5 @@
-// Avisos del sistema: notificación si la ventana no tiene el foco, parpadeo y contador en el icono.
+// Avisos del sistema: notificación si la ventana no tiene el foco, parpadeo y contador en el icono. Las alertas de
+// salud de las máquinas (`system`), siempre: son raras (una por cruce de umbral) y no tienen sonido en la app.
 
 import { app, nativeImage, Notification } from 'electron'
 import type { BrowserWindow } from 'electron'
@@ -67,6 +68,28 @@ export class Notifier {
         w.focus()
       }
       this.deps.focusAgent({ machineId, agentId: info.record.id })
+    })
+    n.on('close', release)
+    n.on('failed', release)
+    this.active.add(n)
+    n.show()
+  }
+
+  /** Notificación suelta (alertas de salud de una máquina), también con la ventana en primer plano. El clic la trae. */
+  system(title: string, body: string): void {
+    if (!Notification.isSupported()) return
+    const n = new Notification({ title, body, silent: true })
+    const release = (): void => {
+      this.active.delete(n)
+    }
+    n.on('click', () => {
+      release()
+      const w = this.deps.getWindow()
+      if (w && !w.isDestroyed()) {
+        if (w.isMinimized()) w.restore()
+        w.show()
+        w.focus()
+      }
     })
     n.on('close', release)
     n.on('failed', release)

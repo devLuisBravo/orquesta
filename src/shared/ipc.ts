@@ -32,6 +32,7 @@ import type {
   ProjectConfigOverview
 } from './config'
 import type { GithubDeviceEvent, GithubStatus, GithubStatusOptions, GithubTasks } from './github'
+import type { HealthSnapshot, MachineHealth } from './health'
 import type {
   AccountCreateResult,
   AccountsState,
@@ -230,7 +231,17 @@ export const HOST_INVOKE = {
    */
   githubStatus: 'github:status',
   /** Las tareas de GitHub de esta ejecución (instalar e iniciar sesión) y el código del inicio de sesión en marcha. */
-  githubTasks: 'github:tasks'
+  githubTasks: 'github:tasks',
+  /**
+   * Salud de esta máquina (`@shared/health`): lo último medido y la gráfica de los últimos minutos. Un anfitrión
+   * antiguo no lo tiene (responde «Canal desconocido»): el visor lo trata como «sin métricas».
+   */
+  healthGet: 'health:get',
+  /**
+   * Muestras rápidas de la salud durante un rato (`HEALTH_WATCH_LEASE_MS`): la interfaz lo renueva mientras la tarjeta
+   * o el detalle de esa máquina están abiertos.
+   */
+  healthWatch: 'health:watch'
 } as const
 
 /**
@@ -432,7 +443,13 @@ export const HOST_EVENT = {
    */
   githubChanged: 'github:changed',
   /** Código y página del `gh-login` en marcha, en cuanto salen en su terminal (`{ taskId, code, url }`). */
-  githubDevice: 'github:device'
+  githubDevice: 'github:device',
+  /**
+   * Una muestra de la salud de esta máquina (CPU, GPU, RAM, discos, red y alertas), a todos sus visores: cada 30 s
+   * con alguno conectado y cada pocos segundos mientras alguno la mira (`health:watch`). Un anfitrión antiguo no lo
+   * manda.
+   */
+  machineHealth: 'machine:health'
 } as const
 
 /** Eventos del visor: los emite el main de la ventana. */
@@ -558,6 +575,8 @@ export interface HostInvokeContract {
   [HOST_INVOKE.tailscaleStatus]: { args: []; result: TailscaleResult }
   [HOST_INVOKE.githubStatus]: { args: [options?: GithubStatusOptions]; result: GithubStatus }
   [HOST_INVOKE.githubTasks]: { args: []; result: GithubTasks }
+  [HOST_INVOKE.healthGet]: { args: []; result: HealthSnapshot }
+  [HOST_INVOKE.healthWatch]: { args: []; result: void }
 }
 
 /** Argumentos y resultado de cada canal del anfitrión de ámbito `local`. */
@@ -652,6 +671,7 @@ export interface HostEventContract {
   [HOST_EVENT.machineIconChanged]: MachineIconChoice
   [HOST_EVENT.githubChanged]: GithubStatus
   [HOST_EVENT.githubDevice]: GithubDeviceEvent
+  [HOST_EVENT.machineHealth]: MachineHealth
 }
 
 export interface ClientEventContract {
@@ -939,5 +959,12 @@ export interface MachineApi {
     list(): Promise<PairedDevice[]>
     revoke(deviceId: string): Promise<PairedDevice[]>
     onChanged(listener: (devices: PairedDevice[]) => void): () => void
+  }
+  /** Salud de esa máquina (CPU, GPU, RAM, discos y red). Un anfitrión antiguo no la tiene: `get` lanza. */
+  health: {
+    get(): Promise<HealthSnapshot>
+    /** Muestras rápidas durante un rato; se renueva llamando otra vez. */
+    watch(): Promise<void>
+    onSample(listener: (health: MachineHealth) => void): () => void
   }
 }

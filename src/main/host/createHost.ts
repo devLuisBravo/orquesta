@@ -72,6 +72,9 @@ import { FolderBrowser } from './fsBrowse'
 import { createGithub } from './github'
 import type { GithubClient, GithubOptions } from './github'
 import { GithubService } from './githubService'
+import { HealthMonitor } from './health/healthMonitor'
+import { createSystemHealth } from './health/systemHealth'
+import type { HealthSource, SystemHealthOptions } from './health/systemHealth'
 import { detectMachineKind } from './machineKind'
 import type { HostNetworkApi } from './network'
 import { hostPaths } from './paths'
@@ -115,6 +118,8 @@ export interface HostSystem {
   machineKind(): Promise<MachineKind | null>
   /** Cliente de la CLI de GitHub (`github.ts`): localiza `gh`, su estado y los comandos de instalar e iniciar sesión. */
   createGithub(options: GithubOptions): GithubClient
+  /** Qué mide la salud de la máquina (`health/systemHealth.ts`: CPU, GPU, RAM, discos y red). */
+  createHealthSource(options: SystemHealthOptions): HealthSource
 }
 
 export interface HostOptions {
@@ -264,7 +269,8 @@ function defaultSystem(platform: NodeJS.Platform): HostSystem {
     homeDir: homedir(),
     processEnv: process.env,
     machineKind: () => detectMachineKind(platform),
-    createGithub: (githubOptions) => createGithub(githubOptions)
+    createGithub: (githubOptions) => createGithub(githubOptions),
+    createHealthSource: (healthOptions) => createSystemHealth(healthOptions)
   }
 }
 
@@ -665,6 +671,17 @@ export function createHost(options: HostOptions): Host {
       .catch((error) => console.error('[hooks] No se pudo regenerar el settings de sesión:', error))
   }
 
+  // Salud de la máquina (`machine:health`): solo se mide con algún visor conectado (local o remoto).
+  const health = new HealthMonitor({
+    source: sys.createHealthSource({
+      platform,
+      userDataDir: paths.userDataDir,
+      spacePaths: () => store.getSpaces().map((space) => space.path)
+    }),
+    emit: (sample) => emit(HOST_EVENT.machineHealth, sample),
+    hasViewers: () => processStatus.viewers() > 0
+  })
+
   /** `machine:rename`: el nombre nuevo, y después el aviso a los visores locales. */
   const rename = options.renameMachine
   const renameMachine = rename
@@ -713,6 +730,7 @@ export function createHost(options: HostOptions): Host {
       renameMachine,
       setMachineIcon,
       github,
+      health,
       // Nunca la carpeta de datos (cuentas, tokens) ni la de ninguna cuenta de Claude.
       folders: new FolderBrowser({
         platform,
@@ -734,6 +752,7 @@ export function createHost(options: HostOptions): Host {
     // Primero el sondeo y luego las cuentas: cada cuenta que se vea con sesión se consulta enseguida (`kick`).
     usagePoller.start()
     accounts.start()
+    health.start()
     // Dentro de `start()`: el primer `agentsList` de un visor ya los ve en marcha.
     await resumeAfterUpdate()
   }
@@ -744,6 +763,7 @@ export function createHost(options: HostOptions): Host {
       usage.dispose()
       usagePoller.stop()
       accounts.stop()
+      health.stop()
       const stopping = Promise.allSettled([hookServer.stop(), configWatcher.close()])
       // Si se sale sin pasar por la confirmación de la ventana, no pueden quedar agentes ni servidores vivos.
       await (hasLiveWork() ? closeAll() : setup.killAll()).catch((error) =>
