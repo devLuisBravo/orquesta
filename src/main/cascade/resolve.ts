@@ -16,12 +16,14 @@ import {
   canonicalJson,
   cascadeItemName,
   emptyOptOuts,
+  isSettingsFileOrigin,
   levelRank,
   MACHINE_LEVEL,
   resolveAgentDefaults,
   agentDefaultsView,
   repoFileDefaults,
   type AgentDefaultsLayers,
+  type AgentDefaultsOrigin,
   type CascadeOptOuts,
   type CascadeSection,
   type CascadeView,
@@ -33,9 +35,16 @@ import {
   type ResolvedAgentDefaults,
   type UpperLevel
 } from '@shared/cascade'
-import { ORCHESTRATOR_FILE } from '@shared/config'
+import { ORCHESTRATOR_FILE, SUBAGENT_ENV } from '@shared/config'
 import type { AgentFileSummary, HookEntry, JsonValue, McpServerSummary, SkillSummary } from '@shared/config'
-import type { AgentDefaults, AgentDefaultsPatch, EffortLevel, LaunchRequest, PermissionMode } from '@shared/types'
+import type {
+  AgentDefaults,
+  AgentDefaultsKey,
+  AgentDefaultsPatch,
+  EffortLevel,
+  LaunchRequest,
+  PermissionMode
+} from '@shared/types'
 
 export type JsonObject = Record<string, unknown>
 
@@ -259,7 +268,7 @@ export interface CascadeLaunch {
 export interface ResolvedCascade {
   view: CascadeView
   launch: CascadeLaunch
-  /** «Nuevos agentes» resueltos con todas las capas, también el diálogo y los settings del repo (`repoFile`). */
+  /** «Nuevos agentes» resueltos con todas las capas, también el diálogo y los settings de cada nivel (`*File`). */
   agentDefaults: ResolvedAgentDefaults
 }
 
@@ -407,10 +416,13 @@ export function resolveCascade(input: CascadeInput): ResolvedCascade {
     instructions.push({ from: u.from, fromName: u.fromName, text })
   }
 
-  // «Nuevos agentes»: equipo < space < repo < settings del repo < diálogo.
+  // «Nuevos agentes»: cada nivel con su settings justo encima (equipo < su settings < space < su settings < repo < su
+  // settings) y el diálogo por encima de todo.
   const layers: AgentDefaultsLayers = {
     machine: input.agentDefaults.machine,
+    machineFile: input.machine ? repoFileDefaults(input.machine.settings) : null,
     space: input.agentDefaults.space,
+    spaceFile: spaceFiles ? repoFileDefaults(spaceFiles.settings) : null,
     repo: level.kind === 'repo' ? input.agentDefaults.repo : null,
     repoFile: repoFiles ? repoFileDefaults(repoFiles.settings) : null,
     dialog: input.agentDefaults.dialog
@@ -456,23 +468,54 @@ export function resolveCascade(input: CascadeInput): ResolvedCascade {
 
 // ── Flags ──
 
-/** Lo que se pasa de «Nuevos agentes»: con origen `repoFile` (lo lee Claude Code del repo) o null, nada. */
+/**
+ * Lo que se pasa de «Nuevos agentes»: con origen en un settings (`repoFile`, `spaceFile`, `machineFile`: lo lee Claude
+ * Code del repo o del `--settings` con lo heredado) o null, nada.
+ */
 export interface LaunchFlags {
   model: string | null
   effort: EffortLevel | null
   permissionMode: PermissionMode | null
   orchestrate: boolean
-  /** Los valores resueltos con los de origen `repoFile` a null: así `orchestratorEnv` no pone esas variables. */
+  /** Los valores resueltos con los que salen de un settings a null: así `orchestratorEnv` no pone esas variables. */
   defaults: AgentDefaults
 }
 
 const SUBAGENT_KEYS = ['maxConcurrentSubagents', 'maxSpawnDepth', 'subagentModel'] as const
 
-export function launchFlags(resolved: ResolvedAgentDefaults): LaunchFlags {
+/** Dónde lee Claude Code cada campo en un settings (lo mismo que mira `repoFileDefaults`). */
+const SETTINGS_PATH: Partial<Record<AgentDefaultsKey, readonly string[]>> = {
+  model: ['model'],
+  effort: ['effortLevel'],
+  permissionMode: ['permissions', 'defaultMode'],
+  maxConcurrentSubagents: ['env', SUBAGENT_ENV.maxConcurrent],
+  maxSpawnDepth: ['env', SUBAGENT_ENV.maxDepth],
+  subagentModel: ['env', SUBAGENT_ENV.model]
+}
+
+/**
+ * ¿Lo lee Claude Code de un settings? Del repo, siempre. Del equipo o del space, si va de verdad en el `--settings`
+ * con lo heredado (`inherited`, `CascadeLaunch.settings`): se quita de ahí cuando el repo define esa clave aunque
+ * Claude Code no la acepte (un `defaultMode` `bypassPermissions`), y entonces se pasa el flag. Sin `inherited`, se da
+ * por hecho.
+ */
+function readFromSettings(
+  key: AgentDefaultsKey,
+  origin: AgentDefaultsOrigin,
+  inherited: JsonObject | undefined
+): boolean {
+  if (origin === 'repoFile') return true
+  if (!isSettingsFileOrigin(origin)) return false
+  const path = SETTINGS_PATH[key]
+  return inherited === undefined || path === undefined || definesPath(inherited, path)
+}
+
+export function launchFlags(resolved: ResolvedAgentDefaults, inherited?: JsonObject): LaunchFlags {
   const { value, origin } = resolved
-  const pass = <T>(key: keyof typeof origin, v: T | null): T | null => (origin[key] === 'repoFile' ? null : v)
+  const fromFile = (key: AgentDefaultsKey): boolean => readFromSettings(key, origin[key], inherited)
+  const pass = <T>(key: AgentDefaultsKey, v: T | null): T | null => (fromFile(key) ? null : v)
   const defaults: AgentDefaults = { ...value }
-  for (const key of SUBAGENT_KEYS) if (origin[key] === 'repoFile') defaults[key] = null
+  for (const key of SUBAGENT_KEYS) if (fromFile(key)) defaults[key] = null
   return {
     model: pass('model', value.model),
     effort: pass('effort', value.effort),

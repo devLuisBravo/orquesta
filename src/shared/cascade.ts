@@ -267,18 +267,43 @@ export interface CascadeView {
 /**
  * De dónde sale un campo de «Nuevos agentes», de más a menos prioridad:
  * - `dialog`: lo elegido a mano en el diálogo de nuevo agente;
- * - `repoFile`: los settings del repo (`repoFileDefaults`). Con este origen no se pasa el flag (`--model`, `--effort`,
- *   `--permission-mode`) ni la variable de subagentes: Claude Code lo lee del archivo;
+ * - `repoFile`, `spaceFile`, `machineFile`: el settings de ese nivel (`repoFileDefaults`), justo encima de lo fijado
+ *   en ese mismo nivel. Con estos orígenes no se pasa el flag (`--model`, `--effort`, `--permission-mode`) ni la
+ *   variable de subagentes: Claude Code lo lee del archivo (el del repo, o el `--settings` con lo heredado);
  * - `repo`, `space`, `machine`: lo fijado en ese nivel (en el equipo, `HostSettings.agentDefaults`);
  * - `factory`: `DEFAULT_AGENT_DEFAULTS` (si el equipo no lo fija; en la práctica, solo en «↺» del equipo).
  */
-export const AGENT_DEFAULTS_ORIGINS = ['dialog', 'repoFile', 'repo', 'space', 'machine', 'factory'] as const
+export const AGENT_DEFAULTS_ORIGINS = [
+  'dialog',
+  'repoFile',
+  'repo',
+  'spaceFile',
+  'space',
+  'machineFile',
+  'machine',
+  'factory'
+] as const
 export type AgentDefaultsOrigin = (typeof AGENT_DEFAULTS_ORIGINS)[number]
+
+/** Los orígenes que son el settings de un nivel: lo lee Claude Code, sin flag. */
+export const SETTINGS_FILE_ORIGINS = [
+  'machineFile',
+  'spaceFile',
+  'repoFile'
+] as const satisfies readonly AgentDefaultsOrigin[]
+
+export function isSettingsFileOrigin(origin: AgentDefaultsOrigin): boolean {
+  return (SETTINGS_FILE_ORIGINS as readonly AgentDefaultsOrigin[]).includes(origin)
+}
 
 /** Las capas de «Nuevos agentes», cada una un parche por campo; las que faltan no fijan nada. */
 export interface AgentDefaultsLayers {
   machine?: AgentDefaultsPatch | null
+  /** El settings del equipo (`repoFileDefaults`). */
+  machineFile?: AgentDefaultsPatch | null
   space?: AgentDefaultsPatch | null
+  /** El settings del space (`repoFileDefaults`). */
+  spaceFile?: AgentDefaultsPatch | null
   repo?: AgentDefaultsPatch | null
   repoFile?: AgentDefaultsPatch | null
   dialog?: AgentDefaultsPatch | null
@@ -286,8 +311,19 @@ export interface AgentDefaultsLayers {
 
 type AgentDefaultsLayer = keyof AgentDefaultsLayers
 
-/** De menos a más prioridad: cada capa pisa a las anteriores campo a campo. */
-const LAYER_ORDER = ['machine', 'space', 'repo', 'repoFile', 'dialog'] as const satisfies readonly AgentDefaultsLayer[]
+/**
+ * De menos a más prioridad: cada capa pisa a las anteriores campo a campo. El settings de cada nivel va justo encima de
+ * lo fijado en ese nivel y por debajo de todo lo del nivel de abajo: manda el nivel más bajo.
+ */
+const LAYER_ORDER = [
+  'machine',
+  'machineFile',
+  'space',
+  'spaceFile',
+  'repo',
+  'repoFile',
+  'dialog'
+] as const satisfies readonly AgentDefaultsLayer[]
 
 export interface ResolvedAgentDefaults {
   value: AgentDefaults
@@ -344,32 +380,37 @@ export interface AgentDefaultsView {
   /** Lo que fija este nivel: en el space y el repo, su parche; en el equipo, todos los campos. */
   own: AgentDefaultsPatch
   /**
-   * Lo que tendría un agente nuevo lanzado aquí sin tocar el diálogo: las capas hasta este nivel y, en el repo, también
-   * sus settings (`repoFile`).
+   * Lo que tendría un agente nuevo lanzado aquí sin tocar el diálogo: las capas hasta este nivel, cada una con su
+   * settings (`machineFile`, `spaceFile`, `repoFile`).
    */
   resolved: AgentDefaults
   origin: Record<AgentDefaultsKey, AgentDefaultsOrigin>
-  /** Lo que quedaría sin lo propio de este nivel (lo que enseña «↺ Usar el heredado»); en el equipo, lo de fábrica. */
+  /**
+   * Lo que quedaría sin lo propio de este nivel (lo que enseña «↺ Usar el heredado»), con el settings de este nivel;
+   * en el equipo, lo de fábrica (y lo que fije su settings).
+   */
   inherited: AgentDefaults
   inheritedOrigin: Record<AgentDefaultsKey, AgentDefaultsOrigin>
   /** Nombre del space de este nivel o del de encima, para «del space self»; null en el equipo o sin space. */
   spaceName: string | null
 }
 
-/** Capa propia de cada nivel (en el repo, su parche: los settings del repo son `repoFile`). */
+/** Capa propia de cada nivel (lo que se edita en él: sus settings son `machineFile`, `spaceFile` y `repoFile`). */
 const OWN_LAYER: Record<ConfigLevelKind, AgentDefaultsLayer> = { machine: 'machine', space: 'space', repo: 'repo' }
 
 /** Las capas que cuentan en un nivel: las suyas y las de encima (el diálogo nunca entra en una vista). */
 function layersUpTo(kind: ConfigLevelKind, layers: AgentDefaultsLayers): AgentDefaultsLayers {
+  const machine = { machine: layers.machine ?? null, machineFile: layers.machineFile ?? null }
   switch (kind) {
     case 'machine':
-      return { machine: layers.machine ?? null }
+      return machine
     case 'space':
-      return { machine: layers.machine ?? null, space: layers.space ?? null }
+      return { ...machine, space: layers.space ?? null, spaceFile: layers.spaceFile ?? null }
     case 'repo':
       return {
-        machine: layers.machine ?? null,
+        ...machine,
         space: layers.space ?? null,
+        spaceFile: layers.spaceFile ?? null,
         repo: layers.repo ?? null,
         repoFile: layers.repoFile ?? null
       }
@@ -414,11 +455,12 @@ function positiveInt(value: unknown): number | null {
 }
 
 /**
- * Lo que fijan los settings del repo para «Nuevos agentes» (la capa `repoFile`). `settings`: los objetos ya leídos, de
- * menos a más prioridad (`.claude/settings.json` y después `.claude/settings.local.json`; null si falta o no vale).
+ * Lo que fijan los settings del repo para «Nuevos agentes» (la capa `repoFile`); con las mismas reglas, el del equipo y
+ * el del space (`machineFile` y `spaceFile`). `settings`: los objetos ya leídos, de menos a más prioridad
+ * (`.claude/settings.json` y después `.claude/settings.local.json`; null si falta o no vale).
  * - `model` → `model`; `effortLevel` → `effort`.
  * - `permissions.defaultMode` → `permissionMode`, salvo `auto` y `bypassPermissions`, que Claude Code no acepta desde
- *   un repo (entonces no cuenta).
+ *   un repo (entonces no cuenta; tampoco en el equipo ni en el space).
  * - `env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, `…_MAX_SUBAGENT_SPAWN_DEPTH` y `…_SUBAGENT_MODEL` (`SUBAGENT_ENV`).
  * En cuanto el repo define la clave, manda él; si el valor no se entiende (o es `inherit`), queda null, que es «lo
  * decide Claude Code» (y Claude Code lo lee del archivo).

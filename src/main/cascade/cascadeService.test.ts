@@ -189,6 +189,23 @@ describe('CascadeService.prepareLaunch', () => {
     expect(prepared.view.claudeMd).toEqual([])
   })
 
+  it('el settings del equipo y del space cuenta justo encima de su nivel: sin flag, el valor va en el --settings', async () => {
+    await writeIn(equipo, '.claude/settings.json', JSON.stringify({ model: 'sonnet' }))
+    await writeIn(spaceDir, '.claude/settings.json', JSON.stringify({ effortLevel: 'low' }))
+    const prepared = await service.prepareLaunch({ projectPath: repo, kind: 'claude', dialog: {}, session: SESSION() })
+    expect(prepared.plan).toMatchObject({ model: null, effort: null })
+    expect(await json(prepared.plan.cascade.settingsPath)).toMatchObject({ model: 'sonnet', effortLevel: 'low' })
+    expect(prepared.view.agentDefaults.origin).toMatchObject({ model: 'machineFile', effort: 'spaceFile' })
+    // `agent-defaults:get-level` ve lo mismo que la vista de la cascada, en cada nivel.
+    expect(await service.agentDefaults(repoLevel())).toEqual(prepared.view.agentDefaults)
+    expect(await service.agentDefaults(SPACE)).toEqual((await service.view(SPACE)).agentDefaults)
+    expect((await service.agentDefaults({ kind: 'machine' })).origin.model).toBe('machineFile')
+    // Lo fijado en el space manda sobre el settings del equipo: entonces sí va el flag.
+    await service.setAgentDefaults(SPACE, { set: { model: 'haiku' }, unset: [] })
+    const lower = await service.prepareLaunch({ projectPath: repo, kind: 'claude', dialog: {}, session: SESSION() })
+    expect(lower.plan).toMatchObject({ model: 'haiku', effort: null })
+  })
+
   it('sin el settings de la sesión, con settings heredados, no lanza', async () => {
     await configureLevels()
     await fs.rm(sessionPath)

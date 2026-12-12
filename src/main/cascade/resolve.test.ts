@@ -400,6 +400,94 @@ describe('«Nuevos agentes» y flags', () => {
     expect(resolved.origin).toMatchObject({ model: 'machine', effort: 'repo', maxSpawnDepth: 'space' })
   })
 
+  describe('el settings del equipo y del space', () => {
+    const MACHINE_ROOT = 'C:\\u\\cascade\\equipo'
+    const SPACE_ROOT = 'C:\\dev\\self'
+    const machine = snap(MACHINE_ROOT, { settings: [{ model: 'sonnet', permissions: { defaultMode: 'plan' } }] })
+    const space = snap(SPACE_ROOT, { settings: [{ effortLevel: 'low', env: { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '4' } }] })
+    const spaceOf = (files: LevelSnapshot): CascadeInput['space'] => ({ spaceId: SPACE_ID, name: 'self', files, containsRepo: true })
+    const withSpace = (agentDefaults: CascadeInput['agentDefaults'], repo = snap('C:\\dev\\self\\app')) =>
+      resolveCascade(input({ machine, space: spaceOf(space), repo, agentDefaults }))
+
+    it('cuenta justo encima de «Nuevos agentes» de su nivel; con ese origen no hay flag: el valor va en --settings', () => {
+      const { agentDefaults, launch, view } = withSpace({
+        machine: DEFAULT_AGENT_DEFAULTS,
+        space: { effort: 'max', maxSpawnDepth: 2 },
+        repo: null,
+        dialog: null
+      })
+      expect(agentDefaults.value).toMatchObject({ model: 'sonnet', permissionMode: 'plan', effort: 'low', maxSpawnDepth: 4 })
+      expect(agentDefaults.origin).toMatchObject({
+        model: 'machineFile',
+        permissionMode: 'machineFile',
+        effort: 'spaceFile',
+        maxSpawnDepth: 'spaceFile',
+        maxConcurrentSubagents: 'machine'
+      })
+      expect(view.agentDefaults.origin).toMatchObject({ model: 'machineFile', effort: 'spaceFile' })
+      expect(launch.settings).toEqual({
+        model: 'sonnet',
+        effortLevel: 'low',
+        permissions: { defaultMode: 'plan' },
+        env: { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '4' }
+      })
+      const flags = launchFlags(agentDefaults, launch.settings)
+      expect(flags).toMatchObject({ model: null, effort: null, permissionMode: null })
+      expect(flags.defaults).toMatchObject({ maxSpawnDepth: null, maxConcurrentSubagents: DEFAULT_AGENT_DEFAULTS.maxConcurrentSubagents })
+    })
+
+    it('lo fijado en un nivel más bajo manda sobre el settings de encima, y entonces va el flag', () => {
+      const { agentDefaults, launch } = withSpace({
+        machine: DEFAULT_AGENT_DEFAULTS,
+        space: { model: 'haiku' },
+        repo: { effort: 'medium' },
+        dialog: null
+      })
+      expect(agentDefaults.origin).toMatchObject({ model: 'space', effort: 'repo', permissionMode: 'machineFile' })
+      expect(launchFlags(agentDefaults, launch.settings)).toMatchObject({ model: 'haiku', effort: 'medium', permissionMode: null })
+      // Y el settings del repo, sobre todo lo de encima (sin flag y sin el heredado en --settings).
+      const repoSets = withSpace(
+        { machine: DEFAULT_AGENT_DEFAULTS, space: { model: 'haiku' }, repo: null, dialog: null },
+        snap('C:\\dev\\self\\app', { settings: [{ model: 'fable' }] })
+      )
+      expect(repoSets.agentDefaults.origin.model).toBe('repoFile')
+      expect(repoSets.launch.settings).not.toHaveProperty('model')
+      expect(launchFlags(repoSets.agentDefaults, repoSets.launch.settings).model).toBeNull()
+    })
+
+    it('`auto` y `bypassPermissions` del equipo o del space no cuentan, como desde un repo', () => {
+      const bypass = resolveCascade(
+        input({
+          machine: snap(MACHINE_ROOT, { settings: [{ permissions: { defaultMode: 'bypassPermissions' } }] }),
+          space: spaceOf(snap(SPACE_ROOT, { settings: [{ permissions: { defaultMode: 'auto' } }] })),
+          agentDefaults: {
+            machine: { ...DEFAULT_AGENT_DEFAULTS, permissionMode: 'acceptEdits' },
+            space: null,
+            repo: null,
+            dialog: null
+          }
+        })
+      )
+      expect(bypass.agentDefaults.origin.permissionMode).toBe('machine')
+      expect(launchFlags(bypass.agentDefaults, bypass.launch.settings).permissionMode).toBe('acceptEdits')
+    })
+
+    it('si no va en --settings (el repo define la clave aunque no valga), se pasa el flag', () => {
+      // `bypassPermissions` no vale desde el repo, pero el repo define `defaultMode`: se quita del heredado.
+      const { agentDefaults, launch } = resolveCascade(
+        input({
+          space: spaceOf(snap(SPACE_ROOT, { settings: [{ permissions: { defaultMode: 'plan' } }] })),
+          repo: snap('C:\\dev\\self\\app', { settings: [{ permissions: { defaultMode: 'bypassPermissions' } }] })
+        })
+      )
+      expect(agentDefaults.origin.permissionMode).toBe('spaceFile')
+      expect(launch.settings).toEqual({})
+      expect(launchFlags(agentDefaults, launch.settings).permissionMode).toBe('plan')
+      // Sin lo heredado a mano, se da por hecho que va en él.
+      expect(launchFlags(agentDefaults).permissionMode).toBeNull()
+    })
+  })
+
   it('dialogLayer: solo lo que trae la petición', () => {
     expect(dialogLayer({})).toEqual({})
     expect(dialogLayer({ model: 'opus', orchestrate: false })).toEqual({ model: 'opus', orchestrate: false })

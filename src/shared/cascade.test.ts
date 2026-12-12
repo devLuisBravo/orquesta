@@ -4,8 +4,10 @@ import {
   applyAgentDefaultsChange,
   canonicalJson,
   cascadeItemName,
+  AGENT_DEFAULTS_ORIGINS,
   hasConfigLevels,
   inheritedKinds,
+  isSettingsFileOrigin,
   LEVEL_SETTINGS_LOCAL_MESSAGE,
   levelEditError,
   levelKey,
@@ -148,6 +150,25 @@ describe('«Nuevos agentes» en cascada', () => {
     })
   })
 
+  it('el settings de cada nivel va justo encima de lo fijado en él y por debajo del nivel de abajo', () => {
+    const { value, origin } = resolveAgentDefaults({
+      machine: { ...DEFAULT_AGENT_DEFAULTS, model: 'opus', effort: 'high', permissionMode: 'acceptEdits' },
+      machineFile: { model: 'sonnet', effort: 'low', permissionMode: 'plan', maxSpawnDepth: 4 },
+      space: { model: 'haiku', maxSpawnDepth: 2 },
+      spaceFile: { maxSpawnDepth: 5 },
+      repo: { effort: 'max' }
+    })
+    expect(value).toMatchObject({ model: 'haiku', effort: 'max', permissionMode: 'plan', maxSpawnDepth: 5 })
+    expect(origin).toMatchObject({ model: 'space', effort: 'repo', permissionMode: 'machineFile', maxSpawnDepth: 'spaceFile' })
+    // El settings de un nivel pierde con lo fijado en uno más bajo, y gana a lo fijado en el suyo.
+    expect(resolveAgentDefaults({ spaceFile: { model: 'a' }, repo: { model: 'b' } }).origin.model).toBe('repo')
+    expect(resolveAgentDefaults({ space: { model: 'a' }, spaceFile: { model: 'b' } }).origin.model).toBe('spaceFile')
+  })
+
+  it('isSettingsFileOrigin: solo los settings de cada nivel', () => {
+    expect(AGENT_DEFAULTS_ORIGINS.filter(isSettingsFileOrigin)).toEqual(['repoFile', 'spaceFile', 'machineFile'])
+  })
+
   it('applyAgentDefaultsChange: fija, quita y descarta lo desconocido', () => {
     const own = { model: 'sonnet', summary: false, raro: 1 } as Partial<AgentDefaults>
     expect(applyAgentDefaultsChange(own, { set: { effort: 'max' }, unset: ['summary'] })).toEqual({ model: 'sonnet', effort: 'max' })
@@ -188,6 +209,36 @@ describe('«Nuevos agentes» en cascada', () => {
     expect(r.origin).toMatchObject({ model: 'repoFile', effort: 'repo' })
     expect(r.inherited).toMatchObject({ model: 'haiku', effort: 'medium' })
     expect(r.inheritedOrigin).toMatchObject({ model: 'repoFile', effort: 'space' })
+  })
+
+  it('agentDefaultsView: el settings de cada nivel cuenta en él y en los de debajo', () => {
+    const layers = {
+      machine: { ...DEFAULT_AGENT_DEFAULTS, model: 'opus', effort: 'high' as const },
+      machineFile: { model: 'sonnet' },
+      space: { effort: 'medium' as const },
+      spaceFile: { effort: 'low' as const, permissionMode: 'plan' as const },
+      repo: { model: 'haiku' },
+      dialog: { effort: 'max' as const }
+    }
+
+    // En el equipo, su settings manda sobre lo fijado en él, y sigue ahí al volver al de fábrica.
+    const m = agentDefaultsView(machine, layers)
+    expect(m.resolved).toMatchObject({ model: 'sonnet', effort: 'high' })
+    expect(m.origin).toMatchObject({ model: 'machineFile', effort: 'machine' })
+    expect(m.inherited).toMatchObject({ model: 'sonnet', effort: DEFAULT_AGENT_DEFAULTS.effort })
+    expect(m.inheritedOrigin).toMatchObject({ model: 'machineFile', effort: 'factory' })
+
+    const s = agentDefaultsView(space, layers, 'self')
+    expect(s.own).toEqual({ effort: 'medium' })
+    expect(s.resolved).toMatchObject({ model: 'sonnet', effort: 'low', permissionMode: 'plan' })
+    expect(s.origin).toMatchObject({ model: 'machineFile', effort: 'spaceFile', permissionMode: 'spaceFile' })
+
+    // En el repo, lo suyo manda sobre el settings de encima; el diálogo no entra.
+    const r = agentDefaultsView(repo, layers, 'self')
+    expect(r.resolved).toMatchObject({ model: 'haiku', effort: 'low' })
+    expect(r.origin).toMatchObject({ model: 'repo', effort: 'spaceFile' })
+    expect(r.inherited.model).toBe('sonnet')
+    expect(r.inheritedOrigin.model).toBe('machineFile')
   })
 
   it('repoFileDefaults: model, effortLevel, defaultMode y las variables de subagentes; manda settings.local.json', () => {

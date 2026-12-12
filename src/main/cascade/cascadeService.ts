@@ -162,18 +162,26 @@ export class CascadeService {
     return (await this.resolve(roots, null)).view
   }
 
-  /** `agent-defaults:get-level`: «Nuevos agentes» en ese nivel (solo lee los settings del repo, no toda la cascada). */
+  /** `agent-defaults:get-level`: «Nuevos agentes» en ese nivel (solo lee el settings de cada nivel, no la cascada). */
   async agentDefaults(level: ConfigLevel): Promise<AgentDefaultsView> {
     const roots = split(await this.deps.levels.chain(level))
     const canonical = (roots.repo ?? roots.space ?? roots.machine)?.level ?? level
     const spaceId = await this.spaceIdOf(roots)
-    const repoSettings = roots.repo ? await this.readSettings(roots.repo) : null
+    // Un space cuya carpeta es el propio repo: su settings es el del repo (como en `resolve`).
+    const spaceRoot = roots.space && !(roots.repo && samePath(roots.space.dir, roots.repo.dir)) ? roots.space : null
+    const [machineSettings, spaceSettings, repoSettings] = await Promise.all([
+      roots.machine ? this.readSettings(roots.machine) : null,
+      spaceRoot ? this.readSettings(spaceRoot) : null,
+      roots.repo ? this.readSettings(roots.repo) : null
+    ])
     const { store } = this.deps
     return agentDefaultsView(
       canonical,
       {
         machine: store.getHostSettings().agentDefaults,
+        machineFile: machineSettings ? repoFileDefaults(machineSettings) : null,
         space: spaceId ? store.getAgentDefaultsPatch({ kind: 'space', spaceId }) : null,
+        spaceFile: spaceSettings ? repoFileDefaults(spaceSettings) : null,
         repo: roots.repo ? store.getAgentDefaultsPatch(roots.repo.level as InheritingLevel) : null,
         repoFile: repoSettings ? repoFileDefaults(repoSettings) : null
       },
@@ -203,7 +211,8 @@ export class CascadeService {
 
   /**
    * Lo que recibe un agente nuevo del repo: flags resueltos (`--model`, `--effort` y `--permission-mode` solo si no los
-   * fija el settings del repo) y los archivos por lanzamiento. Lanza si no se pueden escribir.
+   * fija un settings: el del repo, o el del equipo o el space, que van en el `--settings`) y los archivos por
+   * lanzamiento. Lanza si no se pueden escribir.
    */
   async prepareLaunch(input: PrepareLaunchInput): Promise<PreparedLaunch> {
     const roots = await this.deps.levels.chain({ kind: 'repo', projectPath: input.projectPath })
@@ -244,8 +253,8 @@ export class CascadeService {
     session: AgentSessionHooks | null
   ): Promise<{ resolved: ResolvedCascade; flags: LaunchFlags; cascade: AgentCascadeLaunch }> {
     const resolved = await this.resolve(roots, dialog)
-    const flags = launchFlags(resolved.agentDefaults)
     const { launch } = resolved
+    const flags = launchFlags(resolved.agentDefaults, launch.settings)
     const prompt = composeSystemPrompt(launch.instructions, appendedSystemPrompt(kind, flags.orchestrate, flags.defaults))
     // Un solo `--settings`: lo heredado debajo y lo de Orquesta (hooks http, status line, dictado) encima.
     const settings =
