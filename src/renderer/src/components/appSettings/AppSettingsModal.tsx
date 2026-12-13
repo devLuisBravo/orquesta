@@ -73,7 +73,7 @@ function AppSettingsModalContent(): React.JSX.Element {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-6 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-6 pt-[var(--modal-inset-top)] backdrop-blur-[2px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) void requestClose()
       }}

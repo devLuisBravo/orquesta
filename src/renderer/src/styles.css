@@ -116,6 +116,18 @@
   --agent-tint-active: 13%;
 }
 
+/* Barra de título. En Windows la ventana no tiene la nativa (`main/titleBar.ts`): la cabecera (`TopBar`, `.titlebar`)
+   hace de barra de título y los botones nativos de minimizar, maximizar y cerrar van encima, a la derecha (Window
+   Controls Overlay). Electron da su sitio en `env(titlebar-area-*)`; sin ellos (macOS, Linux, navegador), los valores
+   por defecto dejan todo como estaba. */
+:root {
+  /* Alto de los botones nativos (0 sin ellos) y ancho que ocupan a la derecha. */
+  --titlebar-overlay-height: env(titlebar-area-height, 0px);
+  --titlebar-overlay-width: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+  /* Distancia mínima de un modal al borde de arriba: nunca debajo de los botones nativos. */
+  --modal-inset-top: max(1.5rem, calc(var(--titlebar-overlay-height) + 0.5rem));
+}
+
 html,
 body,
 #root {
@@ -164,6 +176,32 @@ textarea {
   outline: 1px solid var(--color-accent);
   outline-offset: 1px;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 22%, transparent);
+}
+
+/* Arrastre de la ventana (solo cuenta sin barra nativa: en Windows). En una capa para que las utilidades manden. */
+@layer components {
+  /* La cabecera se arrastra desde lo vacío (doble clic: maximizar o restaurar) y deja a la derecha el sitio de los
+     botones nativos. */
+  .titlebar {
+    -webkit-app-region: drag;
+    padding-right: calc(1rem + var(--titlebar-overlay-width));
+  }
+  /* En la zona de arrastre no llegan los clics: lo interactivo de la cabecera queda fuera. */
+  .titlebar :is(button, a, input, select, textarea, [role='radiogroup'], [tabindex]) {
+    -webkit-app-region: no-drag;
+  }
+  /* Las capas fijas (modales y su fondo, popovers, menús, tooltips) también: si no, un clic suyo encima de la cabecera
+     movería la ventana. */
+  .fixed {
+    -webkit-app-region: no-drag;
+  }
+  /* Sin interfaz (antes de que monte React, o si se cae): una franja arrastrable arriba, del alto de la cabecera. */
+  #root:empty::before {
+    content: '';
+    display: block;
+    height: 36px;
+    -webkit-app-region: drag;
+  }
 }
 
 /* Toque visual común. En una capa para que las utilidades de Tailwind sigan mandando. */

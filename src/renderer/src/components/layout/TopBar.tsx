@@ -77,7 +77,8 @@ function CenterSwitch(): React.JSX.Element {
 
 /**
  * Cabecera: logo, nombre y versión de claude a la izquierda, con el interruptor Terminales | Agentes; a la
- * derecha, solo el engranaje (ajustes de la app).
+ * derecha, solo el engranaje (ajustes de la app). En Windows es también la barra de título (`.titlebar`): se arrastra
+ * desde lo vacío y los botones nativos van encima a la derecha, de su mismo alto (`h-9`, ver `main/titleBar.ts`).
  */
 export function TopBar(): React.JSX.Element {
   const appInfo = useStore((s) => s.appInfo)
@@ -87,7 +88,7 @@ export function TopBar(): React.JSX.Element {
   const welcome = useWelcomeVisible()
 
   return (
-    <header className="flex h-9 shrink-0 items-center gap-6 border-b border-line bg-panel px-4">
+    <header className="titlebar flex h-9 shrink-0 items-center gap-6 border-b border-line bg-panel pl-4">
       <div className="flex items-center gap-2">
         <img src={logoUrl} alt="" className="size-5 rounded" draggable={false} />
         <span className="font-semibold tracking-wide text-fg">Orquesta</span>

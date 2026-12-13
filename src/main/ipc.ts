@@ -7,7 +7,7 @@
 // El renderer nunca manda rutas ni ve el token local.
 
 import { resolve } from 'node:path'
-import { clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron'
+import { clipboard, dialog, ipcMain, shell } from 'electron'
 import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 import { z, ZodError } from 'zod'
 import { HOST_INVOKE, HOST_LOCAL_INVOKE, INVOKE, MACHINE_IPC } from '@shared/ipc'
@@ -20,7 +20,7 @@ import type {
 } from '@shared/ipc'
 import { githubHttpsUrl } from '@shared/github'
 import { clientInvokeArgSchemas } from '@shared/schemas'
-import type { ClientInfo, ClientPrefs, ClientProfile, MachineInfo } from '@shared/types'
+import type { AppTheme, ClientInfo, ClientPrefs, ClientProfile, MachineInfo } from '@shared/types'
 import type { AutostartController } from './client/autostart'
 import type { LocalHost } from './client/localHost'
 import { isHostInvokeChannel, isHostSendChannel } from './client/machineRouter'
@@ -29,7 +29,6 @@ import { MACHINES_UNAVAILABLE_MESSAGE } from './client/remoteMachines'
 import type { RemoteMachines } from './client/remoteMachines'
 import { probeTcp, viewServer } from './client/serverView'
 import { errorMessage } from './host/dispatch'
-import { nativeThemeSource } from './store/appStore'
 import type { UpdateChecker } from './updates/updateChecker'
 import type { UpdateInstaller } from './updates/updateInstaller'
 
@@ -57,6 +56,8 @@ export interface ClientIpcDeps {
   getWindow(): BrowserWindow | null
   clientInfo: ClientInfo
   prefs: ClientPrefsStore
+  /** Aplica el tema elegido: a Windows y los diálogos nativos, al fondo de la ventana y a su barra de título. */
+  applyTheme(theme: AppTheme): void
   /** «Perfil» de Ajustes de la app (el alias). */
   profile: ClientProfileStore
   setBadge(count: number, pngDataUrl: string | null): void
@@ -227,8 +228,8 @@ export function registerClientIpc(deps: ClientIpcDeps, host: LocalHost): void {
   handleClient(INVOKE.clientPrefsGet, getWindow, () => prefs.getClientPrefs())
   handleClient(INVOKE.clientPrefsSet, getWindow, (patch) => {
     const next = prefs.setClientPrefs(patch)
-    // Para que `prefers-color-scheme` y los diálogos nativos sigan el tema elegido.
-    if (patch.theme !== undefined) nativeTheme.themeSource = nativeThemeSource(next.theme)
+    // Para que `prefers-color-scheme`, los diálogos nativos y la barra de título sigan el tema elegido.
+    if (patch.theme !== undefined) deps.applyTheme(next.theme)
     return next
   })
   handleClient(INVOKE.setBadge, getWindow, (count, pngDataUrl) => deps.setBadge(count, pngDataUrl))

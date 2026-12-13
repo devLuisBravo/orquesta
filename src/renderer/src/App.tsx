@@ -68,8 +68,9 @@ export default function App(): React.JSX.Element {
 
   return (
     <div className="flex h-full flex-col">
-      <HostOfflineBanner />
+      {/* La cabecera, siempre arriba: en Windows es la barra de título (los botones nativos van encima). */}
       <TopBar />
+      <HostOfflineBanner />
       {initialized && !welcome && <ClaudeBanners />}
       {initialized && !welcome && <LastSessionBanner />}
       {initialized && <UpdateBanner />}

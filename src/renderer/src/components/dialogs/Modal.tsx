@@ -45,7 +45,7 @@ export function Modal({ title, subtitle, tip, onClose, children, width = 'w-[460
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col items-center bg-black/55 p-6 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex flex-col items-center bg-black/55 p-6 pt-[var(--modal-inset-top)] backdrop-blur-[2px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
@@ -57,8 +57,9 @@ export function Modal({ title, subtitle, tip, onClose, children, width = 'w-[460
         }
       }}
     >
-      {/* Hueco de arriba (12 % del alto con el relleno): encoge antes que el diálogo. Los clics pasan a la capa. */}
-      <div aria-hidden="true" className="pointer-events-none min-h-0 shrink basis-[calc(12vh_-_1.5rem)]" />
+      {/* Hueco de arriba (12 % del alto con el relleno): encoge antes que el diálogo. Los clics pasan a la capa. El
+          relleno de arriba deja libres los botones nativos de la barra de título (Windows). */}
+      <div aria-hidden="true" className="pointer-events-none min-h-0 shrink basis-[calc(12vh_-_var(--modal-inset-top))]" />
       <div
         ref={dialogRef}
         role="dialog"

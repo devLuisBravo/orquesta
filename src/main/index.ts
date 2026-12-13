@@ -25,7 +25,7 @@ import treeKill from 'tree-kill'
 import { parseMachineHealth } from '@shared/health'
 import { CLIENT_EVENT, HOST_EVENT, HOST_INVOKE, LOCAL_MACHINE_ARG, MACHINE_IPC } from '@shared/ipc'
 import type { EventContract } from '@shared/ipc'
-import type { AgentAlert, AgentInfo, Platform } from '@shared/types'
+import type { AgentAlert, AgentInfo, AppTheme, Platform } from '@shared/types'
 import { BUILD_ID } from './buildInfo'
 import { AgentDirectory } from './client/agentDirectory'
 import { alertMachine } from './client/alertText'
@@ -55,6 +55,8 @@ import { registerIpc } from './ipc'
 import { appUserModelId, Notifier } from './notify'
 import { ensureStartMenuShortcut } from './startMenu'
 import { nativeThemeSource } from './store/appStore'
+import { hasCustomTitleBar, titleBarOverlay, WINDOW_COLORS, windowFrameOptions, windowTheme } from './titleBar'
+import type { WindowTheme } from './titleBar'
 import { parseReleasesRepo, UpdateChecker } from './updates/updateChecker'
 import { UpdateInstaller } from './updates/updateInstaller'
 import type { DownloadResponse } from './updates/updateInstaller'
@@ -321,6 +323,33 @@ app.on('web-contents-created', (_event, contents) => {
   contents.on('will-attach-webview', (event) => event.preventDefault())
 })
 
+/** El tema elegido en la app (`client.json`). */
+let theme: AppTheme = 'dark'
+
+/** El tema que se ve ahora: con «sistema», el de Windows (o macOS, Linux). */
+function currentWindowTheme(): WindowTheme {
+  return windowTheme(theme, nativeTheme.shouldUseDarkColors)
+}
+
+/** Fondo de la ventana y, en Windows, los botones nativos de la barra de título con los colores del tema. */
+function updateWindowTheme(): void {
+  const win = liveWindow()
+  if (!win) return
+  const look = currentWindowTheme()
+  win.setBackgroundColor(WINDOW_COLORS[look].bg)
+  if (hasCustomTitleBar(process.platform)) win.setTitleBarOverlay(titleBarOverlay(look))
+}
+
+/**
+ * Aplica el tema elegido: a Windows y los diálogos nativos (y así a `prefers-color-scheme`) y a la ventana. Con
+ * «sistema», los cambios del sistema llegan por `nativeTheme` `updated`.
+ */
+function applyTheme(next: AppTheme): void {
+  theme = next
+  nativeTheme.themeSource = nativeThemeSource(next)
+  updateWindowTheme()
+}
+
 /** Icono propio: en Windows el .exe empaquetado es el electron.exe oficial (ver build/afterPack.cjs). */
 function appIconPath(): string | null {
   const file = process.platform === 'win32' ? 'icon.ico' : 'icon.png'
@@ -374,12 +403,13 @@ function createWindow(): void {
   const icon = appIconPath()
   const win = new BrowserWindow({
     ...(icon ? { icon } : {}),
+    // En Windows, sin barra nativa: la cabecera de la app hace de barra de título (`titleBar.ts`).
+    ...windowFrameOptions(process.platform, currentWindowTheme()),
     width: 1400,
     height: 900,
     minWidth: 900,
     minHeight: 560,
     show: false,
-    backgroundColor: '#0d1117',
     title: 'Orquesta',
     autoHideMenuBar: true,
     webPreferences: {
@@ -495,7 +525,8 @@ if (isHostLaunch(process.argv)) {
       return
     }
     clientStore = store
-    nativeTheme.themeSource = nativeThemeSource(store.getClientPrefs().theme)
+    applyTheme(store.getClientPrefs().theme)
+    nativeTheme.on('updated', updateWindowTheme)
 
     let welcome: Awaited<ReturnType<LocalMachine['start']>>
     try {
@@ -560,6 +591,7 @@ if (isHostLaunch(process.argv)) {
       installer,
       clientInfo: { platform: platformName(), appVersion: app.getVersion() },
       prefs: store,
+      applyTheme,
       profile: store,
       stopMachine: () => stopMachine(true),
       remotes: () => remotes,
