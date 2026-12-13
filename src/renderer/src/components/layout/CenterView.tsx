@@ -11,6 +11,7 @@ import { SERVER_STYLE, isServerActive } from '@renderer/lib/servers'
 import { useNow } from '@renderer/lib/clock'
 import { setupStatusText, setupTaskLabel } from '@renderer/lib/setup'
 import { findAccount } from '@renderer/lib/account'
+import { agentFeatures, agentProviderOf } from '@renderer/lib/providers'
 import { clampPercent, CONTEXT_TOOLTIP } from '@renderer/lib/metrics'
 import { agentColor, agentColorVar, stateOutlineColor } from '@renderer/lib/agentColors'
 import { paneIndex, paneRects, type CellRect, type Pane } from '@renderer/lib/panes'
@@ -169,6 +170,8 @@ function AgentPaneHeader({
   const color = agentColor(record)
   const recording = useStore((s) => s.recordingAgentId === key)
   const closeTitle = runtime.status === 'closing' ? 'Cerrando…' : alive ? 'Cerrar agente' : 'Quitar agente'
+  // Su terminal captura el ratón (Grok): para seleccionar texto, Mayús.
+  const mouseHint = alive && agentFeatures(agentProviderOf(record)).mouseHint
 
   return (
     <div
@@ -224,6 +227,11 @@ function AgentPaneHeader({
             <span className="ml-1.5 shrink-0 whitespace-nowrap text-dim tabular-nums">
               ctx {Math.round(clampPercent(runtime.contextPercent))}%
             </span>
+          </Tooltip>
+        )}
+        {mouseHint && (
+          <Tooltip content="Su terminal captura el ratón">
+            <span className="ml-1.5 shrink-0 whitespace-nowrap text-dim">Selecciona con Mayús</span>
           </Tooltip>
         )}
         {record.branch && (
@@ -341,7 +349,7 @@ function ServerPaneHeader({
 
 function SetupHeader({ info }: { info: SetupTaskInfo }): React.JSX.Element {
   const backToAgent = useStore((s) => s.backToAgent)
-  const accountName = useStore((s) => findAccount(s.accounts, info.accountId)?.name ?? null)
+  const account = useStore((s) => findAccount(s.accounts, info.accountId))
   const running = info.status === 'running'
   return (
     <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
@@ -350,7 +358,7 @@ function SetupHeader({ info }: { info: SetupTaskInfo }): React.JSX.Element {
           running ? 'bg-status-working' : 'bg-status-done'
         }`}
       />
-      <span className="truncate text-fg">{setupTaskLabel(info, accountName)}</span>
+      <span className="truncate text-fg">{setupTaskLabel(info, account?.name ?? null, account?.provider)}</span>
       <span className="shrink-0 text-[11px] text-dim">{setupStatusText(info)}</span>
       <button type="button" className={`ml-auto ${headerButton}`} onClick={backToAgent}>
         Volver a las terminales

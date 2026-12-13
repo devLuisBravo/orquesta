@@ -93,6 +93,7 @@ import {
 } from '@renderer/lib/voice'
 import { setAgentInputListener } from '@renderer/lib/terminalBus'
 import { dropOrphanLogins, setupTaskKey, upsertTask } from '@renderer/lib/setup'
+import { agentFeatures, agentProviderOf } from '@renderer/lib/providers'
 import { globalAccount } from '@renderer/lib/account'
 import type { ShortcutAction } from '@renderer/lib/shortcuts'
 import { REPLY_ENTER_DELAY_MS, REPLY_SUBMIT, replyInput } from '@renderer/lib/reply'
@@ -1716,6 +1717,8 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       const state = get()
       const agent = state.agents.find((a) => agentKey(a) === key)
       if (agent?.runtime.status !== 'running') return
+      // Sin dictado en su proveedor (Grok): ni con el atajo.
+      if (!agentFeatures(agentProviderOf(agent.record)).voice) return
       const { next, steps } = toggleVoice(voiceOf(state), key, Date.now())
       set(next)
       scheduleVoiceReset(next)

@@ -1,6 +1,7 @@
 import { useStore } from '@renderer/state/store'
 import { VOICE_TOOLTIP } from '@renderer/lib/voice'
 import { findAgent } from '@renderer/lib/machines'
+import { agentFeatures, agentProviderOf } from '@renderer/lib/providers'
 import { MicIcon } from './icons'
 import { Tooltip } from './ui/Tooltip'
 
@@ -15,13 +16,17 @@ interface VoiceButtonProps {
 
 /**
  * 🎤 Dictado por voz de un agente vivo, sin tenerlo abierto: un clic empieza a grabar y otro para y envía.
- * Solo se pinta con el agente en marcha.
+ * Solo se pinta con el agente en marcha y si su proveedor tiene dictado (Grok no).
  */
 export function VoiceButton({ agentId, agentTitle, sizeClass = 'size-5', label }: VoiceButtonProps): React.JSX.Element | null {
   const alive = useStore((s) => findAgent(s.agents, agentId)?.runtime.status === 'running')
+  const voice = useStore((s) => {
+    const agent = findAgent(s.agents, agentId)
+    return agent ? agentFeatures(agentProviderOf(agent.record)).voice : false
+  })
   const recording = useStore((s) => s.recordingAgentId === agentId)
   const toggleVoice = useStore((s) => s.toggleVoice)
-  if (!alive) return null
+  if (!alive || !voice) return null
 
   const action = recording ? 'Parar y enviar el dictado' : 'Dictar'
   return (

@@ -3,6 +3,8 @@ import type { AgentRequest, AgentRequestQuestion, AgentRequestResponse } from '@
 import { useStore } from '@renderer/state/store'
 import { apiFor, errorMessage, getApi } from '@renderer/lib/api'
 import { findAgent } from '@renderer/lib/machines'
+import { visibleState } from '@renderer/lib/agentState'
+import { agentFeatures, agentProviderOf } from '@renderer/lib/providers'
 import {
   REQUEST_EXPIRED_TEXT,
   REQUEST_STALE_TEXT,
@@ -54,8 +56,35 @@ export function RequestActions({ agentId }: { agentId: string }): React.JSX.Elem
     const agent = findAgent(s.agents, agentId)
     return agent?.runtime.status === 'running' ? (agent.runtime.request ?? null) : null
   })
-  if (!request) return null
-  return <RequestPanel key={request.id} agentId={agentId} request={request} />
+  // Su proveedor no deja responder desde aquí (Grok): te necesita, pero se responde en su terminal.
+  const inTerminal = useStore((s) => {
+    const agent = findAgent(s.agents, agentId)
+    if (!agent || agent.runtime.status !== 'running' || agent.runtime.request) return false
+    return visibleState(agent.runtime) === 'needs-input' && !agentFeatures(agentProviderOf(agent.record)).answerHere
+  })
+  if (request) return <RequestPanel key={request.id} agentId={agentId} request={request} />
+  if (inTerminal) return <TerminalAnswerPanel agentId={agentId} />
+  return null
+}
+
+/** «Te necesita» de un agente cuyo proveedor no retiene permisos: sin Aceptar ni Rechazar, solo ir a su terminal. */
+function TerminalAnswerPanel({ agentId }: { agentId: string }): React.JSX.Element {
+  return (
+    <section
+      aria-label="Te necesita"
+      data-request="terminal"
+      className="flex shrink-0 items-center gap-2 border-b border-line bg-status-needs-input/5 px-3 py-2.5"
+    >
+      <h3 className="min-w-0 flex-1 truncate text-[10px] font-semibold tracking-[0.16em] text-status-needs-input uppercase">
+        Te necesita
+      </h3>
+      <Tooltip content="Se responde en su terminal">
+        <button type="button" className={BTN_PRIMARY} onClick={() => openAgentTerminal(agentId)}>
+          Responder en la terminal
+        </button>
+      </Tooltip>
+    </section>
+  )
 }
 
 function RequestPanel({ agentId, request }: { agentId: string; request: AgentRequest }): React.JSX.Element {

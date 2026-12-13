@@ -16,6 +16,7 @@ import { agentColor, agentColorVar, stateOutlineColor } from '@renderer/lib/agen
 import { requestTileStatus, requestTileTitle } from '@renderer/lib/agentRequest'
 import { agentKey, type MachineAgent } from '@renderer/lib/machines'
 import { doneSummary } from '@renderer/lib/summary'
+import { agentFeatures, agentProviderOf } from '@renderer/lib/providers'
 import { useStore } from '@renderer/state/store'
 import { BranchIcon, SplitIcon, TrashIcon } from './icons'
 import { StateDot } from './StateDot'
@@ -128,7 +129,9 @@ export function AgentCard({
   const label = stateLabel(state, runtime, now)
   const alive = isAlive(runtime.status)
   const effort = runtime.effort ?? record.effort ?? null
-  const limitShare = formatLimitShare(runtime.limitSharePercent)
+  // Lo que su proveedor no tiene no se enseña (Grok: sin límites de 5 h).
+  const features = agentFeatures(agentProviderOf(record))
+  const limitShare = features.limits ? formatLimitShare(runtime.limitSharePercent) : null
   const context = runtime.contextPercent === null ? null : clampPercent(runtime.contextPercent)
   // Vivos: filas fijas (con «—» sin dato) para que la tarjeta no salte. Cerrados: solo si quedó algo.
   const showModelRow = alive || runtime.model !== null || effort !== null || runtime.tokens !== null
@@ -272,12 +275,14 @@ export function AgentCard({
               text={context === null ? null : `${Math.round(context)} %`}
               tooltip={CONTEXT_TOOLTIP}
             />
-            <MetricRow
-              label="Sesión 5 h"
-              percent={runtime.limitSharePercent}
-              text={limitShare}
-              tooltip={limitShare ? LIMIT_SHARE_TOOLTIP : `${LIMIT_SHARE_TOOLTIP}\n\n${LIMIT_SHARE_EMPTY_TOOLTIP}`}
-            />
+            {features.limits && (
+              <MetricRow
+                label="Sesión 5 h"
+                percent={runtime.limitSharePercent}
+                text={limitShare}
+                tooltip={limitShare ? LIMIT_SHARE_TOOLTIP : `${LIMIT_SHARE_TOOLTIP}\n\n${LIMIT_SHARE_EMPTY_TOOLTIP}`}
+              />
+            )}
           </span>
         )}
 
