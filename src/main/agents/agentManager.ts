@@ -16,9 +16,11 @@ import type {
   AgentRuntimeState,
   AgentWorktree,
   BufferDelta,
+  PtySize,
   EffortLevel,
   PermissionMode,
   SubagentPeek,
+  TerminalSizeEvent,
   TokenUsage
 } from '@shared/types'
 import { worktreeBranch } from '@shared/slug'
@@ -88,6 +90,11 @@ export interface AgentManagerDeps {
   /** Persistir el registro (debounced en el store). */
   persist(record: AgentRecord): void
   emitData(event: AgentDataEvent): void
+  /**
+   * El PTY de un agente tiene otro tamaño (al arrancar) o lo volvió a marcar un visor (cada `resize` aplicado, aunque
+   * sea el mismo: cambia quién lo marca). Antes ya se emitió la salida pendiente, dibujada con el tamaño anterior.
+   */
+  emitSize?(event: TerminalSizeEvent): void
   emitUpdate(info: AgentInfo): void
   /** Aviso al entrar en "te necesita", "terminado" o "error". */
   emitAlert?(alert: AgentAlert): void
@@ -219,6 +226,8 @@ interface AgentEntry {
   record: AgentRecord
   runtime: AgentRuntimeState
   pty: PtyProcess | null
+  /** Tamaño del PTY: el del arranque y después el del último `resize` aplicado; null sin PTY. */
+  size: PtySize | null
   /** Salida ya emitida (con su `seq`), para repintar la terminal o completar la de un visor que vuelve. */
   buffer: ReplayBuffer
   pending: string
@@ -570,6 +579,7 @@ export class AgentManager {
         request: null
       },
       pty: null,
+      size: null,
       buffer: new ReplayBuffer(this.opts.bufferMaxChars),
       pending: '',
       batchTimer: null,
@@ -624,15 +634,17 @@ export class AgentManager {
     )
 
     try {
+      const size = { cols: spec.cols ?? 120, rows: spec.rows ?? 32 }
       const pty = this.deps.ptyFactory({
         file: command.file,
         args: command.args,
         cwd: record.projectPath,
         env: this.ptyEnv(spec.env, spec.session ?? null, record.id, spec.extraEnv),
-        cols: spec.cols ?? 120,
-        rows: spec.rows ?? 32
+        ...size
       })
       entry.pty = pty
+      entry.size = size
+      this.deps.emitSize?.({ id: record.id, ...size })
       entry.runtime.pid = pty.pid
       pty.onData((data) => this.onData(entry, data))
       pty.onExit(({ exitCode }) => this.onExit(entry, exitCode))
@@ -690,11 +702,22 @@ export class AgentManager {
   resize(id: string, cols: number, rows: number): void {
     const e = this.agents.get(id)
     if (!e?.pty || e.runtime.status !== 'running') return
+    // Lo pendiente se dibujó con el tamaño anterior: sale antes que el aviso del nuevo.
+    this.flush(e)
     try {
       e.pty.resize(cols, rows)
     } catch (error) {
       console.warn(`[agents] resize falló para ${id}:`, error)
+      return
     }
+    e.size = { cols, rows }
+    this.deps.emitSize?.({ id, cols, rows })
+  }
+
+  /** Tamaño del PTY de un agente vivo; null si no tiene PTY (o no está). */
+  size(id: string): PtySize | null {
+    const e = this.agents.get(id)
+    return e?.pty && e.size ? { ...e.size } : null
   }
 
   /**

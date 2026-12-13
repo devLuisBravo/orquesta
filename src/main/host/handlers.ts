@@ -42,6 +42,7 @@ import type { HostAutostartApi } from './autostart/hostFlag'
 import type { HostHandlers, HostInvokeHandlers, HostSendHandlers } from './dispatch'
 import type { FolderBrowser } from './fsBrowse'
 import type { GithubService } from './githubService'
+import type { AvailabilityMonitor } from './availability/availabilityMonitor'
 import type { HealthMonitor } from './health/healthMonitor'
 import { NETWORK_UNAVAILABLE_MESSAGE } from './network'
 import type { HostNetworkApi } from './network'
@@ -116,6 +117,8 @@ export interface HostHandlerDeps {
   github: Pick<GithubService, 'status' | 'tasks' | 'run'>
   /** Salud de esta máquina (`health/healthMonitor.ts`): lo último medido y el muestreo rápido mientras se mira. */
   health: Pick<HealthMonitor, 'snapshot' | 'watch'>
+  /** Disponibilidad de esta máquina y su perfil de energía (`availability/availabilityMonitor.ts`). */
+  availability: Pick<AvailabilityMonitor, 'get' | 'applyOffice' | 'restore'>
 }
 
 export const HOST_STOP_UNAVAILABLE_MESSAGE = 'Este equipo no se puede parar desde aquí.'
@@ -437,6 +440,10 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     // trata «Canal desconocido» como «sin métricas».
     [HOST_INVOKE.healthGet]: () => deps.health.snapshot(),
     [HOST_INVOKE.healthWatch]: () => deps.health.watch(),
+    // Disponibilidad y perfil de energía (ámbito `full`). Aplicar y restaurar llevan el plan que se enseñó.
+    [HOST_INVOKE.availabilityGet]: () => deps.availability.get(),
+    [HOST_INVOKE.powerApply]: (plan) => deps.availability.applyOffice(plan),
+    [HOST_INVOKE.powerRestore]: (plan) => deps.availability.restore(plan),
 
     // Ámbito `local`: solo el visor de esta máquina (la carpeta de su diálogo nativo y «Parar este equipo»).
     [HOST_LOCAL_INVOKE.spacesAddPath]: (path) => addSpacePath(requireAbsolute(path)),

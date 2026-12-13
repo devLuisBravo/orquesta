@@ -28,7 +28,7 @@ import type {
   HostSendContract,
   IpcResult
 } from '@shared/ipc'
-import { MIN_PROTOCOL, PROTOCOL, streamKey } from '@shared/protocol'
+import { MIN_PROTOCOL, PROTOCOL, streamKey, terminalSizeOf } from '@shared/protocol'
 import type {
   BufferMessage,
   ClientKind,
@@ -461,7 +461,18 @@ export class MachineConnection {
     // Un `epoch` vacío (stream que no existe) no sirve para comprobar nada: se guarda como desconocido.
     const bufferEpoch = typeof epoch === 'string' ? epoch : ''
     sub.epoch = bufferEpoch === '' ? null : bufferEpoch
-    this.notify(this.bufferListeners, { t: 'buf', kind, id, data, seq, epoch: bufferEpoch, reset: reset === true })
+    // El tamaño del PTY, si lo manda (un anfitrión anterior no).
+    const size = terminalSizeOf(raw['size'])
+    this.notify(this.bufferListeners, {
+      t: 'buf',
+      kind,
+      id,
+      data,
+      seq,
+      epoch: bufferEpoch,
+      reset: reset === true,
+      ...(size ? { size } : {})
+    })
   }
 
   private onResync(raw: Record<string, unknown>): void {

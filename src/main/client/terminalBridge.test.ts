@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HOST_EVENT, HOST_INVOKE } from '@shared/ipc'
-import type { IpcResult } from '@shared/ipc'
+import type { HostEventChannel, IpcResult } from '@shared/ipc'
 import type { BufferMessage, StreamRef } from '@shared/protocol'
+import type { TerminalSize } from '@shared/types'
 import type { MachineStatus } from './machineConnection'
 import { TERMINAL_OFFLINE_MESSAGE, TERMINAL_TIMEOUT_MESSAGE, TerminalBridge } from './terminalBridge'
 import type { TerminalConnection } from './terminalBridge'
@@ -15,6 +16,7 @@ class FakeConnection implements TerminalConnection {
   /** Lo que contesta `invoke` (por defecto, un error). */
   answer: (channel: string, args: readonly unknown[]) => IpcResult<unknown> = () => ({ ok: false, error: 'sin respuesta' })
   private bufferListener: ((buf: BufferMessage) => void) | null = null
+  private eventListener: ((channel: HostEventChannel, payload: unknown) => void) | null = null
   private readonly statusListeners = new Set<(status: MachineStatus) => void>()
 
   invoke(channel: string, args: readonly unknown[]): Promise<IpcResult<unknown>> {
@@ -37,6 +39,13 @@ class FakeConnection implements TerminalConnection {
     }
   }
 
+  onEvent(listener: (channel: HostEventChannel, payload: unknown) => void): () => void {
+    this.eventListener = listener
+    return () => {
+      this.eventListener = null
+    }
+  }
+
   onStatus(listener: (status: MachineStatus) => void): () => void {
     this.statusListeners.add(listener)
     return () => {
@@ -44,8 +53,12 @@ class FakeConnection implements TerminalConnection {
     }
   }
 
-  buf(stream: StreamRef, data: string, seq: number, reset: boolean, epoch = 'e1'): void {
-    this.bufferListener?.({ t: 'buf', kind: stream.kind, id: stream.id, data, seq, epoch, reset })
+  buf(stream: StreamRef, data: string, seq: number, reset: boolean, epoch = 'e1', size?: TerminalSize): void {
+    this.bufferListener?.({ t: 'buf', kind: stream.kind, id: stream.id, data, seq, epoch, reset, ...(size ? { size } : {}) })
+  }
+
+  event(channel: HostEventChannel, payload: unknown): void {
+    this.eventListener?.(channel, payload)
   }
 
   setStatus(status: MachineStatus): void {
@@ -330,6 +343,59 @@ describe('TerminalBridge', () => {
       connection.setStatus('online')
       connection.buf(AGENT, 'todo', 5, true)
       expect(emit).toHaveBeenCalledWith(HOST_EVENT.agentData, { id: 'a1', data: 'todo', seq: 5, reset: true })
+    })
+  })
+
+  describe('tamaño del PTY', () => {
+    it('la foto lleva el tamaño del buf (sin él, un anfitrión anterior, no)', async () => {
+      const { connection, bridge } = setup()
+      const first = bridge.getBuffer('agent', 'a1')
+      connection.buf(AGENT, 'hola', 1, true, 'e1', { cols: 120, rows: 40, owner: 'other' })
+      await expect(first).resolves.toEqual({ data: 'hola', seq: 1, size: { cols: 120, rows: 40, owner: 'other' } })
+      const other = bridge.getBuffer('proc', 'srv')
+      connection.buf(PROC, 'log', 1, true)
+      await expect(other).resolves.toEqual({ data: 'log', seq: 1 })
+    })
+
+    it('la foto de un stream que ya se sigue lleva el último tamaño que llegó por evento', async () => {
+      const { connection, bridge } = setup()
+      const first = bridge.getBuffer('agent', 'a1')
+      connection.buf(AGENT, 'hola', 1, true, 'e1', { cols: 120, rows: 40, owner: 'none' })
+      await first
+      connection.event(HOST_EVENT.agentSize, { id: 'a1', cols: 90, rows: 30, owner: 'you' })
+      // De una terminal que no se sigue, o con otra forma: no cuenta.
+      connection.event(HOST_EVENT.agentSize, { id: 'otro', cols: 10, rows: 10, owner: 'you' })
+      connection.event(HOST_EVENT.agentSize, { id: 'a1', cols: 'mucho', rows: 30 })
+      connection.answer = () => ({ ok: true, value: { data: 'hola y más', seq: 2 } })
+      await expect(bridge.getBuffer('agent', 'a1')).resolves.toEqual({
+        data: 'hola y más',
+        seq: 2,
+        size: { cols: 90, rows: 30, owner: 'you' }
+      })
+    })
+
+    it('un buf que nadie pidió manda antes su tamaño a la ventana y después su salida', async () => {
+      const { connection, emit, bridge } = setup(undefined, true)
+      const first = bridge.getBuffer('agent', 'a1')
+      connection.buf(AGENT, 'hola', 1, true, 'e1', { cols: 120, rows: 40, owner: 'you' })
+      await first
+      // Al volver la conexión, otro visor había marcado el tamaño mientras.
+      connection.buf(AGENT, ' y más', 2, false, 'e1', { cols: 80, rows: 24, owner: 'other' })
+      expect(emit.mock.calls).toEqual([
+        [HOST_EVENT.agentSize, { id: 'a1', cols: 80, rows: 24, owner: 'other' }],
+        [HOST_EVENT.agentData, { id: 'a1', data: ' y más', seq: 2 }]
+      ])
+    })
+
+    it('soltar la terminal olvida su tamaño', async () => {
+      const { connection, bridge } = setup()
+      const first = bridge.getBuffer('agent', 'a1')
+      connection.buf(AGENT, 'hola', 1, true, 'e1', { cols: 120, rows: 40, owner: 'you' })
+      await first
+      bridge.release('agent', 'a1')
+      const again = bridge.getBuffer('agent', 'a1')
+      connection.buf(AGENT, 'hola', 1, true)
+      await expect(again).resolves.toEqual({ data: 'hola', seq: 1 })
     })
   })
 })

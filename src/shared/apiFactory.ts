@@ -106,6 +106,7 @@ export function createMachineApi(machineId: string, transport: MachineTransport)
       write: (agentId, data) => send(HOST_SEND.agentWrite, agentId, data),
       resize: (agentId, cols, rows) => send(HOST_SEND.agentResize, agentId, cols, rows),
       onData: (listener) => on(HOST_EVENT.agentData, listener),
+      onSize: (listener) => on(HOST_EVENT.agentSize, listener),
       onUpdate: (listener) => on(HOST_EVENT.agentUpdate, listener),
       onAlert: (listener) => on(HOST_EVENT.agentAlert, listener),
       peekSubagent: (agentId, subagentId) => invoke(HOST_INVOKE.agentSubagentPeek, agentId, subagentId),
@@ -162,7 +163,8 @@ export function createMachineApi(machineId: string, transport: MachineTransport)
       getBuffer: (procId) => invoke(HOST_INVOKE.procBuffer, procId),
       write: (procId, data) => send(HOST_SEND.procWrite, procId, data),
       resize: (procId, cols, rows) => send(HOST_SEND.procResize, procId, cols, rows),
-      onData: (listener) => on(HOST_EVENT.procData, listener)
+      onData: (listener) => on(HOST_EVENT.procData, listener),
+      onSize: (listener) => on(HOST_EVENT.procSize, listener)
     },
     devices: {
       list: () => invoke(HOST_INVOKE.devicesList),
@@ -173,6 +175,12 @@ export function createMachineApi(machineId: string, transport: MachineTransport)
       get: () => invoke(HOST_INVOKE.healthGet),
       watch: () => invoke(HOST_INVOKE.healthWatch),
       onSample: (listener) => on(HOST_EVENT.machineHealth, listener)
+    },
+    availability: {
+      get: () => invoke(HOST_INVOKE.availabilityGet),
+      applyOffice: (plan) => invoke(HOST_INVOKE.powerApply, plan),
+      restore: (plan) => invoke(HOST_INVOKE.powerRestore, plan),
+      onChange: (listener) => on(HOST_EVENT.machineAvailability, listener)
     }
   }
 }

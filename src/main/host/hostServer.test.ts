@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
 import { CAP_CONFIG_LEVELS, PROTOCOL } from '@shared/protocol'
 import type { BufferMessage } from '@shared/protocol'
-import type { AgentDataEvent, AgentInfo, HostInfo, SpacesState } from '@shared/types'
+import type { AgentDataEvent, AgentInfo, HostInfo, SpacesState, TerminalSizeEvent } from '@shared/types'
 import { DEV_BUILD_ID } from '../buildInfo'
 import { checkHostLock, HOST_CONFIG_FILE, readHostLock, readLocalToken, writeHostLock } from './hostLock'
 import {
@@ -266,7 +266,16 @@ describe('hostServer: terminales', () => {
     const c = await raw(server)
     await c.hello(await token())
     c.send({ t: 'sub', streams: [{ kind: 'agent', id, afterSeq: 1 }] })
-    expect(await c.next('buf')).toEqual({ t: 'buf', kind: 'agent', id, data: 'dos tres ', seq: 3, epoch: expect.any(String), reset: false })
+    expect(await c.next('buf')).toEqual({
+      t: 'buf',
+      kind: 'agent',
+      id,
+      data: 'dos tres ',
+      seq: 3,
+      epoch: expect.any(String),
+      reset: false,
+      size: { cols: 80, rows: 24, owner: 'none' }
+    })
 
     const fresh = await raw(server)
     await fresh.hello(await token())
@@ -331,6 +340,47 @@ describe('hostServer: terminales', () => {
     const buf = await c.next('buf')
     expect(buf).toMatchObject({ seq, reset: true })
     expect(buf.data).toBe(big.slice(-2 * 1024 * 1024))
+  })
+
+  it('tamaño del PTY: lo marca el último que redimensiona; cada visor suscrito sabe si es suyo, de otro o de nadie', async () => {
+    const server = await start()
+    const { id } = await launch()
+    const sizes = (c: RawClient): TerminalSizeEvent[] => c.events<TerminalSizeEvent>(HOST_EVENT.agentSize)
+    const subscribe = async (c: RawClient): Promise<BufferMessage> => {
+      const from = c.messages.length
+      c.send({ t: 'sub', streams: [{ kind: 'agent', id }] })
+      return c.next('buf', from)
+    }
+    const a = await viewer(server)
+    const b = await viewer(server)
+    const outsider = await viewer(server) // sin suscribirse: no recibe tamaños
+    expect((await subscribe(a)).size).toEqual({ cols: 80, rows: 24, owner: 'none' })
+    await subscribe(b)
+
+    a.send({ t: 'send', ch: HOST_SEND.agentResize, args: [id, 100, 30] })
+    await vi.waitFor(() => expect(sizes(b)).toHaveLength(1))
+    expect(sizes(a)).toEqual([{ id, cols: 100, rows: 30, owner: 'you' }])
+    expect(sizes(b)).toEqual([{ id, cols: 100, rows: 30, owner: 'other' }])
+
+    // Otro tamaño desde B: ahora es suyo. Al suscribirse, la foto ya lo trae.
+    b.send({ t: 'send', ch: HOST_SEND.agentResize, args: [id, 70, 20] })
+    await vi.waitFor(() => expect(sizes(a)).toHaveLength(2))
+    expect(sizes(a)[1]).toEqual({ id, cols: 70, rows: 20, owner: 'other' })
+    expect(sizes(b)[1]).toEqual({ id, cols: 70, rows: 20, owner: 'you' })
+    expect((await subscribe(a)).size).toEqual({ cols: 70, rows: 20, owner: 'other' })
+    expect((await subscribe(b)).size).toEqual({ cols: 70, rows: 20, owner: 'you' })
+
+    // Un tamaño no válido no cambia nada.
+    a.send({ t: 'send', ch: HOST_SEND.agentResize, args: [id, 0, 20] })
+    await a.invoke(HOST_INVOKE.hostSettingsGet, [])
+    expect(sizes(a)).toHaveLength(2)
+
+    // Si se va el dueño, el tamaño se queda pero ya no es de nadie (sin avisar).
+    b.socket.destroy()
+    await vi.waitFor(() => expect(server.server.viewerCount).toBe(2))
+    expect((await subscribe(a)).size).toEqual({ cols: 70, rows: 20, owner: 'none' })
+    expect(sizes(a)).toHaveLength(2)
+    expect(sizes(outsider)).toEqual([])
   })
 
   it('un proceso auxiliar que no existe da un buffer vacío', async () => {

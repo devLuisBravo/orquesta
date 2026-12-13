@@ -85,6 +85,13 @@ describe('parseProbeLine', () => {
     expect(single.net).toBeNull()
   })
 
+  it('corriente o batería (`pwr`): sin batería no hay carga; sin el campo, null', () => {
+    expect(sample('{"t":1,"pwr":[0,0.31,2]}').power).toEqual({ ac: false, battery: 31 })
+    expect(sample('{"t":1,"pwr":[1,1,128]}').power).toEqual({ ac: true, battery: null })
+    expect(sample('{"t":1,"pwr":[255,2.5,255]}').power).toEqual({ ac: null, battery: null })
+    expect(sample('{"t":1}').power).toBeNull()
+  })
+
   it('lo que no es una muestra: null', () => {
     expect(parseProbeLine('')).toBeNull()
     expect(parseProbeLine('Get-Sample : algo')).toBeNull()

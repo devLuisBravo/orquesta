@@ -2,7 +2,7 @@
 // PowerShell de larga vida (`healthProbe.ps1`), el CSV de `nvidia-smi` y los tiempos de CPU de Node. Todo puro: sin
 // procesos ni reloj (lo que depende del tiempo recibe las dos muestras).
 
-import type { DiskHealth, GpuHealth, NetAdapterHealth, NetLinkKind } from '@shared/health'
+import type { DiskHealth, GpuHealth, NetAdapterHealth, NetLinkKind, PowerHealth } from '@shared/health'
 
 // ── Muestra del PowerShell ────────────────────────────────────────────────────────────────────────────────────
 
@@ -60,6 +60,20 @@ export interface ProbeSample {
   engines: Record<string, number> | null
   engineMs: number | null
   disks: ProbeDisk[] | null
+  /** Corriente o batería; null si no se pudo leer. */
+  power: PowerHealth | null
+}
+
+/** `pwr` del PowerShell: [estado de la línea, carga de 0 a 1, estado de la batería]. */
+export function parsePowerRow(value: unknown): PowerHealth | null {
+  if (!Array.isArray(value)) return null
+  const line = finite(value[0])
+  const charge = finite(value[1])
+  const status = finite(value[2])
+  // 128: sin batería; 255: no se sabe.
+  const noBattery = status !== null && status !== 255 && (status & 128) !== 0
+  const battery = !noBattery && charge !== null && charge >= 0 && charge <= 1 ? Math.round(charge * 100) : null
+  return { ac: line === 1 ? true : line === 0 ? false : null, battery }
 }
 
 function finite(value: unknown): number | null {
@@ -164,7 +178,8 @@ export function parseProbeLine(line: string): ProbeSample | null {
       const free = finite(row[4])
       if (!root || total === null || free === null) return null
       return { root, label: str(row[1]), format: str(row[2]), total, free }
-    })
+    }),
+    power: parsePowerRow(r['pwr'])
   }
 }
 

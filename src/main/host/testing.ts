@@ -17,6 +17,7 @@ import type { PtyExitEvent, PtyProcess, PtySpawnOptions } from '../pty/ptyFactor
 import { createHost } from './createHost'
 import type { Host, HostOptions } from './createHost'
 import type { GithubClient } from './github'
+import { nullAvailabilitySource } from './availability/availabilitySource'
 import type { HealthSource } from './health/systemHealth'
 
 /** PTY falso: sale al segundo Ctrl+C (la salida limpia de AgentManager). */
@@ -156,6 +157,8 @@ export function createTestHost(base: string, overrides: Partial<HostOptions> = {
       createGithub: () => fakeGithubClient(),
       // Sin PowerShell ni `nvidia-smi`: una salud fija.
       createHealthSource: () => fakeHealthSource(),
+      // Nunca `powercfg` ni el registro de eventos reales: sin disponibilidad.
+      createAvailabilitySource: () => nullAvailabilitySource(),
       ...systemOverrides
     },
     ...rest

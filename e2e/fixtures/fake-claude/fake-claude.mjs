@@ -275,8 +275,34 @@ rl.on('line', (line) => {
   console.log(`eco: ${text}`)
   process.stdout.write('> ')
   const command = /^fake:(\w+)\s*(.*)$/.exec(text.trim())
-  if (command) void fakeCommand(command[1], command[2])
+  if (command?.[1] === 'size') printSize()
+  else if (command) void fakeCommand(command[1], command[2])
 })
+
+/**
+ * `fake:size`: el tamaño del PTY ahora mismo. Lo anota en el registro (`{ size: { cols, rows } }`) y pinta una raya
+ * que ocupa justo esas columnas, como el recuadro del prompt de Claude Code: en una terminal más estrecha que el PTY
+ * se parte en dos líneas.
+ */
+function printSize() {
+  const [cols, rows] = process.stdout.isTTY ? windowSize() : [0, 0]
+  log({ size: { cols, rows } })
+  console.log(`size: ${cols}x${rows}`)
+  if (cols > 0) console.log('─'.repeat(cols))
+  process.stdout.write('> ')
+}
+
+/**
+ * El tamaño de la consola, leído ahora. `getWindowSize()` devuelve el de la última señal de cambio de tamaño, y en
+ * Windows Node solo la recibe con la entrada en modo raw (Claude Code la usa; este falso lee por líneas).
+ */
+function windowSize() {
+  const fresh = []
+  if (typeof process.stdout._handle?.getWindowSize === 'function' && !process.stdout._handle.getWindowSize(fresh)) {
+    return fresh
+  }
+  return process.stdout.getWindowSize()
+}
 rl.on('close', () => process.exit(0))
 // Mantiene el proceso vivo aunque stdin no emita nada.
 setInterval(() => {}, 1 << 30)

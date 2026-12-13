@@ -22,8 +22,10 @@ import {
   type HealthTone
 } from '@renderer/lib/health'
 import { placePeek, type PeekSide } from '@renderer/lib/peek'
+import { useMachineAvailability } from '@renderer/state/availabilityStore'
 import { useHealthWatch, useMachineHealth } from '@renderer/state/healthStore'
 import { Tooltip } from '../ui/Tooltip'
+import { AvailabilityStrip } from './AvailabilitySection'
 
 /**
  * Color propio de cada métrica (`--hm-*`) en cada tema, con contraste de sobra sobre el panel: CPU azul, GPU verde, RAM
@@ -287,8 +289,8 @@ interface HealthCardProps {
 
 /**
  * Tarjeta de la salud de una máquina al pasar el ratón por su icono: cuatro anillos (CPU, GPU, RAM y disco) con la
- * temperatura debajo y, en una línea, la red con su mini gráfica; debajo, las alertas. Mientras está abierta, las
- * muestras son rápidas. Montarla solo mientras está abierta.
+ * temperatura debajo y, en una línea, la red con su mini gráfica; debajo, las alertas y, si la hay, la disponibilidad
+ * (`AvailabilityStrip`). Mientras está abierta, las muestras son rápidas. Montarla solo mientras está abierta.
  */
 export function HealthCard({
   machine,
@@ -302,6 +304,7 @@ export function HealthCard({
 }: HealthCardProps): React.JSX.Element {
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
   const history = useMachineHealth(machine.machineId)?.history ?? []
+  const availability = useMachineAvailability(machine.machineId)
   useHealthWatch(machine.machineId, true)
 
   useLayoutEffect(() => {
@@ -369,6 +372,7 @@ export function HealthCard({
           ))}
         </ul>
       )}
+      {availability && <AvailabilityStrip availability={availability} />}
     </div>,
     document.body
   )

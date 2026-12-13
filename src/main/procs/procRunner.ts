@@ -2,7 +2,7 @@
 // con `seq` creciente, buffer de repetición y escritura/redimensión desde su terminal.
 // El buffer y el `seq` de un id se conservan entre arranques (el renderer descarta por `seq`).
 
-import type { BufferDelta, ProcBufferSnapshot, ProcDataEvent } from '@shared/types'
+import type { BufferDelta, ProcBufferSnapshot, ProcDataEvent, PtySize, TerminalSizeEvent } from '@shared/types'
 import type { PtyFactory, PtyProcess } from '../pty/ptyFactory'
 import { ReplayBuffer } from '../pty/replayBuffer'
 
@@ -16,6 +16,8 @@ export const DEFAULT_PROC_OPTIONS: ProcRunnerOptions = { batchMs: 10, bufferMaxC
 export interface ProcRunnerDeps {
   ptyFactory: PtyFactory
   emitData(event: ProcDataEvent): void
+  /** Como `AgentManagerDeps.emitSize`: al arrancar y en cada `resize` aplicado, tras emitir lo pendiente. */
+  emitSize?(event: TerminalSizeEvent): void
   options?: Partial<ProcRunnerOptions>
 }
 
@@ -37,6 +39,8 @@ export interface ProcHandlers {
 
 interface ProcEntry {
   pty: PtyProcess | null
+  /** Tamaño del PTY: el del arranque y después el del último `resize` aplicado. */
+  size: PtySize | null
   handlers: ProcHandlers | null
   /** Salida ya emitida (con su `seq`). */
   buffer: ReplayBuffer
@@ -61,6 +65,7 @@ export class ProcRunner {
     if (!e) {
       e = {
         pty: null,
+        size: null,
         handlers: null,
         buffer: new ReplayBuffer(this.opts.bufferMaxChars),
         pending: '',
@@ -76,7 +81,9 @@ export class ProcRunner {
     entry.exited = new Promise<void>((r) => (resolveExited = r))
     entry.resolveExited = resolveExited
     entry.pty = pty
+    entry.size = { cols: spawn.cols, rows: spawn.rows }
     entry.handlers = handlers
+    this.deps.emitSize?.({ id, cols: spawn.cols, rows: spawn.rows })
     pty.onData((data) => this.onData(id, entry, pty, data))
     pty.onExit(({ exitCode }) => this.onExit(id, entry, pty, exitCode))
     return pty
@@ -95,13 +102,25 @@ export class ProcRunner {
   }
 
   resize(id: string, cols: number, rows: number): void {
-    const pty = this.procs.get(id)?.pty
-    if (!pty) return
+    const e = this.procs.get(id)
+    const pty = e?.pty
+    if (!e || !pty) return
+    // Lo pendiente se dibujó con el tamaño anterior: sale antes que el aviso del nuevo.
+    this.flush(id, e)
     try {
       pty.resize(cols, rows)
     } catch (error) {
       console.warn(`[procs] resize falló para ${id}:`, error)
+      return
     }
+    e.size = { cols, rows }
+    this.deps.emitSize?.({ id, cols, rows })
+  }
+
+  /** Tamaño del PTY de un proceso en marcha; null si no lo está. */
+  size(id: string): PtySize | null {
+    const e = this.procs.get(id)
+    return e?.pty && e.size ? { ...e.size } : null
   }
 
   /**

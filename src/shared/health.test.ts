@@ -158,6 +158,13 @@ describe('parseMachineHealth', () => {
     })
   })
 
+  it('corriente o batería: solo si viene, y lo que no se entiende en null', () => {
+    const base = { at: 5, cpu: {}, net: {}, alerts: [] }
+    expect(parseMachineHealth(base)).not.toHaveProperty('power')
+    expect(parseMachineHealth({ ...base, power: { ac: false, battery: 31 } })?.power).toEqual({ ac: false, battery: 31 })
+    expect(parseMachineHealth({ ...base, power: { ac: 'sí', battery: 140 } })?.power).toEqual({ ac: null, battery: null })
+  })
+
   it('parseHealthSnapshot: sin muestra todavía y con puntos', () => {
     expect(parseHealthSnapshot({ current: null, history: [{ at: 1, cpu: 5 }, { cpu: 3 }] })).toEqual({
       current: null,

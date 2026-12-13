@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ProcDataEvent, SetupTaskInfo } from '@shared/types'
+import type { ProcDataEvent, SetupTaskInfo, TerminalSizeEvent } from '@shared/types'
 import type { PtyExitEvent, PtyProcess, PtySpawnOptions } from '../pty/ptyFactory'
 import { ProcRunner } from './procRunner'
 import { NO_CLAUDE_FOR_LOGIN, NO_COMMAND_FOR_TASK, SetupManager, setupCommand } from './setupTasks'
@@ -41,16 +41,21 @@ class FakePty implements PtyProcess {
 function runner(bufferMaxChars = 100) {
   const ptys: FakePty[] = []
   const data: ProcDataEvent[] = []
+  const events: (ProcDataEvent | TerminalSizeEvent)[] = []
   const procs = new ProcRunner({
     ptyFactory: (o) => {
       const p = new FakePty(o)
       ptys.push(p)
       return p
     },
-    emitData: (e) => data.push(e),
+    emitData: (e) => {
+      data.push(e)
+      events.push(e)
+    },
+    emitSize: (e) => events.push(e),
     options: { bufferMaxChars }
   })
-  return { procs, ptys, data }
+  return { procs, ptys, data, events }
 }
 
 const SPAWN = { file: 'x', args: [], cwd: '/', env: {}, cols: 80, rows: 24 }
@@ -100,6 +105,34 @@ describe('ProcRunner', () => {
     vi.advanceTimersByTime(10)
     expect(data[data.length - 1]).toEqual({ id: ID, data: 'otra', seq: 4 })
     expect(procs.getBuffer('otro-id')).toEqual({ data: '', seq: 0 })
+  })
+
+  it('tamaño del PTY: el del arranque y el de cada resize aplicado, después de lo pendiente; sin PTY, ninguno', () => {
+    const { procs, ptys, events } = runner()
+    procs.start(ID, SPAWN, { onExit: () => undefined })
+    expect(procs.size(ID)).toEqual({ cols: 80, rows: 24 })
+    const pty = ptys[0] as FakePty
+    pty.emit('antes')
+    procs.resize(ID, 100, 30)
+    expect(events).toEqual([
+      { id: ID, cols: 80, rows: 24 },
+      { id: ID, data: 'antes', seq: 1 },
+      { id: ID, cols: 100, rows: 30 }
+    ])
+    expect(procs.size(ID)).toEqual({ cols: 100, rows: 30 })
+
+    pty.resize = () => {
+      throw new Error('ya cerrado')
+    }
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    procs.resize(ID, 50, 10)
+    warned.mockRestore()
+    expect(procs.size(ID)).toEqual({ cols: 100, rows: 30 })
+    expect(events).toHaveLength(3)
+
+    pty.exit(0)
+    expect(procs.size(ID)).toBeNull()
+    expect(procs.size('otro-id')).toBeNull()
   })
 
   it('getBuffer con afterSeq: solo lo que falta, o todo con reset si ya no está', () => {

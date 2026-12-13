@@ -55,10 +55,13 @@ export const SEND_SCOPES: Record<HostSendChannel, HostScope> = every(HOST_SEND, 
  */
 export const EVENT_SCOPES: Record<HostEventChannel, HostScope> = {
   [HOST_EVENT.agentData]: 'full',
+  // Como su salida: solo a quien sigue esa terminal.
+  [HOST_EVENT.agentSize]: 'full',
   [HOST_EVENT.agentUpdate]: 'view',
   [HOST_EVENT.agentAlert]: 'view',
   [HOST_EVENT.rateLimits]: 'view',
   [HOST_EVENT.procData]: 'full',
+  [HOST_EVENT.procSize]: 'full',
   [HOST_EVENT.serverUpdate]: 'full',
   [HOST_EVENT.serverRemoved]: 'full',
   [HOST_EVENT.setupUpdate]: 'full',
@@ -77,7 +80,9 @@ export const EVENT_SCOPES: Record<HostEventChannel, HostScope> = {
   [HOST_EVENT.githubChanged]: 'full',
   [HOST_EVENT.githubDevice]: 'full',
   // Salud de la máquina (CPU, GPU, discos, red): datos de la máquina, como sus cuentas y servidores.
-  [HOST_EVENT.machineHealth]: 'full'
+  [HOST_EVENT.machineHealth]: 'full',
+  // Disponibilidad (energía, arranques, esperas): igual que la salud.
+  [HOST_EVENT.machineAvailability]: 'full'
 }
 
 /** Ámbito de un evento; uno desconocido, el más exigente. */

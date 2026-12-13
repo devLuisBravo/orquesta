@@ -17,6 +17,10 @@
 // - `sub`: primero lo que falta desde `afterSeq` (`buf`) y después los eventos en vivo. Todo es síncrono en este
 //   proceso, así que entre la foto y el registro no se cuela nada: sin huecos ni duplicados. Si un evento no sigue
 //   al último `seq` mandado (el agente volvió a empezar), se manda `resync` en vez de un hueco.
+// - Tamaño de los PTYs (`agent:size`, `proc:size` y el `size` de `buf`): solo a quien sigue esa terminal, con quién
+//   lo marcó visto desde cada conexión (`sizeOwners.ts`). Lo marca la conexión cuyo `send` (`agent:resize` /
+//   `proc:resize`) hizo que el anfitrión lo emitiera: `send` es síncrono, así que se sabe quién es. Emitido fuera de
+//   un `send` (el PTY arrancó), no es de nadie. Al cerrarse una conexión deja de ser dueña, sin avisar.
 // - Contrapresión: si la cola de escritura de un visor pasa de 4 MB, se le cortan los streams y se le manda
 //   `resync` (volverá a suscribirse con su último `seq`). Los demás eventos siguen; con 64 MB, se le cierra.
 // - `ping` cada 15 s; sin noticias del visor en 30 s, se le cierra. El fallo de una conexión no toca a las demás.
@@ -39,7 +43,15 @@ import type {
   StreamRef,
   SubscribeMessage
 } from '@shared/protocol'
-import type { AgentDataEvent, BufferDelta, MachineIconChoice, MachineIconId, Platform } from '@shared/types'
+import type {
+  AgentDataEvent,
+  BufferDelta,
+  MachineIconChoice,
+  MachineIconId,
+  Platform,
+  TerminalSize,
+  TerminalSizeEvent
+} from '@shared/types'
 import { BUILD_ID } from '../buildInfo'
 import { CLIENT_FRAME_MAX_BYTES, encodeFrame, FrameDecoder, FrameError, HOST_FRAME_MAX_BYTES } from '../net/framing'
 import { platformName } from './createHost'
@@ -59,6 +71,7 @@ import { listenExclusive, localEndpoint } from './localEndpoint'
 import { invokeIdOf, parseClientMessage } from './protocolSchemas'
 import { eventScope, INVOKE_SCOPES, scopeAllows, strictestScope } from './scope'
 import type { HostScope } from './scope'
+import { SizeOwners } from './sizeOwners'
 import { isAllowedBindAddress, normalizeIp } from './tailscale'
 
 /** Lo que el servidor usa del anfitrión (`createHost`). */
@@ -222,6 +235,20 @@ const STREAM_EVENTS: Partial<Record<HostEventChannel, StreamKind>> = {
   [HOST_EVENT.procData]: 'proc'
 }
 
+/** Tamaño del PTY de una terminal: como su salida, solo a quien la sigue. */
+const SIZE_EVENTS: Partial<Record<HostEventChannel, StreamKind>> = {
+  [HOST_EVENT.agentSize]: 'agent',
+  [HOST_EVENT.procSize]: 'proc'
+}
+
+/** Un `agent:size` / `proc:size` del anfitrión con la forma esperada; null si no. */
+function sizeEventOf(payload: unknown): TerminalSizeEvent | null {
+  if (typeof payload !== 'object' || payload === null) return null
+  const { id, cols, rows } = payload as Record<string, unknown>
+  if (typeof id !== 'string' || typeof cols !== 'number' || typeof rows !== 'number') return null
+  return { id, cols, rows }
+}
+
 /** Ámbito necesario para seguir una terminal: el más exigente entre el de su evento y el de pedir su buffer. */
 const STREAM_SCOPES: Record<StreamKind, HostScope> = {
   agent: strictestScope(eventScope(HOST_EVENT.agentData), INVOKE_SCOPES[HOST_INVOKE.agentBuffer]),
@@ -294,6 +321,10 @@ export class HostServer {
   /** Cambios de la escucha TCP, de uno en uno. */
   private tcpQueue: Promise<unknown> = Promise.resolve()
   private originRejects = { lastLogAt: 0, unlogged: 0 }
+  /** Quién marcó el tamaño de cada terminal. */
+  private readonly sizeOwners = new SizeOwners<Connection>()
+  /** La conexión cuyo `send` se está atendiendo (null fuera de `send`). */
+  private sender: Connection | null = null
 
   constructor(private readonly options: HostServerOptions) {
     this.timings = { ...DEFAULT_HOST_SERVER_TIMINGS, ...options.timings }
@@ -522,7 +553,13 @@ export class HostServer {
         void this.invoke(conn, conn.scope, message)
         return
       case 'send':
-        this.options.host.send(message.ch, message.args, conn.scope)
+        // Lo que emita el anfitrión mientras (`agent:size` tras un `resize`) es de esta conexión.
+        this.sender = conn
+        try {
+          this.options.host.send(message.ch, message.args, conn.scope)
+        } finally {
+          this.sender = null
+        }
         return
       case 'sub':
         this.subscribe(conn, conn.scope, message)
@@ -667,7 +704,9 @@ export class HostServer {
         console.error(`[host] No se pudo leer el buffer de ${key}:`, error)
         continue
       }
-      if (!this.write(conn, { t: 'buf', kind: stream.kind, id: stream.id, ...delta })) continue
+      const { size: ptySize, ...rest } = delta
+      const size: TerminalSize | undefined = ptySize && { ...ptySize, owner: this.sizeOwners.ownerFor(key, conn) }
+      if (!this.write(conn, { t: 'buf', kind: stream.kind, id: stream.id, ...rest, ...(size ? { size } : {}) })) continue
       conn.streams.set(key, { kind: stream.kind, id: stream.id, seq: delta.seq })
     }
   }
@@ -678,6 +717,11 @@ export class HostServer {
     const kind = STREAM_EVENTS[channel]
     if (kind) {
       this.publishStream(kind, channel, payload as AgentDataEvent)
+      return
+    }
+    const sizeKind = SIZE_EVENTS[channel]
+    if (sizeKind) {
+      this.publishSize(sizeKind, channel, payload)
       return
     }
     const required = eventScope(channel)
@@ -709,6 +753,22 @@ export class HostServer {
       const frame = frames.get(conn.compress)
       if (!frame) return
       if (this.writeFrame(conn, frame)) stream.seq = event.seq
+    }
+  }
+
+  /**
+   * Tamaño del PTY de una terminal a quien la sigue, con quién lo marcó visto desde cada conexión. Si lo emitió el
+   * `send` de una conexión (su `resize`), esa pasa a ser la dueña; si no (el PTY arrancó), no lo es nadie.
+   */
+  private publishSize(kind: StreamKind, channel: HostEventChannel, payload: unknown): void {
+    const event = sizeEventOf(payload)
+    if (!event) return
+    const key = streamKey({ kind, id: event.id })
+    if (!this.sender) this.sizeOwners.clear(key)
+    else if (!this.sender.closed) this.sizeOwners.claim(key, this.sender)
+    for (const conn of this.connections) {
+      if (conn.closed || !conn.scope || !conn.streams.has(key) || !scopeAllows(conn.scope, STREAM_SCOPES[kind])) continue
+      this.write(conn, { t: 'ev', ch: channel, p: { ...event, owner: this.sizeOwners.ownerFor(key, conn) } })
     }
   }
 
@@ -783,6 +843,7 @@ export class HostServer {
     if (conn.closed) return
     conn.closed = true
     conn.streams.clear()
+    this.sizeOwners.release(conn)
     this.clearHelloTimer(conn)
     this.countViewers()
   }

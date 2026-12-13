@@ -227,7 +227,8 @@ export function createSystemHealth(options: SystemHealthOptions): HealthSource {
       gpus: windows ? buildGpus(sample, gpuUsage, nvidia) : [],
       memory: memory.total > 0 ? { used: Math.max(0, memory.total - memory.free), total: memory.total } : null,
       disks,
-      net: { ...net, latencyMs: currentLatency(watching) }
+      net: { ...net, latencyMs: currentLatency(watching) },
+      ...(sample?.power ? { power: sample.power } : {})
     }
   }
 

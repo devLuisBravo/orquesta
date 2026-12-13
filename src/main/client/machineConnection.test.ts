@@ -268,7 +268,9 @@ describe('MachineConnection', () => {
     c.subscribe({ kind: 'agent', id })
     c.start()
     await vi.waitFor(() => expect(screen).toBe('hola '))
-    expect(buffers).toEqual([{ t: 'buf', kind: 'agent', id, data: 'hola ', seq: 1, epoch: expect.any(String), reset: true }])
+    // Con el tamaño del PTY, que nadie ha marcado todavía.
+    const size = { cols: 80, rows: 24, owner: 'none' }
+    expect(buffers).toEqual([{ t: 'buf', kind: 'agent', id, data: 'hola ', seq: 1, epoch: expect.any(String), reset: true, size }])
     await agentOutput(th, pty, id, 'mundo')
     await vi.waitFor(() => expect(c.lastSeq({ kind: 'agent', id })).toBe(2))
 
@@ -281,7 +283,16 @@ describe('MachineConnection', () => {
     server = await start()
     await vi.waitFor(() => expect(c.status).toBe('online'))
     await vi.waitFor(() => expect(screen).toBe('hola mundo mientras y pendiente'))
-    expect(buffers[1]).toEqual({ t: 'buf', kind: 'agent', id, data: ' mientras y pendiente', seq: 4, epoch: buffers[0]?.epoch, reset: false })
+    expect(buffers[1]).toEqual({
+      t: 'buf',
+      kind: 'agent',
+      id,
+      data: ' mientras y pendiente',
+      seq: 4,
+      epoch: buffers[0]?.epoch,
+      reset: false,
+      size
+    })
 
     await agentOutput(th, pty, id, ' y después')
     await vi.waitFor(() => expect(screen).toBe('hola mundo mientras y pendiente y después'))

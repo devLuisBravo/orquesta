@@ -214,8 +214,10 @@ describe('createHost', () => {
     expect(extra.filter((c) => c === HOST_EVENT.agentData)).toHaveLength(th.of(HOST_EVENT.agentData).length)
 
     pty.emit(' tres')
-    expect(th.host.streamBuffer('agent', id, 1)).toEqual({ data: 'dos tres', seq: 3, epoch: expect.any(String), reset: false })
-    expect(th.host.streamBuffer('agent', id)).toEqual({ data: 'uno dos tres', seq: 3, epoch: expect.any(String), reset: true })
+    // Con el tamaño del PTY (el del lanzamiento).
+    const size = { cols: 80, rows: 24 }
+    expect(th.host.streamBuffer('agent', id, 1)).toEqual({ data: 'dos tres', seq: 3, epoch: expect.any(String), reset: false, size })
+    expect(th.host.streamBuffer('agent', id)).toEqual({ data: 'uno dos tres', seq: 3, epoch: expect.any(String), reset: true, size })
     const { epoch } = th.host.streamBuffer('agent', id)
     expect(th.host.streamBuffer('agent', id, 1, epoch)).toMatchObject({ data: 'dos tres', reset: false })
     expect(th.host.streamBuffer('agent', id, 1, 'otro')).toMatchObject({ data: 'uno dos tres', reset: true })

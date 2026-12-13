@@ -36,6 +36,7 @@ import { createLocalHost } from './localHost'
 import type { LocalHost } from './localHost'
 import type { MachineConnection, MachineStatus } from './machineConnection'
 import { TerminalBridge } from './terminalBridge'
+import type { TerminalChannel } from './terminalBridge'
 
 /** Lo que el router usa de la conexión de una máquina. */
 export type RoutedConnection = Pick<
@@ -224,7 +225,7 @@ export interface MachineRouterOptions {
   createTerminals?(connection: RoutedConnection, emit: TerminalEmit): Pick<TerminalBridge, 'getBuffer' | 'release' | 'dispose'>
 }
 
-type TerminalEmit = (channel: typeof HOST_EVENT.agentData | typeof HOST_EVENT.procData, payload: unknown) => void
+type TerminalEmit = (channel: TerminalChannel, payload: unknown) => void
 
 interface Entry {
   machine: RoutedMachine

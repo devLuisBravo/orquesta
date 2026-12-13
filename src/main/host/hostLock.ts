@@ -15,6 +15,8 @@
 // - `icon` de `host.json`: el icono que eligió el dueño de la máquina (un id de `MACHINE_ICONS`). Sin la clave, el de
 //   su tipo; uno que no se conoce (de una versión más nueva) cuenta como ninguno, pero no se toca hasta que se elija
 //   otro o se restablezca.
+// - `powerBackup` de `host.json`: `{ at, scheme, ac }`, los valores con corriente de antes del perfil de energía
+//   «oficina» (`availability/powerActions.ts`), para «Restaurar». Sin la clave, no hay copia.
 //
 // El exclusivo de verdad es el bind del endpoint (`localEndpoint.ts`): el lock solo informa.
 
@@ -24,6 +26,8 @@ import { connect } from 'node:net'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { POWER_SETTING_IDS, POWER_VALUE_MAX } from '@shared/availability'
+import type { PowerSettingId } from '@shared/availability'
 import { isMachineIconId, MACHINE_ICON_INVALID_MESSAGE, parseMachineIcon } from '@shared/machineIcons'
 import { DEFAULT_LISTEN_PORT, MACHINE_NAME_MAX } from '@shared/types'
 import type { HostAutostart, ListenConfig, ListenPatch, MachineIconChoice, MachineIconId } from '@shared/types'
@@ -384,6 +388,57 @@ async function writeMachineName(userDataDir: string, machineId: string, name: st
     `${JSON.stringify({ ...data, machineId: id, name }, null, 2)}\n`
   )
   return { machineId: id, name }
+}
+
+// ── Copia de la energía de antes del perfil «oficina» (`powerBackup` de `host.json`) ──────────────────────────
+
+/** Valores con corriente de antes del perfil oficina, por ajuste (`@shared/availability`), y de qué plan. */
+export interface PowerBackup {
+  /** Cuándo se guardó (epoch ms). */
+  at: number
+  /** GUID del plan de energía al que se aplicó. */
+  scheme: string
+  ac: Partial<Record<PowerSettingId, number>>
+}
+
+const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** `powerBackup` tal como esté; null si falta o no se entiende (un valor que no vale se descarta). */
+export function parsePowerBackup(value: unknown): PowerBackup | null {
+  if (!isRecord(value)) return null
+  const at = value['at']
+  const scheme = value['scheme']
+  const ac = isRecord(value['ac']) ? value['ac'] : null
+  if (typeof at !== 'number' || !Number.isFinite(at) || typeof scheme !== 'string' || !GUID_PATTERN.test(scheme) || !ac) {
+    return null
+  }
+  const values: Partial<Record<PowerSettingId, number>> = {}
+  for (const id of POWER_SETTING_IDS) {
+    const v = ac[id]
+    if (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= POWER_VALUE_MAX) values[id] = v
+  }
+  return Object.keys(values).length > 0 ? { at, scheme: scheme.toLowerCase(), ac: values } : null
+}
+
+/** La copia de `host.json`; null si no hay o no se entiende. */
+export async function readPowerBackup(userDataDir: string): Promise<PowerBackup | null> {
+  return parsePowerBackup((await readHostConfig(userDataDir))?.['powerBackup'])
+}
+
+/**
+ * Guarda (o, con null, quita) la copia en `host.json` (atómico, en la misma cola que lo demás). El resto de
+ * `host.json`, también lo desconocido, se queda como estaba.
+ */
+export function updatePowerBackup(userDataDir: string, backup: PowerBackup | null): Promise<void> {
+  return serializeConfigWrite(async () => {
+    const data = await readHostConfig(userDataDir)
+    if (data === null) throw new Error(`${HOST_CONFIG_FILE} no se entiende; no se guarda la copia de la energía.`)
+    if (backup === null && !Object.hasOwn(data, 'powerBackup')) return
+    const { powerBackup: _previous, ...rest } = data
+    const next = backup === null ? rest : { ...data, powerBackup: backup }
+    await fs.mkdir(userDataDir, { recursive: true })
+    await writeFileAtomic(join(userDataDir, HOST_CONFIG_FILE), `${JSON.stringify(next, null, 2)}\n`)
+  })
 }
 
 // ── Icono de la máquina (`icon` de `host.json`, «Este equipo») ────────────────────────────────────────────────

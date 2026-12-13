@@ -42,6 +42,7 @@ import type {
   ProjectConfigOverview
 } from './config'
 import type { GithubDeviceEvent, GithubStatus, GithubStatusOptions, GithubTasks } from './github'
+import type { MachineAvailability, PowerChange } from './availability'
 import type { HealthSnapshot, MachineHealth } from './health'
 import type {
   AccountCreateResult,
@@ -96,6 +97,7 @@ import type {
   SpacesState,
   SubagentPeek,
   TailscaleLoginResult,
+  TerminalSizeEvent,
   TailscaleResult,
   UpdateCheckResult,
   UpdateOpenKind,
@@ -283,7 +285,17 @@ export const HOST_INVOKE = {
    * Muestras rápidas de la salud durante un rato (`HEALTH_WATCH_LEASE_MS`): la interfaz lo renueva mientras la tarjeta
    * o el detalle de esa máquina están abiertos.
    */
-  healthWatch: 'health:watch'
+  healthWatch: 'health:watch',
+  /**
+   * Disponibilidad de esta máquina (`@shared/availability`): si vuelve sola tras reiniciar, la energía, los arranques y
+   * las esperas. null si no la tiene (no es Windows) o aún no se leyó (llega por `machine:availability`). Un anfitrión
+   * antiguo responde «Canal desconocido»: la interfaz no enseña la sección.
+   */
+  availabilityGet: 'availability:get',
+  /** Aplica el perfil de energía «oficina» (solo con corriente) con el plan que se enseñó (antes → después). */
+  powerApply: 'power:apply',
+  /** Vuelve a los valores de energía de antes del perfil «oficina», con el plan que se enseñó. */
+  powerRestore: 'power:restore'
 } as const
 
 /**
@@ -452,6 +464,13 @@ export const SEND = { ...HOST_SEND } as const
 /** Eventos del anfitrión (`webContents.send` / `ipcRenderer.on`). */
 export const HOST_EVENT = {
   agentData: 'agent:data',
+  /**
+   * El PTY de un agente cambió de tamaño o lo volvió a marcar un visor (`TerminalSizeEvent`), con quién lo marcó visto
+   * desde cada conexión: el servidor del anfitrión solo lo manda a quien sigue esa terminal. Lo marca el último visor
+   * que el usuario usó (como `window-size latest` de tmux); los demás ponen su xterm en ese tamaño. Aditivo: un
+   * anfitrión anterior no lo manda y cada visor sigue ajustándolo a su contenedor.
+   */
+  agentSize: 'agent:size',
   /** Cualquier cambio de estado, actividad, pid, rama, tokens, contexto o registro de un agente. */
   agentUpdate: 'agent:update',
   /**
@@ -462,6 +481,8 @@ export const HOST_EVENT = {
   rateLimits: 'rate-limits',
   /** Salida de un proceso auxiliar (servidor o tarea de bienvenida). */
   procData: 'proc:data',
+  /** Como `agent:size`, del PTY de un proceso auxiliar. */
+  procSize: 'proc:size',
   serverUpdate: 'server:update',
   /** Un servidor se borró de la configuración. */
   serverRemoved: 'server:removed',
@@ -491,7 +512,9 @@ export const HOST_EVENT = {
    * con alguno conectado y cada pocos segundos mientras alguno la mira (`health:watch`). Un anfitrión antiguo no lo
    * manda.
    */
-  machineHealth: 'machine:health'
+  machineHealth: 'machine:health',
+  /** La disponibilidad de esta máquina, a todos sus visores, cuando cambia (se lee cada 15 min con alguno conectado). */
+  machineAvailability: 'machine:availability'
 } as const
 
 /** Eventos del visor: los emite el main de la ventana. */
@@ -635,6 +658,9 @@ export interface HostInvokeContract {
   [HOST_INVOKE.githubTasks]: { args: []; result: GithubTasks }
   [HOST_INVOKE.healthGet]: { args: []; result: HealthSnapshot }
   [HOST_INVOKE.healthWatch]: { args: []; result: void }
+  [HOST_INVOKE.availabilityGet]: { args: []; result: MachineAvailability | null }
+  [HOST_INVOKE.powerApply]: { args: [plan: PowerChange[]]; result: MachineAvailability | null }
+  [HOST_INVOKE.powerRestore]: { args: [plan: PowerChange[]]; result: MachineAvailability | null }
 }
 
 /** Argumentos y resultado de cada canal del anfitrión de ámbito `local`. */
@@ -713,10 +739,12 @@ export type SendContract = HostSendContract
 
 export interface HostEventContract {
   [HOST_EVENT.agentData]: AgentDataEvent
+  [HOST_EVENT.agentSize]: TerminalSizeEvent
   [HOST_EVENT.agentUpdate]: AgentInfo
   [HOST_EVENT.agentAlert]: AgentAlert
   [HOST_EVENT.rateLimits]: RateLimits
   [HOST_EVENT.procData]: ProcDataEvent
+  [HOST_EVENT.procSize]: TerminalSizeEvent
   [HOST_EVENT.serverUpdate]: DevServerInfo
   [HOST_EVENT.serverRemoved]: string
   [HOST_EVENT.setupUpdate]: SetupTaskInfo
@@ -730,6 +758,7 @@ export interface HostEventContract {
   [HOST_EVENT.githubChanged]: GithubStatus
   [HOST_EVENT.githubDevice]: GithubDeviceEvent
   [HOST_EVENT.machineHealth]: MachineHealth
+  [HOST_EVENT.machineAvailability]: MachineAvailability
 }
 
 export interface ClientEventContract {
@@ -862,6 +891,8 @@ export interface OrquestaApi {
     resize(agentId: string, cols: number, rows: number): void
     /** Devuelve la función para darse de baja. */
     onData(listener: (event: AgentDataEvent) => void): () => void
+    /** Tamaño del PTY de un agente y quién lo marcó (`agent:size`). */
+    onSize(listener: (event: TerminalSizeEvent) => void): () => void
     onUpdate(listener: (info: AgentInfo) => void): () => void
     onAlert(listener: (alert: AgentAlert) => void): () => void
     /** Petición de main (clic en una notificación) para activar un agente, de cualquier máquina. */
@@ -909,6 +940,7 @@ export interface OrquestaApi {
     write(procId: string, data: string): void
     resize(procId: string, cols: number, rows: number): void
     onData(listener: (event: ProcDataEvent) => void): () => void
+    onSize(listener: (event: TerminalSizeEvent) => void): () => void
   }
   clipboard: {
     readText(): Promise<string>
@@ -1048,5 +1080,12 @@ export interface MachineApi {
     /** Muestras rápidas durante un rato; se renueva llamando otra vez. */
     watch(): Promise<void>
     onSample(listener: (health: MachineHealth) => void): () => void
+  }
+  /** Disponibilidad de esa máquina y su perfil de energía. Un anfitrión antiguo no la tiene: `get` lanza. */
+  availability: {
+    get(): Promise<MachineAvailability | null>
+    applyOffice(plan: PowerChange[]): Promise<MachineAvailability | null>
+    restore(plan: PowerChange[]): Promise<MachineAvailability | null>
+    onChange(listener: (availability: MachineAvailability) => void): () => void
   }
 }

@@ -1121,6 +1121,33 @@ export interface AgentDataEvent {
 export interface AgentBufferSnapshot {
   data: string
   seq: number
+  /** Tamaño del PTY en ese momento, visto desde este visor. Sin él (un anfitrión anterior), no se sabe. */
+  size?: TerminalSize
+}
+
+/**
+ * Quién marcó el tamaño del PTY de una terminal, visto desde un visor: `you`, este visor (su conexión); `other`,
+ * otro visor; `none`, nadie que siga conectado (o el anfitrión no lo sabe).
+ */
+export type TerminalSizeOwner = 'you' | 'other' | 'none'
+
+/** Columnas y filas del PTY de una terminal. */
+export interface PtySize {
+  cols: number
+  rows: number
+}
+
+/** Tamaño del PTY de una terminal y quién lo marcó. Sin `owner`, `none`. */
+export interface TerminalSize extends PtySize {
+  owner?: TerminalSizeOwner
+}
+
+/**
+ * `agent:size` / `proc:size`: el PTY de esa terminal cambió de tamaño (o lo volvió a marcar algún visor). El
+ * anfitrión lo emite sin `owner`; su servidor se lo pone a cada conexión.
+ */
+export interface TerminalSizeEvent extends TerminalSize {
+  id: string
 }
 
 /** Salida de un proceso auxiliar (servidor o tarea de bienvenida): mismo formato que la de un agente. */
@@ -1141,6 +1168,8 @@ export interface BufferDelta {
    * buffer o el `seq` volvió atrás o el `epoch` no es el del buffer). Hay que limpiar la terminal antes de escribirlo.
    */
   reset: boolean
+  /** Tamaño actual del PTY (lo añade el anfitrión al suscribir; sin PTY, no va). */
+  size?: PtySize
 }
 
 // ── Fase 3: servidor de desarrollo ──────────────────────────────────────────────────────────────

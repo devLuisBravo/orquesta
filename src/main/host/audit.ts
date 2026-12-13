@@ -1,5 +1,6 @@
 // Registro de seguridad del anfitrión: `<userData>/logs/audit.log`, un objeto JSON por línea con su fecha (`at`, ISO
-// en UTC). Recoge el emparejamiento y los rechazos de la escucha remota:
+// en UTC). Recoge el emparejamiento, los rechazos de la escucha remota y los cambios de la energía del sistema (el perfil
+// «oficina»):
 // - código creado o anulado (por el usuario, por otro nuevo, por fallos o caducado);
 // - intento de emparejar fallido (origen y motivo; nunca el código);
 // - emparejado (dispositivo y origen) y revocado;
@@ -59,6 +60,13 @@ export type AuditEvent =
     }
   | { event: 'device-revoked'; deviceId: string; deviceName: string }
   | { event: 'auth-rejected'; origin: string }
+  | {
+      /** Perfil de energía «oficina» aplicado o restaurado (`availability/powerActions.ts`), desde cualquier visor. */
+      event: 'power-profile'
+      action: 'apply' | 'restore'
+      /** Por ajuste, «antes→después» (con corriente): `{ display: '1800→0' }`. */
+      changes: Record<string, string>
+    }
 
 export type AuditEventName = AuditEvent['event']
 
@@ -74,7 +82,8 @@ const FIELDS: { [E in AuditEvent as E['event']]: ReadonlyArray<Exclude<keyof E, 
   'pair-failed': ['origin', 'reason'],
   paired: ['deviceId', 'deviceName', 'kind', 'scope', 'origin', 'replaced', 'tailscale'],
   'device-revoked': ['deviceId', 'deviceName'],
-  'auth-rejected': ['origin']
+  'auth-rejected': ['origin'],
+  'power-profile': ['action', 'changes']
 }
 
 /** Eventos que puede provocar cualquiera desde la red: con límite de líneas por origen. */

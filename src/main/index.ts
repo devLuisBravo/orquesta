@@ -22,6 +22,7 @@ import { join } from 'node:path'
 import { app, BrowserWindow, dialog, nativeTheme, safeStorage, session, shell } from 'electron'
 import type { MessageBoxOptions } from 'electron'
 import treeKill from 'tree-kill'
+import { parseMachineAvailability } from '@shared/availability'
 import { parseMachineHealth } from '@shared/health'
 import { CLIENT_EVENT, HOST_EVENT, HOST_INVOKE, LOCAL_MACHINE_ARG, MACHINE_IPC } from '@shared/ipc'
 import type { EventContract } from '@shared/ipc'
@@ -29,6 +30,7 @@ import type { AgentAlert, AgentInfo, AppTheme, Platform } from '@shared/types'
 import { BUILD_ID } from './buildInfo'
 import { AgentDirectory } from './client/agentDirectory'
 import { alertMachine } from './client/alertText'
+import { AvailabilityAlertWatch, availabilityNotificationText } from './client/availabilityAlerts'
 import { HealthAlertWatch, healthNotificationText } from './client/healthAlerts'
 import { runHostOnly } from './client/autostart'
 import { createAutostart } from './client/autostartElectron'
@@ -163,8 +165,32 @@ function notifyHealth(machineId: string, payload: unknown): void {
       const { title, body } = healthNotificationText(alert, machine.name)
       notifier.system(title, body)
     }
+    // Corriente o batería: solo de las otras máquinas (quien está delante ya lo ve).
+    if (!machine.isLocal) {
+      for (const notice of availabilityAlerts.updatePower(machineId, health.power)) {
+        const { title, body } = availabilityNotificationText(notice, machine.name)
+        notifier.system(title, body)
+      }
+    }
   } catch (error) {
     console.error('[notify] No se pudo mostrar la alerta de salud:', error)
+  }
+}
+
+const availabilityAlerts = new AvailabilityAlertWatch()
+
+/** Disponibilidad de otra máquina conectada: avisa si se reinició y volvió o si hay un reinicio pendiente. */
+function notifyAvailability(machineId: string, payload: unknown): void {
+  try {
+    const availability = parseMachineAvailability(payload)
+    const machine = router.list().find((m) => m.machineId === machineId)
+    if (!availability || !machine || machine.status !== 'online' || machine.isLocal) return
+    for (const notice of availabilityAlerts.updateAvailability(machineId, availability)) {
+      const { title, body } = availabilityNotificationText(notice, machine.name)
+      notifier.system(title, body)
+    }
+  } catch (error) {
+    console.error('[notify] No se pudo mostrar el aviso de disponibilidad:', error)
   }
 }
 
@@ -173,12 +199,24 @@ router.onEvent((machineId, channel, payload) => {
   if (channel === HOST_EVENT.agentUpdate) directoryOf(machineId).update(payload as AgentInfo)
   else if (channel === HOST_EVENT.agentAlert) void notifyAlert(machineId, payload as AgentAlert)
   else if (channel === HOST_EVENT.machineHealth) notifyHealth(machineId, payload)
+  else if (channel === HOST_EVENT.machineAvailability) notifyAvailability(machineId, payload)
 })
 
 // Tras cada `welcome`, la lista de agentes de esa máquina para el texto de las notificaciones.
 router.onStatus((machineId, status) => {
   if (status === 'online') void directoryOf(machineId).seed()
+  if (status === 'online') void seedAvailability(machineId)
 })
+
+/**
+ * Lo último de la disponibilidad de otra máquina al conectar, para tener con qué comparar: así un reinicio se avisa al
+ * volver a conectar. Un anfitrión antiguo no lo tiene («Canal desconocido»): nada.
+ */
+async function seedAvailability(machineId: string): Promise<void> {
+  if (router.list().find((m) => m.machineId === machineId)?.isLocal !== false) return
+  const result = await router.invoke(machineId, HOST_INVOKE.availabilityGet, []).catch(() => null)
+  if (result?.ok && result.value) notifyAvailability(machineId, result.value)
+}
 
 async function askRestart(prompt: RestartPrompt): Promise<RestartChoice> {
   const text = restartPromptText(prompt)

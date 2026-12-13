@@ -16,12 +16,16 @@
 //    Cada buffer de terminal tiene un `epoch` (lo manda `buf`). El mismo id puede tener después un buffer nuevo con
 //    el `seq` otra vez desde 1 (agente quitado y reanudado, anfitrión reiniciado), así que el visor devuelve en `sub`
 //    el `epoch` junto al `afterSeq`; si no coincide, el anfitrión manda el buffer entero con `reset`.
+//    Tamaño del PTY (aditivo): `buf` lleva `size` (columnas, filas y quién lo marcó, visto desde esa conexión) y, a
+//    quien sigue esa terminal, `agent:size` / `proc:size` cada vez que un visor lo cambia. Lo marca la conexión que
+//    mandó el último `agent:resize` / `proc:resize` (como `window-size latest` de tmux). Un visor anterior lo ignora;
+//    uno nuevo con un anfitrión anterior no recibe nada y sigue ajustando el PTY a su contenedor.
 // 4. `ping`/`pong` en los dos sentidos; el anfitrión manda `ping` cada 15 s y corta a los 30 s sin noticias.
 //
 // Cambios futuros: solo aditivos (los campos desconocidos se ignoran) o subiendo `PROTOCOL`, con `caps` para lo
 // opcional.
 
-import type { Platform } from './types'
+import type { Platform, TerminalSize } from './types'
 
 /** Versión del protocolo que habla esta versión de Orquesta. */
 export const PROTOCOL = 1
@@ -205,6 +209,8 @@ export interface BufferMessage extends StreamRef {
   epoch: string
   /** true: `data` es el buffer entero; hay que limpiar la terminal antes de escribirlo. */
   reset: boolean
+  /** Tamaño del PTY y quién lo marcó, visto desde esta conexión. Aditivo: un anfitrión anterior no lo manda. */
+  size?: TerminalSize
 }
 
 /** El anfitrión dejó de mandar ese stream (cliente lento o `seq` fuera de orden): volver a suscribirse. */
@@ -226,4 +232,19 @@ export type HostMessage =
 /** Clave de un stream (`agent:<id>` / `proc:<id>`). */
 export function streamKey(stream: StreamRef): string {
   return `${stream.kind}:${stream.id}`
+}
+
+/** Lo más grande que se acepta como columnas o filas de un PTY (el mismo tope que `agent:resize`). */
+export const TERMINAL_SIZE_MAX = 1000
+
+function isTerminalDimension(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= TERMINAL_SIZE_MAX
+}
+
+/** El tamaño de un `buf` o de un `agent:size` / `proc:size` si tiene la forma esperada (sin `owner`, `none`). */
+export function terminalSizeOf(value: unknown): TerminalSize | null {
+  if (typeof value !== 'object' || value === null) return null
+  const { cols, rows, owner } = value as Record<string, unknown>
+  if (!isTerminalDimension(cols) || !isTerminalDimension(rows)) return null
+  return { cols, rows, owner: owner === 'you' || owner === 'other' ? owner : 'none' }
 }

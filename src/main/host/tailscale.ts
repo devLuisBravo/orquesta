@@ -16,6 +16,7 @@ import { execFile as nodeExecFile, spawn as nodeSpawn } from 'node:child_process
 import { existsSync } from 'node:fs'
 import { BlockList, isIP } from 'node:net'
 import { posix } from 'node:path'
+import type { TailscaleAvailability } from '@shared/availability'
 import type {
   TailscaleBackendState,
   TailscaleLoginResult,
@@ -313,6 +314,33 @@ export interface TailscaleClient {
    * marcha). Si ya hay uno en marcha, espera a ese. Nunca lanza.
    */
   login(): Promise<TailscaleLoginResult>
+  /**
+   * Lo que importa para que vuelva sola tras reiniciar (`@shared/availability`): modo desatendido (`ForceDaemon` de
+   * `tailscale debug prefs`, que ya viene sin claves) y caducidad de la clave del nodo (`Self.KeyExpiry` de `status`;
+   * sin el campo y en marcha, no caduca). null si la CLI no está. Nunca lanza. Opcional: los clientes falsos de los
+   * tests no lo tienen.
+   */
+  availability?(): Promise<TailscaleAvailability | null>
+}
+
+/** `ForceDaemon` de la salida de `tailscale debug prefs`; null si no está. Solo se mira ese campo. */
+export function parseForceDaemon(prefsText: string): boolean | null {
+  const match = /"ForceDaemon"\s*:\s*(true|false)/.exec(prefsText)
+  return match ? match[1] === 'true' : null
+}
+
+/** Caducidad de la clave del nodo en `tailscale status --json`. */
+export function parseKeyExpiry(json: unknown): Pick<TailscaleAvailability, 'keyExpiry' | 'keyExpiryDisabled'> {
+  const r = rec(json)
+  const self = rec(r?.Self)
+  if (!r || !self) return { keyExpiry: null, keyExpiryDisabled: null }
+  const raw = str(self.KeyExpiry)
+  if (raw) {
+    const at = Date.parse(raw)
+    return Number.isFinite(at) ? { keyExpiry: at, keyExpiryDisabled: false } : { keyExpiry: null, keyExpiryDisabled: null }
+  }
+  // Sin el campo: no caduca (se desactivó en la consola). Solo se sabe con la sesión en marcha.
+  return { keyExpiry: null, keyExpiryDisabled: str(r.BackendState) === 'Running' ? true : null }
 }
 
 /** La página de inicio de sesión (o de aprobación) que imprime `tailscale up`. */
@@ -356,7 +384,7 @@ export function createTailscale(opts: TailscaleOptions = {}): TailscaleClient {
   const findCli = (): string | null =>
     opts.cliPath ?? findTailscaleCli({ env: opts.env, platform: opts.platform, exists: opts.exists })
 
-  const run = async (cli: string, args: string[]): Promise<unknown> => {
+  const runText = async (cli: string, args: string[]): Promise<string> => {
     const script = isNodeScript(cli)
     const { stdout } = await execFile(script ? (opts.nodePath ?? process.execPath) : cli, script ? [cli, ...args] : args, {
       timeout,
@@ -364,7 +392,11 @@ export function createTailscale(opts: TailscaleOptions = {}): TailscaleClient {
       maxBuffer: MAX_BUFFER,
       env: script ? { ...(opts.env ?? process.env), ELECTRON_RUN_AS_NODE: '1' } : opts.env
     })
-    const text = stdout.trim()
+    return stdout
+  }
+
+  const run = async (cli: string, args: string[]): Promise<unknown> => {
+    const text = (await runText(cli, args)).trim()
     const start = text.indexOf('{')
     return JSON.parse(start > 0 ? text.slice(start) : text)
   }
@@ -507,6 +539,17 @@ export function createTailscale(opts: TailscaleOptions = {}): TailscaleClient {
       } catch {
         return null
       }
+    },
+    async availability() {
+      const cli = findCli()
+      if (!cli) return null
+      // Solo se busca `ForceDaemon`: la salida no se guarda ni se anota.
+      const unattended = await runText(cli, ['debug', 'prefs']).then(parseForceDaemon, () => null)
+      const expiry = await run(cli, ['status', '--json']).then(parseKeyExpiry, () => ({
+        keyExpiry: null,
+        keyExpiryDisabled: null
+      }))
+      return { unattended, ...expiry }
     }
   }
 }

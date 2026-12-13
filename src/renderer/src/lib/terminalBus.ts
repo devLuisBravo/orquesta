@@ -1,25 +1,26 @@
 // Terminales de agentes y procesos auxiliares de cualquier máquina. Cada terminal se identifica por la clave de lo
 // que pinta (`machineId|id`, ver `machineKey`); un id sin máquina es de la de esta ventana (las terminales de la
 // bienvenida y del asistente de cuentas).
-import type { AgentBufferSnapshot, AgentDataEvent } from '@shared/types'
+import type { AgentBufferSnapshot, AgentDataEvent, TerminalSizeEvent } from '@shared/types'
 import { localMachineId, machineApi } from './api'
 import { machineKey, parseMachineKey } from './machineKey'
 
 type DataListener = (event: AgentDataEvent) => void
+type SizeListener = (event: TerminalSizeEvent) => void
 
 /** La máquina y el id de lo que pinta una terminal. */
 function sourceParts(key: string): { machineId: string; id: string } {
   return parseMachineKey(key) ?? { machineId: localMachineId(), id: key }
 }
 
-/** Reparte una única suscripción por máquina (`agents.onData` o `procs.onData`) por clave. */
-class DataBus {
-  private readonly listeners = new Map<string, Set<DataListener>>()
+/** Reparte una única suscripción por máquina (`agents.onData`, `procs.onSize`…) por clave. */
+class TerminalBus<E extends { id: string }> {
+  private readonly listeners = new Map<string, Set<(event: E) => void>>()
   private readonly connected = new Set<string>()
 
-  constructor(private readonly connect: (machineId: string, listener: DataListener) => void) {}
+  constructor(private readonly connect: (machineId: string, listener: (event: E) => void) => void) {}
 
-  subscribe(machineId: string, id: string, listener: DataListener): () => void {
+  subscribe(machineId: string, id: string, listener: (event: E) => void): () => void {
     if (!this.connected.has(machineId)) {
       this.connected.add(machineId)
       this.connect(machineId, (event) => {
@@ -44,11 +45,17 @@ class DataBus {
   }
 }
 
-const agentBus = new DataBus((machineId, listener) => {
+const agentBus = new TerminalBus<AgentDataEvent>((machineId, listener) => {
   machineApi(machineId).agents.onData(listener)
 })
-const procBus = new DataBus((machineId, listener) => {
+const procBus = new TerminalBus<AgentDataEvent>((machineId, listener) => {
   machineApi(machineId).procs.onData(listener)
+})
+const agentSizeBus = new TerminalBus<TerminalSizeEvent>((machineId, listener) => {
+  machineApi(machineId).agents.onSize(listener)
+})
+const procSizeBus = new TerminalBus<TerminalSizeEvent>((machineId, listener) => {
+  machineApi(machineId).procs.onSize(listener)
 })
 
 export type TerminalSourceKind = 'agent' | 'proc'
@@ -63,6 +70,8 @@ export interface TerminalSource {
   resize(cols: number, rows: number): void
   /** Devuelve la baja. */
   subscribe(listener: DataListener): () => void
+  /** Tamaño del PTY y quién lo marcó (`agent:size` / `proc:size`). Devuelve la baja. */
+  subscribeSize(listener: SizeListener): () => void
 }
 
 /** Recibe la clave del agente. */
@@ -87,7 +96,8 @@ export function terminalSource(kind: TerminalSourceKind, key: string): TerminalS
         agentInputListener?.(machineKey(machineId, id), data)
       },
       resize: (cols, rows) => api.agents.resize(id, cols, rows),
-      subscribe: (listener) => agentBus.subscribe(machineId, id, listener)
+      subscribe: (listener) => agentBus.subscribe(machineId, id, listener),
+      subscribeSize: (listener) => agentSizeBus.subscribe(machineId, id, listener)
     }
   }
   return {
@@ -96,7 +106,8 @@ export function terminalSource(kind: TerminalSourceKind, key: string): TerminalS
     getBuffer: () => api.procs.getBuffer(id),
     write: (data) => api.procs.write(id, data),
     resize: (cols, rows) => api.procs.resize(id, cols, rows),
-    subscribe: (listener) => procBus.subscribe(machineId, id, listener)
+    subscribe: (listener) => procBus.subscribe(machineId, id, listener),
+    subscribeSize: (listener) => procSizeBus.subscribe(machineId, id, listener)
   }
 }
 

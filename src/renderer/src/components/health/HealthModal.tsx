@@ -25,9 +25,11 @@ import {
   sparkPath,
   type HealthTone
 } from '@renderer/lib/health'
+import { useMachineAvailability } from '@renderer/state/availabilityStore'
 import { useHealthWatch, useMachineHealth } from '@renderer/state/healthStore'
 import { buttonClass, Modal, modalBody } from '../dialogs/Modal'
 import { Tooltip } from '../ui/Tooltip'
+import { AvailabilityDetails } from './AvailabilitySection'
 import {
   CHART_GAP_MS,
   Figure,
@@ -373,11 +375,12 @@ function Details({ health }: { health: MachineHealth }): React.JSX.Element {
 
 /**
  * Detalle de la salud de una máquina (clic en su icono): las alertas, cuatro anillos grandes (CPU, GPU, RAM y disco),
- * las gráficas de los últimos 10 minutos de CPU, RAM y red y, al final y en pequeño, cada GPU, cada disco y el
- * adaptador de red. Mientras está abierto, las muestras son rápidas.
+ * las gráficas de los últimos 10 minutos de CPU, RAM y red, en pequeño cada GPU, cada disco y el adaptador de red y, al
+ * final, la disponibilidad (`AvailabilityDetails`). Mientras está abierto, las muestras son rápidas.
  */
 export function HealthModal({ machine, onClose }: { machine: MachineInfo; onClose(): void }): React.JSX.Element | null {
   const state = useMachineHealth(machine.machineId)
+  const availability = useMachineAvailability(machine.machineId)
   useHealthWatch(machine.machineId, true)
   if (!state) return null
   const { current, history } = state
@@ -415,6 +418,7 @@ export function HealthModal({ machine, onClose }: { machine: MachineInfo; onClos
         </section>
         <Charts current={current} history={history} />
         <Details health={current} />
+        {availability && <AvailabilityDetails machine={machine} availability={availability} />}
       </div>
       <div className="flex shrink-0 justify-end border-t border-line px-4 py-3">
         <button type="button" className={buttonClass.ghost} onClick={onClose} autoFocus>

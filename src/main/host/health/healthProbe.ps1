@@ -9,10 +9,15 @@
 # virtual: 1, 0 o -1 si no se sabe, y su descripción), `gmem` (por adaptador: memoria dedicada y compartida en uso), `gpus` (adaptadores
 # de DirectX: luid, nombre, fabricante y memoria dedicada), `disks` (unidad, etiqueta, formato, total y libre) y, desde
 # la segunda, `eng` (tiempo ocupado de cada motor de GPU desde la anterior, en unidades de 100 ns) y `engMs` (el tiempo
-# transcurrido). Si algo falla, `error`.
+# transcurrido), y `pwr` (corriente o batería: estado de la línea, 0 batería, 1 corriente y 255 no se sabe; la carga de
+# 0 a 1, y el estado de la batería, con 128 sin batería). Si algo falla, `error`.
 
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+
+# `SystemInformation.PowerStatus` (GetSystemPowerStatus) sin compilar nada.
+$script:hasForms = $false
+try { Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop; $script:hasForms = $true } catch {}
 
 $script:categories = @{}
 $script:missing = @{}
@@ -153,6 +158,13 @@ function Get-Sample {
     } catch {}
   }
   $s.disks = $disks
+
+  if ($script:hasForms) {
+    try {
+      $ps = [System.Windows.Forms.SystemInformation]::PowerStatus
+      $s.pwr = @([int]$ps.PowerLineStatus, [double]$ps.BatteryLifePercent, [int]$ps.BatteryChargeStatus)
+    } catch {}
+  }
   return $s
 }
 

@@ -20,6 +20,10 @@
 //   el buffer entero (con `reset`).
 // - Un `buf` con `reset` de un stream que ese anfitrión ya no tiene (vacío y sin `epoch`: se reinició y el agente
 //   no sigue) no va a la ventana: la terminal se queda con lo último que pintó.
+// - Tamaño del PTY de cada terminal seguida: el último que llegó (en el `size` de un `buf` o en `agent:size` /
+//   `proc:size`, que el router ya reenvía a la ventana) va con cada foto (`size` de `AgentBufferSnapshot`). Con un
+//   `buf` que nadie pidió, primero va a la ventana su tamaño (como evento de tamaño) y después su salida: así la
+//   terminal se pone en ese tamaño antes de pintarla.
 // - `release` deja de seguir un stream (agente quitado de la sesión o servidor borrado). Sin evento del anfitrión
 //   para «agente quitado», el resto se queda suscrito mientras viva la ventana: un stream de un agente terminado no
 //   manda nada, y hasta ahora la ventana ya recibía la salida de todos los agentes.
@@ -28,9 +32,9 @@
 
 import { HOST_EVENT, HOST_INVOKE } from '@shared/ipc'
 import type { HostEventContract, IpcResult } from '@shared/ipc'
-import { streamKey } from '@shared/protocol'
+import { streamKey, terminalSizeOf } from '@shared/protocol'
 import type { BufferMessage, StreamKind, StreamRef } from '@shared/protocol'
-import type { AgentBufferSnapshot } from '@shared/types'
+import type { AgentBufferSnapshot, TerminalSize } from '@shared/types'
 import type { MachineConnection, MachineStatus } from './machineConnection'
 
 export const TERMINAL_BUFFER_TIMEOUT_MS = 15_000
@@ -38,16 +42,24 @@ export const TERMINAL_OFFLINE_MESSAGE = 'Sin conexión con el anfitrión de este
 export const TERMINAL_TIMEOUT_MESSAGE = 'El anfitrión no mandó la salida de la terminal a tiempo.'
 
 /** Lo que el puente usa de la conexión con el anfitrión. */
-export type TerminalConnection = Pick<MachineConnection, 'subscribe' | 'unsubscribe' | 'onBuffer' | 'onStatus' | 'status'> & {
+export type TerminalConnection = Pick<
+  MachineConnection,
+  'subscribe' | 'unsubscribe' | 'onBuffer' | 'onEvent' | 'onStatus' | 'status'
+> & {
   invoke(channel: string, args: readonly unknown[]): Promise<IpcResult<unknown>>
 }
 
-type DataChannel = typeof HOST_EVENT.agentData | typeof HOST_EVENT.procData
+/** Lo que el puente manda a la ventana por su cuenta: salida y tamaño de terminales. */
+export type TerminalChannel =
+  | typeof HOST_EVENT.agentData
+  | typeof HOST_EVENT.procData
+  | typeof HOST_EVENT.agentSize
+  | typeof HOST_EVENT.procSize
 
 export interface TerminalBridgeOptions {
   connection: TerminalConnection
-  /** A la ventana: un `buf` que nadie pidió, como evento de datos. */
-  emit(channel: DataChannel, payload: HostEventContract[DataChannel]): void
+  /** A la ventana: un `buf` que nadie pidió, como evento de tamaño (si lo trae) y de datos. */
+  emit(channel: TerminalChannel, payload: HostEventContract[TerminalChannel]): void
   timeoutMs?: number
   /** Mantener las suscripciones si se cae la conexión (una remota: la ventana no se recarga al volver). */
   keepOnDisconnect?: boolean
@@ -58,9 +70,19 @@ interface Pending {
   timer: NodeJS.Timeout
 }
 
-const DATA_CHANNEL: Record<StreamKind, DataChannel> = {
+const DATA_CHANNEL: Record<StreamKind, TerminalChannel> = {
   agent: HOST_EVENT.agentData,
   proc: HOST_EVENT.procData
+}
+
+const SIZE_CHANNEL: Record<StreamKind, TerminalChannel> = {
+  agent: HOST_EVENT.agentSize,
+  proc: HOST_EVENT.procSize
+}
+
+const SIZE_EVENT_KIND: Partial<Record<string, StreamKind>> = {
+  [HOST_EVENT.agentSize]: 'agent',
+  [HOST_EVENT.procSize]: 'proc'
 }
 
 const BUFFER_CHANNEL: Record<StreamKind, string> = {
@@ -71,6 +93,8 @@ const BUFFER_CHANNEL: Record<StreamKind, string> = {
 export class TerminalBridge {
   private readonly pending = new Map<string, Pending>()
   private readonly subscribed = new Map<string, StreamRef>()
+  /** Último tamaño conocido del PTY de cada terminal seguida. */
+  private readonly sizes = new Map<string, TerminalSize>()
   private readonly timeoutMs: number
   private readonly disposers: (() => void)[]
   /** Peticiones de streams ya seguidos que esperan a que la remota conecte (se cancelan al soltar el puente). */
@@ -80,6 +104,7 @@ export class TerminalBridge {
     this.timeoutMs = options.timeoutMs ?? TERMINAL_BUFFER_TIMEOUT_MS
     this.disposers = [
       options.connection.onBuffer((buf) => this.onBuffer(buf)),
+      options.connection.onEvent((channel, payload) => this.onEvent(channel, payload)),
       options.connection.onStatus((status) => this.onStatus(status))
     ]
   }
@@ -126,7 +151,13 @@ export class TerminalBridge {
     if (!value || typeof value.data !== 'string' || typeof value.seq !== 'number') {
       throw new Error(TERMINAL_TIMEOUT_MESSAGE)
     }
-    return { data: value.data, seq: value.seq }
+    return this.withSize(streamKey({ kind, id }), { data: value.data, seq: value.seq })
+  }
+
+  /** La foto con el último tamaño conocido de esa terminal, si se sabe. */
+  private withSize(key: string, snapshot: AgentBufferSnapshot): AgentBufferSnapshot {
+    const size = this.sizes.get(key)
+    return size ? { ...snapshot, size: { ...size } } : snapshot
   }
 
   /** Espera a que la conexión (conectando) quede en línea; falla si se cae, no llega a tiempo o se suelta el puente. */
@@ -160,6 +191,7 @@ export class TerminalBridge {
     const stream: StreamRef = { kind, id }
     const key = streamKey(stream)
     this.fail(key, new Error(TERMINAL_OFFLINE_MESSAGE))
+    this.sizes.delete(key)
     if (!this.subscribed.delete(key)) return
     this.options.connection.unsubscribe(stream)
   }
@@ -177,13 +209,15 @@ export class TerminalBridge {
 
   private onBuffer(buf: BufferMessage): void {
     const key = streamKey(buf)
+    const size = buf.size ? terminalSizeOf(buf.size) : null
+    if (size) this.sizes.set(key, size)
     const pending = this.pending.get(key)
     // Lo que se pidió es siempre un buffer entero (`sub` sin `afterSeq`): un `buf` sin `reset` que llegue mientras
     // es la respuesta a una suscripción anterior y se trata como salida normal.
     if (pending && buf.reset) {
       clearTimeout(pending.timer)
       this.pending.delete(key)
-      const snapshot: AgentBufferSnapshot = { data: buf.data, seq: buf.seq }
+      const snapshot = this.withSize(key, { data: buf.data, seq: buf.seq })
       for (const waiter of pending.waiters) waiter.resolve(snapshot)
       return
     }
@@ -191,11 +225,24 @@ export class TerminalBridge {
     const channel = DATA_CHANNEL[buf.kind]
     // Ese anfitrión ya no tiene el stream (se reinició y el agente no sigue): se queda lo último que se pintó.
     if (buf.reset && buf.epoch === '' && buf.data === '') return
+    // Primero el tamaño (al volver puede haberlo marcado otro visor), para pintar la salida ya con él.
+    if (size) this.options.emit(SIZE_CHANNEL[buf.kind], { id: buf.id, ...size })
     if (buf.reset) {
       this.options.emit(channel, { id: buf.id, data: buf.data, seq: buf.seq, reset: true })
       return
     }
     if (buf.data !== '') this.options.emit(channel, { id: buf.id, data: buf.data, seq: buf.seq })
+  }
+
+  /** Un `agent:size` / `proc:size` (el router ya lo reenvía a la ventana): se guarda para las fotos siguientes. */
+  private onEvent(channel: string, payload: unknown): void {
+    const kind = SIZE_EVENT_KIND[channel]
+    if (!kind || typeof payload !== 'object' || payload === null) return
+    const id = (payload as { id?: unknown }).id
+    const size = terminalSizeOf(payload)
+    if (typeof id !== 'string' || !size) return
+    const key = streamKey({ kind, id })
+    if (this.subscribed.has(key)) this.sizes.set(key, size)
   }
 
   private onStatus(status: MachineStatus): void {
@@ -213,6 +260,7 @@ export class TerminalBridge {
     for (const key of [...this.pending.keys()]) this.fail(key, new Error(TERMINAL_OFFLINE_MESSAGE))
     const streams = [...this.subscribed.values()]
     this.subscribed.clear()
+    this.sizes.clear()
     for (const stream of streams) this.options.connection.unsubscribe(stream)
   }
 

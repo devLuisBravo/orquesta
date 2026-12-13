@@ -12,6 +12,7 @@ import { connectUpdates } from '@renderer/state/updateStore'
 import { connectMachineStatus } from '@renderer/state/machineStore'
 import { connectMachineSnapshots } from '@renderer/state/remoteMachines'
 import { connectHealth } from '@renderer/state/healthStore'
+import { connectAvailability } from '@renderer/state/availabilityStore'
 import { useWelcomeVisible } from '@renderer/state/welcomeStore'
 import { errorMessage } from '@renderer/lib/api'
 import { machineKey } from '@renderer/lib/machines'
@@ -53,7 +54,8 @@ export default function App(): React.JSX.Element {
         connectVoice,
         connectMachineStatus,
         connectMachineSnapshots,
-        connectHealth
+        connectHealth,
+        connectAvailability
       ]) {
         disconnects.push(connect())
       }

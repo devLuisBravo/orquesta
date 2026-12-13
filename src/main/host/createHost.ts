@@ -28,7 +28,8 @@ import type {
   MachineIconId,
   MachineIdentity,
   MachineKind,
-  Platform
+  Platform,
+  PtySize
 } from '@shared/types'
 import { inheritedConfigDir } from '../accounts/accountEnv'
 import { AccountService } from '../accounts/accountService'
@@ -77,6 +78,9 @@ import { FolderBrowser } from './fsBrowse'
 import { createGithub } from './github'
 import type { GithubClient, GithubOptions } from './github'
 import { GithubService } from './githubService'
+import { AvailabilityMonitor } from './availability/availabilityMonitor'
+import { createAvailabilitySource } from './availability/availabilitySource'
+import type { AvailabilitySource, AvailabilitySourceOptions } from './availability/availabilitySource'
 import { HealthMonitor } from './health/healthMonitor'
 import { createSystemHealth } from './health/systemHealth'
 import type { HealthSource, SystemHealthOptions } from './health/systemHealth'
@@ -92,6 +96,11 @@ import type { HostPaths } from './paths'
  * - `node`: `execPath` es Node (el anfitrión de Linux, con su Node oficial). Se usa ese mismo.
  */
 export type HostRuntime = 'electron-node' | 'node'
+
+/** El delta de una suscripción con el tamaño del PTY de esa terminal, si tiene. */
+function withSize(delta: BufferDelta, size: PtySize | null): BufferDelta {
+  return size ? { ...delta, size } : delta
+}
 
 /** Emite un evento del anfitrión a quien lo esté mirando (hoy, la ventana de este proceso; después, el servidor). */
 export type HostEmit = <C extends HostEventChannel>(channel: C, payload: HostEventContract[C]) => void
@@ -125,6 +134,8 @@ export interface HostSystem {
   createGithub(options: GithubOptions): GithubClient
   /** Qué mide la salud de la máquina (`health/systemHealth.ts`: CPU, GPU, RAM, discos y red). */
   createHealthSource(options: SystemHealthOptions): HealthSource
+  /** Qué lee la disponibilidad de la máquina y el perfil de energía (`availability/availabilitySource.ts`). */
+  createAvailabilitySource(options: AvailabilitySourceOptions): AvailabilitySource
 }
 
 export interface HostOptions {
@@ -275,7 +286,8 @@ function defaultSystem(platform: NodeJS.Platform): HostSystem {
     processEnv: process.env,
     machineKind: () => detectMachineKind(platform),
     createGithub: (githubOptions) => createGithub(githubOptions),
-    createHealthSource: (healthOptions) => createSystemHealth(healthOptions)
+    createHealthSource: (healthOptions) => createSystemHealth(healthOptions),
+    createAvailabilitySource: (availabilityOptions) => createAvailabilitySource(availabilityOptions)
   }
 }
 
@@ -423,6 +435,7 @@ export function createHost(options: HostOptions): Host {
     platform,
     persist: (record) => store.upsertAgent(record),
     emitData: (event) => emit(HOST_EVENT.agentData, event),
+    emitSize: (event) => emit(HOST_EVENT.agentSize, event),
     emitUpdate: (info) => emit(HOST_EVENT.agentUpdate, info),
     // Cada visor suena y notifica con sus preferencias al recibir el evento.
     emitAlert: (alert) => emit(HOST_EVENT.agentAlert, alert),
@@ -455,7 +468,8 @@ export function createHost(options: HostOptions): Host {
 
   const procs = new ProcRunner({
     ptyFactory: sys.ptyFactory,
-    emitData: (event) => emit(HOST_EVENT.procData, event)
+    emitData: (event) => emit(HOST_EVENT.procData, event),
+    emitSize: (event) => emit(HOST_EVENT.procSize, event)
   })
 
   const setup = new SetupManager({
@@ -731,6 +745,19 @@ export function createHost(options: HostOptions): Host {
     hasViewers: () => processStatus.viewers() > 0
   })
 
+  // Disponibilidad (`machine:availability`): se lee poco (cada 15 min con algún visor) y solo en Windows.
+  const availability = new AvailabilityMonitor({
+    source: sys.createAvailabilitySource({
+      platform,
+      userDataDir: paths.userDataDir,
+      tailscale: async () => (await options.network?.()?.tailscaleAvailability()) ?? null,
+      autostartEnabled: () => options.autostart?.()?.get().enabled ?? null,
+      audit: (event) => options.network?.()?.recordAudit(event)
+    }),
+    emit: (value) => emit(HOST_EVENT.machineAvailability, value),
+    hasViewers: () => processStatus.viewers() > 0
+  })
+
   /** `machine:rename`: el nombre nuevo, y después el aviso a los visores locales. */
   const rename = options.renameMachine
   const renameMachine = rename
@@ -780,6 +807,7 @@ export function createHost(options: HostOptions): Host {
       setMachineIcon,
       github,
       health,
+      availability,
       // Nunca la carpeta de datos (cuentas, tokens) ni la de ninguna cuenta de Claude.
       folders: new FolderBrowser({
         platform,
@@ -806,6 +834,7 @@ export function createHost(options: HostOptions): Host {
     usagePoller.start()
     accounts.start()
     health.start()
+    availability.start()
     // Dentro de `start()`: el primer `agentsList` de un visor ya los ve en marcha.
     await resumeAfterUpdate()
   }
@@ -817,6 +846,7 @@ export function createHost(options: HostOptions): Host {
       usagePoller.stop()
       accounts.stop()
       health.stop()
+      availability.stop()
       const stopping = Promise.allSettled([hookServer.stop(), configWatcher.close()])
       // Si se sale sin pasar por la confirmación de la ventana, no pueden quedar agentes ni servidores vivos.
       await (hasLiveWork() ? closeAll() : setup.killAll()).catch((error) =>
@@ -835,10 +865,11 @@ export function createHost(options: HostOptions): Host {
     }
   }
 
+  /** Lo que le falta a un visor de esa terminal y, si tiene PTY, su tamaño. */
   function streamBuffer(kind: StreamKind, id: string, afterSeq?: number, epoch?: string): BufferDelta {
-    if (kind === 'proc') return procs.getBuffer(id, afterSeq, epoch)
+    if (kind === 'proc') return withSize(procs.getBuffer(id, afterSeq, epoch), procs.size(id))
     if (!manager.has(id)) return { data: '', seq: 0, epoch: '', reset: afterSeq !== 0 }
-    return manager.getBuffer(id, afterSeq, epoch)
+    return withSize(manager.getBuffer(id, afterSeq, epoch), manager.size(id))
   }
 
   return {

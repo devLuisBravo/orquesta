@@ -2,6 +2,7 @@
 // No importar desde el preload (arrastraría zod al bundle con sandbox).
 
 import { z } from 'zod'
+import { POWER_SETTING_IDS, POWER_VALUE_MAX } from './availability'
 import {
   CASCADE_SECTIONS,
   FINGERPRINT_PATTERN,
@@ -288,6 +289,13 @@ export const ListenPatchSchema: z.ZodType<ListenPatch> = z
 
 /** `deviceId` de un dispositivo emparejado (el que mandó su visor en `pair`). */
 export const DeviceIdSchema = z.string().regex(DEVICE_ID_PATTERN, 'Identificador de dispositivo no válido')
+
+/** El plan de energía que se enseñó (`power:apply`/`power:restore`): por ajuste, de qué valor a cuál, sin repetir. */
+const PowerValueSchema = z.int().min(0).max(POWER_VALUE_MAX)
+export const PowerPlanSchema = z
+  .array(z.object({ id: z.enum(POWER_SETTING_IDS), from: PowerValueSchema, to: PowerValueSchema }).strict())
+  .max(POWER_SETTING_IDS.length)
+  .refine((plan) => new Set(plan.map((c) => c.id)).size === plan.length, 'Un ajuste repetido en el plan de energía')
 
 // ── Otras máquinas en el visor (`machines:*`) ──
 
@@ -681,7 +689,10 @@ export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.githubStatus]: z.tuple([GithubStatusOptionsSchema.optional()]),
   [HOST_INVOKE.githubTasks]: z.tuple([]),
   [HOST_INVOKE.healthGet]: z.tuple([]),
-  [HOST_INVOKE.healthWatch]: z.tuple([])
+  [HOST_INVOKE.healthWatch]: z.tuple([]),
+  [HOST_INVOKE.availabilityGet]: z.tuple([]),
+  [HOST_INVOKE.powerApply]: z.tuple([PowerPlanSchema]),
+  [HOST_INVOKE.powerRestore]: z.tuple([PowerPlanSchema])
 }
 
 /** Canales de ámbito `local` (visor de esta máquina): las rutas salen de su diálogo nativo (ya absolutas). */

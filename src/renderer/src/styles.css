@@ -420,6 +420,28 @@ input[type='range'].volume {
   accent-color: var(--color-accent);
 }
 
+/* Terminal que sigue el tamaño que marca otro visor del mismo agente (`terminalController.ts`): su xterm tiene las
+   columnas y filas del PTY, no las de su contenedor. Lo que no cabe se recorta y, con más filas que el contenedor, se
+   ven las de abajo (el prompt). Lo que sobra queda con el fondo de la app, el mismo que el de la terminal. */
+[data-size-role='follower'] {
+  overflow: hidden;
+}
+[data-size-role='follower'][data-anchor='bottom'] {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+/* Su xterm mide lo que su pantalla más la barra de desplazamiento (los 14 px que descuenta `FitAddon`): la barra va
+   junto a la última columna, como en una terminal más pequeña, o queda fuera si el PTY es más ancho. */
+[data-size-role='follower'] > .xterm {
+  flex-shrink: 0;
+  width: max-content;
+}
+[data-size-role='follower'] .xterm-scrollable-element {
+  width: max-content;
+  padding-right: 14px;
+}
+
 /* Orquesta es ligera: estados estáticos, sin animaciones ni transiciones.
    xterm trae un fundido de 800 ms en su barra de desplazamiento; se quita. */
 .xterm .xterm-scrollable-element > .invisible.fade {

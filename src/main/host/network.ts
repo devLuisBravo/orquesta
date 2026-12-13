@@ -18,6 +18,7 @@
 // servidor responde `paired` con el token y cierra. El código solo sale por los canales locales
 // (`pair:create`/`pair:active`); `pair:changed` dice que cambió, nunca cuál es. Nada de tokens ni códigos en el log.
 
+import type { TailscaleAvailability } from '@shared/availability'
 import { HOST_EVENT } from '@shared/ipc'
 import type { HostEventChannel, HostEventContract } from '@shared/ipc'
 import type { PairMessage } from '@shared/protocol'
@@ -33,6 +34,7 @@ import type {
   TailscaleResult
 } from '@shared/types'
 import { AuditLog } from './audit'
+import type { AuditEvent } from './audit'
 import type { HostEmit } from './createHost'
 import { DeviceRegistry } from './devices'
 import { readListenConfig, updateListenConfig } from './hostLock'
@@ -69,6 +71,10 @@ export interface HostNetworkApi {
   tailscaleStatus(): Promise<TailscaleResult>
   /** `tailscale:login`: `tailscale up` («Iniciar sesión»); la escucha se pone al día con el siguiente sondeo. */
   tailscaleLogin(): Promise<TailscaleLoginResult>
+  /** Modo desatendido y caducidad de la clave (la disponibilidad, `availability/`); null sin la CLI. Nunca lanza. */
+  tailscaleAvailability(): Promise<TailscaleAvailability | null>
+  /** Anota un evento en `logs/audit.log` (p. ej. el perfil de energía aplicado). */
+  recordAudit(event: AuditEvent): void
 }
 
 /** La escucha TCP del servidor del protocolo (`HostServer`). */
@@ -288,6 +294,18 @@ export class HostNetwork implements HostNetworkApi, RemoteAccess {
       this.enqueue(() => this.apply()).catch((error: unknown) => console.error('[red] Error al mirar Tailscale:', error))
     }
     return result
+  }
+
+  async tailscaleAvailability(): Promise<TailscaleAvailability | null> {
+    try {
+      return (await this.tailscale.availability?.()) ?? null
+    } catch {
+      return null
+    }
+  }
+
+  recordAudit(event: AuditEvent): void {
+    this.audit.record(event)
   }
 
   // ── Acceso remoto (lo usa el servidor por TCP) ──────────────────────────────────────────────────────────

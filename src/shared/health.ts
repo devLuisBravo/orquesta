@@ -66,6 +66,14 @@ export interface NetHealth {
   latencyMs: number | null
 }
 
+/** Corriente o batería (para el aviso de «va con batería» de la disponibilidad, `@shared/availability`). */
+export interface PowerHealth {
+  /** true con corriente, false con batería; null si no se sabe. */
+  ac: boolean | null
+  /** 0–100; null sin batería o si no se sabe. */
+  battery: number | null
+}
+
 export const HEALTH_LEVELS = ['warn', 'critical'] as const
 export type HealthLevel = (typeof HEALTH_LEVELS)[number]
 
@@ -91,6 +99,8 @@ export interface MachineHealth {
   memory: MemoryHealth | null
   disks: DiskHealth[]
   net: NetHealth
+  /** Corriente o batería. Aditivo: un anfitrión anterior no lo manda; null si no se sabe. */
+  power?: PowerHealth | null
   /** Las alertas activas, ya con su histéresis (las calcula el anfitrión). */
   alerts: HealthAlert[]
 }
@@ -359,6 +369,14 @@ function parseAdapter(value: unknown): NetAdapterHealth | null {
   }
 }
 
+function parsePower(value: unknown): PowerHealth | null {
+  const r = record(value)
+  if (!r) return null
+  const ac = typeof r['ac'] === 'boolean' ? r['ac'] : null
+  const battery = nonNegative(r['battery'])
+  return { ac, battery: battery !== null && battery <= 100 ? battery : null }
+}
+
 /** Una muestra de `machine:health` (o de `health:get`); null si no se entiende. */
 export function parseMachineHealth(value: unknown): MachineHealth | null {
   const r = record(value)
@@ -369,6 +387,7 @@ export function parseMachineHealth(value: unknown): MachineHealth | null {
   const net = record(r['net'])
   const used = nonNegative(memory?.['used'])
   const total = nonNegative(memory?.['total'])
+  const power = parsePower(r['power'])
   return {
     at,
     cpu: {
@@ -386,6 +405,8 @@ export function parseMachineHealth(value: unknown): MachineHealth | null {
       adapter: parseAdapter(net?.['adapter']),
       latencyMs: nonNegative(net?.['latencyMs'])
     },
+    // Solo si viene (un anfitrión anterior no lo manda).
+    ...(power ? { power } : {}),
     alerts: list(r['alerts'], parseAlert)
   }
 }

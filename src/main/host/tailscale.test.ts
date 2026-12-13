@@ -15,6 +15,8 @@ import {
   listenAddresses,
   loginFailureMessage,
   normalizeIp,
+  parseForceDaemon,
+  parseKeyExpiry,
   parseStatus,
   parseStatusVersion,
   parseWhois
@@ -104,6 +106,28 @@ describe('parseStatus', () => {
 
   it('conserva estados desconocidos', () => {
     expect(parseStatus({ BackendState: 'Rarisimo' })!.backendState).toBe('Rarisimo')
+  })
+})
+
+describe('disponibilidad: ForceDaemon y KeyExpiry', () => {
+  it('ForceDaemon solo si está', () => {
+    expect(parseForceDaemon('{"ForceDaemon": false}')).toBe(false)
+    expect(parseForceDaemon('{"ForceDaemon":true}')).toBe(true)
+    expect(parseForceDaemon('{"RouteAll": true}')).toBeNull()
+  })
+
+  it('KeyExpiry: fecha, sin el campo en marcha (no caduca) o no se sabe', () => {
+    expect(parseKeyExpiry({ BackendState: 'Running', Self: { KeyExpiry: '2027-01-02T03:04:05Z' } })).toEqual({
+      keyExpiry: Date.parse('2027-01-02T03:04:05Z'),
+      keyExpiryDisabled: false
+    })
+    expect(parseKeyExpiry({ BackendState: 'Running', Self: {} })).toEqual({ keyExpiry: null, keyExpiryDisabled: true })
+    expect(parseKeyExpiry({ BackendState: 'Stopped', Self: {} })).toEqual({ keyExpiry: null, keyExpiryDisabled: null })
+    expect(parseKeyExpiry({ BackendState: 'Running', Self: { KeyExpiry: 'mañana' } })).toEqual({
+      keyExpiry: null,
+      keyExpiryDisabled: null
+    })
+    expect(parseKeyExpiry('nada')).toEqual({ keyExpiry: null, keyExpiryDisabled: null })
   })
 })
 
@@ -225,6 +249,29 @@ describe('createTailscale (execFile falso)', () => {
     // Un argumento que no es una IP no llega a la CLI.
     expect(await ts.whois('--help')).toBeNull()
     expect(calls).toHaveLength(1)
+  })
+
+  it('disponibilidad: modo desatendido y caducidad de la clave, cada uno por su lado', async () => {
+    const execFile: ExecFileFn = async (_file, args) => {
+      if (args[0] === 'debug') return { stdout: '{\n  "WantRunning": true,\n  "ForceDaemon": true,\n  "Config": {}\n}\n', stderr: '' }
+      return { stdout: JSON.stringify({ BackendState: 'Running', Self: { KeyExpiry: '2027-06-01T10:00:00Z' } }), stderr: '' }
+    }
+    expect(await createTailscale({ ...found, execFile }).availability?.()).toEqual({
+      unattended: true,
+      keyExpiry: Date.parse('2027-06-01T10:00:00Z'),
+      keyExpiryDisabled: false
+    })
+    // `debug prefs` falla (CLI antigua o falsa): solo eso queda sin saber.
+    const noPrefs: ExecFileFn = async (_file, args) => {
+      if (args[0] === 'debug') throw new Error('unknown subcommand')
+      return { stdout: JSON.stringify({ BackendState: 'Running', Self: { HostName: 'x' } }), stderr: '' }
+    }
+    expect(await createTailscale({ ...found, execFile: noPrefs }).availability?.()).toEqual({
+      unattended: null,
+      keyExpiry: null,
+      keyExpiryDisabled: true
+    })
+    expect(await createTailscale({ exists: () => false, env: {}, platform: 'linux' }).availability?.()).toBeNull()
   })
 
   it('CLI fija (pruebas): sin buscarla; si es un script, con Node y ELECTRON_RUN_AS_NODE', async () => {
