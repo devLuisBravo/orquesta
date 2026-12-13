@@ -170,7 +170,7 @@ function SpaceMenuBody({ space, close }: { space: MachineSpace; close(): void })
                     note={off ? 'sin sesión' : null}
                     onSelect={() => pick(account.id)}
                   >
-                    <AccountChip name={account.name} />
+                    <AccountChip name={account.name} provider={account.provider} />
                   </AccountOption>
                 )
               })}

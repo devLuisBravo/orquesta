@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { PROVIDER_INFO } from '@shared/providers'
 import type { AccountInfo, AccountsState, MachineInfo, RateLimitWindow } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { errorMessage, machineApi } from '@renderer/lib/api'
@@ -24,6 +25,7 @@ import { AccountChip } from '../accounts/AccountChip'
 import { buttonClass, iconButton, inputBase, Notice, smallButton } from '../settings/ui'
 import { TerminalView } from '../terminal/TerminalView'
 import { MachineIcon } from '../ui/MachineIcon'
+import { providerCliFound } from '@renderer/lib/providers'
 import { ProviderLogo } from '../ui/ProviderLogo'
 import { HelpTip, Tooltip } from '../ui/Tooltip'
 import { Block, SectionFrame } from './parts'
@@ -239,7 +241,7 @@ function AccountRow({
   account,
   accounts,
   machineId,
-  claudeFound,
+  cliFound,
   highlighted,
   onLogin,
   onError
@@ -247,7 +249,8 @@ function AccountRow({
   account: AccountInfo
   accounts: AccountInfo[]
   machineId: string
-  claudeFound: boolean | null
+  /** La CLI de su proveedor está en la máquina (null = aún no se sabe). */
+  cliFound: boolean | null
   highlighted: boolean
   onLogin(accountId: string): void
   onError(message: string | null): void
@@ -266,7 +269,8 @@ function AccountRow({
   const loggedIn = hasSession(account)
   const blocked = removeBlockReason(account)
   const updatedAt = account.limits?.updatedAt ?? null
-  const noData = noLimitsTooltip(claudeFound, account.auth === null ? undefined : account.auth.loggedIn)
+  const noData = noLimitsTooltip(cliFound, account.auth === null ? undefined : account.auth.loggedIn, account.provider)
+  const providerInfo = PROVIDER_INFO[account.provider]
 
   useEffect(() => {
     if (highlighted) rowRef.current?.scrollIntoView({ block: 'nearest' })
@@ -275,7 +279,7 @@ function AccountRow({
   async function logout(): Promise<void> {
     const ok = await askConfirm({
       title: 'Cerrar sesión',
-      message: `Se cerrará la sesión de «${account.name}» en Claude Code. Los agentes que ya la usan pueden dejar de responder hasta que vuelvas a iniciarla.`,
+      message: `Se cerrará la sesión de «${account.name}» en ${providerInfo.name}. Los agentes que ya la usan pueden dejar de responder hasta que vuelvas a iniciarla.`,
       confirmLabel: 'Cerrar sesión',
       danger: true
     })
@@ -310,7 +314,7 @@ function AccountRow({
           highlighted ? 'bg-accent/7 shadow-[inset_2px_0_0_var(--color-accent)]' : 'hover:bg-hover/45'
         }`}
       >
-        <ProviderLogo provider={account.provider} size={20} className="mt-px" />
+        <ProviderLogo provider={account.provider} size={20} className="mt-px text-muted" label={providerInfo.name} />
 
         <div className="flex min-w-0 flex-col gap-1">
           <NameCell
@@ -338,7 +342,7 @@ function AccountRow({
                 <button
                   type="button"
                   className={`${smallButton} border-accent/40 px-1.5 py-0 text-accent`}
-                  disabled={claudeFound === false}
+                  disabled={cliFound === false}
                   onClick={() => onLogin(account.id)}
                 >
                   Iniciar sesión
@@ -349,7 +353,7 @@ function AccountRow({
         </div>
 
         <div className="flex min-w-0 flex-col gap-1.5 pt-[3px]">
-          {loggedIn ? (
+          {!providerInfo.capabilities.rateLimits ? null : loggedIn ? (
             <>
               <LimitLine
                 label="5h"
@@ -471,7 +475,7 @@ function GlobalAccountCard({
                   }}
                 />
                 <span className="flex min-w-0 items-center gap-2">
-                  <AccountChip name={account.name} />
+                  <AccountChip name={account.name} provider={account.provider} />
                   {plan && <span className="text-[11px] text-dim">plan {plan}</span>}
                   {!hasSession(account) && <span className="text-[11px] text-dim">sin sesión</span>}
                 </span>
@@ -574,7 +578,8 @@ function RemoteInstallCard({ machineId, machineName }: { machineId: string; mach
 }
 
 /**
- * Ajustes de la app → Cuentas de IA: las cuentas de Claude, su sesión y sus límites, y la cuenta global. Con varias
+ * Ajustes de la app → Cuentas de IA: las cuentas de cada IA, su sesión y sus límites (si su IA los tiene), y la cuenta
+ * global. Con varias
  * máquinas, las de la elegida (cada máquina tiene sus cuentas y su Claude Code).
  */
 export function AccountsSection(): React.JSX.Element {
@@ -587,11 +592,10 @@ export function AccountsSection(): React.JSX.Element {
   const remote = chosen !== null
   const machineName = chosen?.name ?? 'Este equipo'
   const state = useStore((s) => accountsOn(s, machineId))
-  const claudeFound = useStore((s) => {
-    if (machineId === s.localMachineId) return s.appInfo ? s.appInfo.claudePath !== null : null
-    const info = s.remoteHostInfo[machineId]
-    return info ? info.claudePath !== null : null
-  })
+  const hostInfo = useStore((s) =>
+    machineId === s.localMachineId ? s.appInfo : (s.remoteHostInfo[machineId] ?? null)
+  )
+  const claudeFound = hostInfo ? hostInfo.claudePath !== null : null
   const [wizard, setWizard] = useState<WizardTarget | null>(null)
   const [highlight, setHighlight] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -646,7 +650,7 @@ export function AccountsSection(): React.JSX.Element {
                     account={account}
                     accounts={state.accounts}
                     machineId={machineId}
-                    claudeFound={claudeFound}
+                    cliFound={providerCliFound(hostInfo, account.provider)}
                     highlighted={account.id === highlight}
                     onLogin={(id) => setWizard({ kind: 'login', accountId: id })}
                     onError={setError}
@@ -662,7 +666,7 @@ export function AccountsSection(): React.JSX.Element {
             <LockIcon className="size-3 shrink-0" />
             Orquesta nunca ve ni guarda tus credenciales.
             <HelpTip label="Más información: credenciales">
-              Cada cuenta es una carpeta de configuración de <code>claude</code> en{' '}
+              Cada cuenta es una carpeta de configuración de su IA en{' '}
               {remote ? `«${machineName}»` : 'este equipo'}.
             </HelpTip>
           </p>

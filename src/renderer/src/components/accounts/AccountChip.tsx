@@ -4,7 +4,17 @@ import type { AccountProvider } from '@shared/types'
 import { ProviderLogo } from '../ui/ProviderLogo'
 import { Tooltip } from '../ui/Tooltip'
 
-/** Chip «[logo] Trabajo»: contorno tenue en el color de Claude, para no confundirlo con el color del agente. */
+/** Tinte del chip por proveedor: Claude, su color; los demás, neutro (sin color propio todavía). */
+const CHIP_TONE: Readonly<Record<AccountProvider, string>> = {
+  claude:
+    'text-claude bg-claude/7 shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-claude)_36%,transparent)]',
+  grok: 'text-fg bg-fg/5 shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-fg)_28%,transparent)]'
+}
+
+/**
+ * Chip «[logo] Trabajo»: contorno tenue en el tono de su IA (el de Claude, o neutro), para no confundirlo con el color
+ * del agente.
+ */
 export function AccountChip({
   name,
   provider = 'claude',
@@ -24,7 +34,7 @@ export function AccountChip({
   return (
     <Tooltip content={title}>
       <span
-        className={`inline-flex min-w-0 shrink-0 items-center rounded font-medium whitespace-nowrap text-claude bg-claude/7 shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-claude)_36%,transparent)] ${dims} ${className}`}
+        className={`inline-flex min-w-0 shrink-0 items-center rounded font-medium whitespace-nowrap ${CHIP_TONE[provider]} ${dims} ${className}`}
       >
         <ProviderLogo provider={provider} size={size === 'xs' ? 9 : 11} />
         <span className="min-w-0 truncate leading-none">{name}</span>

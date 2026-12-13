@@ -3,6 +3,7 @@ import type { AccountInfo, AccountsState, ClaudeAuthStatus, RateLimits, SetupTas
 import {
   accountChipTitle,
   accountKind,
+  accountOptionLabel,
   accountSubtitle,
   accountTooltip,
   accountWord,
@@ -330,5 +331,22 @@ describe('footerRows', () => {
 
   it('sin cuentas todavía', () => {
     expect(footerRows(null, true)).toEqual([])
+  })
+
+  it('una de Grok: su logo, sin límites y el motivo con su CLI', () => {
+    const grok = account(W, 'Grok', { provider: 'grok', auth: { ...OFF, loggedIn: true } })
+    const [claude, row] = footerRows(state({ accounts: [account(P, 'Principal'), grok] }), (p) => p === 'claude')
+    expect(claude).toMatchObject({ provider: 'claude', hasLimits: true })
+    expect(row).toMatchObject({ provider: 'grok', hasLimits: false, noData: 'No se encontró Grok' })
+    expect(row?.title.startsWith('Grok (Grok)')).toBe(true)
+  })
+})
+
+describe('accountKind con otra IA', () => {
+  it('el nombre de su proveedor', () => {
+    expect(accountKind(account(W, 'G', { provider: 'grok', auth: OFF }))).toBe('Grok')
+    expect(accountChipTitle(account(W, 'G', { provider: 'grok', auth: OFF }))).toBe('Cuenta: G (Grok)')
+    expect(accountOptionLabel(account(W, 'G', { provider: 'grok' }))).toBe('G · Grok')
+    expect(accountOptionLabel(account(W, 'Trabajo'))).toBe('✻ Trabajo')
   })
 })

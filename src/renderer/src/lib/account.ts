@@ -1,10 +1,12 @@
-// Cuentas de Claude (una o varias): lo que se muestra de cada una en el bloque «Cuentas» de abajo a la
+// Cuentas de cada IA (Claude, Grok; una o varias): lo que se muestra de cada una en el bloque «Cuentas» de abajo a la
 // izquierda, en Ajustes → Cuentas, en el ⋯ de cada space, en los ajustes del repo y al crear un agente.
 // Puro: sin DOM ni store. La cascada es la misma que usa main al lanzar (`resolveAccount`).
 import { resolveAccount, type CascadeAccount } from '@shared/accounts'
+import { PROVIDER_INFO } from '@shared/providers'
 import {
   ACCOUNT_NAME_MAX,
   type AccountChoice,
+  type AccountProvider,
   type AccountInfo,
   type AccountSource,
   type AccountsState,
@@ -67,14 +69,31 @@ export function isLoggingIn(info: Pick<AccountInfo, 'login'>): boolean {
   return info.login?.status === 'running'
 }
 
-/** «Claude · plan Max» (el plan, si se conoce). */
-export function accountKind(info: Pick<AccountInfo, 'auth'>): string {
+/** Cuenta con su proveedor; sin él (llamadas antiguas), de Claude. */
+type WithProvider = { provider?: AccountProvider }
+
+/** Nombre corto de la IA de una cuenta: «Claude», «Grok». */
+export function providerShortName(provider: AccountProvider = 'claude'): string {
+  return provider === 'claude' ? 'Claude' : PROVIDER_INFO[provider].name
+}
+
+/**
+ * Texto de una cuenta en un `<select>` (sin logos): «✻ Trabajo» (la chispa de Claude) o «Trabajo · Grok».
+ */
+export function accountOptionLabel(info: Pick<AccountInfo, 'name'> & WithProvider): string {
+  const provider = info.provider ?? 'claude'
+  return provider === 'claude' ? `✻ ${info.name}` : `${info.name} · ${providerShortName(provider)}`
+}
+
+/** «Claude · plan Max», «Grok» (el plan, si se conoce). */
+export function accountKind(info: Pick<AccountInfo, 'auth'> & WithProvider): string {
+  const name = providerShortName(info.provider)
   const plan = planLabel(info.auth?.plan ?? null)
-  return plan ? `Claude · plan ${plan}` : 'Claude'
+  return plan ? `${name} · plan ${plan}` : name
 }
 
 /** «Claude · plan Max · luis@ejemplo.com» (plan y correo, si se conocen). */
-export function accountSubtitle(info: Pick<AccountInfo, 'auth'>): string {
+export function accountSubtitle(info: Pick<AccountInfo, 'auth'> & WithProvider): string {
   const email = info.auth?.email
   return email ? `${accountKind(info)} · ${email}` : accountKind(info)
 }
@@ -103,7 +122,7 @@ export interface AccountWord {
 }
 
 /** «Conectada», «Desconectada», «Comprobando…», «Conectando…» o «Desconocida», con «Claude · plan Max · correo». */
-export function accountWord(info: Pick<AccountInfo, 'auth' | 'login'>): AccountWord {
+export function accountWord(info: Pick<AccountInfo, 'auth' | 'login'> & WithProvider): AccountWord {
   const about = accountSubtitle(info)
   if (isLoggingIn(info)) return { word: 'Conectando…', tone: 'pending', tip: `Iniciando sesión…\n${about}` }
   if (info.auth === null) return { word: 'Comprobando…', tone: 'pending', tip: about }
@@ -165,7 +184,7 @@ export function removeBlockReason(info: Pick<AccountInfo, 'primary' | 'agents'>)
 }
 
 /** `title` del chip de cuenta en la tarjeta de un agente. */
-export function accountChipTitle(info: Pick<AccountInfo, 'name' | 'auth'>): string {
+export function accountChipTitle(info: Pick<AccountInfo, 'name' | 'auth'> & WithProvider): string {
   return `Cuenta: ${info.name} (${accountKind(info)})`
 }
 
@@ -366,6 +385,9 @@ export function spaceExceptions(
 export interface FooterRow {
   id: string
   name: string
+  provider: AccountProvider
+  /** Su IA informa de límites de 5 h y 7 d (`rateLimits`); si no, esas columnas van vacías. */
+  hasLimits: boolean
   /** `on`: con sesión (barras); `off`: sin sesión (fila atenuada); `pending`: aún comprobándose. */
   state: 'on' | 'off' | 'pending'
   /** `title` del nombre. */
@@ -375,8 +397,14 @@ export interface FooterRow {
   noData: string
 }
 
-/** Una fila por cuenta, en el orden de la lista (la principal primero). */
-export function footerRows(state: AccountsState | null, claudeFound: boolean | null): FooterRow[] {
+/**
+ * Una fila por cuenta, en el orden de la lista (la principal primero). `claudeFound` es si está la CLI: con una
+ * función, la de cada proveedor.
+ */
+export function footerRows(
+  state: AccountsState | null,
+  claudeFound: boolean | null | ((provider: AccountProvider) => boolean | null)
+): FooterRow[] {
   if (!state) return []
   return state.accounts.map((account) => {
     const loggedIn = account.auth?.loggedIn
@@ -389,13 +417,16 @@ export function footerRows(state: AccountsState | null, claudeFound: boolean | n
           : account.auth && loggedIn === true
             ? `${account.name} (${accountKind(account)})\n${accountTooltip(account.auth)}`
             : `${account.name} · no se pudo comprobar la sesión`
+    const found = typeof claudeFound === 'function' ? claudeFound(account.provider) : claudeFound
     return {
       id: account.id,
       name: account.name,
+      provider: account.provider,
+      hasLimits: PROVIDER_INFO[account.provider].capabilities.rateLimits,
       state: rowState,
       title,
       limits: account.limits,
-      noData: noLimitsTooltip(claudeFound, account.auth === null ? undefined : loggedIn)
+      noData: noLimitsTooltip(found, account.auth === null ? undefined : loggedIn, account.provider)
     }
   })
 }

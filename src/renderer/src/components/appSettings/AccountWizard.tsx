@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { PROVIDER_INFO, type ProviderDeviceLogin, type ProviderId } from '@shared/providers'
 import type { AccountsState, AgentDataEvent, SetupTaskInfo } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { errorMessage, getApi, machineApi } from '@renderer/lib/api'
-import { findAccount, planLabel, validateAccountName } from '@renderer/lib/account'
+import { findAccount, planLabel, providerShortName, validateAccountName } from '@renderer/lib/account'
+import { addableProviders, notInstalledText, providerName } from '@renderer/lib/providers'
 import { findLoginUrl, LOGIN_OUTPUT_TAIL, loginTaskKey, setupStatusText } from '@renderer/lib/setup'
 import { machineKey } from '@renderer/lib/machines'
 import { terminalSource } from '@renderer/lib/terminalBus'
@@ -63,10 +65,10 @@ const EMPTY_TASKS: Record<string, SetupTaskInfo> = {}
 
 /**
  * La URL del inicio de sesión que `claude` escribe en la terminal `key` de otra máquina. Allí intenta abrir el
- * navegador de esa máquina, que no es la tuya: la primera que aparece se abre sola aquí (solo https de Claude o
- * Anthropic, ver `findLoginUrl`). Devuelve la última encontrada, para el botón «Abrir en el navegador».
+ * navegador de esa máquina, que no es la tuya: la primera que aparece se abre sola aquí (solo https de los dominios de
+ * su proveedor, ver `findLoginUrl`). Devuelve la última encontrada, para el botón «Abrir en el navegador».
  */
-function useRemoteLoginUrl(key: string | null): string | null {
+function useRemoteLoginUrl(key: string | null, provider: ProviderId): string | null {
   const [found, setFound] = useState<{ key: string; url: string } | null>(null)
   useEffect(() => {
     if (!key) return
@@ -78,7 +80,7 @@ function useRemoteLoginUrl(key: string | null): string | null {
     let opened = false
     const pending: AgentDataEvent[] = []
     const scan = (): void => {
-      const url = findLoginUrl(tail)
+      const url = findLoginUrl(tail, provider)
       if (!url) return
       setFound((prev) => (prev?.key === key && prev.url === url ? prev : { key, url }))
       if (opened) return
@@ -117,13 +119,34 @@ function useRemoteLoginUrl(key: string | null): string | null {
       alive = false
       off()
     }
-  }, [key])
+  }, [key, provider])
   return found?.key === key ? found.url : null
 }
 
 /**
- * Asistente «Añadir cuenta»: 1) nombre (obligatorio); 2) inicio de sesión del propio `claude` en una terminal,
- * con una carpeta de configuración solo para esa cuenta; 3) hecho (correo y plan). Con `kind: 'login'` empieza
+ * Código y página del inicio de sesión por código de dispositivo (Grok) de una cuenta: lo último de `account:device`
+ * o, si aún no llegó nada por ahí (p. ej. al abrir «Ver terminal»), lo que trae la lista de cuentas.
+ */
+function useAccountDevice(
+  machineId: string,
+  accountId: string | null,
+  fallback: ProviderDeviceLogin | null | undefined
+): ProviderDeviceLogin {
+  const [live, setLive] = useState<(ProviderDeviceLogin & { accountId: string }) | null>(null)
+  useEffect(() => {
+    if (!accountId) return
+    return machineApi(machineId).accounts.onDevice((event) => {
+      if (event.accountId === accountId) setLive({ accountId, code: event.code, url: event.url })
+    })
+  }, [machineId, accountId])
+  const own = live?.accountId === accountId ? live : null
+  return { code: own?.code ?? fallback?.code ?? null, url: own?.url ?? fallback?.url ?? null }
+}
+
+/**
+ * Asistente «Añadir cuenta»: 1) qué IA (entre las que anuncia la máquina) y nombre (obligatorio); 2) inicio de sesión
+ * de su propia CLI en una terminal, con una carpeta de configuración solo para esa cuenta (en Grok, con un código que
+ * se aprueba en una página); 3) hecho (correo y plan). Con `kind: 'login'` empieza
  * en el paso 2 de una cuenta que ya existe (y, si su inicio de sesión ya está en marcha, muestra esa terminal).
  * Todo en la máquina `machineId` (la terminal también es de allí). Va encima del modal de ajustes.
  */
@@ -148,6 +171,7 @@ export function AccountWizard({
       : (s.machines.find((m) => m.machineId === machineId)?.name ?? 'otra máquina')
   )
   const accounts = useStore((s) => accountsOn(s, machineId))
+  const hostInfo = useStore((s) => (machineId === s.localMachineId ? s.appInfo : (s.remoteHostInfo[machineId] ?? null)))
   const upsertSetupTask = useStore((s) => s.upsertSetupTask)
   const setAccounts = useStore((s) => s.setAccounts)
   const setGlobalAccount = useStore((s) => s.setGlobalAccount)
@@ -155,6 +179,15 @@ export function AccountWizard({
 
   const [accountId, setAccountId] = useState<string | null>(target.kind === 'login' ? target.accountId : null)
   const account = findAccount(accounts, accountId)
+  // La IA: la de la cuenta si ya existe; si no, la elegida o la primera instalada de las que anuncia la máquina.
+  const addable = addableProviders(hostInfo)
+  const [pickedProvider, setPickedProvider] = useState<ProviderId | null>(null)
+  const provider: ProviderId =
+    account?.provider ?? pickedProvider ?? addable.find((p) => p.installed !== false)?.id ?? 'claude'
+  const providerMissing = addable.find((p) => p.id === provider)?.installed === false
+  const toolName = providerName(provider)
+  const shortName = providerShortName(provider)
+  const deviceLogin = PROVIDER_INFO[provider].capabilities.login === 'device-code'
   // Si ya había un inicio de sesión en marcha (p. ej. «Ver terminal»), se sigue ese.
   const [initialTask] = useState<SetupTaskInfo | null>(() => {
     if (target.kind !== 'login') return null
@@ -172,7 +205,11 @@ export function AccountWizard({
   const ownTask = task !== null && task.id === taskId ? task : null
   // En otra máquina, la terminal se identifica con su clave (`machineId|id`).
   const terminalKey = taskId ? (remote ? machineKey(machineId, taskId) : taskId) : null
-  const loginUrl = useRemoteLoginUrl(remote && ownTask?.status === 'running' ? terminalKey : null)
+  const loginUrl = useRemoteLoginUrl(
+    remote && !deviceLogin && ownTask?.status === 'running' ? terminalKey : null,
+    provider
+  )
+  const device = useAccountDevice(machineId, deviceLogin ? accountId : null, account?.device)
 
   const dialogRef = useRef<HTMLDivElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
@@ -211,6 +248,7 @@ export function AccountWizard({
   const displayName = account?.name ?? (name.trim() || 'Nombre')
 
   function next(): void {
+    if (providerMissing) return
     const problem = validateAccountName(name, accounts?.accounts ?? [])
     if (problem) {
       setNameError(problem)
@@ -226,7 +264,11 @@ export function AccountWizard({
     try {
       let info: SetupTaskInfo
       if (accountId === null) {
-        const created = await api.accounts.create(name.trim(), LOGIN_SIZE.cols, LOGIN_SIZE.rows)
+        // Claude, con el canal de siempre (vale con cualquier anfitrión); los demás, con el de su proveedor.
+        const created =
+          provider === 'claude'
+            ? await api.accounts.create(name.trim(), LOGIN_SIZE.cols, LOGIN_SIZE.rows)
+            : await api.accounts.createFor(provider, name.trim(), LOGIN_SIZE.cols, LOGIN_SIZE.rows)
         setAccountId(created.account.id)
         info = created.login
       } else {
@@ -239,6 +281,13 @@ export function AccountWizard({
       setFailure(errorMessage(err))
       setPhase('idle')
     }
+  }
+
+  function openDevicePage(): void {
+    if (!device.url) return
+    getApi()
+      .accounts.openDevice(device.url)
+      .catch((err: unknown) => setFailure(errorMessage(err)))
   }
 
   async function finish(): Promise<void> {
@@ -263,13 +312,46 @@ export function AccountWizard({
   if (step === 1) {
     body = (
       <>
-        <div className="flex items-center gap-2.5 rounded-md border border-line px-3 py-2.5">
-          <ProviderLogo provider="claude" size={22} />
-          <span className="text-[13px] text-fg">Cuenta de Claude</span>
-          <HelpTip label="Más información: cuenta de Claude">
-            Con tu suscripción de Claude. El inicio de sesión lo hace Claude Code.
-          </HelpTip>
-        </div>
+        {addable.length > 1 ? (
+          <div role="radiogroup" aria-label="IA de la cuenta" className="flex flex-wrap gap-2">
+            {addable.map((option) => {
+              const missing = option.installed === false
+              const checked = option.id === provider
+              return (
+                <Tooltip key={option.id} content={missing ? notInstalledText(option.id) : null}>
+                  <label
+                    className={`flex min-w-[150px] items-center gap-2.5 rounded-md border px-3 py-2.5 ${
+                      checked ? 'border-accent/50 bg-accent/10' : 'border-line'
+                    } ${missing ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-hover'}`}
+                  >
+                    <input
+                      type="radio"
+                      name="account-provider"
+                      className="accent-accent"
+                      checked={checked}
+                      disabled={missing}
+                      onChange={() => setPickedProvider(option.id)}
+                    />
+                    <ProviderLogo provider={option.id} size={20} className="text-muted" />
+                    <span className="text-[13px] text-fg">{option.name}</span>
+                    {missing && <span className="text-[11px] text-dim">no instalado</span>}
+                  </label>
+                </Tooltip>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="flex items-center gap-2.5 rounded-md border border-line px-3 py-2.5">
+            <ProviderLogo provider={provider} size={22} className="text-muted" />
+            <span className="text-[13px] text-fg">Cuenta de {shortName}</span>
+            <HelpTip label={`Más información: cuenta de ${shortName}`}>
+              {provider === 'claude'
+                ? 'Con tu suscripción de Claude. El inicio de sesión lo hace Claude Code.'
+                : `Con tu cuenta de ${shortName}. El inicio de sesión lo hace ${toolName}.`}
+            </HelpTip>
+          </div>
+        )}
+        {providerMissing && <Notice tone="warn">{notInstalledText(provider)}</Notice>}
         <div className="flex flex-col gap-1.5">
           <span className="flex items-center gap-1.5">
             <label htmlFor={nameId} className="text-muted">
@@ -300,7 +382,7 @@ export function AccountWizard({
                 }
               }}
             />
-            <AccountChip name={displayName} />
+            <AccountChip name={displayName} provider={provider} />
           </span>
           {nameError && (
             <span role="alert" className="text-[11px] text-danger">
@@ -316,7 +398,7 @@ export function AccountWizard({
         <button type="button" className={buttonClass.ghost} onClick={onClose}>
           Cancelar
         </button>
-        <button type="button" className={buttonClass.primary} onClick={next}>
+        <button type="button" className={buttonClass.primary} disabled={providerMissing} onClick={next}>
           Siguiente
         </button>
       </>
@@ -331,16 +413,18 @@ export function AccountWizard({
     body = (
       <>
         <p className="flex items-center gap-1.5 text-muted">
-          Inicia sesión en la terminal y termina en el navegador, como siempre.
+          {deviceLogin
+            ? 'Abre la página, escribe el código y aprueba el acceso.'
+            : 'Inicia sesión en la terminal y termina en el navegador, como siempre.'}
           <HelpTip label="Más información: inicio de sesión">
-            Orquesta abre el inicio de sesión de <code>claude</code> en una terminal.
+            Orquesta abre el inicio de sesión de <code>{PROVIDER_INFO[provider].cli}</code> en una terminal.
           </HelpTip>
         </p>
         <dl className="grid grid-cols-[max-content_1fr] items-center gap-x-3.5 gap-y-1 rounded-md bg-raised px-3 py-2">
           <dt className="text-dim">Cuenta</dt>
           <dd className="flex min-w-0 items-center gap-2">
-            <AccountChip name={displayName} />
-            <span className="text-dim">cuenta de Claude</span>
+            <AccountChip name={displayName} provider={provider} />
+            <span className="text-dim">cuenta de {shortName}</span>
           </dd>
           <dt className="text-dim">Equipo</dt>
           <dd>{machineName}</dd>
@@ -364,12 +448,29 @@ export function AccountWizard({
               <p className="px-3 py-2 text-dim">
                 {shownPhase === 'starting'
                   ? 'Abriendo la terminal…'
-                  : 'Pulsa «Iniciar sesión» para abrir aquí el inicio de sesión de Claude Code.'}
+                  : `Pulsa «Iniciar sesión» para abrir aquí el inicio de sesión de ${toolName}.`}
               </p>
             )}
           </div>
         </div>
-        {remote && busy && shownPhase !== 'starting' && (
+        {deviceLogin && busy && shownPhase !== 'starting' && (
+          <div className="flex items-center gap-3 rounded-md border border-line px-3 py-2.5" data-device-login>
+            <span className="text-[11px] text-dim">Código</span>
+            <span className="min-w-0 truncate font-mono text-[15px] tracking-[0.18em] text-fg select-text">
+              {device.code ?? '…'}
+            </span>
+            <span className="flex-1" />
+            <Tooltip content={device.url ?? 'Esperando la página…'}>
+              {/* En un span: deshabilitado, el botón no recibe el ratón y el tooltip no saldría. */}
+              <span className="inline-flex shrink-0">
+                <button type="button" className={buttonClass.primary} disabled={!device.url} onClick={openDevicePage}>
+                  Abrir página
+                </button>
+              </span>
+            </Tooltip>
+          </div>
+        )}
+        {remote && !deviceLogin && busy && shownPhase !== 'starting' && (
           <div className="flex flex-col gap-1.5 rounded-md border border-line px-3 py-2 text-[11px] leading-relaxed text-muted">
             <span>
               El navegador se abre en este equipo, no en «{machineName}». Si al terminar te da un código, pégalo en la
@@ -409,7 +510,7 @@ export function AccountWizard({
         {failure && <Notice tone="error">{failure}</Notice>}
         <p className="flex items-center gap-2 text-muted">
           <LockIcon className="size-3 shrink-0" />
-          <span className="min-w-0">Orquesta no ve tu contraseña: el inicio de sesión lo hace Claude Code.</span>
+          <span className="min-w-0">Orquesta no ve tu contraseña: el inicio de sesión lo hace {toolName}.</span>
           <HelpTip label="Más información: credenciales">
             Las credenciales se quedan en la carpeta de la cuenta, en {remote ? `«${machineName}»` : 'este equipo'}.
           </HelpTip>
@@ -427,7 +528,11 @@ export function AccountWizard({
     footer = (
       <>
         <span className="flex-1 text-[11px] text-dim">
-          {busy && shownPhase !== 'starting' ? 'Termina el inicio de sesión en el navegador.' : ''}
+          {busy && shownPhase !== 'starting'
+            ? deviceLogin
+              ? 'Esperando la aprobación…'
+              : 'Termina el inicio de sesión en el navegador.'
+            : ''}
         </span>
         {adding && accountId === null && (
           <button type="button" className={buttonClass.ghost} disabled={busy} onClick={() => setStep(1)}>
@@ -451,7 +556,7 @@ export function AccountWizard({
       <>
         <div className="flex items-center gap-4">
           <span className="relative flex size-[46px] items-center justify-center rounded-full bg-raised">
-            <ProviderLogo provider="claude" size={26} />
+            <ProviderLogo provider={provider} size={26} className="text-muted" />
             <span className="absolute -right-1 -bottom-1 flex size-[18px] items-center justify-center rounded-full border-2 border-panel bg-status-done text-bg">
               <CheckIcon className="size-2.5" />
             </span>
@@ -464,8 +569,8 @@ export function AccountWizard({
               </HelpTip>
             </span>
             <span className="flex items-center gap-2 text-[13px]">
-              <AccountChip name={displayName} />
-              <span className="text-[11px] text-dim">cuenta de Claude</span>
+              <AccountChip name={displayName} provider={provider} />
+              <span className="text-[11px] text-dim">cuenta de {shortName}</span>
             </span>
             <span className="text-[11px] text-muted select-text" data-account-result>
               {[

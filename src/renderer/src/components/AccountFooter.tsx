@@ -1,9 +1,10 @@
-import type { AccountProvider, AccountsState, RateLimitWindow } from '@shared/types'
+import type { AccountsState, HostInfo, RateLimitWindow } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { useNow } from '@renderer/lib/clock'
 import { footerRows, type FooterRow } from '@renderer/lib/account'
 import { limitLoad, limitTooltip, limitView, type LimitLoad } from '@renderer/lib/limits'
 import { isMachineOffline, parseMachineKey, showMachineGroups } from '@renderer/lib/machines'
+import { providerCliFound } from '@renderer/lib/providers'
 import { ProviderLogo } from './ui/ProviderLogo'
 import { Tooltip } from './ui/Tooltip'
 
@@ -53,24 +54,19 @@ function LimitMini({
   )
 }
 
-function AccountRow({
-  row,
-  provider,
-  now
-}: {
-  row: FooterRow
-  provider: AccountProvider
-  now: number
-}): React.JSX.Element {
+function AccountRow({ row, now }: { row: FooterRow; now: number }): React.JSX.Element {
   const updatedAt = row.limits?.updatedAt ?? null
   const dimmed = row.state !== 'on'
   return (
     <li className={`${GRID} h-[22px]`} data-account-id={row.id}>
-      <ProviderLogo provider={provider} size={12} className={dimmed ? 'opacity-50' : ''} />
+      <ProviderLogo provider={row.provider} size={12} className={dimmed ? 'opacity-50' : 'text-muted'} />
       <Tooltip content={row.title} side={TIP_SIDE}>
         <span className={`min-w-0 truncate ${dimmed ? 'text-dim' : 'text-fg'}`}>{row.name}</span>
       </Tooltip>
-      {row.state === 'on' ? (
+      {row.state === 'on' && !row.hasLimits ? (
+        // Su IA no tiene límites de 5 h y 7 d: columnas vacías.
+        <span className="col-span-2" />
+      ) : row.state === 'on' ? (
         <>
           <LimitMini
             longLabel={`Límite de 5 horas de ${row.name}`}
@@ -100,12 +96,12 @@ function AccountRow({
 
 /** Lo que enseña el bloque: las cuentas de una máquina, o por qué no. */
 type Shown =
-  | { kind: 'rows'; state: AccountsState; claudeFound: boolean | null }
+  | { kind: 'rows'; state: AccountsState; info: HostInfo | null }
   | { kind: 'loading' }
   | { kind: 'offline' }
 
 /**
- * Bloque «Cuentas» al pie de la columna izquierda: una fila por cuenta de Claude con su uso de 5 h y 7 d. Con varias
+ * Bloque «Cuentas» al pie de la columna izquierda: una fila por cuenta (de cada IA) con su uso de 5 h y 7 d. Con varias
  * máquinas, las de la máquina del repo seleccionado (o, sin repo, la del space activo; si no, este equipo), y el
  * título dice cuál: «Cuentas · Portátil».
  * Sin botones: las cuentas se añaden y se inician en Ajustes de la app → Cuentas, que abre el título.
@@ -113,7 +109,7 @@ type Shown =
  */
 export function AccountFooter(): React.JSX.Element {
   const accounts = useStore((s) => s.accounts)
-  const claudeFound = useStore((s) => (s.appInfo ? s.appInfo.claudePath !== null : null))
+  const appInfo = useStore((s) => s.appInfo)
   const machines = useStore((s) => s.machines)
   const localMachineId = useStore((s) => s.localMachineId)
   const remoteAccounts = useStore((s) => s.remoteAccounts)
@@ -132,18 +128,15 @@ export function AccountFooter(): React.JSX.Element {
 
   let shown: Shown
   if (local) {
-    shown = accounts === null ? { kind: 'loading' } : { kind: 'rows', state: accounts, claudeFound }
+    shown = accounts === null ? { kind: 'loading' } : { kind: 'rows', state: accounts, info: appInfo }
   } else if (isMachineOffline(machine)) {
     shown = { kind: 'offline' }
   } else {
     const state = remoteAccounts[machine.machineId] ?? null
-    const host = remoteHostInfo[machine.machineId]
-    const found = host ? host.claudePath !== null : null
-    shown = state === null ? { kind: 'loading' } : { kind: 'rows', state, claudeFound: found }
+    const host = remoteHostInfo[machine.machineId] ?? null
+    shown = state === null ? { kind: 'loading' } : { kind: 'rows', state, info: host }
   }
-  const rows = shown.kind === 'rows' ? footerRows(shown.state, shown.claudeFound) : []
-  const providerOf = (id: string): AccountProvider =>
-    (shown.kind === 'rows' ? shown.state.accounts.find((a) => a.id === id)?.provider : undefined) ?? 'claude'
+  const rows = shown.kind === 'rows' ? footerRows(shown.state, (p) => providerCliFound(shown.info, p)) : []
   const label = machine ? `Cuentas · ${machine.name}` : 'Cuentas'
   // El título abre Ajustes de la app → Cuentas de IA.
   const title = (
@@ -191,7 +184,7 @@ export function AccountFooter(): React.JSX.Element {
       ) : (
         <ul className="max-h-[132px] overflow-y-auto">
           {rows.map((row) => (
-            <AccountRow key={row.id} row={row} provider={providerOf(row.id)} now={now} />
+            <AccountRow key={row.id} row={row} now={now} />
           ))}
         </ul>
       )}

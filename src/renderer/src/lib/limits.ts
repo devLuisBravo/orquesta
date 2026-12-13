@@ -1,5 +1,6 @@
 // Límites de 5 h y 7 d de la cuenta (bloque «Cuentas», abajo a la izquierda): porcentaje, cuenta atrás,
 // color según la carga y el texto del tooltip. Atenuados si los datos son viejos.
+import { PROVIDER_INFO, type ProviderId } from '@shared/providers'
 import type { RateLimitWindow } from '@shared/types'
 import { formatCountdown } from './countdown'
 
@@ -57,8 +58,12 @@ export function limitLoad(percent: number | null): LimitLoad {
  * Por qué no hay límites: sin `claude`, sin sesión o un plan que no los tiene (API key, Team/Enterprise…).
  * `claudeFound` null y `loggedIn` undefined: aún no se sabe.
  */
-export function noLimitsTooltip(claudeFound: boolean | null, loggedIn: boolean | null | undefined): string {
-  if (claudeFound === false) return 'No se encontró Claude Code'
+export function noLimitsTooltip(
+  claudeFound: boolean | null,
+  loggedIn: boolean | null | undefined,
+  provider: ProviderId = 'claude'
+): string {
+  if (claudeFound === false) return `No se encontró ${PROVIDER_INFO[provider].name}`
   if (loggedIn === false) return 'Sin sesión en esta cuenta'
   if (claudeFound === null || loggedIn === undefined) return 'Consultando los límites…'
   return 'Tu cuenta no informa de límites'

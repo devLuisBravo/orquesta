@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import { useStore } from '@renderer/state/store'
 import { errorMessage } from '@renderer/lib/api'
-import { hasSession, inheritRepoLabel, repoAccountId, repoSpace } from '@renderer/lib/account'
+import { accountOptionLabel, hasSession, inheritRepoLabel, repoAccountId, repoSpace } from '@renderer/lib/account'
 import { inputClass } from '../settings/ui'
 import { HelpTip } from '../ui/Tooltip'
 import { NEW_AGENTS_ONLY } from './SpaceMenu'
@@ -47,7 +47,7 @@ export function RepoAccountPicker({ projectPath }: { projectPath: string }): Rea
         <option value="">{inheritRepoLabel(accounts, space)}</option>
         {accounts.accounts.map((account) => (
           <option key={account.id} value={account.id}>
-            ✻ {account.name}
+            {accountOptionLabel(account)}
             {hasSession(account) ? '' : ' — sin sesión'}
           </option>
         ))}

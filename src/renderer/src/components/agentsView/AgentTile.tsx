@@ -102,7 +102,7 @@ export const AgentTile = memo(function AgentTile({
           {account && (
             <Tooltip content={accountChipTitle(account)}>
               <span className="inline-flex min-w-0 shrink-0">
-                <AccountChip name={account.name} size="xs" />
+                <AccountChip name={account.name} provider={account.provider} size="xs" />
               </span>
             </Tooltip>
           )}

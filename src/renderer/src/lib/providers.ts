@@ -65,6 +65,17 @@ export function agentBlockedReason(record: { provider?: StoredProviderId | null 
 
 // ── Cuentas ──────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * ¿Está la CLI de ese proveedor en la máquina? null = aún no se sabe (o, en otro que Claude, un anfitrión que no
+ * manda `providers`).
+ */
+export function providerCliFound(info: HostInfo | null | undefined, provider: ProviderId): boolean | null {
+  if (!info) return null
+  if (provider === DEFAULT_PROVIDER) return info.claudePath !== null
+  const entry = info.providers?.find((p) => p.id === provider)
+  return entry ? entry.path !== null : null
+}
+
 /** Una IA que se puede elegir al añadir una cuenta en una máquina. */
 export interface AddableProvider {
   id: ProviderId
@@ -81,9 +92,7 @@ export function addableProviders(info: HostInfo | null | undefined): AddableProv
   const out: AddableProvider[] = []
   for (const id of PROVIDERS) {
     if (!hostAcceptsProvider(info?.providers, id)) continue
-    const entry = info?.providers?.find((p) => p.id === id)
-    const installed = !info ? null : id === DEFAULT_PROVIDER ? info.claudePath !== null : (entry?.path ?? null) !== null
-    out.push({ id, name: providerName(id), installed })
+    out.push({ id, name: providerName(id), installed: providerCliFound(info, id) })
   }
   return out
 }

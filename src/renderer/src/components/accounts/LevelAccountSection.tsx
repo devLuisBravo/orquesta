@@ -4,7 +4,7 @@ import { useId, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { ConfigLevel } from '@shared/cascade'
 import { errorMessage } from '@renderer/lib/api'
-import { hasSession, levelAccount, spaceExceptions } from '@renderer/lib/account'
+import { accountOptionLabel, hasSession, levelAccount, spaceExceptions } from '@renderer/lib/account'
 import { useStore } from '@renderer/state/store'
 import { Block, SectionFrame, SettingRow } from '../appSettings/parts'
 import { inputBase } from '../settings/ui'
@@ -77,7 +77,7 @@ export function LevelAccountSection({ machineId, level }: { machineId: string; l
                 // Como antes en el ⋯ del space y en la global: sin sesión no se elige (en el repo, sí).
                 disabled={level.kind !== 'repo' && !hasSession(account) && account.id !== state.current}
               >
-                ✻ {account.name}
+                {accountOptionLabel(account)}
                 {hasSession(account) ? '' : ' — sin sesión'}
               </option>
             ))}
@@ -94,7 +94,7 @@ export function LevelAccountSection({ machineId, level }: { machineId: string; l
 
   return (
     <SectionFrame title="Cuenta">
-      <Block title="Cuenta de Claude">
+      <Block title="Cuenta de IA">
         {body}
         {error && (
           <p role="alert" className="text-[11px] text-danger">

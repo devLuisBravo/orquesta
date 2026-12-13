@@ -242,7 +242,7 @@ function PopoverHeader({ agent, state }: { agent: MachineAgent; state: VisibleSt
         {account && (
           <Tooltip content={accountChipTitle(account)}>
             <span className="inline-flex min-w-0">
-              <AccountChip name={account.name} />
+              <AccountChip name={account.name} provider={account.provider} />
             </span>
           </Tooltip>
         )}
