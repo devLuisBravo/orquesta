@@ -43,6 +43,7 @@ import type {
   StreamRef,
   SubscribeMessage
 } from '@shared/protocol'
+import type { AnnouncedProvider } from '@shared/providers'
 import type {
   AgentDataEvent,
   BufferDelta,
@@ -115,6 +116,8 @@ export interface HostDescription {
   platform: Platform
   hostVersion: string
   claudeVersion: string | null
+  /** Proveedores que conoce este anfitrión (`welcome.providers`); omitido = no se manda. */
+  providers?: AnnouncedProvider[]
 }
 
 /** Resultado de un intento de emparejar por TCP. */
@@ -648,6 +651,8 @@ export class HostServer {
       hostVersion: description.hostVersion,
       buildId: this.options.buildId ?? BUILD_ID,
       claudeVersion: description.claudeVersion,
+      // Aditivo: un visor antiguo lo ignora; uno nuevo solo pide los proveedores que estén aquí.
+      ...(description.providers ? { providers: description.providers } : {}),
       now: Date.now(),
       scope,
       // Ajustes por nivel y su cascada (`config:level-*`, `cascade:*` y `agent-defaults:*-level`).
@@ -949,7 +954,13 @@ export async function startLocalHostServer(options: LocalHostServerOptions): Pro
     describe: async () => {
       const info = await options.host.dispatch(HOST_INVOKE.hostInfo, [], 'local')
       if (!info.ok) return { platform: platformName(platform), hostVersion: options.hostVersion, claudeVersion: null }
-      return { platform: info.value.platform, hostVersion: info.value.appVersion, claudeVersion: info.value.claudeVersion }
+      return {
+        platform: info.value.platform,
+        hostVersion: info.value.appVersion,
+        claudeVersion: info.value.claudeVersion,
+        // Sin rutas: al visor solo le hace falta qué proveedores hay y su versión.
+        ...(info.value.providers ? { providers: info.value.providers.map(({ id, version }) => ({ id, version })) } : {})
+      }
     },
     buildId,
     timings: options.timings,

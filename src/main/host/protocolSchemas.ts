@@ -5,6 +5,7 @@
 import { z } from 'zod'
 import { DEVICE_ID_PATTERN, DEVICE_NAME_INPUT_MAX, PAIR_CODE_INPUT_MAX } from '@shared/protocol'
 import type { ClientMessage } from '@shared/protocol'
+import type { AnnouncedProvider } from '@shared/providers'
 
 const ProtocolVersionSchema = z.number().int().min(0).max(1_000_000)
 const ChannelSchema = z.string().min(1).max(200)
@@ -54,4 +55,28 @@ export function invokeIdOf(raw: unknown): number | null {
   if (typeof raw !== 'object' || raw === null) return null
   const { t, id } = raw as { t?: unknown; id?: unknown }
   return t === 'inv' && typeof id === 'number' && Number.isSafeInteger(id) && id >= 0 ? id : null
+}
+
+/** Como mucho tantos proveedores en un `welcome` (hoy hay uno). */
+const MAX_WELCOME_PROVIDERS = 32
+
+/**
+ * `providers` de un `welcome` (anfitrión → visor). Los ids son texto: un anfitrión más nuevo puede anunciar proveedores
+ * que este visor no conoce. Lo que no tenga la forma se ignora.
+ */
+const WelcomeProvidersSchema = z
+  .array(z.unknown())
+  .max(MAX_WELCOME_PROVIDERS)
+  .transform((items) =>
+    items.flatMap((item) => {
+      const parsed = z.object({ id: z.string().min(1).max(64), version: z.string().max(200).nullable() }).safeParse(item)
+      return parsed.success ? [parsed.data] : []
+    })
+  )
+
+/** Proveedores que anuncia el anfitrión; null si no manda la lista (anfitrión anterior a los proveedores) o no vale. */
+export function parseWelcomeProviders(raw: unknown): AnnouncedProvider[] | null {
+  if (raw === undefined) return null
+  const parsed = WelcomeProvidersSchema.safeParse(raw)
+  return parsed.success ? parsed.data : null
 }

@@ -23,6 +23,8 @@
 import { HOST_EVENT, HOST_INVOKE, HOST_SEND } from '@shared/ipc'
 import type { HostEventChannel, HostInvokeChannel, HostSendChannel, IpcResult } from '@shared/ipc'
 import { parseMachineIcon, parseMachineIconChoice, resolveMachineIcon } from '@shared/machineIcons'
+import { agentProvider, hostAcceptsProvider, isProviderId, PROVIDER_INFO } from '@shared/providers'
+import type { ProviderId } from '@shared/providers'
 import type {
   MachineIconId,
   MachineInfo,
@@ -31,6 +33,7 @@ import type {
   Platform,
   RemoteMachineInfo
 } from '@shared/types'
+import { parseWelcomeProviders } from '../host/protocolSchemas'
 import { formatMachineAddress } from './machineAddress'
 import { createLocalHost } from './localHost'
 import type { LocalHost } from './localHost'
@@ -334,6 +337,15 @@ export class MachineRouter {
     const entry = this.entries.get(machineId)
     if (!entry) return { ok: false, error: UNKNOWN_MACHINE_MESSAGE }
     if (!isHostInvokeChannel(channel)) return { ok: false, error: 'Canal no permitido' }
+    if (channel === HOST_INVOKE.agentLaunch) {
+      // Un anfitrión antiguo ignoraría `provider` y lanzaría Claude: solo se pide un proveedor que anuncie.
+      const provider = requestedProvider(args[0])
+      if (provider === null) return { ok: false, error: 'Proveedor no válido.' }
+      const announced = parseWelcomeProviders(entry.machine.connection.welcome?.providers)
+      if (!hostAcceptsProvider(announced, provider)) {
+        return { ok: false, error: `Esa máquina no puede lanzar agentes de ${PROVIDER_INFO[provider].name}: actualiza Orquesta en ella.` }
+      }
+    }
     return entry.host.dispatch(channel, args)
   }
 
@@ -477,4 +489,14 @@ export class MachineRouter {
     for (const dispose of entry.disposers.splice(0)) dispose()
     entry.terminals.dispose()
   }
+}
+
+/**
+ * Proveedor de una petición de lanzamiento aún sin validar (el resto lo valida el anfitrión con zod): sin `provider`,
+ * Claude; null si trae uno que esta versión no conoce (un anfitrión antiguo lo quitaría y lanzaría Claude).
+ */
+export function requestedProvider(request: unknown): ProviderId | null {
+  const raw = typeof request === 'object' && request !== null ? (request as { provider?: unknown }).provider : undefined
+  if (raw === undefined) return agentProvider({})
+  return isProviderId(raw) ? raw : null
 }

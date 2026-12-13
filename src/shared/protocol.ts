@@ -25,6 +25,7 @@
 // Cambios futuros: solo aditivos (los campos desconocidos se ignoran) o subiendo `PROTOCOL`, con `caps` para lo
 // opcional.
 
+import type { AnnouncedProvider } from './providers'
 import type { Platform, TerminalSize } from './types'
 
 /** Versión del protocolo que habla esta versión de Orquesta. */
@@ -159,6 +160,13 @@ export interface WelcomeMessage {
   buildId?: string
   /** `claude --version` en el anfitrión; null si no está instalado. */
   claudeVersion: string | null
+  /**
+   * Proveedores que conoce el anfitrión y la versión de su CLI (null si no está instalada). Aditivo: un anfitrión
+   * anterior a los proveedores no lo manda, e ignoraría `LaunchRequest.provider` (lanzaría Claude), así que un visor
+   * solo pide un proveedor que esté aquí (`hostAcceptsProvider`). `claudeVersion` se conserva para los visores antiguos.
+   * Llega sin validar: se lee con `parseWelcomeProviders`.
+   */
+  providers?: AnnouncedProvider[]
   /** Reloj del anfitrión (ms desde 1970), para corregir el desfase al mostrar horas. */
   now: number
   /** Ámbito de esta conexión. */
