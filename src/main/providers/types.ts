@@ -2,7 +2,9 @@
 // reanudar un agente, y la sesión de cada cuenta). Los tipos son neutros: lo de Claude es un caso particular.
 
 import type { AgentEffort, AgentPermissionMode, ProviderId, ProviderInfo, ProviderModel } from '@shared/providers'
+import type { ProviderDeviceLogin } from '@shared/providers'
 import type { TokenUsage } from '@shared/types'
+import type { AgentHookEvent } from '../agents/agentManager'
 import type { Env } from '../env/shellEnv'
 import type { UsageWindows } from '../stats/usageProbe'
 
@@ -83,6 +85,11 @@ export interface ProviderLaunchInput extends ProviderEnvInput {
   effort?: AgentEffort | null
   permissionMode?: AgentPermissionMode | null
   files: ProviderLaunchFiles
+  /**
+   * Instrucciones extra (orquestador y resumen) como texto, para los proveedores con `appendInstructions: 'text'` (en
+   * Grok, `--rules`). null u omitido = ninguna. Los de `'file'` usan `files.instructionsPath`.
+   */
+  instructions?: string | null
 }
 
 export interface ProviderResumeInput extends ProviderEnvInput {
@@ -93,6 +100,24 @@ export interface ProviderResumeInput extends ProviderEnvInput {
   permissionMode?: AgentPermissionMode | null
   effort?: AgentEffort | null
   files: ProviderLaunchFiles
+  /** Como en `ProviderLaunchInput`. */
+  instructions?: string | null
+}
+
+/** Qué hace un hook de un proveedor que informa por la URL (`/hook/<token>/<agente>/<Evento>`). */
+export type ProviderHookAction =
+  /** Un evento de actividad, ya en el formato común (`activity.ts`). */
+  | { kind: 'hook'; hook: AgentHookEvent }
+  /** Turno cancelado (rechazo o interrupción en la terminal): reposo sin aviso. */
+  | { kind: 'interrupted' }
+  /** Permiso denegado: reposo sin aviso si esperaba al usuario; si no (denegado por las reglas), nada. */
+  | { kind: 'denied' }
+  | { kind: 'ignore' }
+
+/** Lo que sigue la salida de un inicio de sesión por código de dispositivo. */
+export interface ProviderLoginWatcher {
+  /** Lo encontrado cuando cambia; null si no hay nada nuevo. */
+  push(chunk: string): ProviderDeviceLogin | null
 }
 
 /** Argumentos de la CLI y entorno del PTY (el ejecutable lo pone quien lanza, con `buildSpawnCommand`). */
@@ -131,6 +156,12 @@ export interface ProviderAdapter {
   accountEnv(base: Env, configDir: string | null, platform?: NodeJS.Platform): Env
   /** Deja los archivos de sesión (hooks y status line) que se pasan a cada agente. */
   prepareSession(input: ProviderSessionInput): Promise<ProviderSessionFiles>
+  /**
+   * Deja en la carpeta de una cuenta lo que necesitan sus agentes antes de lanzarse (en Grok, los hooks de Orquesta y la
+   * status line en su `GROK_HOME`). `session` null = el servidor de hooks no arrancó. Opcional: Claude lo pasa todo por
+   * argumentos.
+   */
+  prepareAccount?(configDir: string, session: ProviderSessionFiles | null): Promise<void>
   buildLaunch(input: ProviderLaunchInput): ProviderLaunch
   buildResume(input: ProviderResumeInput): ProviderLaunch
 
@@ -140,6 +171,8 @@ export interface ProviderAdapter {
   authStatus(cliPath: string | null, env: Env): Promise<ProviderAuthStatus>
   /** Inicio de sesión en una terminal visible. Lanza (en español) si no hay CLI. */
   loginCommand(cliPath: string | null, platform: NodeJS.Platform, comspec?: string): ProviderSpawnCommand
+  /** Con `login: 'device-code'`: lo que busca la página y el código en la salida del inicio de sesión. */
+  loginWatcher?(): ProviderLoginWatcher
   /** Cierra la sesión de la cuenta del entorno `env` con la propia CLI. Lanza (en español) si no se pudo. */
   logoutCommand(cliPath: string | null, env: Env): Promise<void>
 
@@ -150,6 +183,14 @@ export interface ProviderAdapter {
   listModels?(cliPath: string, env: Env): Promise<ProviderModelList>
 
   // ── Estados y tokens (opcionales) ──
+
+  /**
+   * Hook que llega por la URL (`/hook/<token>/<agente>/<Evento>`, los proveedores sin cabeceras en sus hooks).
+   * `mainSessionId` es la sesión actual del agente: lo de otra sesión es de un subagente.
+   */
+  mapHook?(event: string, body: unknown, mainSessionId: string): ProviderHookAction
+  /** Tokens de una sesión según su CLI (en Grok, `grok usage <id>`); null si no se pudo. */
+  sessionUsage?(cliPath: string, env: Env, sessionId: string): Promise<TokenUsage | null>
 
   /** Tokens de una línea del transcript de un agente (con su id, para no contar dos veces); null si no trae. */
   readUsage?(line: string): { id: string; usage: TokenUsage } | null
