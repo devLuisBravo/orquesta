@@ -2,7 +2,7 @@
 // dónde se coloca y qué se enseña.
 import type { AgentRuntimeState, AgentWaiting } from '@shared/types'
 import { waitingDetail, type VisibleState } from './agentState'
-import { doneSummary, stripMarkdown, truncateText } from './summary'
+import { stripMarkdown, truncateText } from './summary'
 
 export interface Rect {
   top: number
@@ -66,7 +66,9 @@ function comparableText(text: string): string {
 /** Qué se enseña en el cuerpo del panel: resumen, último mensaje o una línea según el estado. */
 export function peekBody(state: VisibleState, runtime: PeekRuntime): PeekBody {
   const message = runtime.lastMessage?.trim() ?? ''
-  const summary = doneSummary(runtime)
+  // Su línea «Resumen: …» en cualquier estado (listo, visto, esperando…): se borra al empezar otro turno.
+  const own = runtime.summary?.trim()
+  const summary = own ? stripMarkdown(own) : null
   if (summary) {
     const shortText = comparableText(summary)
     const fullText = message === '' ? '' : comparableText(message)

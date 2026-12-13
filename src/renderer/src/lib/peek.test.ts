@@ -69,6 +69,13 @@ describe('peekBody', () => {
     expect(body).toEqual({ kind: 'summary', text: 'Arreglado el build.', fullMessage: null, includesSummary: false })
   })
 
+  it('con resumen, también visto o esperando: el resumen, no el mensaje entero', () => {
+    for (const state of ['seen', 'waiting'] as const) {
+      const body = peekBody(state, { ...base, summary: 'Arreglado el build', lastMessage: '## Hecho\nTodo bien' })
+      expect(body).toMatchObject({ kind: 'summary', text: 'Arreglado el build' })
+    }
+  })
+
   it('sin resumen: el último mensaje recortado y si hay más', () => {
     const short = peekBody('needs-input', { ...base, activity: 'needs-input', lastMessage: '¿Sigo con **esto**?' })
     expect(short).toEqual({ kind: 'message', preview: '¿Sigo con esto?', full: '¿Sigo con **esto**?', long: false })
