@@ -180,6 +180,12 @@ describe('providerLoginUrl', () => {
     const url = 'https://accounts.x.ai/oauth2/device?user_code=ABCD-EFGH'
     expect(providerLoginUrl('grok', url)).toBe(url)
     expect(providerLoginUrl('claude', url)).toBeNull()
+    // Claude: claude.ai, claude.com y anthropic.com (y sus subdominios).
+    expect(providerLoginUrl('claude', 'https://claude.ai/oauth/authorize?code=true')).toBe('https://claude.ai/oauth/authorize?code=true')
+    expect(providerLoginUrl('claude', 'https://console.anthropic.com/login')).toBe('https://console.anthropic.com/login')
+    expect(providerLoginUrl('claude', 'https://claude.com/x')).toBe('https://claude.com/x')
+    expect(providerLoginUrl('claude', 'https://notclaude.ai/x')).toBeNull()
+    expect(providerLoginUrl('grok', 'https://claude.ai/x')).toBeNull()
     expect(providerLoginUrl('grok', 'http://accounts.x.ai/oauth2/device')).toBeNull()
     expect(providerLoginUrl('grok', 'https://evil.example/x.ai')).toBeNull()
     expect(providerLoginUrl('grok', 'https://user:pw@accounts.x.ai/')).toBeNull()

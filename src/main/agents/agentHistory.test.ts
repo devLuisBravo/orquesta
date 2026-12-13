@@ -183,6 +183,45 @@ describe('AgentHistory', () => {
     await expect(missing.history.resume(SLEEPY, 100, 30)).rejects.toThrow('No se encontró el ejecutable de claude')
   })
 
+  it('reanudar Grok: sin cascada, `-r` con las instrucciones por --rules y lo de su cuenta preparado', async () => {
+    const prepared: [string, string | null][] = []
+    const asked: string[] = []
+    const { history, ptys, records } = setup({
+      getCliPath: async (provider) => {
+        asked.push(provider)
+        return `/bin/${provider}`
+      },
+      getAgentAccount: async () => ({ accountId: 'g1', env: { GROK_HOME: '/data/accounts/g1' } }),
+      prepareResume: async () => {
+        throw new Error('la cascada es de Claude')
+      },
+      prepareProviderResume: async (record, accountId) => {
+        prepared.push([record.id, accountId])
+        return 'Resumen: …'
+      }
+    })
+    const i = records.findIndex((r) => r.id === ARCHIVED)
+    records[i] = { ...(records[i] as AgentRecord), provider: 'grok', permissionMode: 'bypassPermissions', effort: 'minimal' }
+    await history.resume(ARCHIVED, 100, 30)
+    expect(asked).toEqual(['grok'])
+    expect(prepared).toEqual([[ARCHIVED, 'g1']])
+    expect(ptys[0]?.options.file).toBe('/bin/grok')
+    expect(ptys[0]?.options.args).toEqual(['-r', ARCHIVED, '--effort', 'minimal', '--permission-mode', 'bypassPermissions', '--rules', 'Resumen: …'])
+    expect(ptys[0]?.options.env['GROK_HOME']).toBe('/data/accounts/g1')
+  })
+
+  it('reanudar un agente de un proveedor desconocido: error claro, nunca Claude', async () => {
+    const asked: string[] = []
+    const { history, ptys, records } = setup({ getCliPath: async (p) => (asked.push(p), '/bin/claude') })
+    const i = records.findIndex((r) => r.id === ARCHIVED)
+    records[i] = { ...(records[i] as AgentRecord), provider: 'codex' }
+    await expect(history.resume(ARCHIVED, 100, 30)).rejects.toThrow('«codex»')
+    expect(asked).toEqual([])
+    expect(ptys).toEqual([])
+    // Se sigue viendo en el historial.
+    expect(history.list().map((r) => r.id)).toContain(ARCHIVED)
+  })
+
   it('reanudar uno archivado: lo desarchiva, entra en la sesión y sale del historial', async () => {
     const { history, ptys, records } = setup()
     const info = await history.resume(ARCHIVED, 100, 30)

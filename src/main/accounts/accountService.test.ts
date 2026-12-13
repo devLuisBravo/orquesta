@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NO_ACCOUNT_WITH_SESSION_MESSAGE } from '@shared/accounts'
+import type { AccountDeviceEvent } from '@shared/providers'
 import type { AccountsState, AgentRecord, ClaudeAuthStatus, SetupTaskInfo, Space } from '@shared/types'
 import type { Env } from '../env/shellEnv'
 import { buildSpawnCommand } from '../agents/buildArgs'
@@ -70,6 +71,8 @@ async function setup(
     live?: (string | null)[]
     /** `claude auth logout` falso; omitido = anota la carpeta. */
     logout?: (env: Env) => Promise<void>
+    /** Sesión de las cuentas de Grok según su `GROK_HOME` (`grok models`); omitido = con sesión. */
+    grokAuth?: (grokHome: string | undefined) => boolean | null
     overrides?: Partial<AccountServiceDeps>
   } = {}
 ) {
@@ -84,6 +87,7 @@ async function setup(
   const emitted: AccountsState[] = []
   const loggedIn: string[] = []
   const removed: string[] = []
+  const devices: AccountDeviceEvent[] = []
   let n = 0
   const deps: AccountServiceDeps = {
     store,
@@ -104,7 +108,20 @@ async function setup(
           logouts.push(env['CLAUDE_CONFIG_DIR'])
         }
       }),
-      createGrokAdapter()
+      // Nunca la `grok` real.
+      createGrokAdapter({
+        findGrok: async () => null,
+        models: async (_path, env) => ({
+          loggedIn: (opts.grokAuth ?? (() => true))(env['GROK_HOME']),
+          method: 'grok.com',
+          defaultModel: 'grok-4.6',
+          models: [
+            { id: 'grok-4.6', isDefault: true },
+            { id: 'grok-4.5', isDefault: false }
+          ]
+        }),
+        logout: async (_path, env) => void logouts.push(env['GROK_HOME'])
+      })
     ]),
     setup: {
       run: async (task, _cols, _rows, options = {}) => {
@@ -128,12 +145,26 @@ async function setup(
     emitChanged: (state) => emitted.push(state),
     onLoggedIn: (id) => loggedIn.push(id),
     onRemoved: (id) => removed.push(id),
+    emitDevice: (event) => devices.push(event),
     newId: () => IDS[n++] as string,
     now: () => new Date('2026-12-04T10:00:00.000Z'),
     ...opts.overrides
   }
   const service = new AccountService(deps)
-  return { service, store, runs, tasks, stopped, authCalls, logouts, emitted, loggedIn, removed, primary: store.getPrimaryAccount().id }
+  return {
+    service,
+    store,
+    runs,
+    tasks,
+    stopped,
+    authCalls,
+    logouts,
+    emitted,
+    loggedIn,
+    removed,
+    devices,
+    primary: store.getPrimaryAccount().id
+  }
 }
 
 describe('AccountService: alta, nombre y baja', () => {
@@ -372,5 +403,104 @@ describe('AccountService: sesión, entorno y cascada', () => {
     expect(state.authOverrides).toEqual(['ANTHROPIC_API_KEY'])
     expect(JSON.stringify(state)).not.toContain('sk-secreta')
     expect(state.accounts[0]?.agents).toBe(1)
+  })
+})
+
+describe('AccountService: cuentas de Grok', () => {
+  it('crear: su propio GROK_HOME y `grok login --device-auth`; la página y el código llegan al visor', async () => {
+    const t = await setup({ overrides: { getCliPath: async (provider) => (provider === 'grok' ? '/bin/grok' : '/bin/claude') } })
+    const { account, login } = await t.service.create('Grok', 100, 30, 'grok')
+    const dir = join(userData, 'accounts', IDS[0] as string)
+    expect(account).toMatchObject({ provider: 'grok', primary: false, device: null })
+    expect(login).toMatchObject({ task: 'login', accountId: IDS[0] })
+    const run = t.runs[0]
+    expect(run?.env?.['GROK_HOME']).toBe(dir)
+    expect(run?.env?.['DISABLE_TELEMETRY']).toBe('1')
+    expect(run?.env?.['CLAUDE_CONFIG_DIR']).toBeUndefined()
+    expect(run?.options.command).toEqual(buildSpawnCommand('/bin/grok', ['login', '--device-auth'], process.platform))
+
+    run?.options.onData?.('Open https://accounts.x.ai/oauth2/device?user_code=ABCD-1234 to sign in\n')
+    expect(t.devices).toEqual([
+      {
+        taskId: login.id,
+        accountId: IDS[0],
+        provider: 'grok',
+        url: 'https://accounts.x.ai/oauth2/device?user_code=ABCD-1234',
+        code: 'ABCD-1234'
+      }
+    ])
+    expect(t.service.state().accounts.find((a) => a.id === IDS[0])?.device).toEqual({
+      url: 'https://accounts.x.ai/oauth2/device?user_code=ABCD-1234',
+      code: 'ABCD-1234'
+    })
+    // Al terminar, el código ya no vale.
+    run?.options.onExit?.(0)
+    expect(t.service.state().accounts.find((a) => a.id === IDS[0])?.device).toBeNull()
+    // Las de Claude no llevan `device`.
+    expect(t.service.state().accounts[0]).not.toHaveProperty('device')
+  })
+
+  it('crear sin grok: error con el nombre de su CLI', async () => {
+    const t = await setup({ overrides: { getCliPath: async (provider) => (provider === 'grok' ? null : '/bin/claude') } })
+    await expect(t.service.create('Grok', 80, 24, 'grok')).rejects.toThrow('No se encontró el ejecutable de grok')
+    expect(t.store.getAccounts()).toHaveLength(1)
+  })
+
+  it('lanzar: la cascada solo entre las cuentas del proveedor; una elegida de otro proveedor es un error', async () => {
+    const t = await setup({ overrides: { getCliPath: async (provider) => `/bin/${provider}` } })
+    await t.service.create('Grok', 80, 24, 'grok')
+    const grokId = IDS[0] as string
+    // La global es la de Grok: un agente pedido de Claude no la usa nunca; sin proveedor, la cascada la elige.
+    t.service.setDefault(grokId)
+    expect((await t.service.resolveForLaunch({ repo: '/dev/a', spaceId: null, provider: 'claude' })).accountId).toBe(t.primary)
+    expect((await t.service.resolveForLaunch({ repo: '/dev/a', spaceId: null })).accountId).toBe(grokId)
+    expect((await t.service.resolveForLaunch({ repo: '/dev/a', spaceId: null, provider: 'grok' })).accountId).toBe(grokId)
+    expect((await t.service.resolveForLaunch({ chosen: grokId, repo: '/dev/a', spaceId: null })).accountId).toBe(grokId)
+    await expect(
+      t.service.resolveForLaunch({ chosen: grokId, repo: '/dev/a', spaceId: null, provider: 'claude' })
+    ).rejects.toThrow('otro proveedor')
+    await expect(
+      t.service.resolveForLaunch({ chosen: t.primary, repo: '/dev/a', spaceId: null, provider: 'grok' })
+    ).rejects.toThrow('otro proveedor')
+    expect(t.service.loggedInIds('claude')).toEqual([t.primary])
+    expect(t.service.loggedInIds('grok')).toEqual([grokId])
+  })
+
+  it('lanzar Grok sin ninguna cuenta de Grok con sesión: mensaje de Grok', async () => {
+    const t = await setup({ grokAuth: () => false, overrides: { getCliPath: async (provider) => `/bin/${provider}` } })
+    await t.service.create('Grok', 80, 24, 'grok')
+    await expect(t.service.resolveForLaunch({ repo: '/dev/a', spaceId: null, provider: 'grok' })).rejects.toThrow(
+      'Ninguna cuenta de Grok tiene la sesión iniciada'
+    )
+  })
+
+  it('modelos: de la cuenta indicada o la primera de Grok; Claude no tiene lista; otra cuenta, error', async () => {
+    const t = await setup({ overrides: { getCliPath: async (provider) => `/bin/${provider}` } })
+    expect(await t.service.models('grok', null)).toMatchObject({ provider: 'grok', models: [], error: 'No hay ninguna cuenta de Grok.' })
+    await t.service.create('Grok', 80, 24, 'grok')
+    const result = await t.service.models('grok', null)
+    expect(result).toEqual({
+      provider: 'grok',
+      models: [
+        { id: 'grok-4.6', isDefault: true },
+        { id: 'grok-4.5', isDefault: false }
+      ],
+      defaultModel: 'grok-4.6',
+      loggedIn: true,
+      error: null
+    })
+    expect(await t.service.models('grok', IDS[0] as string)).toEqual(result)
+    expect((await t.service.models('claude', null)).error).toContain('no tiene lista')
+    await expect(t.service.models('grok', t.primary)).rejects.toThrow('otro proveedor')
+  })
+
+  it('preparar el lanzamiento deja los hooks de Orquesta en su GROK_HOME (las de Claude, nada)', async () => {
+    const t = await setup({ overrides: { getCliPath: async (provider) => `/bin/${provider}` } })
+    await t.service.create('Grok', 80, 24, 'grok')
+    await t.service.prepareLaunch(IDS[0] as string, null)
+    const hooks = await fs.readFile(join(userData, 'accounts', IDS[0] as string, 'hooks', 'orquesta.json'), 'utf8')
+    expect(hooks).toContain('${ORQUESTA_TOKEN}')
+    await t.service.prepareLaunch(t.primary, null)
+    await expect(fs.stat(join(inherited, 'hooks'))).rejects.toThrow()
   })
 })

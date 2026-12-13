@@ -17,14 +17,12 @@ import type {
   AgentWorktree,
   BufferDelta,
   PtySize,
-  EffortLevel,
-  PermissionMode,
   SubagentPeek,
   TerminalSizeEvent,
   TokenUsage
 } from '@shared/types'
 import { recordProvider, unknownProviderMessage } from '@shared/providers'
-import type { ProviderId } from '@shared/providers'
+import type { AgentEffort, AgentPermissionMode, ProviderId } from '@shared/providers'
 import { worktreeBranch } from '@shared/slug'
 import type { Env } from '../env/shellEnv'
 import { extractSummary, MAX_BACKGROUND_TASKS, MAX_TASK_DESCRIPTION, truncate } from '../hooks/payload'
@@ -36,7 +34,7 @@ import type { ActivityResult, ActivityState, HookEventName } from './activity'
 import { InterruptWatcher, INTERRUPT_POLL_MS } from './interruptWatcher'
 import { defaultProviderRegistry } from '../providers/registry'
 import type { ProviderRegistry } from '../providers/registry'
-import type { ProviderAdapter, ProviderLaunch, ProviderLaunchFiles } from '../providers/types'
+import type { ProviderAdapter, ProviderLaunch, ProviderLaunchFiles, ProviderSessionFiles } from '../providers/types'
 import { appendedSystemPrompt, orchestratorEnv } from './orchestrator'
 import { buildSpawnCommand, isConversationMissing, isSessionInBackground, resumeSessionId } from './buildArgs'
 import type { ProcInfo, ProcessTreeOps } from './processTree'
@@ -147,8 +145,15 @@ export interface AgentLaunchPlan {
   /** Rama del repo si no hay worktree. */
   branch: string | null
   model?: string | null
-  effort?: EffortLevel | null
-  permissionMode?: PermissionMode | null
+  /** De los `efforts` de su proveedor (la petición ya se validó). */
+  effort?: AgentEffort | null
+  /** De los `permissionModes` de su proveedor. */
+  permissionMode?: AgentPermissionMode | null
+  /**
+   * Instrucciones extra como texto (orquestador y resumen) para los proveedores con `appendInstructions: 'text'`
+   * (Grok, `--rules`); las prepara quien lanza. Los de `'file'` las reciben por la cascada.
+   */
+  instructions?: string | null
   /** Omitido: el primero de `AGENT_COLORS` que no usa ningún agente vivo del proyecto. */
   color?: AgentColor | null
   /** Modo orquestador; omitido = `agentDefaults.orchestrate`. */
@@ -200,6 +205,8 @@ export interface AgentResumePlan {
   session?: AgentSessionHooks | null
   /** La cascada de ahora (los archivos no se restauran al reanudar). Omitida: como antes de la cascada. */
   cascade?: AgentCascadeLaunch | null
+  /** Como `AgentLaunchPlan.instructions` (los proveedores sin cascada). */
+  instructions?: string | null
 }
 
 /** Lo que necesita el PTY para informar a Orquesta: `--settings` y el entorno. */
@@ -207,6 +214,11 @@ export interface AgentSessionHooks {
   settingsPath: string
   token: string
   port: number
+  /**
+   * Archivos de sesión de los demás proveedores (en Grok, la status line y la plantilla de hooks que se dejan en el
+   * `GROK_HOME` de cada cuenta al lanzar). Falta el de uno que no se pudo preparar.
+   */
+  providers?: Partial<Record<ProviderId, ProviderSessionFiles>>
 }
 
 /** Evento de hook ya interpretado (ver `hooks/payload.ts`). Los campos opcionales son para los subagentes. */
@@ -232,7 +244,7 @@ export interface AgentStatusUpdate {
   sessionId: string | null
   model?: string | null
   contextPercent?: number | null
-  effort?: EffortLevel | null
+  effort?: AgentEffort | null
   costUsd?: number | null
 }
 
@@ -399,6 +411,7 @@ export class AgentManager {
       effort: plan.effort,
       permissionMode: plan.permissionMode,
       files: launchFiles(extras),
+      instructions: plan.instructions ?? null,
       env: plan.env,
       extraEnv: extras.env,
       session: plan.session ?? null,
@@ -420,6 +433,28 @@ export class AgentManager {
   /** Cuenta del agente de la sesión; null si no está o si su registro es anterior a las cuentas (la 1). */
   accountIdOf(id: string): string | null {
     return this.agents.get(id)?.record.accountId ?? null
+  }
+
+  /** Proveedor del agente de la sesión (sin `provider`, Claude); null si no está o es uno desconocido. */
+  providerOf(id: string): ProviderId | null {
+    const e = this.agents.get(id)
+    return e ? recordProvider(e.record) : null
+  }
+
+  /** Sesión actual del agente (la del arranque o la nueva tras `/clear`); null si no está. */
+  sessionOf(id: string): string | null {
+    return this.agents.get(id)?.runtime.sessionId ?? null
+  }
+
+  /**
+   * Turno cancelado en la terminal del que no llegará ningún otro hook (Grok: `StopCancelled`): reposo sin aviso. Con
+   * `onlyIfWaiting`, solo si el agente esperaba al usuario (un `PermissionDenied` de las reglas no para el turno).
+   */
+  markInterrupted(id: string, onlyIfWaiting: boolean): void {
+    const e = this.agents.get(id)
+    if (!e || !this.acceptsTelemetry(e)) return
+    if (onlyIfWaiting && e.activityState.activity !== 'needs-input') return
+    this.onInterrupted(e)
   }
 
   /** ¿Está en la sesión (vivo o cerrado)? */
@@ -488,6 +523,7 @@ export class AgentManager {
       permissionMode: record.permissionMode,
       effort: record.effort,
       files: launchFiles(extras),
+      instructions: plan.instructions ?? null,
       env: plan.env,
       extraEnv: extras.env,
       session: plan.session ?? null,

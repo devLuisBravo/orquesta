@@ -9,7 +9,7 @@ import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { NO_ACCOUNT_WITH_SESSION_MESSAGE, resolveAccount } from '@shared/accounts'
 import { DEFAULT_PROVIDER, missingCliMessage, PROVIDER_INFO } from '@shared/providers'
-import type { ProviderId, ProviderModelsResult } from '@shared/providers'
+import type { AccountDeviceEvent, ProviderDeviceLogin, ProviderId, ProviderModelsResult } from '@shared/providers'
 import type {
   AccountChoice,
   AccountCreateResult,
@@ -26,7 +26,13 @@ import { UNKNOWN_AUTH } from '../env/claudeAuth'
 import type { Env } from '../env/shellEnv'
 import type { SetupManager } from '../procs/setupTasks'
 import type { ProviderRegistry } from '../providers/registry'
-import type { ProviderAdapter, ProviderAuthStatus, ProviderModelList } from '../providers/types'
+import type {
+  ProviderAdapter,
+  ProviderAuthStatus,
+  ProviderLoginWatcher,
+  ProviderModelList,
+  ProviderSessionFiles
+} from '../providers/types'
 import { isInside } from '../stats/transcriptUsage'
 import type { AppStore } from '../store/appStore'
 import { authOverrides, multiAccountVersionWarning } from './accountEnv'
@@ -84,6 +90,8 @@ export interface AccountServiceDeps {
   onLoggedOut?(accountId: string): void
   /** Se quitó la cuenta (soltar sus límites, su sondeo…). */
   onRemoved?(accountId: string): void
+  /** Código y página del inicio de sesión (código de dispositivo) de una cuenta, en cuanto salen (`account:device`). */
+  emitDevice?(event: AccountDeviceEvent): void
   newId?: () => string
   now?: () => Date
   authRefreshMs?: number
@@ -93,6 +101,8 @@ export class AccountService {
   private readonly auth = new Map<string, ClaudeAuthStatus>()
   private readonly checking = new Map<string, Promise<ClaudeAuthStatus>>()
   private readonly removing = new Set<string>()
+  /** Código y página del inicio de sesión en marcha de cada cuenta (proveedores con código de dispositivo). */
+  private readonly devices = new Map<string, AccountDeviceEvent>()
   private overrides: AuthOverrideVar[] = []
   private versionWarning: string | null = null
   /** Última comprobación del entorno y de la versión (crear o iniciar sesión la esperan). */
@@ -204,12 +214,29 @@ export class AccountService {
     return status ? { ...status } : null
   }
 
-  /** Cuentas con sesión iniciada confirmada, en el orden de la lista. */
-  loggedInIds(): string[] {
+  /** Cuentas con sesión iniciada confirmada (de ese proveedor, si se indica), en el orden de la lista. */
+  loggedInIds(provider?: ProviderId): string[] {
     return this.deps.store
       .getAccounts()
-      .filter((a) => this.auth.get(a.id)?.loggedIn === true)
+      .filter((a) => (!provider || a.provider === provider) && this.auth.get(a.id)?.loggedIn === true)
       .map((a) => a.id)
+  }
+
+  /** Proveedor de una cuenta; null si no existe. */
+  providerOf(accountId: string): ProviderId | null {
+    return this.deps.store.getAccount(accountId)?.provider ?? null
+  }
+
+  /**
+   * Deja en la carpeta de la cuenta lo que necesitan sus agentes antes de lanzarse (en Grok, los hooks y la status line
+   * de Orquesta en su `GROK_HOME`). Nada en los proveedores que lo pasan todo por argumentos.
+   */
+  async prepareLaunch(accountId: string, session: ProviderSessionFiles | null): Promise<void> {
+    const account = this.require(accountId)
+    const adapter = this.adapterOf(account)
+    if (!adapter.prepareAccount || account.configDir === null) return
+    await fs.mkdir(account.configDir, { recursive: true, mode: 0o700 })
+    await adapter.prepareAccount(account.configDir, session)
   }
 
   /** Cuentas, global, fijadas por space y repo, y avisos. Sin rutas. */
@@ -240,7 +267,10 @@ export class AccountService {
       auth: this.authOf(account.id),
       limits: this.deps.limits(account.id),
       agents,
-      login: this.deps.setup.get('login', account.id)
+      login: this.deps.setup.get('login', account.id),
+      ...(this.adapterOf(account).info.capabilities.login === 'device-code'
+        ? { device: deviceOf(this.devices.get(account.id)) }
+        : {})
     }
   }
 
@@ -299,22 +329,45 @@ export class AccountService {
    * Cuenta de un agente nuevo: elegida > la del repo > la del space > la global, solo entre cuentas con
    * sesión (ver `resolveAccount`). Lanza con un mensaje claro si no hay ninguna.
    */
-  async resolveForLaunch(input: { chosen?: string | null; repo: string; spaceId: string | null }): Promise<AccountChoice> {
-    if (input.chosen && !this.deps.store.getAccount(input.chosen)) throw new Error(ACCOUNT_NOT_FOUND_MESSAGE)
+  async resolveForLaunch(input: {
+    chosen?: string | null
+    repo: string
+    spaceId: string | null
+    /**
+     * Solo cuentas de ese proveedor; una elegida de otro proveedor es un error. Omitido: entre todas, y la cuenta que
+     * salga decide el proveedor del agente (el lanzamiento con un clic no lo manda).
+     */
+    provider?: ProviderId
+  }): Promise<AccountChoice> {
+    const provider = input.provider ?? null
+    if (input.chosen) {
+      const chosen = this.deps.store.getAccount(input.chosen)
+      if (!chosen) throw new Error(ACCOUNT_NOT_FOUND_MESSAGE)
+      if (provider && chosen.provider !== provider) throw new Error(ACCOUNT_OTHER_PROVIDER_MESSAGE)
+    }
     await this.ensureChecked()
-    const choice = this.cascade(input.chosen ?? null, input.repo, input.spaceId)
-    if (!choice) throw new Error(NO_ACCOUNT_WITH_SESSION_MESSAGE)
+    const choice = this.cascade(input.chosen ?? null, input.repo, input.spaceId, provider)
+    if (!choice) throw new Error(noAccountWithSessionMessage(provider ?? DEFAULT_PROVIDER))
     return choice
   }
 
   /** La cuenta que tocaría ahora en ese repo, sin esperar a comprobar sesiones (para mostrar, no para lanzar). */
   peekForRepo(repo: string, spaceId: string | null): string {
-    return this.cascade(null, repo, spaceId)?.accountId ?? this.globalId()
+    return this.cascade(null, repo, spaceId, null)?.accountId ?? this.globalId()
   }
 
-  private cascade(chosen: string | null, repo: string, spaceId: string | null): AccountChoice | null {
+  /** La cascada entre las cuentas de ese proveedor (las fijadas de otro se saltan); con null, entre todas. */
+  private cascade(
+    chosen: string | null,
+    repo: string,
+    spaceId: string | null,
+    provider: ProviderId | null
+  ): AccountChoice | null {
     return resolveAccount({
-      accounts: this.deps.store.getAccounts().map((a) => ({ id: a.id, loggedIn: this.auth.get(a.id)?.loggedIn ?? null })),
+      accounts: this.deps.store
+        .getAccounts()
+        .filter((a) => provider === null || a.provider === provider)
+        .map((a) => ({ id: a.id, loggedIn: this.auth.get(a.id)?.loggedIn ?? null })),
       chosen,
       repo: this.deps.store.getRepoAccount(repo),
       space: spaceId ? (this.deps.store.getSpaceAccounts()[spaceId] ?? null) : null,
@@ -326,8 +379,8 @@ export class AccountService {
 
   /** Crea la cuenta (carpeta propia) de ese proveedor y lanza su inicio de sesión en una terminal visible. */
   async create(name: string, cols: number, rows: number, provider: ProviderId = DEFAULT_PROVIDER): Promise<AccountCreateResult> {
-    await this.assertMultiAccountAllowed()
-    if (!(await this.deps.getCliPath(provider))) throw new Error(NO_CLAUDE_MESSAGE)
+    if (provider === 'claude') await this.assertMultiAccountAllowed()
+    if (!(await this.deps.getCliPath(provider))) throw new Error(provider === 'claude' ? NO_CLAUDE_MESSAGE : missingCliMessage(provider))
     const id = this.newId()
     const configDir = join(this.accountsRoot(), id)
     await fs.mkdir(configDir, { recursive: true, mode: 0o700 })
@@ -413,20 +466,29 @@ export class AccountService {
   async login(accountId: string, cols: number, rows: number): Promise<SetupTaskInfo> {
     const account = this.require(accountId)
     if (account.configDir !== null) {
-      await this.assertMultiAccountAllowed()
-      // Por si se borró a mano: claude la necesita para guardar su sesión.
+      if (account.provider === 'claude') await this.assertMultiAccountAllowed()
+      // Por si se borró a mano: la CLI la necesita para guardar su sesión.
       await fs.mkdir(account.configDir, { recursive: true, mode: 0o700 })
     }
     const env = await this.envFor(accountId)
     // El comando lo da el adaptador de su proveedor (lanza si no está su CLI); la tarea sigue siendo `login`.
+    const adapter = this.adapterOf(account)
     const cliPath = await this.deps.getCliPath(account.provider)
-    const command = this.adapterOf(account).loginCommand(cliPath, this.deps.platform, env['ComSpec'] ?? env['COMSPEC'])
+    const command = adapter.loginCommand(cliPath, this.deps.platform, env['ComSpec'] ?? env['COMSPEC'])
+    // Código de dispositivo (Grok): la página y el código salen en su terminal; se mandan al visor en cuanto aparecen.
+    const running = this.deps.setup.get('login', accountId)?.status === 'running'
+    const watcher = running ? null : (adapter.loginWatcher?.() ?? null)
+    if (watcher) this.devices.delete(accountId)
     const info = await this.deps.setup.run('login', cols, rows, {
       accountId,
       env,
       command,
+      ...(watcher ? { onData: (chunk: string) => this.onLoginOutput(account, watcher, chunk) } : {}),
       // Al terminar se vuelve a comprobar la sesión (y se avisa: la tarea terminó aunque la sesión no cambie).
-      onExit: () => void this.refreshAuth(accountId).then(() => this.emit())
+      onExit: () => {
+        this.devices.delete(accountId)
+        void this.refreshAuth(accountId).then(() => this.emit())
+      }
     })
     this.emit()
     return info
@@ -468,6 +530,22 @@ export class AccountService {
   }
 
   // ── Interno ──
+
+  /** Salida del inicio de sesión: la página y el código, en cuanto cambian (nada más sale de aquí). */
+  private onLoginOutput(account: AccountRecord, watcher: ProviderLoginWatcher, chunk: string): void {
+    const found = watcher.push(chunk)
+    // La tarea ya está apuntada: la salida llega después de lanzarla.
+    const taskId = this.deps.setup.get('login', account.id)?.id
+    if (!found || !taskId || !this.deps.store.getAccount(account.id)) return
+    const event: AccountDeviceEvent = { taskId, accountId: account.id, provider: account.provider, ...found }
+    this.devices.set(account.id, event)
+    try {
+      this.deps.emitDevice?.({ ...event })
+    } catch (error) {
+      console.error('[accounts] No se pudo avisar del código de inicio de sesión:', error)
+    }
+    this.emit()
+  }
 
   /** Adaptador del proveedor de la cuenta. */
   private adapterOf(account: AccountRecord): ProviderAdapter {
@@ -513,6 +591,17 @@ export class AccountService {
     }
     await fs.rm(realDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 })
   }
+}
+
+/** Código y página de un inicio de sesión para `AccountInfo.device` (null si no hay). */
+function deviceOf(event: AccountDeviceEvent | undefined): ProviderDeviceLogin | null {
+  return event ? { code: event.code, url: event.url } : null
+}
+
+/** Sin ninguna cuenta con sesión de ese proveedor para lanzar. */
+export function noAccountWithSessionMessage(provider: ProviderId): string {
+  if (provider === DEFAULT_PROVIDER) return NO_ACCOUNT_WITH_SESSION_MESSAGE
+  return `Ninguna cuenta de ${PROVIDER_INFO[provider].name} tiene la sesión iniciada. Inicia sesión en una (en «Cuentas») y vuelve a intentarlo.`
 }
 
 /** Sesión tal como la guarda y la enseña Orquesta: lo que el proveedor no sepa, a null. */

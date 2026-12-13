@@ -14,6 +14,8 @@ import treeKill from 'tree-kill'
 import { HOST_EVENT } from '@shared/ipc'
 import type { HostEventChannel, HostEventContract } from '@shared/ipc'
 import type { StreamKind } from '@shared/protocol'
+import { recordProvider } from '@shared/providers'
+import type { ProviderId } from '@shared/providers'
 import type {
   AccountsState,
   AgentInfo,
@@ -63,6 +65,8 @@ import { ProcRunner } from '../procs/procRunner'
 import { SetupManager } from '../procs/setupTasks'
 import { createClaudeAdapter } from '../providers/claude/claudeAdapter'
 import { createGrokAdapter } from '../providers/grok/grokAdapter'
+import type { GrokSystem } from '../providers/grok/grokAdapter'
+import type { ProviderSessionFiles } from '../providers/types'
 import { cliPathOf, cliVersionOf, createProviderRegistry } from '../providers/registry'
 import { nodePtyFactory } from '../pty/ptyFactory'
 import type { PtyFactory } from '../pty/ptyFactory'
@@ -124,6 +128,8 @@ export interface HostSystem {
   claudeAuthStatus(claudePath: string, env: Env): Promise<ClaudeAuthStatus>
   claudeAuthLogout(claudePath: string, env: Env): Promise<void>
   probeUsage(claudePath: string, env: Env, cwd: string): Promise<UsageWindows | null>
+  /** La CLI de Grok (`providers/grok`); lo que falte, la real. Los tests la sustituyen para no usar la `grok` real. */
+  grok?: Partial<GrokSystem>
   /** Árbol de procesos de los agentes (null = sin foto ni limpieza de huérfanos). */
   agentProcessOps: ProcessTreeOps | null
   /** Árbol de procesos de los servidores de desarrollo. */
@@ -334,7 +340,7 @@ export function createHost(options: HostOptions): Host {
       logout: (claudePath, env) => sys.claudeAuthLogout(claudePath, env),
       probeUsage: (claudePath, env, cwd) => sys.probeUsage(claudePath, env, cwd)
     }),
-    createGrokAdapter()
+    createGrokAdapter(sys.grok)
   ])
   const paths = hostPaths(options.userDataDir)
   const listeners = new Set<HostEmit>(options.emit ? [options.emit] : [])
@@ -432,7 +438,8 @@ export function createHost(options: HostOptions): Host {
   // Sin status line, los límites salen de `claude -p /usage` (local, sin modelo) con la carpeta de cada cuenta con
   // sesión, de una en una, en una carpeta vacía de la app.
   const usagePoller = new UsagePoller({
-    accounts: () => accounts.loggedInIds(),
+    // Solo las de Claude: `claude -p /usage` con la carpeta de una cuenta de Grok no tendría sentido.
+    accounts: () => accounts.loggedInIds('claude'),
     probe: async (accountId) => {
       const { claudePath } = await getHostInfo()
       if (!claudePath) return null
@@ -483,6 +490,13 @@ export function createHost(options: HostOptions): Host {
     getSessionHooks: () => getSessionHooks(),
     // `--settings`, `--mcp-config` y `--add-dir` no se restauran con `--resume`: la cascada de ahora.
     prepareResume: (record, session) => cascade.prepareResume(record, session),
+    // Grok: sin cascada; sus hooks y su status line en el `GROK_HOME` de la cuenta y las instrucciones por `--rules`.
+    prepareProviderResume: async (record, accountId, session) => {
+      const provider = recordProvider(record)
+      if (provider && accountId) await accounts.prepareLaunch(accountId, session?.providers?.[provider] ?? null)
+      const extra = await cascade.providerInstructions(record.projectPath, record.kind, record.orchestrate === true)
+      return extra.text || null
+    },
     pathExists
   })
 
@@ -543,6 +557,7 @@ export function createHost(options: HostOptions): Host {
       }
       lastGlobalAccountId = state.defaultAccountId
     },
+    emitDevice: (event) => emit(HOST_EVENT.accountDevice, event),
     onLoggedIn: () => usagePoller.kick(),
     onLoggedOut: (accountId) => usagePoller.forget(accountId),
     onRemoved: (accountId) => {
@@ -660,14 +675,54 @@ export function createHost(options: HostOptions): Host {
         applyHook: (id, hook) => manager.applyHook(id, hook),
         applyStatus: (id, status) => manager.applyStatus(id, status),
         setLimitShare: (id, percent) => manager.setLimitShare(id, percent),
-        accountOf: (id) => manager.accountIdOf(id) ?? accounts.primaryId()
+        accountOf: (id) => manager.accountIdOf(id) ?? accounts.primaryId(),
+        providerOf: (id) => manager.providerOf(id),
+        sessionOf: (id) => manager.sessionOf(id),
+        markInterrupted: (id, onlyIfWaiting) => manager.markInterrupted(id, onlyIfWaiting)
       },
       usage,
       limits,
+      providers,
+      onTurnEnd: (agentId) => void refreshProviderTokens(agentId),
       emitRateLimits: (accountId) => onLimitsChanged(accountId),
       requests: { open: (agentId, payload, signal) => openAgentRequest(agentId, payload, signal) }
     })
   )
+
+  /** Lecturas de tokens por la CLI en curso (una por agente; si llega otra mientras, se repite al terminar). */
+  const tokenReads = new Map<string, { again: boolean }>()
+
+  /**
+   * Tokens de un agente de un proveedor sin transcript que leer (Grok: `grok usage <id>`, toda la sesión, también lo de
+   * antes de reanudar). Al terminar cada turno. Nunca lanza.
+   */
+  async function refreshProviderTokens(agentId: string): Promise<void> {
+    const running = tokenReads.get(agentId)
+    if (running) {
+      running.again = true
+      return
+    }
+    const slot = { again: false }
+    tokenReads.set(agentId, slot)
+    try {
+      do {
+        slot.again = false
+        const provider = manager.providerOf(agentId)
+        const sessionId = manager.sessionOf(agentId)
+        const adapter = provider ? providers.get(provider) : null
+        if (!provider || !sessionId || !adapter?.sessionUsage || !manager.isLive(agentId)) return
+        const cliPath = cliPathOf(await getHostInfo(), provider)
+        if (!cliPath) return
+        const accountId = manager.accountIdOf(agentId) ?? accounts.primaryId()
+        const tokens = await adapter.sessionUsage(cliPath, await accounts.envFor(accountId), sessionId)
+        if (tokens && manager.isLive(agentId)) manager.setTokens(agentId, tokens)
+      } while (slot.again)
+    } catch (error) {
+      console.warn('[usage] No se pudieron leer los tokens del agente:', error)
+    } finally {
+      tokenReads.delete(agentId)
+    }
+  }
 
   /** ¿Se puede retener un `PermissionRequest` hasta que respondas? Hace falta un visor y no estar cerrando. */
   function canHoldRequests(): boolean {
@@ -719,7 +774,23 @@ export function createHost(options: HostOptions): Host {
             voiceLanguage: store.getHostSettings().voiceLanguage
           })
           sessionFiles = { ...files, port }
-          return { settingsPath: files.settingsPath, token: hookServer.token, port }
+          // Los demás proveedores, cada uno por su lado: si uno falla, sus agentes no informarán, pero los otros sí.
+          const others: Partial<Record<ProviderId, ProviderSessionFiles>> = {}
+          for (const adapter of providers.list()) {
+            if (adapter.id === 'claude') continue
+            try {
+              others[adapter.id] = await adapter.prepareSession({
+                userDataDir: paths.userDataDir,
+                port,
+                nodePath: options.runtime === 'node' ? execPath : await findNode(env),
+                electronPath: execPath,
+                platform
+              })
+            } catch (error) {
+              console.error(`[hooks] No se pudieron preparar los archivos de sesión de ${adapter.info.name}:`, error)
+            }
+          }
+          return { settingsPath: files.settingsPath, token: hookServer.token, port, providers: others }
         } catch (error) {
           console.error('[hooks] No se pudo preparar el servidor de hooks; los agentes no informarán de su estado:', error)
           return null

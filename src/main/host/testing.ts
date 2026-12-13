@@ -146,6 +146,8 @@ export function createTestHost(base: string, overrides: Partial<HostOptions> = {
       }),
       claudeAuthLogout: async () => undefined,
       probeUsage: async () => null,
+      // Nunca la `grok` real: sin Grok instalado.
+      grok: { findGrok: async () => null },
       agentProcessOps: null,
       serverProcessOps: null,
       treeKill: async () => undefined,

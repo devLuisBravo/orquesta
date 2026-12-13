@@ -21,7 +21,7 @@ import {
   type UpperLevel
 } from '@shared/cascade'
 import type { ConfigFileRef } from '@shared/config'
-import type { AgentDefaultsPatch, AgentKind, AgentRecord, HostSettings } from '@shared/types'
+import type { AgentDefaults, AgentDefaultsPatch, AgentKind, AgentRecord, HostSettings } from '@shared/types'
 import type { AgentCascadeLaunch, AgentLaunchPlan, AgentSessionHooks } from '../agents/agentManager'
 import { appendedSystemPrompt, composeSystemPrompt, orchestratorEnv } from '../agents/orchestrator'
 import type { ConfigLevels } from '../config/levels'
@@ -208,6 +208,27 @@ export class CascadeService {
   }
 
   // ── Lanzar y reanudar ──
+
+  /**
+   * Para los proveedores sin cascada (Grok): el modo orquestador y las instrucciones extra como texto (orquestador y
+   * petición del resumen), con «Nuevos agentes» resueltos en el repo. Solo `orchestrate`, `instructions` y `summary`:
+   * nunca el modelo, el esfuerzo ni los permisos, que son de Claude. Sin archivo de agente, un agente de tipo orquestador
+   * es uno normal con las instrucciones de orquestador. Si el repo ya no es de ningún space, los del equipo.
+   */
+  async providerInstructions(
+    projectPath: string,
+    kind: AgentKind,
+    orchestrate?: boolean
+  ): Promise<{ orchestrate: boolean; text: string }> {
+    let defaults: AgentDefaults
+    try {
+      defaults = (await this.agentDefaults({ kind: 'repo', projectPath })).resolved
+    } catch {
+      defaults = this.deps.store.getHostSettings().agentDefaults
+    }
+    const on = kind === 'orchestrator' || (orchestrate ?? defaults.orchestrate)
+    return { orchestrate: on, text: appendedSystemPrompt('claude', on, defaults) }
+  }
 
   /**
    * Lo que recibe un agente nuevo del repo: flags resueltos (`--model`, `--effort` y `--permission-mode` solo si no los

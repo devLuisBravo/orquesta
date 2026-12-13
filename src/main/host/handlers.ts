@@ -5,7 +5,7 @@ import { promises as fs } from 'node:fs'
 import { basename, dirname, isAbsolute } from 'node:path'
 import { isGithubSetupTask } from '@shared/github'
 import { HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
-import { agentProvider } from '@shared/providers'
+import { agentProvider, missingCliMessage, PROVIDER_INFO } from '@shared/providers'
 import { slugify, uniqueSlug } from '@shared/slug'
 import type {
   ClaudeAuthStatus,
@@ -84,7 +84,7 @@ export interface HostHandlerDeps {
    */
   cascade: Pick<
     CascadeService,
-    'view' | 'setOptOut' | 'approveMcp' | 'agentDefaults' | 'setAgentDefaults' | 'prepareLaunch'
+    'view' | 'setOptOut' | 'approveMcp' | 'agentDefaults' | 'setAgentDefaults' | 'prepareLaunch' | 'providerInstructions'
   >
   /** Tras guardar ajustes (p. ej. para regenerar el settings de sesión si cambia el idioma del dictado). */
   onHostSettingsChanged?(patch: Partial<HostSettings>, settings: HostSettings): void
@@ -280,22 +280,65 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
 
     [HOST_INVOKE.agentLaunch]: async (request) => {
       const { repo, spaceId } = await requireRepoSpace(store, request.projectPath)
-      // CLI del proveedor pedido (sin `provider`, Claude). Un visor solo lo pide si este anfitrión lo anuncia.
-      const cliPath = cliPathOf(await deps.getHostInfo(), agentProvider(request))
-      if (!cliPath) {
-        throw new Error('No se encontró el ejecutable de claude. Instala Claude Code y reinicia Orquesta.')
-      }
-      // Cuenta en cascada (elegida > repo > space > global, solo con sesión) y su entorno (`CLAUDE_CONFIG_DIR`).
-      const { accountId } = await accounts.resolveForLaunch({ chosen: request.accountId ?? null, repo, spaceId })
+      // Cuenta en cascada (elegida > repo > space > global, solo con sesión). Con `provider`, entre las suyas (una elegida
+      // de otro proveedor es un error); sin él (el lanzamiento con un clic), entre todas, y la cuenta decide el
+      // proveedor. Un visor solo pide un proveedor que este anfitrión anuncie.
+      const { accountId } = await accounts.resolveForLaunch({
+        chosen: request.accountId ?? null,
+        repo,
+        spaceId,
+        ...(request.provider ? { provider: request.provider } : {})
+      })
+      const provider = accounts.providerOf(accountId) ?? agentProvider(request)
+      if (request.provider && request.provider !== provider) throw new Error('Esa cuenta es de otro proveedor.')
+      const capabilities = PROVIDER_INFO[provider].capabilities
+      const cliPath = cliPathOf(await deps.getHostInfo(), provider)
+      if (!cliPath) throw new Error(missingCliMessage(provider))
+      // Su entorno (`CLAUDE_CONFIG_DIR` o `GROK_HOME`).
       const env = await accounts.envFor(accountId)
       const userConfigDir = accounts.configDirOf(accountId)
       if (userConfigDir === null) throw new Error('Esa cuenta no existe.')
+      if (request.worktree && !capabilities.worktree) {
+        throw new Error(`${PROVIDER_INFO[provider].name} aún no puede trabajar en un worktree desde Orquesta.`)
+      }
       const inspection = await inspectProject(repo, {
         userConfigDir,
         env,
         liveAgents: liveIn(repo).map((r) => ({ worktreeSlug: r.worktree?.slug ?? null }))
       })
       const session = await deps.getSessionHooks()
+
+      if (!capabilities.launchDefaults) {
+        // Sin cascada ni «Nuevos agentes» (son de Claude): solo lo que pida la petición; lo demás, lo de su CLI. Las
+        // instrucciones de orquestador y del resumen van como texto (`--rules` en Grok).
+        const extra = await cascade.providerInstructions(repo, request.kind, request.orchestrate)
+        await accounts.prepareLaunch(accountId, session?.providers?.[provider] ?? null)
+        const info = manager.launch({
+          cliPath,
+          provider,
+          env,
+          accountId,
+          projectPath: repo,
+          title: request.title,
+          kind: request.kind,
+          agentName: null,
+          worktree: null,
+          branch: inspection.currentBranch,
+          color: request.color ?? null,
+          cols: request.cols,
+          rows: request.rows,
+          model: request.model ?? null,
+          effort: request.effort ?? null,
+          permissionMode: request.permissionMode ?? null,
+          orchestrate: extra.orchestrate,
+          instructions: extra.text || null,
+          cascade: null,
+          session
+        })
+        accounts.emit() // un agente más en esa cuenta
+        return info
+      }
+
       // Cascada equipo → space → repo: «Nuevos agentes» resueltos (lo elegido en el diálogo manda y lo que fija un
       // settings no va por flag) y los archivos de este lanzamiento (`--settings`, `--mcp-config`, `--add-dir` y
       // `--append-system-prompt-file`).
@@ -322,6 +365,7 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
 
       const info = manager.launch({
         cliPath,
+        // Sin `provider` en el registro es Claude (como los anteriores a los proveedores).
         ...(request.provider ? { provider: request.provider } : {}),
         env,
         accountId,

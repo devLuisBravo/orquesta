@@ -225,14 +225,22 @@ export function providerAcceptsPermissionMode(provider: ProviderId, mode: string
 
 // ── Inicio de sesión por código de dispositivo ──
 
-/** Hosts de las páginas de inicio de sesión que se abren en el navegador del visor, por proveedor (solo https). */
+/**
+ * Dominios de las páginas de inicio de sesión que se abren en el navegador del visor, por proveedor (solo https; vale
+ * el dominio y sus subdominios).
+ */
 export const PROVIDER_LOGIN_HOSTS: Readonly<Record<ProviderId, readonly string[]>> = {
-  claude: [],
+  claude: ['claude.ai', 'claude.com', 'anthropic.com'],
   grok: ['accounts.x.ai', 'auth.x.ai']
 }
 
+/** ¿`hostname` es uno de `hosts` o un subdominio suyo? */
+function loginHostMatches(hostname: string, hosts: readonly string[]): boolean {
+  return hosts.some((host) => hostname === host || hostname.endsWith(`.${host}`))
+}
+
 /**
- * La URL normalizada si es una página de inicio de sesión de ese proveedor (https, en uno de `PROVIDER_LOGIN_HOSTS`, sin
+ * La URL normalizada si es una página de inicio de sesión de ese proveedor (https, en `PROVIDER_LOGIN_HOSTS`, sin
  * usuario, contraseña ni puerto); si no, null. Es lo único que se abre desde `account:open-device`.
  */
 export function providerLoginUrl(provider: ProviderId, raw: unknown): string | null {
@@ -243,7 +251,7 @@ export function providerLoginUrl(provider: ProviderId, raw: unknown): string | n
   } catch {
     return null
   }
-  if (url.protocol !== 'https:' || !PROVIDER_LOGIN_HOSTS[provider].includes(url.hostname)) return null
+  if (url.protocol !== 'https:' || !loginHostMatches(url.hostname, PROVIDER_LOGIN_HOSTS[provider])) return null
   if (url.username !== '' || url.password !== '' || url.port !== '') return null
   return url.href
 }

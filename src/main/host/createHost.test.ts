@@ -852,3 +852,82 @@ describe('createHost', () => {
     if (!result.ok) expect(result.error).toMatch(/^Datos no válidos/)
   })
 })
+
+describe('createHost: agentes de Grok', () => {
+  const FAKE_GROK = process.platform === 'win32' ? 'C:\\fake\\grok.exe' : '/fake/grok'
+
+  function grokSetup() {
+    return setup({
+      system: {
+        grok: {
+          findGrok: async () => FAKE_GROK,
+          grokVersion: async () => 'grok 1.0.112 (test)',
+          models: async () => ({ loggedIn: true, method: 'grok.com', defaultModel: 'grok-4.6', models: [] }),
+          logout: async () => undefined,
+          sessionUsage: async () => ({ input: 10, output: 5, cacheCreation: 0, cacheRead: 100 })
+        }
+      }
+    })
+  }
+
+  async function grokRepo(th: TestHost) {
+    await th.host.start()
+    const space = value(await th.host.dispatch(HOST_LOCAL_INVOKE.spacesAddPath, [th.spaceDir], 'local'))
+    const project = value(await th.host.dispatch(HOST_INVOKE.projectCreate, [space.id, 'repo-grok'], 'full'))
+    const created = value(await th.host.dispatch(HOST_INVOKE.accountCreateFor, ['grok', 'Grok', 80, 24], 'full'))
+    return { project, grokId: created.account.id }
+  }
+
+  it('lanzar: GROK_HOME de su cuenta, hooks y status line en él, y nada de los valores por defecto de Claude', async () => {
+    const th = grokSetup()
+    const { project, grokId } = await grokRepo(th)
+    // «Nuevos agentes» de Claude con modelo, esfuerzo y permisos: a Grok no le llegan.
+    const sonnet: AgentDefaultsChange = { set: { model: 'sonnet', effort: 'max', permissionMode: 'acceptEdits' }, unset: [] }
+    value(await th.host.dispatch(HOST_INVOKE.agentDefaultsSetLevel, [{ kind: 'machine' }, sonnet], 'full'))
+    const request: LaunchRequest = { projectPath: project.path, title: 'Grok', kind: 'claude', worktree: false, provider: 'grok', accountId: grokId }
+    const agent = value(await th.host.dispatch(HOST_INVOKE.agentLaunch, [request], 'full'))
+    expect(agent.record).toMatchObject({ provider: 'grok', accountId: grokId, model: null, effort: null, permissionMode: null })
+    const pty = th.ptys.find((p) => p.options.file === FAKE_GROK && JSON.stringify(p.options.args).includes('-s')) as FakePty
+    const args = JSON.stringify(pty.options.args)
+    expect(args).toContain(agent.record.id)
+    for (const word of ['sonnet', 'opus', '--effort', '--permission-mode', '--trust', '--settings', 'acceptEdits']) {
+      expect(args).not.toContain(word)
+    }
+    expect(args).not.toMatch(/(^|[\s"])-m[\s"]/)
+    expect(args).toContain('--rules')
+    const grokHome = join(th.userData, 'accounts', grokId)
+    expect(pty.options.env['GROK_HOME']).toBe(grokHome)
+    expect(pty.options.env['DISABLE_TELEMETRY']).toBe('1')
+    expect(pty.options.env['CLAUDE_CONFIG_DIR']).toBeUndefined()
+    expect(await fs.readFile(join(grokHome, 'hooks', 'orquesta.json'), 'utf8')).toContain('${ORQUESTA_AGENT_ID}')
+    expect(await fs.readFile(join(grokHome, 'config.toml'), 'utf8')).toContain('[ui.status_line]')
+
+    // Un hook por la URL: con el token, 204 y actividad; con otro, 403 sin cuerpo.
+    const port = Number(pty.options.env['ORQUESTA_PORT'])
+    const token = pty.options.env['ORQUESTA_TOKEN'] as string
+    const url = (t: string) => `http://127.0.0.1:${port}/hook/${t}/${agent.record.id}/UserPromptSubmit`
+    const body = JSON.stringify({ session_id: agent.record.id, prompt: 'hola', prompt_id: 'p1' })
+    const bad = await fetch(url('otro'), { method: 'POST', body })
+    expect(bad.status).toBe(403)
+    expect(await bad.text()).toBe('')
+    expect((await fetch(url(token), { method: 'POST', body })).status).toBe(204)
+    await vi.waitFor(() => expect(th.host.agentInfo(agent.record.id)?.runtime.activity).toBe('working'))
+  })
+
+  it('sin provider (lanzamiento con un clic): la cuenta de la cascada decide; con uno que no casa, error', async () => {
+    const th = grokSetup()
+    const { project, grokId } = await grokRepo(th)
+    value(await th.host.dispatch(HOST_INVOKE.accountSetRepo, [project.path, grokId], 'full'))
+    const base: LaunchRequest = { projectPath: project.path, title: 'Uno', kind: 'claude', worktree: false }
+    const agent = value(await th.host.dispatch(HOST_INVOKE.agentLaunch, [base], 'full'))
+    expect(agent.record).toMatchObject({ provider: 'grok', accountId: grokId })
+    expect(th.ptys.some((p) => p.options.file === FAKE_GROK && JSON.stringify(p.options.args).includes(agent.record.id))).toBe(true)
+    // Con `provider: 'claude'`, la cuenta del repo (de Grok) se salta: Claude con la suya.
+    const claude = value(await th.host.dispatch(HOST_INVOKE.agentLaunch, [{ ...base, provider: 'claude' }], 'full'))
+    expect(claude.record.provider).toBe('claude')
+    expect(claude.record.accountId).not.toBe(grokId)
+    // Elegida de Grok y pedido Claude: error claro.
+    const mismatch = await th.host.dispatch(HOST_INVOKE.agentLaunch, [{ ...base, provider: 'claude', accountId: grokId }], 'full')
+    expect(mismatch).toEqual({ ok: false, error: 'Esa cuenta es de otro proveedor.' })
+  })
+})
