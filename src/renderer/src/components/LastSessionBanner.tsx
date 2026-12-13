@@ -2,6 +2,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '@renderer/state/store'
 import { lastSessionAgents } from '@renderer/lib/history'
 import { agentKey, forAttention, recordKey } from '@renderer/lib/machines'
+import { agentBlockedReason } from '@renderer/lib/providers'
 import { CloseIcon } from './icons'
 import { Tooltip } from './ui/Tooltip'
 
@@ -23,7 +24,10 @@ export function LastSessionBanner(): React.JSX.Element | null {
 
   const sessionIds = new Set(agentIds)
   const history = forAttention(allHistory, machines, localMachineId)
-  const pending = lastSessionAgents(history).filter((r) => !sessionIds.has(recordKey(r)))
+  // Los de un proveedor que esta versión no conoce no se reanudan (siguen en «Dormidos», con el motivo).
+  const pending = lastSessionAgents(history).filter(
+    (r) => !sessionIds.has(recordKey(r)) && agentBlockedReason(r) === null
+  )
   if (dismissed || pending.length === 0) return null
   const n = pending.length
 

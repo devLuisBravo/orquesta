@@ -93,7 +93,7 @@ import {
 } from '@renderer/lib/voice'
 import { setAgentInputListener } from '@renderer/lib/terminalBus'
 import { dropOrphanLogins, setupTaskKey, upsertTask } from '@renderer/lib/setup'
-import { agentFeatures, agentProviderOf } from '@renderer/lib/providers'
+import { agentBlockedReason, agentFeatures, agentProviderOf } from '@renderer/lib/providers'
 import { globalAccount } from '@renderer/lib/account'
 import type { ShortcutAction } from '@renderer/lib/shortcuts'
 import { REPLY_ENTER_DELAY_MS, REPLY_SUBMIT, replyInput } from '@renderer/lib/reply'
@@ -1526,6 +1526,13 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
 
     async resumeAgent(key) {
       if (get().resuming.includes(key)) return
+      // Uno de un proveedor que esta versión no conoce no se reanuda: el motivo, como aviso.
+      const stored = get().history.find((r) => recordKey(r) === key)
+      const blocked = stored ? agentBlockedReason(stored) : null
+      if (blocked) {
+        set({ notice: blocked })
+        return
+      }
       set((state) => ({ resuming: [...state.resuming, key] }))
       try {
         const { api, id, machineId } = apiFor(key)

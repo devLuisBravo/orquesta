@@ -6,6 +6,7 @@ import { dormantOf, expiryNotice, isConversationGone, shortDate } from '@rendere
 import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { useNow } from '@renderer/lib/clock'
 import { agentKey, recordKey, type ProjectRef } from '@renderer/lib/machines'
+import { agentBlockedReason } from '@renderer/lib/providers'
 import { BranchIcon, ChevronIcon, TrashIcon } from './icons'
 import { DormantDot } from './StateDot'
 import { Tooltip } from './ui/Tooltip'
@@ -110,7 +111,8 @@ export function ProjectHistory({
   const outside = history.filter((r) => r.machineId === project.machineId && !sessionIds.has(recordKey(r)))
   const dormant = dormantOf(outside, project.path, windows)
   if (dormant.length === 0) return null
-  const resumable = dormant.filter((r) => !isConversationGone(r))
+  // Los de un proveedor que esta versión no conoce se ven, pero no se reanudan.
+  const resumable = dormant.filter((r) => !isConversationGone(r) && agentBlockedReason(r) === null)
 
   return (
     <section
@@ -143,18 +145,22 @@ export function ProjectHistory({
             const key = recordKey(record)
             const busy = disabled || resuming.includes(key)
             const gone = isConversationGone(record)
+            const blocked = agentBlockedReason(record)
             return (
               <li key={key} data-agent-id={key} className="shrink-0">
                 <HistoryCard record={record} now={now}>
                   <Tooltip
-                    content={gone ? 'La conversación ya no existe: no se puede reanudar' : 'Reanuda la conversación (claude --resume)'}
+                    content={
+                      blocked ??
+                      (gone ? 'La conversación ya no existe: no se puede reanudar' : 'Reanuda la conversación')
+                    }
                   >
                     {/* En un span: deshabilitado, el botón no recibe el ratón y el tooltip no saldría. */}
                     <span className="inline-flex">
                       <button
                         type="button"
                         className={smallButton}
-                        disabled={busy || gone}
+                        disabled={busy || gone || blocked !== null}
                         onClick={() => void resumeAgent(key)}
                       >
                         {busy ? 'Reanudando…' : 'Reanudar'}
