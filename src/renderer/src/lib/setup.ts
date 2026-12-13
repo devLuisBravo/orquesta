@@ -62,12 +62,8 @@ export function upsertTask(tasks: SetupTasks, info: SetupTaskInfo): SetupTasks {
  * manda otra máquina nunca abre cualquier cosa aquí.
  */
 export function loginHosts(provider: ProviderId): readonly string[] {
-  const hosts = PROVIDER_LOGIN_HOSTS[provider]
-  // El contrato aún no lista los de Claude (su inicio de sesión es por navegador, no por código): hasta que los
-  // tenga, los de siempre.
-  return hosts.length === 0 && provider === 'claude' ? CLAUDE_BROWSER_LOGIN_HOSTS : hosts
+  return PROVIDER_LOGIN_HOSTS[provider]
 }
-const CLAUDE_BROWSER_LOGIN_HOSTS = ['claude.ai', 'claude.com', 'anthropic.com']
 /** Lo que se mira de la salida (el final): la URL sale al principio y la pantalla se repinta entera. */
 export const LOGIN_OUTPUT_TAIL = 64 * 1024
 
