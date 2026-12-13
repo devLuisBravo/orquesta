@@ -337,13 +337,16 @@ export class MachineRouter {
     const entry = this.entries.get(machineId)
     if (!entry) return { ok: false, error: UNKNOWN_MACHINE_MESSAGE }
     if (!isHostInvokeChannel(channel)) return { ok: false, error: 'Canal no permitido' }
-    if (channel === HOST_INVOKE.agentLaunch) {
-      // Un anfitrión antiguo ignoraría `provider` y lanzaría Claude: solo se pide un proveedor que anuncie.
-      const provider = requestedProvider(args[0])
+    if (channel === HOST_INVOKE.agentLaunch || channel === HOST_INVOKE.accountCreateFor) {
+      // Un anfitrión antiguo ignoraría `provider` y lanzaría Claude (o no tendría el canal): solo se pide un proveedor
+      // que anuncie.
+      const launch = channel === HOST_INVOKE.agentLaunch
+      const provider = launch ? requestedProvider(args[0]) : isProviderId(args[0]) ? args[0] : null
       if (provider === null) return { ok: false, error: 'Proveedor no válido.' }
       const announced = parseWelcomeProviders(entry.machine.connection.welcome?.providers)
       if (!hostAcceptsProvider(announced, provider)) {
-        return { ok: false, error: `Esa máquina no puede lanzar agentes de ${PROVIDER_INFO[provider].name}: actualiza Orquesta en ella.` }
+        const what = launch ? 'lanzar agentes' : 'crear cuentas'
+        return { ok: false, error: `Esa máquina no puede ${what} de ${PROVIDER_INFO[provider].name}: actualiza Orquesta en ella.` }
       }
     }
     return entry.host.dispatch(channel, args)

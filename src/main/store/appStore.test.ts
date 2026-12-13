@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DisabledHook } from '@shared/config'
-import { agentProvider } from '@shared/providers'
+import { recordProvider } from '@shared/providers'
 import type { AccountRecord, AgentRecord, DevServerConfig, RateLimits, Space } from '@shared/types'
 import { DEFAULT_AGENT_DEFAULTS, DEFAULT_CLIENT_PREFS, DEFAULT_HOST_SETTINGS } from '@shared/types'
 import {
@@ -190,7 +190,7 @@ describe('AppStore: proveedor de los agentes', () => {
     await s.load()
     const [loaded] = s.getAgents()
     expect(loaded).toEqual(agent('aaaaaaaa-2222-4333-8444-555555555555', 'closed'))
-    expect(loaded && agentProvider(loaded)).toBe('claude')
+    expect(loaded && recordProvider(loaded)).toBe('claude')
     expect((await fs.readdir(dir)).some((f) => f.includes('.corrupt-'))).toBe(false)
   })
 

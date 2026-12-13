@@ -372,6 +372,8 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     [HOST_INVOKE.accountCreate]: (name, cols, rows) => accounts.create(name, cols, rows),
     [HOST_INVOKE.accountRename]: (accountId, name) => accounts.rename(accountId, name),
     [HOST_INVOKE.accountRemove]: (accountId) => accounts.remove(accountId),
+    [HOST_INVOKE.accountCreateFor]: (provider, name, cols, rows) => accounts.create(name, cols, rows, provider),
+    [HOST_INVOKE.providerModels]: (provider, accountId) => accounts.models(provider, accountId),
     [HOST_INVOKE.accountLogin]: (accountId, cols, rows) => accounts.login(accountId, cols, rows),
     [HOST_INVOKE.accountLogout]: (accountId) => accounts.logout(accountId),
     [HOST_INVOKE.accountSetDefault]: (accountId) => accounts.setDefault(accountId),

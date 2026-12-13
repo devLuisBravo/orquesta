@@ -107,7 +107,10 @@ describe('hostServer: saludo', () => {
       buildId: DEV_BUILD_ID,
       claudeVersion: FAKE_CLAUDE_VERSION,
       // Sin rutas: solo id y versión.
-      providers: [{ id: 'claude', version: FAKE_CLAUDE_VERSION }],
+      providers: [
+        { id: 'claude', version: FAKE_CLAUDE_VERSION },
+        { id: 'grok', version: null }
+      ],
       scope: 'local',
       caps: [CAP_CONFIG_LEVELS]
     })

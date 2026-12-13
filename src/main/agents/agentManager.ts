@@ -23,7 +23,7 @@ import type {
   TerminalSizeEvent,
   TokenUsage
 } from '@shared/types'
-import { agentProvider } from '@shared/providers'
+import { recordProvider, unknownProviderMessage } from '@shared/providers'
 import type { ProviderId } from '@shared/providers'
 import { worktreeBranch } from '@shared/slug'
 import type { Env } from '../env/shellEnv'
@@ -444,6 +444,8 @@ export class AgentManager {
       throw new Error('Ese agente ya está en marcha.')
     }
     const record = previous ? previous.record : structuredClone(stored)
+    // Antes de tocar nada: un proveedor desconocido no se lanza.
+    const adapter = this.adapterOf(record)
     if (record.worktree && !plan.worktreeExists) {
       throw new Error(
         `El worktree de este agente ya no existe (${record.worktree.path}). Archívalo, o vuelve a crear el worktree con git si quieres reanudarlo.`
@@ -480,7 +482,7 @@ export class AgentManager {
       plan.session ?? null
     )
     entry.runDir = extras.runDir
-    const launch = this.adapterOf(record).buildResume({
+    const launch = adapter.buildResume({
       sessionId,
       worktreeSlug: worktree?.slug ?? null,
       permissionMode: record.permissionMode,
@@ -499,9 +501,14 @@ export class AgentManager {
     return this.start(entry, spec, worktree)
   }
 
-  /** Adaptador del proveedor del agente (sin `provider` en el registro, Claude). */
+  /**
+   * Adaptador del proveedor del agente (sin `provider` en el registro, Claude). Lanza con un mensaje claro si es un
+   * proveedor que esta versión no conoce: nunca se trata como Claude.
+   */
   private adapterOf(record: AgentRecord): ProviderAdapter {
-    return (this.deps.providers ?? defaultProviderRegistry()).get(agentProvider(record))
+    const provider = recordProvider(record)
+    if (!provider) throw new Error(unknownProviderMessage(String(record.provider)))
+    return (this.deps.providers ?? defaultProviderRegistry()).get(provider)
   }
 
   /**

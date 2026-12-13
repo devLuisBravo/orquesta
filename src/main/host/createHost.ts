@@ -62,6 +62,7 @@ import { permissionHookSources, userHasPermissionHooks } from '../hooks/userPerm
 import { ProcRunner } from '../procs/procRunner'
 import { SetupManager } from '../procs/setupTasks'
 import { createClaudeAdapter } from '../providers/claude/claudeAdapter'
+import { createGrokAdapter } from '../providers/grok/grokAdapter'
 import { cliPathOf, cliVersionOf, createProviderRegistry } from '../providers/registry'
 import { nodePtyFactory } from '../pty/ptyFactory'
 import type { PtyFactory } from '../pty/ptyFactory'
@@ -332,7 +333,8 @@ export function createHost(options: HostOptions): Host {
       authStatus: (claudePath, env) => sys.claudeAuthStatus(claudePath, env),
       logout: (claudePath, env) => sys.claudeAuthLogout(claudePath, env),
       probeUsage: (claudePath, env, cwd) => sys.probeUsage(claudePath, env, cwd)
-    })
+    }),
+    createGrokAdapter()
   ])
   const paths = hostPaths(options.userDataDir)
   const listeners = new Set<HostEmit>(options.emit ? [options.emit] : [])

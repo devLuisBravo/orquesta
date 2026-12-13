@@ -39,7 +39,17 @@ import {
   type SendContract
 } from './ipc'
 import { DEVICE_ID_PATTERN } from './protocol'
-import { PROVIDERS } from './providers'
+import {
+  AGENT_EFFORT_LEVELS,
+  AGENT_PERMISSION_MODES,
+  DEFAULT_PROVIDER,
+  PROVIDER_ID_PATTERN,
+  PROVIDERS,
+  providerAcceptsEffort,
+  providerAcceptsPermissionMode,
+  providerLoginUrl
+} from './providers'
+import type { StoredProviderId } from './providers'
 import {
   ACCOUNT_NAME_MAX,
   ACCOUNT_PROVIDERS,
@@ -112,6 +122,16 @@ export const AgentStatusSchema = z.enum(AGENT_STATUSES)
 export const AgentKindSchema = z.enum(['orchestrator', 'claude'])
 /** Proveedor de un agente. Siempre opcional donde se usa: sin valor, es Claude (`agentProvider`). */
 export const ProviderIdSchema = z.enum(PROVIDERS)
+/** Esfuerzo y modo de permisos de cualquier proveedor (cada proveedor admite los suyos: ver `LaunchRequestSchema`). */
+export const AgentEffortSchema = z.enum(AGENT_EFFORT_LEVELS)
+export const AgentPermissionModeSchema = z.enum(AGENT_PERMISSION_MODES)
+/** Proveedor guardado en un registro: también uno que esta versión no conoce (se conserva; ver `recordProvider`). */
+export const StoredProviderIdSchema: z.ZodType<StoredProviderId> = z.string().regex(PROVIDER_ID_PATTERN)
+/** Página de inicio de sesión de algún proveedor (`providerLoginUrl`): lo único que abre `account:open-device`. */
+export const ProviderLoginUrlSchema = z
+  .string()
+  .max(2048)
+  .refine((url) => PROVIDERS.some((p) => providerLoginUrl(p, url) !== null), 'Página de inicio de sesión no válida')
 
 const TermSizeSchema = z.int().min(2).max(1000)
 
@@ -124,8 +144,8 @@ export const LaunchRequestSchema: z.ZodType<LaunchRequest> = z.object({
   kind: AgentKindSchema,
   worktree: z.boolean(),
   model: ModelSchema.optional(),
-  effort: EffortSchema.optional(),
-  permissionMode: PermissionModeSchema.optional(),
+  effort: AgentEffortSchema.optional(),
+  permissionMode: AgentPermissionModeSchema.optional(),
   color: z.enum(AGENT_COLORS).optional(),
   orchestrate: z.boolean().optional(),
   accountId: IdSchema.optional(),
@@ -133,6 +153,16 @@ export const LaunchRequestSchema: z.ZodType<LaunchRequest> = z.object({
   cols: TermSizeSchema.optional(),
   rows: TermSizeSchema.optional()
 })
+  // Cada proveedor, con sus propios catálogos (Claude no admite `bypassPermissions` ni `none`/`minimal`).
+  .superRefine((request, ctx) => {
+    const provider = request.provider ?? DEFAULT_PROVIDER
+    if (!providerAcceptsEffort(provider, request.effort)) {
+      ctx.addIssue({ code: 'custom', path: ['effort'], message: 'Ese esfuerzo no vale para ese proveedor.' })
+    }
+    if (!providerAcceptsPermissionMode(provider, request.permissionMode)) {
+      ctx.addIssue({ code: 'custom', path: ['permissionMode'], message: 'Ese modo de permisos no vale para ese proveedor.' })
+    }
+  })
 
 export const SpaceSchema: z.ZodType<Space> = z.object({
   id: IdSchema,
@@ -183,8 +213,8 @@ export const AgentRecordSchema: z.ZodType<AgentRecord> = z.object({
   worktree: AgentWorktreeSchema.nullable(),
   branch: z.string().nullable(),
   model: z.string().nullable(),
-  effort: EffortSchema.nullable(),
-  permissionMode: PermissionModeSchema.nullable(),
+  effort: AgentEffortSchema.nullable(),
+  permissionMode: AgentPermissionModeSchema.nullable(),
   createdAt: z.string(),
   lastStatus: AgentStatusSchema,
   // Opcional: los registros de la Fase 1 no lo tienen.
@@ -196,8 +226,9 @@ export const AgentRecordSchema: z.ZodType<AgentRecord> = z.object({
   orchestrate: z.boolean().optional(),
   // Opcional: los registros anteriores a las cuentas no lo tienen (son de la cuenta 1).
   accountId: IdSchema.optional(),
-  // Opcional: los registros anteriores a los proveedores no lo tienen (son de Claude).
-  provider: ProviderIdSchema.optional()
+  // Opcional: los registros anteriores a los proveedores no lo tienen (son de Claude). Uno desconocido (de una versión
+  // más nueva) se conserva tal cual: el agente se ve, pero no se lanza.
+  provider: StoredProviderIdSchema.optional()
 })
 
 /** Nombre de una cuenta (lo pone el usuario). */
@@ -680,6 +711,8 @@ export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.accountsList]: z.tuple([]),
   [HOST_INVOKE.accountsRefresh]: z.tuple([]),
   [HOST_INVOKE.accountCreate]: z.tuple([AccountNameSchema, TermSizeSchema, TermSizeSchema]),
+  [HOST_INVOKE.accountCreateFor]: z.tuple([ProviderIdSchema, AccountNameSchema, TermSizeSchema, TermSizeSchema]),
+  [HOST_INVOKE.providerModels]: z.tuple([ProviderIdSchema, IdSchema.nullable()]),
   [HOST_INVOKE.accountRename]: z.tuple([IdSchema, AccountNameSchema]),
   [HOST_INVOKE.accountRemove]: z.tuple([IdSchema]),
   [HOST_INVOKE.accountLogin]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
@@ -763,6 +796,7 @@ export const clientInvokeArgSchemas: ArgSchemas<ClientInvokeChannel> = {
   [CLIENT_INVOKE.machinesSetCollapsed]: z.tuple([MachineIdSchema, z.boolean()]),
   [CLIENT_INVOKE.machinesSetHiddenSpaces]: z.tuple([MachineIdSchema, HiddenSpacesSchema]),
   [CLIENT_INVOKE.githubOpenDevice]: z.tuple([GithubUrlSchema]),
+  [CLIENT_INVOKE.accountOpenDevice]: z.tuple([ProviderLoginUrlSchema]),
   [CLIENT_INVOKE.profileGet]: z.tuple([]),
   [CLIENT_INVOKE.profileSet]: z.tuple([ProfileAliasSchema])
 }

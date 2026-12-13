@@ -37,6 +37,7 @@ import {
 } from '@shared/cascade'
 import { ORCHESTRATOR_FILE, SUBAGENT_ENV } from '@shared/config'
 import type { AgentFileSummary, HookEntry, JsonValue, McpServerSummary, SkillSummary } from '@shared/config'
+import { isEffortLevel, isPermissionMode } from '@shared/providers'
 import type {
   AgentDefaults,
   AgentDefaultsKey,
@@ -548,8 +549,9 @@ export function dialogLayer(
 ): AgentDefaultsPatch {
   const patch: AgentDefaultsPatch = {}
   if (request.model !== undefined) patch.model = request.model
-  if (request.effort !== undefined) patch.effort = request.effort
-  if (request.permissionMode !== undefined) patch.permissionMode = request.permissionMode
+  // Solo los de Claude Code: la cascada es suya (la petición ya se validó con los catálogos de su proveedor).
+  if (isEffortLevel(request.effort)) patch.effort = request.effort
+  if (isPermissionMode(request.permissionMode)) patch.permissionMode = request.permissionMode
   if (request.orchestrate !== undefined) patch.orchestrate = request.orchestrate
   return patch
 }

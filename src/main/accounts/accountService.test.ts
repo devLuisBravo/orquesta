@@ -9,6 +9,7 @@ import { buildSpawnCommand } from '../agents/buildArgs'
 import { LOGIN_ARGS } from '../procs/setupTasks'
 import type { SetupRunOptions } from '../procs/setupTasks'
 import { createClaudeAdapter } from '../providers/claude/claudeAdapter'
+import { createGrokAdapter } from '../providers/grok/grokAdapter'
 import { createProviderRegistry } from '../providers/registry'
 import { AppStore } from '../store/appStore'
 import {
@@ -102,7 +103,8 @@ async function setup(
           if (opts.logout) return opts.logout(env)
           logouts.push(env['CLAUDE_CONFIG_DIR'])
         }
-      })
+      }),
+      createGrokAdapter()
     ]),
     setup: {
       run: async (task, _cols, _rows, options = {}) => {

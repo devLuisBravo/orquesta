@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { PROVIDERS } from '@shared/providers'
 import { createClaudeAdapter } from './claude/claudeAdapter'
+import { createGrokAdapter } from './grok/grokAdapter'
 import {
   cliPathOf,
   cliVersionOf,
@@ -25,13 +26,17 @@ describe('registro de proveedores', () => {
 
   it('con adaptadores propios (los del anfitrión)', () => {
     const claude = createClaudeAdapter({ findClaude: async () => '/fake/claude' })
-    const registry = createProviderRegistry([claude])
+    const grok = createGrokAdapter()
+    const registry = createProviderRegistry([grok, claude])
     expect(registry.get('claude')).toBe(claude)
-    expect(registry.list()).toEqual([claude])
+    expect(registry.get('grok')).toBe(grok)
+    // En el orden de PROVIDERS, no en el de la lista.
+    expect(registry.list()).toEqual([claude, grok])
   })
 
   it('falta un proveedor o hay uno repetido: error', () => {
     expect(() => createProviderRegistry([])).toThrow('claude')
+    expect(() => createProviderRegistry([createClaudeAdapter()])).toThrow('grok')
     expect(() => createProviderRegistry([createClaudeAdapter(), createClaudeAdapter()])).toThrow('duplicado')
   })
 })

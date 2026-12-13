@@ -52,7 +52,10 @@ describe('createHost', () => {
     const info = value(await host.dispatch(HOST_INVOKE.hostInfo, [], 'local'))
     expect(info).toMatchObject({ appVersion: '9.9.9', claudePath: FAKE_CLAUDE, claudeVersion: '2.1.200 (Claude Code)' })
     // Cada proveedor con su CLI (por su adaptador), además de los campos de siempre.
-    expect(info.providers).toEqual([{ id: 'claude', path: FAKE_CLAUDE, version: '2.1.200 (Claude Code)' }])
+    expect(info.providers).toEqual([
+      { id: 'claude', path: FAKE_CLAUDE, version: '2.1.200 (Claude Code)' },
+      { id: 'grok', path: null, version: null }
+    ])
     expect(value(await host.dispatch(HOST_INVOKE.spacesList, [], 'full'))).toEqual({ spaces: [], activeSpaceId: null })
     expect(host.paths.userDataDir).toBe(join(base, 'userdata'))
     expect(host.hasLiveWork()).toBe(false)

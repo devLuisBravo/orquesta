@@ -5,6 +5,7 @@ import { PROVIDERS } from '@shared/providers'
 import type { ProviderId } from '@shared/providers'
 import type { HostInfo } from '@shared/types'
 import { createClaudeAdapter } from './claude/claudeAdapter'
+import { createGrokAdapter } from './grok/grokAdapter'
 import type { ProviderAdapter } from './types'
 
 export interface ProviderRegistry {
@@ -36,7 +37,7 @@ export function createProviderRegistry(adapters: readonly ProviderAdapter[]): Pr
 
 /** Los adaptadores con el sistema real. Un proveedor nuevo añade aquí el suyo. */
 export function defaultProviderAdapters(): ProviderAdapter[] {
-  return [createClaudeAdapter()]
+  return [createClaudeAdapter(), createGrokAdapter()]
 }
 
 let defaultRegistry: ProviderRegistry | null = null

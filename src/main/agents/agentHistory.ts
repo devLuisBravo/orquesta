@@ -1,7 +1,7 @@
 // Agentes guardados (Fase 5): historial, reanudar y reiniciar, archivar, restaurar y olvidar,
 // y estado y borrado seguro de su worktree. Une el AgentManager (sesión) con el store (registros).
 
-import { agentProvider } from '@shared/providers'
+import { missingCliMessage, recordProvider, unknownProviderMessage } from '@shared/providers'
 import type { ProviderId } from '@shared/providers'
 import type { AgentExpiry, AgentInfo, AgentRecord, WorktreeStatus } from '@shared/types'
 import type { Env } from '../env/shellEnv'
@@ -86,8 +86,11 @@ export class AgentHistory {
         if (this.isBeingRemoved(wtPath)) throw new Error('Se está borrando el worktree de este agente.')
         this.resuming.set(id, wtPath)
       }
-      const cliPath = await this.deps.getCliPath(agentProvider(record))
-      if (!cliPath) throw new Error('No se encontró el ejecutable de claude. Instala Claude Code y reinicia Orquesta.')
+      // Un proveedor que esta versión no conoce (de una versión más nueva): se ve, pero no se lanza.
+      const provider = recordProvider(record)
+      if (!provider) throw new Error(unknownProviderMessage(String(record.provider)))
+      const cliPath = await this.deps.getCliPath(provider)
+      if (!cliPath) throw new Error(missingCliMessage(provider))
       if (!(await this.deps.pathExists(record.projectPath))) throw new Error('La carpeta del proyecto ya no existe.')
       const worktreeExists = record.worktree ? await this.deps.pathExists(record.worktree.path) : false
       const [account, session] = await Promise.all([this.agentAccount(record), this.deps.getSessionHooks()])

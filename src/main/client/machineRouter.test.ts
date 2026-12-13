@@ -182,10 +182,12 @@ describe('MachineRouter', () => {
     const request = { projectPath: 'C:\\dev\\a', title: 'A', kind: 'claude', worktree: false }
     expect((await router.invoke(REMOTE, HOST_INVOKE.agentLaunch, [request])).ok).toBe(true)
     expect((await router.invoke(REMOTE, HOST_INVOKE.agentLaunch, [{ ...request, provider: 'claude' }])).ok).toBe(true)
-    expect(await router.invoke(REMOTE, HOST_INVOKE.agentLaunch, [{ ...request, provider: 'grok' }])).toEqual({
+    expect(await router.invoke(REMOTE, HOST_INVOKE.agentLaunch, [{ ...request, provider: 'codex' }])).toEqual({
       ok: false,
       error: 'Proveedor no válido.'
     })
+    // Grok sí lo conoce esta versión, pero un anfitrión antiguo (sin `providers`) lanzaría Claude.
+    expect((await router.invoke(REMOTE, HOST_INVOKE.agentLaunch, [{ ...request, provider: 'grok' }])).ok).toBe(false)
     expect(remote.invoked.filter((c) => c.channel === HOST_INVOKE.agentLaunch)).toHaveLength(2)
   })
 
@@ -193,7 +195,8 @@ describe('MachineRouter', () => {
     expect(requestedProvider({})).toBe('claude')
     expect(requestedProvider(undefined)).toBe('claude')
     expect(requestedProvider({ provider: 'claude' })).toBe('claude')
-    expect(requestedProvider({ provider: 'grok' })).toBeNull()
+    expect(requestedProvider({ provider: 'grok' })).toBe('grok')
+    expect(requestedProvider({ provider: 'codex' })).toBeNull()
     expect(requestedProvider({ provider: 7 })).toBeNull()
   })
 

@@ -124,7 +124,12 @@ const api: OrquestaApi = {
   },
   host: local.host,
   claude: local.claude,
-  accounts: local.accounts,
+  accounts: {
+    ...local.accounts,
+    // Del visor: la página de cualquier máquina se abre en este navegador (main solo abre las de inicio de sesión).
+    openDevice: (url) => invoke(CLIENT_INVOKE.accountOpenDevice, url)
+  },
+  providers: local.providers,
   setup: local.setup,
   github: {
     ...local.github,

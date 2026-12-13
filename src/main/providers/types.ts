@@ -1,7 +1,7 @@
 // Interfaz de un proveedor de IA: lo que Orquesta sabe hacer con su CLI (encontrarla, preparar la sesión, lanzar y
 // reanudar un agente, y la sesión de cada cuenta). Los tipos son neutros: lo de Claude es un caso particular.
 
-import type { EffortLevel, PermissionMode, ProviderId, ProviderInfo } from '@shared/providers'
+import type { AgentEffort, AgentPermissionMode, ProviderId, ProviderInfo, ProviderModel } from '@shared/providers'
 import type { TokenUsage } from '@shared/types'
 import type { Env } from '../env/shellEnv'
 import type { UsageWindows } from '../stats/usageProbe'
@@ -25,6 +25,14 @@ export interface ProviderAuthStatus {
   email?: string | null
   plan?: string | null
   orgName?: string | null
+}
+
+/** Lo que da la CLI al listar modelos (`ProviderModelsResult` sin el proveedor ni el error). */
+export interface ProviderModelList {
+  models: ProviderModel[]
+  defaultModel: string | null
+  /** Sesión según la propia salida; null si no lo dice. */
+  loggedIn: boolean | null
 }
 
 /** Ejecutable y argumentos (como `buildSpawnCommand`: en Windows, `args` ya entrecomillado). */
@@ -72,8 +80,8 @@ export interface ProviderLaunchInput extends ProviderEnvInput {
   /** Nombre del worktree que crea la CLI. */
   worktreeSlug?: string | null
   model?: string | null
-  effort?: EffortLevel | null
-  permissionMode?: PermissionMode | null
+  effort?: AgentEffort | null
+  permissionMode?: AgentPermissionMode | null
   files: ProviderLaunchFiles
 }
 
@@ -82,8 +90,8 @@ export interface ProviderResumeInput extends ProviderEnvInput {
   sessionId: string
   /** Solo si el worktree sigue existiendo. */
   worktreeSlug?: string | null
-  permissionMode?: PermissionMode | null
-  effort?: EffortLevel | null
+  permissionMode?: AgentPermissionMode | null
+  effort?: AgentEffort | null
   files: ProviderLaunchFiles
 }
 
@@ -134,6 +142,12 @@ export interface ProviderAdapter {
   loginCommand(cliPath: string | null, platform: NodeJS.Platform, comspec?: string): ProviderSpawnCommand
   /** Cierra la sesión de la cuenta del entorno `env` con la propia CLI. Lanza (en español) si no se pudo. */
   logoutCommand(cliPath: string | null, env: Env): Promise<void>
+
+  /**
+   * Modelos que ofrece su CLI con la cuenta del entorno `env` (solo con `dynamicModels`). Lanza si no se pudo leer
+   * (quien llama lo convierte en `error`).
+   */
+  listModels?(cliPath: string, env: Env): Promise<ProviderModelList>
 
   // ── Estados y tokens (opcionales) ──
 

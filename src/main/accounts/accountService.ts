@@ -8,8 +8,8 @@ import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { NO_ACCOUNT_WITH_SESSION_MESSAGE, resolveAccount } from '@shared/accounts'
-import { DEFAULT_PROVIDER } from '@shared/providers'
-import type { ProviderId } from '@shared/providers'
+import { DEFAULT_PROVIDER, missingCliMessage, PROVIDER_INFO } from '@shared/providers'
+import type { ProviderId, ProviderModelsResult } from '@shared/providers'
 import type {
   AccountChoice,
   AccountCreateResult,
@@ -26,7 +26,7 @@ import { UNKNOWN_AUTH } from '../env/claudeAuth'
 import type { Env } from '../env/shellEnv'
 import type { SetupManager } from '../procs/setupTasks'
 import type { ProviderRegistry } from '../providers/registry'
-import type { ProviderAdapter, ProviderAuthStatus } from '../providers/types'
+import type { ProviderAdapter, ProviderAuthStatus, ProviderModelList } from '../providers/types'
 import { isInside } from '../stats/transcriptUsage'
 import type { AppStore } from '../store/appStore'
 import { authOverrides, multiAccountVersionWarning } from './accountEnv'
@@ -36,6 +36,7 @@ export const AUTH_REFRESH_MS = 15 * 60_000
 
 export const PRIMARY_NOT_REMOVABLE_MESSAGE = 'La cuenta principal no se puede quitar.'
 export const ACCOUNT_NOT_FOUND_MESSAGE = 'Esa cuenta no existe.'
+export const ACCOUNT_OTHER_PROVIDER_MESSAGE = 'Esa cuenta es de otro proveedor.'
 export const AGENT_ACCOUNT_MISSING_MESSAGE = 'La cuenta de este agente ya no existe. Archívalo.'
 export const NO_CLAUDE_MESSAGE = 'No se encontró el ejecutable de claude. Instala Claude Code y reinicia Orquesta.'
 
@@ -334,6 +335,40 @@ export class AccountService {
     this.emit()
     const login = await this.login(id, cols, rows)
     return { account: this.info(this.require(id), 0), login }
+  }
+
+  /**
+   * `provider:models`: los modelos de su CLI con esa cuenta (null = la global si es de ese proveedor o, si no, la primera
+   * suya). Lanza si la cuenta no existe o es de otro proveedor; lo que falle de la CLI va en `error`.
+   */
+  async models(provider: ProviderId, accountId: string | null): Promise<ProviderModelsResult> {
+    const result = (error: string | null, list?: ProviderModelList): ProviderModelsResult => ({
+      provider,
+      models: list?.models ?? [],
+      defaultModel: list?.defaultModel ?? null,
+      loggedIn: list?.loggedIn ?? null,
+      error
+    })
+    const adapter = this.deps.providers.get(provider)
+    if (!adapter.listModels) return result('Este proveedor no tiene lista de modelos.')
+    let account: AccountRecord | undefined
+    if (accountId) {
+      account = this.require(accountId)
+      if (account.provider !== provider) throw new Error(ACCOUNT_OTHER_PROVIDER_MESSAGE)
+    } else {
+      const global = this.deps.store.getAccount(this.globalId())
+      account = global?.provider === provider ? global : this.deps.store.getAccounts().find((a) => a.provider === provider)
+    }
+    if (!account) return result(`No hay ninguna cuenta de ${PROVIDER_INFO[provider].name}.`)
+    const cliPath = await this.deps.getCliPath(provider)
+    if (!cliPath) return result(missingCliMessage(provider))
+    try {
+      const list = await adapter.listModels(cliPath, await this.envFor(account.id))
+      return result(list.models.length > 0 ? null : 'La CLI no dio ningún modelo.', list)
+    } catch (error) {
+      console.warn('[accounts] No se pudo leer la lista de modelos:', error)
+      return result('No se pudo leer la lista de modelos.')
+    }
   }
 
   rename(accountId: string, name: string): AccountsState {

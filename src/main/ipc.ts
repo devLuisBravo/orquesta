@@ -19,6 +19,7 @@ import type {
   IpcResult
 } from '@shared/ipc'
 import { githubHttpsUrl } from '@shared/github'
+import { PROVIDERS, providerLoginUrl } from '@shared/providers'
 import { clientInvokeArgSchemas } from '@shared/schemas'
 import type { AppTheme, ClientInfo, ClientPrefs, ClientProfile, MachineInfo } from '@shared/types'
 import type { AutostartController } from './client/autostart'
@@ -49,6 +50,15 @@ export function githubDeviceUrlToOpen(url: string): string {
   const safe = githubHttpsUrl(url)
   if (!safe) throw new Error('Solo se abren páginas https de github.com.')
   return safe
+}
+
+/** La página del inicio de sesión de una cuenta, si es de algún proveedor (`providerLoginUrl`); si no, lanza. */
+export function accountDeviceUrlToOpen(url: string): string {
+  for (const provider of PROVIDERS) {
+    const safe = providerLoginUrl(provider, url)
+    if (safe) return safe
+  }
+  throw new Error('Solo se abren las páginas de inicio de sesión de los proveedores.')
 }
 
 /** Lo que necesitan los canales del visor (la ventana y su instalación). */
@@ -282,6 +292,9 @@ export function registerProfileAndGithubIpc(deps: Pick<ClientIpcDeps, 'getWindow
   handleClient(INVOKE.profileSet, getWindow, (alias) => deps.profile.setProfileAlias(alias))
   handleClient(INVOKE.githubOpenDevice, getWindow, async (url) => {
     await shell.openExternal(githubDeviceUrlToOpen(url))
+  })
+  handleClient(INVOKE.accountOpenDevice, getWindow, async (url) => {
+    await shell.openExternal(accountDeviceUrlToOpen(url))
   })
 }
 

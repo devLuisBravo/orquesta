@@ -3,8 +3,19 @@
 // Añadir un proveedor = una línea en `PROVIDERS`, su entrada en `PROVIDER_INFO` y su adaptador.
 
 /** Proveedores conocidos por esta versión. Un registro sin `provider` es de Claude (ver `agentProvider`). */
-export const PROVIDERS = ['claude'] as const
+export const PROVIDERS = ['claude', 'grok'] as const
 export type ProviderId = (typeof PROVIDERS)[number]
+
+/**
+ * Proveedor tal como se guarda en un registro (`AgentRecord.provider`): uno de `PROVIDERS` o el id de uno que esta
+ * versión no conoce (lo dejó una versión más nueva). Uno desconocido se conserva y nunca se trata como Claude.
+ */
+export type StoredProviderId = ProviderId | (string & {})
+
+/** Como mucho tantos caracteres en un id de proveedor guardado (uno desconocido se conserva tal cual). */
+export const PROVIDER_ID_MAX = 64
+/** Forma de un id de proveedor (también de uno desconocido). */
+export const PROVIDER_ID_PATTERN = /^[a-z][a-z0-9-]{0,63}$/
 
 export const DEFAULT_PROVIDER: ProviderId = 'claude'
 
@@ -19,6 +30,29 @@ export type EffortLevel = (typeof EFFORT_LEVELS)[number]
 /** Modos de `--permission-mode` que ofrece la app. `bypassPermissions` no se ofrece a propósito. */
 export const PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk'] as const
 export type PermissionMode = (typeof PERMISSION_MODES)[number]
+
+// ── Catálogos de Grok Build (`grok --help`, 1.0.112) ──
+
+/** `--effort` (alias de `--reasoning-effort`) de Grok. */
+export const GROK_EFFORT_LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export type GrokEffortLevel = (typeof GROK_EFFORT_LEVELS)[number]
+
+/**
+ * `--permission-mode` de Grok que ofrece la app. Sin `acceptEdits`: Grok lo admite, pero solo vale en la ruta daemon
+ * (Orquesta lanza la ruta shell).
+ */
+export const GROK_PERMISSION_MODES = ['default', 'auto', 'dontAsk', 'bypassPermissions', 'plan'] as const
+export type GrokPermissionMode = (typeof GROK_PERMISSION_MODES)[number]
+
+// ── Catálogos de cualquier proveedor (lo que puede llevar una petición de lanzamiento o un registro) ──
+
+/** Esfuerzo de un agente de cualquier proveedor, de menos a más. Cada proveedor admite los de su `efforts`. */
+export const AGENT_EFFORT_LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export type AgentEffort = (typeof AGENT_EFFORT_LEVELS)[number]
+
+/** Modo de permisos de un agente de cualquier proveedor. Cada proveedor admite los de su `permissionModes`. */
+export const AGENT_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions'] as const
+export type AgentPermissionMode = (typeof AGENT_PERMISSION_MODES)[number]
 
 /** Lo que tiene la CLI de un proveedor. La interfaz enseña solo lo que tiene. */
 export interface ProviderCapabilities {
@@ -42,6 +76,30 @@ export interface ProviderCapabilities {
   voice: boolean
   /** Cómo recibe las instrucciones extra (orquestador y resumen): por archivo o como texto en la línea de comandos. */
   appendInstructions: 'file' | 'text'
+  /**
+   * El orquestador va como archivo de agente (`--agent orquestador`, con `orquestador.md`). Sin esto, un agente de tipo
+   * orquestador es uno normal con las instrucciones de orquestador añadidas.
+   */
+  orchestratorAgentFile: boolean
+  /**
+   * Se le aplican «Nuevos agentes» y la cascada (modelo, effort, modo de permisos, `--settings`, MCP y skills
+   * heredados). Sin esto, solo lo que pida el lanzamiento; lo demás, el valor por defecto de su CLI.
+   */
+  launchDefaults: boolean
+  /** Tiene cuenta «heredada» (la carpeta por defecto de su CLI). Sin esto, cada cuenta usa su propia carpeta. */
+  inheritedAccount: boolean
+  /**
+   * Cómo se inicia sesión: `browser` abre el navegador desde la terminal; `device-code` imprime una página y un código
+   * (llegan por `account:device`) que se abren en el navegador del visor.
+   */
+  login: 'browser' | 'device-code'
+  /** Su terminal captura el ratón: para seleccionar texto hay que mantener Mayús. */
+  mouseCapture: boolean
+  /**
+   * Los modelos salen de su CLI (`provider:models`), sin lista fija: la interfaz ofrece «por defecto», los que dé la
+   * CLI y texto libre. Sin esto, los alias de `models` y un id completo.
+   */
+  dynamicModels: boolean
 }
 
 export interface ProviderInfo {
@@ -51,10 +109,12 @@ export interface ProviderInfo {
   /** Nombre del ejecutable de su CLI (sin extensión). */
   cli: string
   capabilities: ProviderCapabilities
-  /** Alias de modelo que ofrece la interfaz (además, se admite un id completo). */
+  /** Alias de modelo que ofrece la interfaz (además, se admite un id completo). Vacío con `dynamicModels`. */
   models: readonly string[]
-  efforts: readonly string[]
-  permissionModes: readonly string[]
+  /** Esfuerzos que admite, de menos a más (un subconjunto de `AGENT_EFFORT_LEVELS`). */
+  efforts: readonly AgentEffort[]
+  /** Modos de permisos que ofrece (un subconjunto de `AGENT_PERMISSION_MODES`). */
+  permissionModes: readonly AgentPermissionMode[]
 }
 
 export const PROVIDER_INFO: Readonly<Record<ProviderId, ProviderInfo>> = {
@@ -72,11 +132,45 @@ export const PROVIDER_INFO: Readonly<Record<ProviderId, ProviderInfo>> = {
       worktree: true,
       subagentsView: true,
       voice: true,
-      appendInstructions: 'file'
+      appendInstructions: 'file',
+      orchestratorAgentFile: true,
+      launchDefaults: true,
+      inheritedAccount: true,
+      login: 'browser',
+      mouseCapture: false,
+      dynamicModels: false
     },
     models: MODEL_ALIASES,
     efforts: EFFORT_LEVELS,
     permissionModes: PERMISSION_MODES
+  },
+  grok: {
+    id: 'grok',
+    name: 'Grok',
+    cli: 'grok',
+    capabilities: {
+      hooks: true,
+      // No hay `PermissionRequest` y un hook no puede aprobar: los permisos se responden en la terminal.
+      heldPermissions: false,
+      statusLine: true,
+      rateLimits: false,
+      fixedSessionId: true,
+      resume: true,
+      // `-w` crea el worktree dentro de su `GROK_HOME`, fuera del repo: por ahora no se ofrece.
+      worktree: false,
+      subagentsView: true,
+      voice: false,
+      appendInstructions: 'text',
+      orchestratorAgentFile: false,
+      launchDefaults: false,
+      inheritedAccount: false,
+      login: 'device-code',
+      mouseCapture: true,
+      dynamicModels: true
+    },
+    models: [],
+    efforts: GROK_EFFORT_LEVELS,
+    permissionModes: GROK_PERMISSION_MODES
   }
 }
 
@@ -84,9 +178,114 @@ export function isProviderId(value: unknown): value is ProviderId {
   return typeof value === 'string' && (PROVIDERS as readonly string[]).includes(value)
 }
 
-/** Proveedor de un agente (o de una petición): sin el campo, Claude (registros anteriores a los proveedores). */
+/** Proveedor de una petición (o de un registro ya comprobado): sin el campo, Claude (anteriores a los proveedores). */
 export function agentProvider(record: { provider?: ProviderId | null }): ProviderId {
   return record.provider ?? DEFAULT_PROVIDER
+}
+
+/**
+ * Proveedor de un registro guardado: sin el campo, Claude; null si es uno que esta versión no conoce (de una versión
+ * más nueva). Un registro así se ve, pero no se lanza (`unknownProviderMessage`).
+ */
+export function recordProvider(record: { provider?: StoredProviderId | null }): ProviderId | null {
+  const raw = record.provider ?? DEFAULT_PROVIDER
+  return isProviderId(raw) ? raw : null
+}
+
+/** Error al reanudar un agente de un proveedor que esta versión no conoce. */
+export function unknownProviderMessage(provider: string): string {
+  return `Este agente es de un proveedor que esta versión de Orquesta no conoce («${provider}»). Actualiza Orquesta para abrirlo.`
+}
+
+/** Mensaje cuando falta la CLI de un proveedor en la máquina. */
+export function missingCliMessage(provider: ProviderId): string {
+  const info = PROVIDER_INFO[provider]
+  return `No se encontró el ejecutable de ${info.cli}. Instala ${info.name} y reinicia Orquesta.`
+}
+
+/** ¿Es un esfuerzo de Claude Code? (los de Grok `none` y `minimal` no lo son). */
+export function isEffortLevel(value: unknown): value is EffortLevel {
+  return typeof value === 'string' && (EFFORT_LEVELS as readonly string[]).includes(value)
+}
+
+/** ¿Es un modo de permisos de los que ofrece la app para Claude Code? (`bypassPermissions` no). */
+export function isPermissionMode(value: unknown): value is PermissionMode {
+  return typeof value === 'string' && (PERMISSION_MODES as readonly string[]).includes(value)
+}
+
+/** ¿Ese proveedor admite ese esfuerzo? (null = sin esfuerzo: siempre vale). */
+export function providerAcceptsEffort(provider: ProviderId, effort: string | null | undefined): boolean {
+  return effort == null || (PROVIDER_INFO[provider].efforts as readonly string[]).includes(effort)
+}
+
+/** ¿Ese proveedor ofrece ese modo de permisos? (null = sin modo: siempre vale). */
+export function providerAcceptsPermissionMode(provider: ProviderId, mode: string | null | undefined): boolean {
+  return mode == null || (PROVIDER_INFO[provider].permissionModes as readonly string[]).includes(mode)
+}
+
+// ── Inicio de sesión por código de dispositivo ──
+
+/** Hosts de las páginas de inicio de sesión que se abren en el navegador del visor, por proveedor (solo https). */
+export const PROVIDER_LOGIN_HOSTS: Readonly<Record<ProviderId, readonly string[]>> = {
+  claude: [],
+  grok: ['accounts.x.ai', 'auth.x.ai']
+}
+
+/**
+ * La URL normalizada si es una página de inicio de sesión de ese proveedor (https, en uno de `PROVIDER_LOGIN_HOSTS`, sin
+ * usuario, contraseña ni puerto); si no, null. Es lo único que se abre desde `account:open-device`.
+ */
+export function providerLoginUrl(provider: ProviderId, raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.length > 2048) return null
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'https:' || !PROVIDER_LOGIN_HOSTS[provider].includes(url.hostname)) return null
+  if (url.username !== '' || url.password !== '' || url.port !== '') return null
+  return url.href
+}
+
+/** Código y página de un inicio de sesión por código de dispositivo (cada uno null hasta que sale entero). */
+export interface ProviderDeviceLogin {
+  code: string | null
+  url: string | null
+}
+
+/**
+ * Evento `account:device`: el código y la página del inicio de sesión de una cuenta (terminal `taskId`, la tarea `login`
+ * de esa cuenta), en cuanto aparecen en su salida. El visor enseña el código y abre la página en su navegador
+ * (`accounts.openDevice`); la CLI espera sola a que se apruebe (no hace falta mandar nada a la terminal).
+ */
+export interface AccountDeviceEvent extends ProviderDeviceLogin {
+  taskId: string
+  accountId: string
+  provider: ProviderId
+}
+
+// ── Modelos de un proveedor ──
+
+/** Un modelo que ofrece la CLI de un proveedor (`grok models`). */
+export interface ProviderModel {
+  /** Lo que se pasa con `-m`. */
+  id: string
+  /** Es el que usa la CLI si no se pide ninguno. */
+  isDefault: boolean
+}
+
+/** `provider:models`: los modelos de un proveedor con una cuenta (su sesión decide la lista). */
+export interface ProviderModelsResult {
+  provider: ProviderId
+  /** Vacío si el proveedor no tiene lista dinámica, si falta su CLI o si no se pudo leer. */
+  models: ProviderModel[]
+  /** El que usa la CLI si no se pide ninguno; null si no se supo. */
+  defaultModel: string | null
+  /** Sesión según la propia salida (`true`/`false`); null si no se supo. */
+  loggedIn: boolean | null
+  /** Por qué no hay lista (en español); null si la hay. */
+  error: string | null
 }
 
 /**

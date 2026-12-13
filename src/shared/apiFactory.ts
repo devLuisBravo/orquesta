@@ -51,6 +51,7 @@ export function createMachineApi(machineId: string, transport: MachineTransport)
       list: () => invoke(HOST_INVOKE.accountsList),
       refresh: () => invoke(HOST_INVOKE.accountsRefresh),
       create: (name, cols, rows) => invoke(HOST_INVOKE.accountCreate, name, cols, rows),
+      createFor: (provider, name, cols, rows) => invoke(HOST_INVOKE.accountCreateFor, provider, name, cols, rows),
       rename: (accountId, name) => invoke(HOST_INVOKE.accountRename, accountId, name),
       remove: (accountId) => invoke(HOST_INVOKE.accountRemove, accountId),
       login: (accountId, cols, rows) => invoke(HOST_INVOKE.accountLogin, accountId, cols, rows),
@@ -58,7 +59,11 @@ export function createMachineApi(machineId: string, transport: MachineTransport)
       setDefault: (accountId) => invoke(HOST_INVOKE.accountSetDefault, accountId),
       setSpace: (spaceId, accountId) => invoke(HOST_INVOKE.accountSetSpace, spaceId, accountId),
       setRepo: (projectPath, accountId) => invoke(HOST_INVOKE.accountSetRepo, projectPath, accountId),
-      onChanged: (listener) => on(HOST_EVENT.accountsChanged, listener)
+      onChanged: (listener) => on(HOST_EVENT.accountsChanged, listener),
+      onDevice: (listener) => on(HOST_EVENT.accountDevice, listener)
+    },
+    providers: {
+      models: (provider, accountId) => invoke(HOST_INVOKE.providerModels, provider, accountId)
     },
     setup: {
       run: (task, cols, rows) => invoke(HOST_INVOKE.setupRun, task, cols, rows),

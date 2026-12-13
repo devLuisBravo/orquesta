@@ -42,6 +42,7 @@ import type {
   ProjectConfigOverview
 } from './config'
 import type { GithubDeviceEvent, GithubStatus, GithubStatusOptions, GithubTasks } from './github'
+import type { AccountDeviceEvent, ProviderId, ProviderModelsResult } from './providers'
 import type { MachineAvailability, PowerChange } from './availability'
 import type { HealthSnapshot, MachineHealth } from './health'
 import type {
@@ -245,10 +246,24 @@ export const HOST_INVOKE = {
   accountsRefresh: 'accounts:refresh',
   /** Crea una cuenta (carpeta propia en userData) y lanza su inicio de sesión en una terminal visible. */
   accountCreate: 'account:create',
+  /**
+   * Como `account:create`, pero del proveedor indicado (`[provider, name, cols, rows]`). Un anfitrión anterior a los
+   * proveedores no lo tiene («Canal desconocido»): el visor solo lo pide a uno que anuncie ese proveedor.
+   */
+  accountCreateFor: 'account:create-for',
+  /**
+   * Modelos de un proveedor con una cuenta (`[provider, accountId | null]`; null = la global si es de ese proveedor o
+   * la primera de ese proveedor). En Grok, `grok models` con el `GROK_HOME` de la cuenta. Nunca lanza por la CLI: el
+   * motivo va en `error`.
+   */
+  providerModels: 'provider:models',
   accountRename: 'account:rename',
   /** Cierra su sesión y borra su carpeta. Nunca la cuenta 1, ni una que use algún agente guardado. */
   accountRemove: 'account:remove',
-  /** `claude auth login` de esa cuenta en una terminal visible (si ya hay uno en marcha, devuelve ese). */
+  /**
+   * Inicio de sesión de esa cuenta en una terminal visible (si ya hay uno en marcha, devuelve ese), con la CLI de su
+   * proveedor: `claude auth login` o `grok login --device-auth` (su código y su página llegan por `account:device`).
+   */
   accountLogin: 'account:login',
   /** `claude auth logout` de esa cuenta. */
   accountLogout: 'account:logout',
@@ -441,6 +456,11 @@ export const CLIENT_INVOKE = {
    * máquina). Solo https de github.com (`githubHttpsUrl`): lo que llega de otra máquina nunca abre otra cosa.
    */
   githubOpenDevice: 'github:open-device',
+  /**
+   * Abre en el navegador de este equipo la página del inicio de sesión de una cuenta (la de `account:device`, de
+   * cualquier máquina). Solo https de los hosts de inicio de sesión de algún proveedor (`providerLoginUrl`).
+   */
+  accountOpenDevice: 'account:open-device',
   /** Perfil de este visor en `client.json` (hoy, el alias; ya sin interfaz, pero se sigue leyendo). */
   profileGet: 'profile:get',
   /** Cambia el alias (recortado; vacío o null lo quita). Devuelve el perfil guardado. */
@@ -507,6 +527,11 @@ export const HOST_EVENT = {
   githubChanged: 'github:changed',
   /** Código y página del `gh-login` en marcha, en cuanto salen en su terminal (`{ taskId, code, url }`). */
   githubDevice: 'github:device',
+  /**
+   * Código y página del inicio de sesión de una cuenta con código de dispositivo (Grok), en cuanto salen en su terminal
+   * (`{ taskId, accountId, provider, code, url }`). Un anfitrión antiguo no lo manda.
+   */
+  accountDevice: 'account:device',
   /**
    * Una muestra de la salud de esta máquina (CPU, GPU, RAM, discos, red y alertas), a todos sus visores: cada 30 s
    * con alguno conectado y cada pocos segundos mientras alguno la mira (`health:watch`). Un anfitrión antiguo no lo
@@ -644,6 +669,11 @@ export interface HostInvokeContract {
   [HOST_INVOKE.accountsList]: { args: []; result: AccountsState }
   [HOST_INVOKE.accountsRefresh]: { args: []; result: AccountsState }
   [HOST_INVOKE.accountCreate]: { args: [name: string, cols: number, rows: number]; result: AccountCreateResult }
+  [HOST_INVOKE.accountCreateFor]: {
+    args: [provider: ProviderId, name: string, cols: number, rows: number]
+    result: AccountCreateResult
+  }
+  [HOST_INVOKE.providerModels]: { args: [provider: ProviderId, accountId: string | null]; result: ProviderModelsResult }
   [HOST_INVOKE.accountRename]: { args: [accountId: string, name: string]; result: AccountsState }
   [HOST_INVOKE.accountRemove]: { args: [accountId: string]; result: AccountsState }
   [HOST_INVOKE.accountLogin]: { args: [accountId: string, cols: number, rows: number]; result: SetupTaskInfo }
@@ -721,6 +751,7 @@ export interface ClientInvokeContract {
   [CLIENT_INVOKE.machinesSetCollapsed]: { args: [machineId: string, collapsed: boolean]; result: void }
   [CLIENT_INVOKE.machinesSetHiddenSpaces]: { args: [machineId: string, spaceIds: string[]]; result: void }
   [CLIENT_INVOKE.githubOpenDevice]: { args: [url: string]; result: void }
+  [CLIENT_INVOKE.accountOpenDevice]: { args: [url: string]; result: void }
   [CLIENT_INVOKE.profileGet]: { args: []; result: ClientProfile }
   [CLIENT_INVOKE.profileSet]: { args: [alias: string | null]; result: ClientProfile }
 }
@@ -757,6 +788,7 @@ export interface HostEventContract {
   [HOST_EVENT.machineIconChanged]: MachineIconChoice
   [HOST_EVENT.githubChanged]: GithubStatus
   [HOST_EVENT.githubDevice]: GithubDeviceEvent
+  [HOST_EVENT.accountDevice]: AccountDeviceEvent
   [HOST_EVENT.machineHealth]: MachineHealth
   [HOST_EVENT.machineAvailability]: MachineAvailability
 }
@@ -797,11 +829,16 @@ export interface OrquestaApi {
     /** Sesión de la cuenta global (compatibilidad: la interfaz de una sola cuenta). */
     authStatus(): Promise<ClaudeAuthStatus>
   }
-  /** Cuentas de Claude. Cada una es una carpeta de configuración; las rutas nunca llegan aquí. */
+  /**
+   * Cuentas de cada proveedor (Claude, Grok). Cada una es una carpeta de configuración; las rutas nunca llegan aquí.
+   */
   accounts: {
     list(): Promise<AccountsState>
     refresh(): Promise<AccountsState>
+    /** Una cuenta de Claude (compatibilidad: vale con cualquier anfitrión). */
     create(name: string, cols: number, rows: number): Promise<AccountCreateResult>
+    /** Una cuenta del proveedor indicado. Solo con un anfitrión que anuncie ese proveedor (`hostAcceptsProvider`). */
+    createFor(provider: ProviderId, name: string, cols: number, rows: number): Promise<AccountCreateResult>
     rename(accountId: string, name: string): Promise<AccountsState>
     remove(accountId: string): Promise<AccountsState>
     login(accountId: string, cols: number, rows: number): Promise<SetupTaskInfo>
@@ -810,6 +847,18 @@ export interface OrquestaApi {
     setSpace(spaceId: string, accountId: string | null): Promise<AccountsState>
     setRepo(projectPath: string, accountId: string | null): Promise<AccountsState>
     onChanged(listener: (state: AccountsState) => void): () => void
+    /** Código y página del inicio de sesión (código de dispositivo) de una cuenta, en cuanto salen en su terminal. */
+    onDevice(listener: (event: AccountDeviceEvent) => void): () => void
+    /**
+     * Abre en el navegador de este equipo la página de `onDevice` (de cualquier máquina). Solo https de los hosts de
+     * inicio de sesión de un proveedor; con otra cosa, falla sin abrir nada.
+     */
+    openDevice(url: string): Promise<void>
+  }
+  /** Lo que ofrece la CLI de cada proveedor en la máquina. */
+  providers: {
+    /** Modelos con esa cuenta (null = la global si es de ese proveedor o la primera suya). Ver `provider:models`. */
+    models(provider: ProviderId, accountId: string | null): Promise<ProviderModelsResult>
   }
   /**
    * Tareas en una terminal visible (`install-claude`, `login`, y las de GitHub: `install-gh` y `gh-login`). Si ya hay
@@ -1028,7 +1077,9 @@ export interface MachineApi {
   readonly machineId: string
   host: OrquestaApi['host']
   claude: OrquestaApi['claude']
-  accounts: OrquestaApi['accounts']
+  /** Sin `openDevice`: abrir la página es del visor (`window.orquesta.accounts.openDevice`), valga de qué máquina. */
+  accounts: Omit<OrquestaApi['accounts'], 'openDevice'>
+  providers: OrquestaApi['providers']
   setup: OrquestaApi['setup']
   /** Sin `openDevice`: abrir la página es del visor (`window.orquesta.github.openDevice`), valga de qué máquina. */
   github: Omit<OrquestaApi['github'], 'openDevice'>

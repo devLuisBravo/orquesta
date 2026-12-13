@@ -2,11 +2,22 @@
 
 import { GITHUB_SETUP_TASKS } from './github'
 import { PROVIDERS } from './providers'
-import type { AnnouncedProvider, EffortLevel, PermissionMode, ProviderId } from './providers'
+import type {
+  AgentEffort,
+  AgentPermissionMode,
+  AnnouncedProvider,
+  EffortLevel,
+  PermissionMode,
+  ProviderDeviceLogin,
+  ProviderId,
+  StoredProviderId
+} from './providers'
 
 // Catálogos de Claude Code: viven en `./providers` (sin dependencias de vuelta) y se reexportan con sus nombres.
 export { EFFORT_LEVELS, MODEL_ALIASES, PERMISSION_MODES } from './providers'
 export type { EffortLevel, ModelAlias, PermissionMode } from './providers'
+// Los de cualquier proveedor (peticiones, registros y estado de los agentes).
+export type { AgentEffort, AgentPermissionMode } from './providers'
 
 export type AgentKind = 'orchestrator' | 'claude'
 
@@ -333,6 +344,11 @@ export interface AccountInfo {
   agents: number
   /** Inicio de sesión de esta cuenta (terminal visible); null si no se ha lanzado en esta ejecución. */
   login: SetupTaskInfo | null
+  /**
+   * Código y página del inicio de sesión en marcha, en los proveedores con `login: 'device-code'` (Grok); falta o null
+   * si no hay o aún no han salido. Lo mismo llega al momento por `account:device`.
+   */
+  device?: ProviderDeviceLogin | null
 }
 
 /** Variables de la shell que ganan a cualquier inicio de sesión (Orquesta no las toca). */
@@ -869,8 +885,10 @@ export interface LaunchRequest {
   worktree: boolean
   /** Alias (`sonnet`, `opus`…) o ID completo. Omitido = el modelo por defecto. */
   model?: string
-  effort?: EffortLevel
-  permissionMode?: PermissionMode
+  /** Uno de los `efforts` del proveedor (lo comprueba el anfitrión). */
+  effort?: AgentEffort
+  /** Uno de los `permissionModes` del proveedor (lo comprueba el anfitrión). */
+  permissionMode?: AgentPermissionMode
   /** Omitido: main elige el primero que no use ningún agente del proyecto. */
   color?: AgentColor
   /** Modo orquestador para este agente; omitido = `agentDefaults.orchestrate`. */
@@ -908,8 +926,10 @@ export interface AgentRecord {
   /** Rama: `worktree-<slug>` (confirmada con git cuando aparece el worktree) o la rama del repo. */
   branch: string | null
   model: string | null
-  effort: EffortLevel | null
-  permissionMode: PermissionMode | null
+  /** Con el que se lanzó (de los `efforts` de su proveedor); null = el de su CLI. */
+  effort: AgentEffort | null
+  /** Con el que se lanzó (de los `permissionModes` de su proveedor); null = el de su CLI. */
+  permissionMode: AgentPermissionMode | null
   createdAt: string
   lastStatus: AgentStatus
   /** Último `session_id` visto (cambia tras `/clear`); el que se reanudará en la Fase 5. Si falta, es `id`. */
@@ -927,8 +947,11 @@ export interface AgentRecord {
    * anteriores a las cuentas: entonces es la cuenta 1.
    */
   accountId?: string
-  /** Proveedor (la CLI del agente). Falta en los registros anteriores a los proveedores: entonces es Claude. */
-  provider?: ProviderId
+  /**
+   * Proveedor (la CLI del agente). Falta en los registros anteriores a los proveedores: entonces es Claude. Puede ser
+   * uno que esta versión no conoce (de una versión más nueva): se conserva, se ve y no se lanza (`recordProvider`).
+   */
+  provider?: StoredProviderId
   /**
    * Solo lo calcula main al devolver el historial (`agentsHistory`): nunca se guarda en `orquesta.json`
    * (el esquema zod no lo incluye). Falta si no se pudo saber.
@@ -1032,9 +1055,10 @@ export interface AgentRuntimeState {
   contextPercent: number | null
   /**
    * Esfuerzo de la sesión según la status line (`effort.level`): cambia si el usuario hace `/effort`.
-   * null mientras no llega o si el modelo no admite esfuerzo. Por defecto, `medium` en los modelos 5.5.
+   * null mientras no llega o si el modelo no admite esfuerzo. Por defecto, `medium` en los modelos 5.5. En Grok
+   * puede ser también `none` o `minimal`.
    */
-  effort: EffortLevel | null
+  effort: AgentEffort | null
   /** `cost.total_cost_usd`: estimado a precio de API. No se muestra; sirve para repartir el uso de 5 h. */
   costUsd: number | null
   /** null mientras no se haya podido leer el transcript. */

@@ -1,7 +1,7 @@
 // Adaptador de Claude Code: envuelve el código de siempre (`buildArgs`, `accountEnv`, `claudeAuth`, `claudeBin`,
 // `setupTasks`, `sessionSettings`, `usageProbe` y `transcriptUsage`) sin cambiar el argv ni el entorno que salen.
 
-import { PROVIDER_INFO } from '@shared/providers'
+import { isEffortLevel, isPermissionMode, PROVIDER_INFO } from '@shared/providers'
 import type { ClaudeAuthStatus } from '@shared/types'
 import { accountEnv } from '../../accounts/accountEnv'
 import { buildClaudeArgs, buildResumeArgs } from '../../agents/buildArgs'
@@ -97,8 +97,9 @@ export function createClaudeAdapter(system: Partial<ClaudeSystem> = {}): Provide
         agentName: input.agentName,
         worktreeSlug: input.worktreeSlug ?? null,
         model: input.model,
-        effort: input.effort,
-        permissionMode: input.permissionMode,
+        // Solo los de Claude Code (la petición ya se validó con su catálogo).
+        effort: isEffortLevel(input.effort) ? input.effort : null,
+        permissionMode: isPermissionMode(input.permissionMode) ? input.permissionMode : null,
         ...fileArgs(input.files)
       })
       return { args, env: claudeAgentEnv(input) }
@@ -108,8 +109,8 @@ export function createClaudeAdapter(system: Partial<ClaudeSystem> = {}): Provide
       const args = buildResumeArgs({
         sessionId: input.sessionId,
         worktreeSlug: input.worktreeSlug ?? null,
-        permissionMode: input.permissionMode,
-        effort: input.effort,
+        permissionMode: isPermissionMode(input.permissionMode) ? input.permissionMode : null,
+        effort: isEffortLevel(input.effort) ? input.effort : null,
         ...fileArgs(input.files)
       })
       return { args, env: claudeAgentEnv(input) }
