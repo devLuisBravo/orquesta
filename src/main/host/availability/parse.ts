@@ -83,7 +83,7 @@ export function bitlockerState(value: number | null): BitLockerState | null {
 export function parseAvailabilityProbe(text: string): AvailabilityProbe | null {
   let data: unknown
   try {
-    data = JSON.parse(text.replace(/^﻿/, '').trim())
+    data = JSON.parse(text.replace(/^\uFEFF/, '').trim())
   } catch {
     return null
   }

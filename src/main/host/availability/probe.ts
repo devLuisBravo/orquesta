@@ -27,7 +27,7 @@ export interface AvailabilityProbeOptions {
 
 /** El script tal como se escribe en disco: con BOM. */
 export function probeScriptContent(): string {
-  return `﻿${probeSource.replace(/^﻿/, '')}`
+  return `\uFEFF${probeSource.replace(/^\uFEFF/, '')}`
 }
 
 export function createAvailabilityProbe(options: AvailabilityProbeOptions): RunAvailabilityProbe {
