@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentDefaultsView } from '@shared/cascade'
 import {
-  EFFORT_LEVELS,
-  MODEL_ALIASES,
-  PERMISSION_MODES,
-  WORKTREE_NO_COMMITS_MESSAGE
-} from '@shared/types'
-import type { AgentColor, AgentKind, EffortLevel, PermissionMode, ProjectInspection } from '@shared/types'
+  isEffortLevel,
+  isPermissionMode,
+  missingCliMessage,
+  PROVIDER_INFO,
+  type ProviderId,
+  type ProviderModelsResult
+} from '@shared/providers'
+import { WORKTREE_NO_COMMITS_MESSAGE } from '@shared/types'
+import type { AgentColor, AgentEffort, AgentKind, AgentPermissionMode, ProjectInspection } from '@shared/types'
 import { slugify, uniqueSlug, worktreeBranch } from '@shared/slug'
 import { agentsOfProject, useStore } from '@renderer/state/store'
 import { agentDefaults, AGENT_TITLE_MAX, defaultWorktree } from '@renderer/lib/newAgent'
@@ -17,31 +20,48 @@ import { errorMessage, machineApi } from '@renderer/lib/api'
 import type { ProjectRef } from '@renderer/lib/machines'
 import { getLastTerminalSize } from '@renderer/lib/terminalBus'
 import {
+  AGENT_EFFORT_LABELS,
+  AGENT_PERMISSION_LABELS,
   BASE_SOURCE_LABELS,
   baseName,
-  EFFORT_LABELS,
-  isAlive,
-  PERMISSION_LABELS
+  isAlive
 } from '@renderer/lib/format'
 import { agentColor } from '@renderer/lib/agentColors'
-import { hasSession, newAgentAccount, planLabel, repoSpace } from '@renderer/lib/account'
+import {
+  accountOptionLabel,
+  findAccount,
+  hasSession,
+  newAgentAccount,
+  planLabel,
+  providerShortName,
+  repoSpace
+} from '@renderer/lib/account'
+import {
+  cliDefaultLabel,
+  CUSTOM_MODEL_CHOICE,
+  effortOptions,
+  explicitLaunchFields,
+  initialLaunchChoices,
+  launchProviderField,
+  modelChoiceOf,
+  modelOptions,
+  permissionOptions,
+  providerCliFound,
+  type LaunchChoices
+} from '@renderer/lib/providers'
 import { BranchIcon, ChevronIcon } from '../icons'
 import { ColorSwatches } from '../AgentColorPicker'
 import { Switch } from '../appSettings/parts'
 import { buttonClass, cardClass, inputClass } from '../settings/ui'
 import { OneLine, PathText } from '../ui/OneLine'
+import { ProviderLogo } from '../ui/ProviderLogo'
 import { HelpTip, Tooltip } from '../ui/Tooltip'
 import { Modal, modalBody, modalForm } from './Modal'
 
-const CUSTOM_MODEL = '__custom__'
-
 const fieldClass = inputClass
 
-/** Opción del selector de modelo para un modelo guardado: alias conocido, «otro» o el de Claude Code. */
-function modelChoiceOf(model: string | null): string {
-  if (!model) return ''
-  return (MODEL_ALIASES as readonly string[]).includes(model) ? model : CUSTOM_MODEL
-}
+/** Opción del selector de modelo de Claude (lista fija) para un modelo guardado: alias, «otro» o el de su CLI. */
+const CLAUDE_MODEL_OPTIONS = modelOptions('claude', null)
 
 function Field({
   label,
@@ -144,10 +164,12 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
   const [worktreeChoice, setWorktree] = useState<boolean | null>(null)
   const worktree = worktreeChoice ?? (inspection ? defaultWorktree(inspection, prefs.isolation) : false)
   const [showAdvanced, setShowAdvanced] = useState(false)
-  const [modelChoice, setModelChoice] = useState(() => modelChoiceOf(initial.model))
-  const [customModel, setCustomModel] = useState(() => (modelChoiceOf(initial.model) === CUSTOM_MODEL ? (initial.model ?? '') : ''))
-  const [effort, setEffort] = useState<EffortLevel | ''>(initial.effort ?? '')
-  const [permissionMode, setPermissionMode] = useState<PermissionMode | ''>(initial.permissionMode ?? '')
+  const [modelChoice, setModelChoice] = useState(() => modelChoiceOf(CLAUDE_MODEL_OPTIONS, initial.model))
+  const [customModel, setCustomModel] = useState(() =>
+    modelChoiceOf(CLAUDE_MODEL_OPTIONS, initial.model) === CUSTOM_MODEL_CHOICE ? (initial.model ?? '') : ''
+  )
+  const [effort, setEffort] = useState<AgentEffort | ''>(initial.effort ?? '')
+  const [permissionMode, setPermissionMode] = useState<AgentPermissionMode | ''>(initial.permissionMode ?? '')
   const [orchestrate, setOrchestrate] = useState(initial.orchestrate)
   const [saveAsDefault, setSaveAsDefault] = useState(false)
   const [launching, setLaunching] = useState(false)
@@ -171,6 +193,51 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
   // Con una sola cuenta no hay qué elegir.
   const showAccount = accountsState !== null && accountsState.accounts.length > 1
   const accountValue = pickedAccount ?? resolvedAccount?.account.id ?? ''
+  // El proveedor sale de la cuenta (en un repo de otra máquina, Claude: allí no se elige cuenta).
+  const provider: ProviderId = findAccount(accountsState, accountValue)?.provider ?? 'claude'
+  const providerInfo = PROVIDER_INFO[provider]
+  const caps = providerInfo.capabilities
+  const shortName = providerShortName(provider)
+  const cliMissing = useStore((s) => machineId === s.localMachineId && providerCliFound(s.appInfo, provider) === false)
+  // Modelos de su CLI (`provider:models`), con la cuenta elegida; null mientras no llegan.
+  const [models, setModels] = useState<{ key: string; result: ProviderModelsResult } | null>(null)
+  const modelsKey = caps.dynamicModels ? `${provider}|${accountValue}` : null
+  const modelsResult = models && models.key === modelsKey ? models.result : null
+  const options = modelOptions(provider, modelsResult)
+
+  // Modelo, esfuerzo y permisos de partida: los «Nuevos agentes» si el proveedor los usa; si no, los de su CLI. Al
+  // cambiar de proveedor (otra cuenta), se vuelve a partir de ahí.
+  const applyChoices = (target: ProviderId, from: LaunchChoices): void => {
+    const choices = initialLaunchChoices(target, from)
+    const choice = modelChoiceOf(target === 'claude' ? CLAUDE_MODEL_OPTIONS : [], choices.model)
+    setModelChoice(choice)
+    setCustomModel(choice === CUSTOM_MODEL_CHOICE ? (choices.model ?? '') : '')
+    setEffort(choices.effort ?? '')
+    setPermissionMode(choices.permissionMode ?? '')
+  }
+  const providerRef = useRef<ProviderId>(provider)
+  const [choicesFor, setChoicesFor] = useState<ProviderId>('claude')
+  if (choicesFor !== provider) {
+    setChoicesFor(provider)
+    applyChoices(provider, prefs)
+  }
+  useEffect(() => {
+    providerRef.current = provider
+  }, [provider])
+
+  useEffect(() => {
+    if (!modelsKey) return
+    let cancelled = false
+    machineApi(machineId)
+      .providers.models(provider, accountValue || null)
+      .then((result) => {
+        if (!cancelled) setModels({ key: modelsKey, result })
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [machineId, provider, accountValue, modelsKey])
 
   useEffect(() => {
     let cancelled = false
@@ -198,10 +265,7 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
         const resolved = view.resolved
         setLevelView(view)
         setPrefs(resolved)
-        setModelChoice(modelChoiceOf(resolved.model))
-        setCustomModel(modelChoiceOf(resolved.model) === CUSTOM_MODEL ? (resolved.model ?? '') : '')
-        setEffort(resolved.effort ?? '')
-        setPermissionMode(resolved.permissionMode ?? '')
+        applyChoices(providerRef.current, resolved)
         setOrchestrate(resolved.orchestrate)
       })
       .catch(() => undefined)
@@ -215,13 +279,16 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
     [title, inspection]
   )
 
-  const model = modelChoice === CUSTOM_MODEL ? customModel.trim() : modelChoice
-  const canWorktree = inspection?.hasCommits ?? false
+  const model = modelChoice === CUSTOM_MODEL_CHOICE ? customModel.trim() : modelChoice
+  const canWorktree = caps.worktree && (inspection?.hasCommits ?? false)
+  // Con un proveedor sin «Nuevos agentes» (Grok), lo elegido va tal cual y no se guarda como predeterminado.
+  const usesDefaults = caps.launchDefaults
   const canLaunch =
     inspection !== null &&
     title.trim() !== '' &&
     !launching &&
-    !(modelChoice === CUSTOM_MODEL && model === '')
+    !cliMissing &&
+    !(modelChoice === CUSTOM_MODEL_CHOICE && model === '')
 
   async function launch(): Promise<void> {
     if (!canLaunch) return
@@ -229,12 +296,19 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
     setLaunchError(null)
     const size = getLastTerminalSize()
     const useWorktree = worktree && canWorktree
+    // Los de Claude (para la cascada y «Usar como predeterminado»): con su proveedor, siempre lo son.
     const chosen = {
+      model: model || null,
+      effort: isEffortLevel(effort) ? effort : null,
+      permissionMode: isPermissionMode(permissionMode) ? permissionMode : null,
+      orchestrate
+    }
+    const explicit = explicitLaunchFields({
       model: model || null,
       effort: effort || null,
       permissionMode: permissionMode || null,
       orchestrate
-    }
+    })
     try {
       await launchAgent(machineId, {
         projectPath,
@@ -243,15 +317,9 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
         worktree: useWorktree,
         color,
         // Con niveles, solo lo cambiado respecto a lo resuelto; lo demás lo resuelve main.
-        ...(levels
-          ? dialogLaunchFields(prefs, chosen)
-          : {
-              orchestrate,
-              ...(model ? { model } : {}),
-              ...(effort ? { effort } : {}),
-              ...(permissionMode ? { permissionMode } : {})
-            }),
+        ...(levels && usesDefaults ? dialogLaunchFields(prefs, chosen) : explicit),
         ...(showAccount && accountValue ? { accountId: accountValue } : {}),
+        ...launchProviderField(provider),
         ...(size ? { cols: size.cols, rows: size.rows } : {})
       })
     } catch (err) {
@@ -259,7 +327,7 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
       setLaunching(false)
       return
     }
-    if (saveAsDefault && levels) {
+    if (saveAsDefault && usesDefaults && levels) {
       // Cada campo cambiado, en el nivel del que salía (el repo, su space o la máquina).
       const isolation = isolationToSave(defaultWorktree(inspection, prefs.isolation), useWorktree, prefs.isolation)
       const space = repoSpace(spaces, projectPath, windows)
@@ -280,14 +348,14 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
       closeNewAgent()
       return
     }
-    if (saveAsDefault) {
+    if (saveAsDefault && usesDefaults) {
       const current = useStore.getState().hostSettings.agentDefaults
       updateHostSettings({
         agentDefaults: {
           ...current,
-          model: model || null,
-          effort: effort || null,
-          permissionMode: permissionMode || null,
+          model: chosen.model,
+          effort: chosen.effort,
+          permissionMode: chosen.permissionMode,
           isolation: isolationToSave(defaultWorktree(inspection, current.isolation), useWorktree, current.isolation)
         }
       })
@@ -296,15 +364,18 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
   }
 
   // Con niveles, de dónde sale cada valor mientras no se cambie («del space self»).
+  // Solo con un proveedor que usa los «Nuevos agentes» (Claude).
   const hint = (key: 'model' | 'effort' | 'permissionMode', value: string | null): string | null =>
-    levelView && value === levelView.resolved[key] ? originText(levelView.origin[key], levelView.spaceName) : null
+    usesDefaults && levelView && value === levelView.resolved[key]
+      ? originText(levelView.origin[key], levelView.spaceName)
+      : null
   // Con niveles, «el de Claude Code» no se puede pedir si la cascada fija un valor (el diálogo no manda null).
-  const fixed = (key: 'model' | 'effort' | 'permissionMode'): boolean => levels && prefs[key] !== null
+  const fixed = (key: 'model' | 'effort' | 'permissionMode'): boolean => usesDefaults && levels && prefs[key] !== null
 
   const advancedSummary = [
     model ? `modelo ${model}` : null,
-    effort ? `esfuerzo ${EFFORT_LABELS[effort].toLowerCase()}` : null,
-    permissionMode ? PERMISSION_LABELS[permissionMode].split(' (')[0].toLowerCase() : null
+    effort ? `esfuerzo ${AGENT_EFFORT_LABELS[effort].toLowerCase()}` : null,
+    permissionMode ? AGENT_PERMISSION_LABELS[permissionMode].split(' (')[0].toLowerCase() : null
   ]
     .filter(Boolean)
     .join(' · ')
@@ -351,27 +422,30 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
           {showAccount && (
             <div className="flex flex-col gap-1.5">
               <Field label="Cuenta">
-                <select
-                  className={fieldClass}
-                  value={accountValue}
-                  onChange={(e) => setPickedAccount(e.target.value)}
-                >
-                  {accountValue === '' && (
-                    <option value="" disabled>
-                      Ninguna cuenta con sesión
-                    </option>
-                  )}
-                  {accountsState.accounts.map((account) => {
-                    const plan = planLabel(account.auth?.plan ?? null)
-                    return (
-                      <option key={account.id} value={account.id} disabled={!hasSession(account)}>
-                        ✻ {account.name}
-                        {plan ? ` · plan ${plan}` : ''}
-                        {hasSession(account) ? '' : ' — sin sesión'}
+                <span className="flex items-center gap-2">
+                  <ProviderLogo provider={provider} size={16} className="text-muted" />
+                  <select
+                    className={`${fieldClass} min-w-0 flex-1`}
+                    value={accountValue}
+                    onChange={(e) => setPickedAccount(e.target.value)}
+                  >
+                    {accountValue === '' && (
+                      <option value="" disabled>
+                        Ninguna cuenta con sesión
                       </option>
-                    )
-                  })}
-                </select>
+                    )}
+                    {accountsState.accounts.map((account) => {
+                      const plan = planLabel(account.auth?.plan ?? null)
+                      return (
+                        <option key={account.id} value={account.id} disabled={!hasSession(account)}>
+                          {accountOptionLabel(account)}
+                          {plan ? ` · plan ${plan}` : ''}
+                          {hasSession(account) ? '' : ' — sin sesión'}
+                        </option>
+                      )
+                    })}
+                  </select>
+                </span>
               </Field>
               <span className="text-[11px] leading-snug text-dim">
                 {pickedAccount
@@ -382,6 +456,12 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                 Queda fija: no se cambia después.
               </span>
             </div>
+          )}
+
+          {cliMissing && (
+            <p className="rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-danger">
+              {missingCliMessage(provider)}
+            </p>
           )}
 
           {inspectError ? (
@@ -401,24 +481,30 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                     onSelect={() => setKind('orchestrator')}
                     title="Orquestador"
                     hint={
-                      inspection.orchestrator ? (
+                      !inspection.orchestrator ? (
+                        <>
+                          Sin <code>.claude/agents/orquestador.md</code>
+                        </>
+                      ) : caps.orchestratorAgentFile ? (
                         <code>--agent {inspection.orchestrator.agentName}</code>
                       ) : (
                         <>
-                          Sin <code>.claude/agents/orquestador.md</code>
+                          Sus instrucciones, por <code>--rules</code>
                         </>
                       )
                     }
                     hintTitle={
-                      inspection.orchestrator
-                        ? `--agent ${inspection.orchestrator.agentName}`
-                        : 'Sin .claude/agents/orquestador.md'
+                      !inspection.orchestrator
+                        ? 'Sin .claude/agents/orquestador.md'
+                        : caps.orchestratorAgentFile
+                          ? `--agent ${inspection.orchestrator.agentName}`
+                          : 'Sus instrucciones, por --rules'
                     }
                   />
                   <KindOption
                     checked={kind === 'claude'}
                     onSelect={() => setKind('claude')}
-                    title="Claude normal"
+                    title={`${shortName} normal`}
                     hint="Sesión estándar"
                     hintTitle="Sesión estándar"
                   />
@@ -445,14 +531,19 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
 
               <div className={`flex flex-col gap-1.5 px-3 py-2.5 ${cardClass} ${canWorktree ? '' : 'opacity-70'}`}>
                 <span className="flex items-center gap-2">
-                  <Switch
-                    label="Aislar en worktree"
-                    checked={worktree && canWorktree}
-                    disabled={!canWorktree}
-                    onChange={setWorktree}
-                  >
-                    <span className="text-fg">Aislar en worktree</span>
-                  </Switch>
+                  {/* Sin worktree propio en este proveedor (Grok): desactivado, con el porqué en el tooltip. */}
+                  <Tooltip content={caps.worktree ? null : `${shortName} aún no admite worktree`}>
+                    <span className="inline-flex">
+                      <Switch
+                        label="Aislar en worktree"
+                        checked={worktree && canWorktree}
+                        disabled={!canWorktree}
+                        onChange={setWorktree}
+                      >
+                        <span className="text-fg">Aislar en worktree</span>
+                      </Switch>
+                    </span>
+                  </Tooltip>
                   {canWorktree && (
                     <HelpTip label="Más información: Aislar en worktree" maxWidth={360}>
                       <span className="flex flex-col gap-1">
@@ -478,7 +569,7 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                   )}
                 </span>
 
-                {!canWorktree ? (
+                {!caps.worktree ? null : !canWorktree ? (
                   <p className="text-[11px] leading-relaxed text-warn">{WORKTREE_NO_COMMITS_MESSAGE}</p>
                 ) : (
                   <div className={`flex flex-col gap-1 pl-[38px] text-[11px] ${worktree ? 'text-muted' : 'text-dim'}`}>
@@ -522,41 +613,46 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                         value={modelChoice}
                         onChange={(e) => setModelChoice(e.target.value)}
                       >
-                        <option value="" disabled={fixed('model')}>
-                          El de Claude Code
-                        </option>
-                        {MODEL_ALIASES.map((alias) => (
-                          <option key={alias} value={alias}>
-                            {alias}
+                        {options.map((option) => (
+                          <option
+                            key={option.value}
+                            value={option.value}
+                            disabled={option.value === '' && fixed('model')}
+                          >
+                            {option.label}
                           </option>
                         ))}
-                        <option value={CUSTOM_MODEL}>Otro (ID completo)…</option>
                       </select>
+                      {modelsResult?.error && (
+                        <OneLine className="text-[11px] text-dim" tip={modelsResult.error}>
+                          {modelsResult.error}
+                        </OneLine>
+                      )}
                     </Field>
                     <Field label="Esfuerzo" hint={hint('effort', effort || null)}>
                       <select
                         className={fieldClass}
                         value={effort}
-                        onChange={(e) => setEffort(e.target.value as EffortLevel | '')}
+                        onChange={(e) => setEffort(e.target.value as AgentEffort | '')}
                       >
                         <option value="" disabled={fixed('effort')}>
-                          El de Claude Code
+                          {cliDefaultLabel(provider)}
                         </option>
-                        {EFFORT_LEVELS.map((level) => (
+                        {effortOptions(provider).map((level) => (
                           <option key={level} value={level}>
-                            {EFFORT_LABELS[level]}
+                            {AGENT_EFFORT_LABELS[level]}
                           </option>
                         ))}
                       </select>
                     </Field>
-                    {modelChoice === CUSTOM_MODEL && (
+                    {modelChoice === CUSTOM_MODEL_CHOICE && (
                       <div className="col-span-2">
                         <Field label="ID del modelo">
                           <input
                             className={`${fieldClass} font-mono`}
                             value={customModel}
                             onChange={(e) => setCustomModel(e.target.value)}
-                            placeholder="p. ej. claude-opus-5-5"
+                            placeholder={caps.dynamicModels ? 'p. ej. grok-4.7-build' : 'p. ej. claude-opus-5-5'}
                             spellCheck={false}
                           />
                         </Field>
@@ -567,14 +663,14 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                         <select
                           className={fieldClass}
                           value={permissionMode}
-                          onChange={(e) => setPermissionMode(e.target.value as PermissionMode | '')}
+                          onChange={(e) => setPermissionMode(e.target.value as AgentPermissionMode | '')}
                         >
                           <option value="" disabled={fixed('permissionMode')}>
-                            Por defecto (según los settings del repo)
+                            {usesDefaults ? 'Por defecto (según los settings del repo)' : cliDefaultLabel(provider)}
                           </option>
-                          {PERMISSION_MODES.map((mode) => (
+                          {permissionOptions(provider).map((mode) => (
                             <option key={mode} value={mode}>
-                              {PERMISSION_LABELS[mode]}
+                              {AGENT_PERMISSION_LABELS[mode]}
                             </option>
                           ))}
                         </select>
@@ -595,14 +691,15 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
 
         <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3.5">
           <Tooltip
-            content={
-              levels
-                ? 'Guardar como valores por defecto'
-                : 'Guardar como valores por defecto'
-            }
+            content={usesDefaults ? 'Guardar como valores por defecto' : `${shortName} no usa predeterminados`}
           >
-            <label className="mr-auto flex items-center gap-1.5 text-[11px] text-muted">
-              <input type="checkbox" checked={saveAsDefault} onChange={(e) => setSaveAsDefault(e.target.checked)} />
+            <label className={`mr-auto flex items-center gap-1.5 text-[11px] text-muted ${usesDefaults ? '' : 'opacity-50'}`}>
+              <input
+                type="checkbox"
+                checked={saveAsDefault && usesDefaults}
+                disabled={!usesDefaults}
+                onChange={(e) => setSaveAsDefault(e.target.checked)}
+              />
               Usar como predeterminado
             </label>
           </Tooltip>

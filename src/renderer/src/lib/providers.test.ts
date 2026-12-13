@@ -8,6 +8,7 @@ import {
   CUSTOM_MODEL_CHOICE,
   DEFAULT_MODEL_CHOICE,
   effortOptions,
+  explicitLaunchFields,
   initialLaunchChoices,
   launchProviderField,
   modelChoiceOf,
@@ -111,6 +112,13 @@ describe('catálogos y valores de partida', () => {
     const prefs = { model: 'opus', effort: 'high' as const, permissionMode: 'acceptEdits' as const }
     expect(initialLaunchChoices('claude', prefs)).toEqual(prefs)
     expect(initialLaunchChoices('grok', prefs)).toEqual({ model: null, effort: null, permissionMode: null })
+  })
+
+  it('lo elegido tal cual: solo lo que tiene valor', () => {
+    expect(explicitLaunchFields({ model: null, effort: 'none', permissionMode: null, orchestrate: true })).toEqual({
+      orchestrate: true,
+      effort: 'none'
+    })
   })
 
   it('el proveedor viaja en la petición salvo en Claude', () => {

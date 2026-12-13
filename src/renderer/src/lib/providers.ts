@@ -176,3 +176,21 @@ export function initialLaunchChoices(provider: ProviderId, prefs: LaunchChoices)
 export function launchProviderField(provider: ProviderId): { provider?: ProviderId } {
   return provider === DEFAULT_PROVIDER ? {} : { provider }
 }
+
+/**
+ * Lo elegido en el diálogo tal cual (sin cascada): el modo orquestador y, si los hay, modelo, esfuerzo y permisos. Es lo
+ * que se manda sin niveles y siempre con un proveedor sin `launchDefaults`.
+ */
+export function explicitLaunchFields(choices: LaunchChoices & { orchestrate: boolean }): {
+  orchestrate: boolean
+  model?: string
+  effort?: AgentEffort
+  permissionMode?: AgentPermissionMode
+} {
+  return {
+    orchestrate: choices.orchestrate,
+    ...(choices.model ? { model: choices.model } : {}),
+    ...(choices.effort ? { effort: choices.effort } : {}),
+    ...(choices.permissionMode ? { permissionMode: choices.permissionMode } : {})
+  }
+}
