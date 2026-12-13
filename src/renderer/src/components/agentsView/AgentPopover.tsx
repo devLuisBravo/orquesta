@@ -201,7 +201,7 @@ function PopoverHeader({ agent, state }: { agent: MachineAgent; state: VisibleSt
         <Tooltip content={record.title}>
           <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-fg">{record.title}</span>
         </Tooltip>
-        <Tooltip content="Abrir su terminal (o doble clic en la tarjeta)">
+        <Tooltip content="Abrir su terminal">
           <button
             type="button"
             onClick={() => openAgentTerminal(agentKey(agent))}
@@ -302,10 +302,10 @@ function PopoverSummary({
 
 /** Cómo le llegará el texto según su estado (va en el «?» junto al micrófono); null si no hace falta. */
 function replyNote(state: VisibleState, request: AgentRequest | null): string | null {
-  if (request?.state === 'pending') return 'Esto se teclea en su terminal: no responde a lo de arriba.'
-  if (state === 'working') return 'Está trabajando: Claude Code lo dejará en cola hasta que termine el paso.'
+  if (request?.state === 'pending') return 'Se teclea en su terminal.'
+  if (state === 'working') return 'Está trabajando: quedará en cola.'
   if (state === 'needs-input') {
-    return 'Espera tu respuesta en su terminal: el texto se teclea allí tal cual. Para un permiso o una pregunta, mejor «Abrir terminal».'
+    return 'Responde en su terminal: el texto se teclea tal cual.'
   }
   return null
 }

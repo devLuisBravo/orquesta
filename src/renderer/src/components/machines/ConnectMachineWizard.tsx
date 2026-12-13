@@ -104,9 +104,8 @@ function ChooseStep({
       <p className="flex items-center gap-2 text-[13px] text-fg">
         ¿A qué máquina te conectas?
         <HelpTip label="Más información: qué necesita la otra máquina" maxWidth={340}>
-          La otra máquina debe tener Orquesta abierto, «Permitir conexiones por Tailscale» activado y estar en tu red de
-          Tailscale.{'\n'}En el otro equipo: Ajustes → Máquinas → Este equipo → «Mostrar código» (6 caracteres, caduca
-          en 5 minutos).
+          Orquesta abierto, «Permitir conexiones» activado y en tu red de Tailscale.{'\n'}Código: Ajustes → Máquinas →
+          Este equipo → «Mostrar código».
         </HelpTip>
         <button
           type="button"
@@ -212,7 +211,7 @@ function CodeStep({
             Código de emparejamiento
           </label>
           <HelpTip label="Más información: código de emparejamiento">
-            El que muestra la otra máquina. Caduca a los 5 minutos y solo vale una vez.
+            El que muestra la otra máquina. Caduca a los 5 minutos.
           </HelpTip>
         </span>
         <input

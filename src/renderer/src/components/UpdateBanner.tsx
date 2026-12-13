@@ -52,7 +52,7 @@ export function UpdateActions({
       <button type="button" className={secondaryClass} onClick={() => void open('page')}>
         Novedades
       </button>
-      <Tooltip content="Descargar el ZIP y actualizar a mano">
+      <Tooltip content="Descargar el ZIP">
         <span className="inline-flex">
           <button type="button" className={secondaryClass} disabled={busy} onClick={() => void open('download')}>
             Descargar ZIP
@@ -83,8 +83,8 @@ export function UpdateBanner(): React.JSX.Element | null {
           </span>
           <HelpTip label="Más información: actualizar Orquesta">
             {canInstall
-              ? 'Se descarga, se instala y Orquesta vuelve a abrirse sola. No se pierde nada de lo guardado.'
-              : 'Cierra Orquesta y descomprime el ZIP nuevo encima de la carpeta actual. No se pierde nada de lo guardado.'}
+              ? 'Se descarga, se instala y Orquesta se reabre.'
+              : 'Descomprime el ZIP nuevo encima de la carpeta actual.'}
           </HelpTip>
         </span>
         {install.phase === 'error' && install.error && (
@@ -93,7 +93,7 @@ export function UpdateBanner(): React.JSX.Element | null {
       </div>
       <span className="flex shrink-0 items-center gap-3">
         <UpdateActions />
-        <Tooltip content="No volver a avisar de esta versión" side="left">
+        <Tooltip content="No avisar de esta versión" side="left">
           <span className="inline-flex">
             <button
               type="button"

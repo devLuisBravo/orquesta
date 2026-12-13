@@ -22,8 +22,8 @@ export function canResetMachineIcon(machine: Pick<MachineInfo, 'isLocal' | 'host
 /** Lo que dice el tooltip de «Restablecer»: a qué icono vuelve. */
 function resetHint(machine: Pick<MachineInfo, 'isLocal' | 'hostIcon'>): string {
   return !machine.isLocal && machine.hostIcon !== null
-    ? 'Vuelve al icono que eligió esa máquina.'
-    : 'Vuelve al icono del tipo detectado.'
+    ? 'Icono de esa máquina'
+    : 'Icono detectado'
 }
 
 /**

@@ -38,12 +38,12 @@ export interface GithubNote {
 
 export const UNVERIFIED_NOTE: GithubNote = {
   label: 'sin comprobar',
-  tip: 'No se pudo comprobar la sesión con GitHub (¿sin red?). Se da por buena hasta la próxima comprobación.'
+  tip: 'No se pudo comprobar la sesión (¿sin red?).'
 }
 
 export const ENV_NOTE: GithubNote = {
   label: 'por variable de entorno',
-  tip: 'GitHub CLI usa el token de GH_TOKEN o GITHUB_TOKEN de esa máquina. Mientras esté definida, la sesión se cambia allí, no desde Orquesta.'
+  tip: 'Usa el token de GH_TOKEN o GITHUB_TOKEN de esa máquina.'
 }
 
 export interface GithubView {

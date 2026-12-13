@@ -479,7 +479,7 @@ function ProjectRow({
     <TipContent
       path={project.path}
       lines={[
-        project.isExternal ? 'Externo: añadido desde fuera de la carpeta del space' : null,
+        project.isExternal ? 'Externo' : null,
         attentionText(attention),
         server ? SERVER_TEXT[server] : null
       ]}
@@ -507,7 +507,7 @@ function ProjectRow({
         </button>
       </Tooltip>
       {canRemove && (
-        <Tooltip content="Quitar del space (no borra nada del disco)" side={TIP_SIDE}>
+        <Tooltip content="Quitar del space" side={TIP_SIDE}>
           <button
             type="button"
             onClick={onRemove}
@@ -693,7 +693,7 @@ export function LeftSidebar(): React.JSX.Element {
           </ul>
         )}
         <div className="px-1.5 pt-1">
-          <Tooltip content="Conectar otra máquina · necesita Tailscale" side={TIP_SIDE}>
+          <Tooltip content="Conectar otra máquina" side={TIP_SIDE}>
             <button
               type="button"
               onClick={() => openAppSettings('machines')}

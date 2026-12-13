@@ -32,7 +32,7 @@ export function RepoAccountPicker({ projectPath }: { projectPath: string }): Rea
           Cuenta para nuevos agentes
         </label>
         <HelpTip label="Más información: Cuenta para nuevos agentes" side="left">
-          {`Con ella se lanzan los agentes nuevos de este repositorio, salvo que elijas otra al crearlos. Es un ajuste de Orquesta: no se escribe nada en el repo.\n${NEW_AGENTS_ONLY}`}
+          {`Cuenta de los agentes nuevos de este repo.\n${NEW_AGENTS_ONLY}`}
         </HelpTip>
       </span>
       <select

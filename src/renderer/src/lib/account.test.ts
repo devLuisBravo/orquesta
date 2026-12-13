@@ -185,7 +185,7 @@ describe('removeBlockReason', () => {
 
   it('title del chip de un agente', () => {
     expect(accountChipTitle(account(W, 'Trabajo', { auth: { ...ON, plan: 'team' } }))).toBe(
-      'Cuenta: Trabajo (Claude · plan Team). La cuenta de un agente no se cambia: crea uno nuevo con otra cuenta.'
+      'Cuenta: Trabajo (Claude · plan Team)'
     )
   })
 })

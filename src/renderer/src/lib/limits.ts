@@ -58,10 +58,10 @@ export function limitLoad(percent: number | null): LimitLoad {
  * `claudeFound` null y `loggedIn` undefined: aún no se sabe.
  */
 export function noLimitsTooltip(claudeFound: boolean | null, loggedIn: boolean | null | undefined): string {
-  if (claudeFound === false) return 'No se encontró Claude Code: sin él no se pueden consultar los límites'
-  if (loggedIn === false) return 'Sin sesión en esta cuenta: inicia sesión en Ajustes → Cuentas de IA para ver sus límites'
+  if (claudeFound === false) return 'No se encontró Claude Code'
+  if (loggedIn === false) return 'Sin sesión en esta cuenta'
   if (claudeFound === null || loggedIn === undefined) return 'Consultando los límites…'
-  return 'Tu cuenta no informa de límites de 5 h y 7 d (solo las suscripciones Pro, Max y Ultra los tienen) o aún no se han podido consultar'
+  return 'Tu cuenta no informa de límites'
 }
 
 /**
@@ -73,7 +73,7 @@ export function limitTooltip(longLabel: string, view: LimitView, noData: string)
   const reset = view.countdown ? ` · se reinicia en ${view.countdown}` : ''
   const stale =
     view.stale && view.updatedAgo
-      ? `\nActualizado ${view.updatedAgo}; se refresca cada 5 min o cuando responda un agente.`
+      ? `\nActualizado ${view.updatedAgo}`
       : ''
   return `${longLabel}: ${view.percent} % usado${reset}${stale}`
 }

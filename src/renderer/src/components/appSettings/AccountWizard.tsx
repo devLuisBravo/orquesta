@@ -267,8 +267,7 @@ export function AccountWizard({
           <ProviderLogo provider="claude" size={22} />
           <span className="text-[13px] text-fg">Cuenta de Claude</span>
           <HelpTip label="Más información: cuenta de Claude">
-            Con tu suscripción (Pro, Max, Team o Enterprise). El inicio de sesión lo hace Claude Code.{'\n'}Las skills,
-            el <code>CLAUDE.md</code> y los ajustes de cada repositorio valen para todas las cuentas que trabajen en él.
+            Con tu suscripción de Claude. El inicio de sesión lo hace Claude Code.
           </HelpTip>
         </div>
         <div className="flex flex-col gap-1.5">
@@ -277,7 +276,7 @@ export function AccountWizard({
               Nombre de la cuenta <span className="text-dim">(obligatorio)</span>
             </label>
             <HelpTip label="Más información: nombre de la cuenta">
-              Solo para ti: es lo que verás en el chip de cada agente y abajo a la izquierda.
+              Solo para ti: lo verás en el chip de cada agente.
             </HelpTip>
           </span>
           <span className="flex max-w-[380px] items-center gap-2.5">
@@ -334,8 +333,7 @@ export function AccountWizard({
         <p className="flex items-center gap-1.5 text-muted">
           Inicia sesión en la terminal y termina en el navegador, como siempre.
           <HelpTip label="Más información: inicio de sesión">
-            Orquesta abre el inicio de sesión del propio <code>claude</code> en una terminal, con la carpeta de
-            configuración de esta cuenta. Tú terminas en el navegador, como siempre.
+            Orquesta abre el inicio de sesión de <code>claude</code> en una terminal.
           </HelpTip>
         </p>
         <dl className="grid grid-cols-[max-content_1fr] items-center gap-x-3.5 gap-y-1 rounded-md bg-raised px-3 py-2">
@@ -462,9 +460,7 @@ export function AccountWizard({
             <span className="flex items-center gap-1.5 text-[11px] text-dim">
               {adding ? 'Cuenta añadida' : 'Sesión iniciada de nuevo'}
               <HelpTip label="Más información: dónde usarla">
-                Ya aparece en Ajustes → Cuentas de IA y abajo a la izquierda. Para que un agente la use, elígela en
-                «Nuevo agente con opciones…» o ponla por defecto en un repositorio (sus Ajustes) o en un space (su ⋯ en
-                la columna izquierda).
+                Elígela en «Nuevo agente con opciones…» o ponla por defecto en un repo o un space.
               </HelpTip>
             </span>
             <span className="flex items-center gap-2 text-[13px]">

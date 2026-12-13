@@ -33,7 +33,7 @@ import { SkillsSection } from './SkillsSection'
 import { headerGradient, iconButton, Loading, navItemClass, Segmented } from './ui'
 
 const LEVEL_TIP =
-  'Los ajustes se heredan de la máquina al space y del space al repo; manda el nivel más bajo.\nLo heredado solo llega a los agentes que abre Orquesta: con claude lanzado a mano, no.'
+  'Se heredan de la máquina al space y al repo; manda el nivel más bajo.'
 
 export interface SettingsViewProps {
   target: SettingsTarget

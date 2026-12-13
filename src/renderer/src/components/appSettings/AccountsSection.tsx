@@ -326,7 +326,7 @@ function AccountRow({
           </Tooltip>
           <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px]">
             <span aria-hidden className={`inline-block size-1.5 shrink-0 rounded-full ${SESSION_DOT[session.tone]}`} />
-            <Tooltip content={session.tone === 'off' ? 'No se pueden lanzar agentes nuevos con ella.' : null}>
+            <Tooltip content={session.tone === 'off' ? 'No lanza agentes nuevos' : null}>
               <span className={`whitespace-nowrap ${SESSION_TEXT[session.tone]}`}>{session.text}</span>
             </Tooltip>
             {loggingIn ? (
@@ -380,7 +380,7 @@ function AccountRow({
         <div className="flex items-center gap-0.5">
           <RowAction
             label={`Renombrar «${account.name}»`}
-            title={`Renombrar «${account.name}» (o doble clic en el nombre)`}
+            title={`Renombrar «${account.name}»`}
             onClick={() => setEditing(true)}
           >
             <PencilIcon className="size-3.5" />
@@ -442,7 +442,7 @@ function GlobalAccountCard({
   return (
     <Block
       title="Para nuevos agentes"
-      tip="La global: la de los agentes nuevos si ni su repo ni su space tienen una propia. Los que ya existen siguen con la suya."
+      tip="La de los agentes nuevos si ni su repo ni su space tienen otra."
     >
       <div role="radiogroup" aria-label="Cuenta global para nuevos agentes" className="flex flex-col gap-0.5">
         {state.accounts.map((account) => {
@@ -553,7 +553,7 @@ function RemoteInstallCard({ machineId, machineName }: { machineId: string; mach
   return (
     <Block
       title={`Claude Code no está en «${machineName}»`}
-      tip="Las cuentas de esa máquina necesitan su propio Claude Code. Se instala allí con el instalador oficial."
+      tip="Las cuentas de esa máquina necesitan su propio Claude Code."
     >
       <div className="flex flex-col gap-2.5">
         <span className="flex items-center gap-2.5">
@@ -662,9 +662,8 @@ export function AccountsSection(): React.JSX.Element {
             <LockIcon className="size-3 shrink-0" />
             Orquesta nunca ve ni guarda tus credenciales.
             <HelpTip label="Más información: credenciales">
-              Cada cuenta es una carpeta de configuración propia de <code>claude</code> en{' '}
-              {remote ? `«${machineName}»` : 'este equipo'}. El inicio de sesión lo hace el propio Claude Code en una
-              terminal (<code>claude auth login</code>).
+              Cada cuenta es una carpeta de configuración de <code>claude</code> en{' '}
+              {remote ? `«${machineName}»` : 'este equipo'}.
             </HelpTip>
           </p>
         </>

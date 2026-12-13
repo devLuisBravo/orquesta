@@ -41,7 +41,7 @@ function HistoryCard({
       />
       <div className="min-w-0 flex-1 py-1.5 pr-2 pl-3">
         <div className="flex items-center gap-1.5">
-          <Tooltip content="Dormido: se puede reanudar">
+          <Tooltip content="Dormido">
             <span className="flex size-3 shrink-0 items-center justify-center">
               <DormantDot />
             </span>
@@ -161,7 +161,7 @@ export function ProjectHistory({
                       </button>
                     </span>
                   </Tooltip>
-                  <Tooltip content="Lo quita de Orquesta. Su conversación sigue en Claude Code.">
+                  <Tooltip content="Quitar de Orquesta">
                     <span className="inline-flex">
                       <button
                         type="button"

@@ -26,14 +26,12 @@ export function clampPercent(percent: number): number {
 }
 
 export const CONTEXT_TOOLTIP =
-  'Contexto: cuánto de la ventana de contexto de este agente está ocupado. Cerca del 100 % Claude compacta la conversación'
+  'Contexto usado'
 
 export const LIMIT_SHARE_TOOLTIP =
-  'Sesión 5 h: parte del límite de 5 horas de tu cuenta que ha gastado este agente (estimación).\n' +
-  'Se calcula repartiendo cada subida del % de 5 h entre los agentes que estaban trabajando; ' +
-  'el uso de fuera de Orquesta en ese momento también cuenta'
+  'Parte del límite de 5 h que ha gastado (estimación)'
 
-export const LIMIT_SHARE_EMPTY_TOOLTIP = 'Aún no se ha movido el % de 5 h desde que empezó este agente'
+export const LIMIT_SHARE_EMPTY_TOOLTIP = 'Aún sin datos'
 
 /** Creado una vez: `toLocaleString` con locale crea un formateador en cada llamada. */
 const ONE_DECIMAL = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 1 })

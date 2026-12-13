@@ -12,9 +12,9 @@ import { Tooltip } from '../ui/Tooltip'
 import { NEW_AGENTS_ONLY } from './SpaceMenu'
 
 const ACCOUNT_TIP: Record<ConfigLevel['kind'], string> = {
-  machine: `La cuenta global: la de los agentes nuevos de esta máquina, salvo en los spaces o repos que tienen la suya.\n${NEW_AGENTS_ONLY}`,
-  space: `La de los agentes nuevos de este space (sus repos la heredan, salvo los que tienen la suya).\n${NEW_AGENTS_ONLY}`,
-  repo: `La de los agentes nuevos de este repo, salvo que elijas otra al crearlos. No se escribe nada en el repo.\n${NEW_AGENTS_ONLY}`
+  machine: `Cuenta de los agentes nuevos de esta máquina.\n${NEW_AGENTS_ONLY}`,
+  space: `Cuenta de los agentes nuevos de este space.\n${NEW_AGENTS_ONLY}`,
+  repo: `Cuenta de los agentes nuevos de este repo.\n${NEW_AGENTS_ONLY}`
 }
 
 export function LevelAccountSection({ machineId, level }: { machineId: string; level: ConfigLevel }): React.JSX.Element {
@@ -84,7 +84,7 @@ export function LevelAccountSection({ machineId, level }: { machineId: string; l
           </select>
         </SettingRow>
         {exceptions.length > 0 && (
-          <Tooltip content="No heredan la del space: se cambia en los ajustes de cada repo.">
+          <Tooltip content="Se cambia en los ajustes de cada repo">
             <p className="self-start text-[11px] leading-snug text-dim">Con cuenta propia: {exceptions.join(', ')}.</p>
           </Tooltip>
         )}

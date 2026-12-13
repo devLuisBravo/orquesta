@@ -40,10 +40,10 @@ export const TAILSCALE_REQUIRED = 'Para conectar otro PC necesitas Tailscale.'
 
 /** Qué es Tailscale. */
 export const TAILSCALE_ABOUT =
-  'Une tus equipos en una red privada, estés donde estés, sin abrir puertos en el router. Gratis para uso personal.'
+  'Une tus equipos en una red privada, sin abrir puertos. Gratis para uso personal.'
 
 /** Qué es y cuándo hace falta (el «?» de «Este equipo» y del aviso del asistente). */
-export const TAILSCALE_HELP = `Recomendado; obligatorio para conectar otro PC. ${TAILSCALE_ABOUT}`
+export const TAILSCALE_HELP = `Obligatorio para conectar otro PC. ${TAILSCALE_ABOUT}`
 
 /**
  * Para Ajustes: «Tailscale detectado · 100.x.y.z · nombre.tailnet.ts.net», o qué le falta. `welcome`: los textos del
@@ -245,7 +245,7 @@ export function deviceDetailText(device: PairedDevice, now: number): string {
 // ── Arrancar con el sistema ───────────────────────────────────────────────────────────────────────────────
 
 export const AUTOSTART_HELP =
-  'Al iniciar sesión, Orquesta arranca en segundo plano, sin ventana, y los agentes siguen vivos aunque cierres la app.'
+  'Arranca en segundo plano al iniciar sesión.'
 
 /** La ayuda del interruptor: por qué no se puede, o si Windows lo tiene desactivado (con «Reactivar» al lado). */
 export function autostartHelp(info: AutostartInfo | null): { tone: 'normal' | 'warn'; text: string } {
@@ -255,7 +255,7 @@ export function autostartHelp(info: AutostartInfo | null): { tone: 'normal' | 'w
   if (info?.disabledBySystem) {
     return {
       tone: 'warn',
-      text: 'Está desactivado en «Aplicaciones de arranque» de Windows: no arrancará hasta que lo reactives.'
+      text: 'Desactivado en «Aplicaciones de arranque» de Windows.'
     }
   }
   return { tone: 'normal', text: AUTOSTART_HELP }

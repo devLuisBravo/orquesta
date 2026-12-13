@@ -78,7 +78,7 @@ describe('heredados', () => {
     )
     expect(inheritedTip(agent('revisor', { optedOutAt: 'repo' }), 'repo')).toBe('Heredado del space self. No se usa aquí.')
     expect(inheritedTip(mcp, 'repo')).toContain('Pendiente de aprobar')
-    expect(inheritedTip({ ...hook, overriddenBy: 'repo' }, 'repo')).toContain('se ejecuta una vez')
+    expect(inheritedTip({ ...hook, overriddenBy: 'repo' }, 'repo')).toContain('Ya está igual más abajo')
   })
 
   it('«No usar aquí» / «Volver a usar» / nada', () => {

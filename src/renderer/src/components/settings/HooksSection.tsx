@@ -42,7 +42,7 @@ import {
 } from './ui'
 
 const HOOKS_HELP =
-  'Comandos que Claude ejecuta en momentos concretos de la sesión. Los hooks de Orquesta no aparecen aquí: van aparte, en la sesión, y no tocan los archivos del repo.'
+  'Comandos que Claude ejecuta en momentos concretos de la sesión.'
 
 /** Añadir, editar o «Cambiar solo aquí» (una copia del heredado, que deja de usarse aquí al guardarla). */
 type FormTarget = { kind: 'add' } | { kind: 'edit'; entry: HookEntry } | { kind: 'copy'; item: InheritedOf<'hooks'> }
@@ -50,9 +50,9 @@ type FormTarget = { kind: 'add' } | { kind: 'edit'; entry: HookEntry } | { kind:
 const HOOKS_LEVEL_HELP: Record<ConfigLevel['kind'], string> = {
   repo: HOOKS_HELP,
   space:
-    'Comandos que Claude ejecuta en momentos concretos de la sesión, en todos los repos de este space. Se suman a los de cada repo.',
+    'Comandos que Claude ejecuta en todos los repos de este space.',
   machine:
-    'Comandos que Claude ejecuta en momentos concretos de la sesión, en todos los agentes de esta máquina. Se suman a los de cada space y cada repo.'
+    'Comandos que Claude ejecuta en todos los agentes de esta máquina.'
 }
 
 export function HooksSection({
@@ -151,7 +151,7 @@ export function HooksSection({
                               <PencilIcon />
                             </button>
                           </Tooltip>
-                          <Tooltip content="Desactivar: se quita del archivo y se guarda una copia en Orquesta">
+                          <Tooltip content="Desactivar">
                             <button
                               type="button"
                               aria-label="Desactivar hook"
@@ -185,7 +185,7 @@ export function HooksSection({
                           </Tooltip>
                         </span>
                       ) : (
-                        <Tooltip content="Este hook no es un comando: se edita en la vista «JSON / texto crudo».">
+                        <Tooltip content="Se edita en «JSON / texto crudo»">
                           <span className="shrink-0 text-[11px] text-dim">solo lectura</span>
                         </Tooltip>
                       )}
@@ -201,7 +201,7 @@ export function HooksSection({
               <div className="mt-2">
                 <GroupTitle
                   title="Heredados"
-                  tip="De los niveles de encima: se suman a los de aquí. Se editan en su nivel; aquí puedes dejar de usarlos o cambiarlos solo aquí."
+                  tip="De los niveles de encima. Se editan en su nivel."
                 />
               </div>
               {inheritedGroups.map((group) => (
@@ -249,7 +249,7 @@ export function HooksSection({
           <div className="mt-2">
             <GroupTitle
               title="Desactivados"
-              tip="Al desactivar un hook, se quita del archivo y su copia queda aquí, en Orquesta, para reactivarlo."
+              tip="Se quitan del archivo; su copia queda aquí."
             />
           </div>
           {disabled.length === 0 ? (

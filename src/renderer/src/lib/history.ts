@@ -72,8 +72,7 @@ export function expiryNotice(expiry: AgentExpiry | undefined, now: number): Expi
     text,
     tone: 'warn',
     title:
-      'Claude Code borra las conversaciones sin uso pasado cierto tiempo (cleanupPeriodDays). ' +
-      'Reanuda el agente antes para conservarla.'
+      'Claude Code borrará la conversación. Reanuda el agente antes.'
   }
 }
 

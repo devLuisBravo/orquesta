@@ -12,7 +12,7 @@ import { Tooltip } from '../ui/Tooltip'
 import { SettingRow } from './parts'
 
 const GITHUB_HELP =
-  'Con GitHub CLI (gh) de cada equipo: «Conectar GitHub» la instala si falta y abre el inicio de sesión. Orquesta nunca ve ni guarda tus credenciales.'
+  'Usa GitHub CLI (gh). Orquesta no guarda tus credenciales.'
 
 const WORD_CLASS: Record<SessionTone, string> = {
   on: 'text-status-done',

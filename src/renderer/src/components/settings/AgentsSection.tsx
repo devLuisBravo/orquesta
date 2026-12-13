@@ -24,8 +24,8 @@ const AGENTS_TIP: Record<ConfigLevel['kind'], React.ReactNode> = {
       <span className="font-mono">--agent</span>; no son los agentes que lanzas desde la columna derecha.
     </>
   ),
-  space: 'Subagentes para todos los repos de este space, uno por archivo. Un repo con uno del mismo nombre usa el suyo.',
-  machine: 'Subagentes para todos los agentes de esta máquina, uno por archivo. Un space o un repo con uno del mismo nombre usa el suyo.'
+  space: 'Subagentes para todos los repos de este space.',
+  machine: 'Subagentes para todos los agentes de esta máquina.'
 }
 
 export function AgentsSection({

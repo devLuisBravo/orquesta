@@ -62,7 +62,7 @@ export function ServerFormDialog({
   return (
     <Modal
       title={editing ? 'Editar servidor' : 'Nuevo servidor'}
-      tip="Se guarda en la configuración de Orquesta de este equipo, no en el repo."
+      tip="Se guarda en Orquesta, no en el repo."
       subtitle={
         <span className="flex w-full min-w-0">
           <span className="shrink-0 whitespace-pre">{projectName} · </span>
@@ -144,7 +144,7 @@ export function ServerFormDialog({
                   aria-label={`Valor de la variable ${index + 1}`}
                   onChange={(e) => updateEnv(index, { value: e.target.value })}
                 />
-                <Tooltip content="Quitar variable">
+                <Tooltip content="Quitar">
                   <button
                     type="button"
                     onClick={() => setValues((v) => ({ ...v, env: v.env.filter((_, i) => i !== index) }))}

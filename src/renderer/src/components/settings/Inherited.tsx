@@ -64,7 +64,7 @@ export function InheritedActions({
   const state = inheritedState(item)
   const action = optOutAction(item, level)
   const block = copyHereBlock(item)
-  const copyTip = block ?? 'Cambiar solo aquí: lo copia a este nivel y manda la copia'
+  const copyTip = block ?? 'Cambiar solo aquí'
   return (
     <span className="flex shrink-0 gap-0.5">
       {onCopyHere && state !== 'overridden' && (
@@ -167,7 +167,7 @@ export function InheritedFilePanel({
           <InheritedNote item={item} level={level} />
           <span className="ml-auto flex flex-wrap gap-2">
             {state !== 'overridden' && (
-              <Tooltip content={block ?? 'Lo copia a este nivel: desde entonces manda la copia, que se edita aquí'}>
+              <Tooltip content={block ?? 'Copiar a este nivel'}>
                 <span className="inline-flex">
                   <button
                     type="button"
@@ -181,7 +181,7 @@ export function InheritedFilePanel({
               </Tooltip>
             )}
             {level.kind !== 'machine' && action.kind !== 'none' && (
-              <Tooltip content={action.kind === 'off' ? 'Los agentes de este nivel (y de debajo) no lo reciben' : null}>
+              <Tooltip content={action.kind === 'off' ? 'No se usa aquí ni más abajo' : null}>
                 <button
                   type="button"
                   className={smallButton}
@@ -260,7 +260,7 @@ export function InheritedClaudeMd({ cascade }: { cascade: CascadeView | null }):
   if (items.length === 0) return null
   return (
     <div className="flex flex-col gap-2 px-6 pt-3">
-      <Tooltip content="Claude Code los lee antes que este: si dicen otra cosa, manda este.">
+      <Tooltip content="Mandan estos si dicen otra cosa.">
         <button
           type="button"
           aria-expanded={open}

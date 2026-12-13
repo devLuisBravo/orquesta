@@ -25,7 +25,7 @@ export function VoiceButton({ agentId, agentTitle, sizeClass = 'size-5', label }
 
   const action = recording ? 'Parar y enviar el dictado' : 'Dictar'
   return (
-    <Tooltip content={recording ? 'Grabando: clic para parar y enviar' : VOICE_TOOLTIP}>
+    <Tooltip content={recording ? 'Parar y enviar' : VOICE_TOOLTIP}>
       <button
         type="button"
         onClick={(e) => {

@@ -81,7 +81,7 @@ function UpdatesCard(): React.JSX.Element {
 
   return (
     <Block title="Actualizaciones">
-      <SettingRow title="Buscar al arrancar" tip="Al abrir Orquesta, mira si hay una versión nueva.">
+      <SettingRow title="Buscar al arrancar" tip="Al abrir Orquesta.">
         <Switch
           label="Buscar actualizaciones al arrancar"
           checked={checkUpdates}
@@ -89,7 +89,7 @@ function UpdatesCard(): React.JSX.Element {
         />
       </SettingRow>
       <SettingRow title="Comprobar">
-        <Tooltip content="Comprueba si hay una versión más nueva.">
+        <Tooltip content="Buscar versión nueva">
           <button
             type="button"
             className={smallButton}
@@ -125,7 +125,7 @@ function VoiceLanguageCard(): React.JSX.Element {
     <Block title="Idioma">
       <SettingRow
         title="Idioma del dictado"
-        tip="El de la voz y también el idioma en que te responden los agentes de Orquesta."
+        tip="El de la voz y el de las respuestas de los agentes."
       >
         <select
           aria-label="Idioma del dictado"

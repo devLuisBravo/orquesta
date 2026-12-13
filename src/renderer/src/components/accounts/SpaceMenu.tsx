@@ -11,7 +11,7 @@ import { HelpTip, Tooltip } from '../ui/Tooltip'
 import { AccountChip } from './AccountChip'
 
 export const NEW_AGENTS_ONLY =
-  'Solo afecta a los agentes que crees a partir de ahora; los que ya existen siguen con su cuenta.'
+  'Solo afecta a los agentes nuevos.'
 
 const MENU_ITEM = 'block w-full rounded-md px-2.5 py-1.5 text-left text-muted hover:bg-hover hover:text-danger'
 
@@ -148,7 +148,7 @@ function SpaceMenuBody({ space, close }: { space: MachineSpace; close(): void })
                 Cuenta para nuevos agentes
               </span>
               <HelpTip label="Más información: Cuenta para nuevos agentes">
-                {`La cuenta por defecto de los agentes nuevos de este space (sus repos la heredan, salvo los que tienen la suya).\n${NEW_AGENTS_ONLY}`}
+                {`Cuenta de los agentes nuevos de este space.\n${NEW_AGENTS_ONLY}`}
               </HelpTip>
             </span>
             <div
@@ -176,7 +176,7 @@ function SpaceMenuBody({ space, close }: { space: MachineSpace; close(): void })
               })}
             </div>
             {exceptions.length > 0 && (
-              <Tooltip content="No heredan la del space. Se cambia en los Ajustes de cada repositorio.">
+              <Tooltip content="Se cambia en los ajustes de cada repo">
                 <p className="text-[11px] leading-snug text-dim">Con cuenta propia: {exceptions.join(', ')}.</p>
               </Tooltip>
             )}

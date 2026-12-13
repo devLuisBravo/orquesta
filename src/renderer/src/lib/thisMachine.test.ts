@@ -216,7 +216,7 @@ describe('dispositivos emparejados', () => {
 describe('autostartHelp', () => {
   const info = { supported: true, unsupportedReason: null, enabled: true, offer: false, disabledBySystem: false }
   it('la ayuda, con el motivo si no se puede o el aviso si Windows lo desactivó', () => {
-    expect(autostartHelp(info)).toEqual({ tone: 'normal', text: expect.stringMatching(/^Al iniciar sesión/) })
+    expect(autostartHelp(info)).toEqual({ tone: 'normal', text: expect.stringMatching(/^Arranca en segundo plano/) })
     expect(
       autostartHelp({ ...info, supported: false, unsupportedReason: 'Por ahora, solo en Windows.' }).text
     ).toMatch(/Por ahora, solo en Windows\.$/)

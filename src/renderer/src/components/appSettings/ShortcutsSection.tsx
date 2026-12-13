@@ -11,8 +11,8 @@ export function ShortcutsSection(): React.JSX.Element {
         title="De la app"
         tip={
           mac
-            ? 'Con ⌘. No actúan mientras haya un diálogo abierto.'
-            : 'Con Ctrl o Ctrl+Mayús. No actúan mientras haya un diálogo abierto.'
+            ? 'Con ⌘.'
+            : 'Con Ctrl o Ctrl+Mayús.'
         }
       >
         <dl className="grid grid-cols-[148px_1fr] items-center gap-x-4 gap-y-2">

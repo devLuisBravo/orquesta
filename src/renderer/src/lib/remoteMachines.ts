@@ -92,7 +92,7 @@ export function openAgentsCount(agents: readonly (AgentInfo & { machineId: strin
 }
 
 export function renameTitle(name: string): string {
-  return `Renombrar ${name} (o doble clic en el nombre)`
+  return `Renombrar ${name}`
 }
 
 /** Aviso del campo de nombre si se intenta guardar vacío. */
@@ -111,7 +111,7 @@ export function reconnectTitle(name: string): string {
   return `Reconectar con ${name}`
 }
 
-export const DISCONNECT_TITLE = 'Desconectar: deja de verla aquí. Sus agentes siguen corriendo allí.'
+export const DISCONNECT_TITLE = 'Desconectar: sus agentes siguen corriendo allí'
 
 export function removeTitle(name: string): string {
   return `Quitar ${name} de la lista`
@@ -122,8 +122,8 @@ export const ADDRESS_TITLE = 'Dirección en tu red de Tailscale'
 /** Title de un space en «Tus máquinas» (clic para ocultarlo o mostrarlo en la columna izquierda). */
 export function spaceChipTitle(path: string, hidden: boolean): string {
   return hidden
-    ? `${path} · oculto en la columna izquierda. Clic para mostrarlo.`
-    : `${path} · se ve en la columna izquierda. Clic para ocultarlo.`
+    ? `${path} · oculto. Clic para mostrarlo`
+    : `${path} · visible. Clic para ocultarlo`
 }
 
 /** Los ids ocultos después de pulsar el de un space: si estaba oculto se muestra, y al revés. */
@@ -236,8 +236,8 @@ export const DEVICES_EMPTY_REMOTE_TEXT = 'Ningún dispositivo emparejado.'
 
 export function devicesHelpText(machines: number): string {
   return machines > 1
-    ? 'Quién puede conectarse a cada máquina. Revocar corta el acceso al momento.'
-    : 'Quién puede conectarse a este equipo. Revocar corta el acceso al momento.'
+    ? 'Quién puede conectarse a cada máquina.'
+    : 'Quién puede conectarse a este equipo.'
 }
 
 export function devicesOfflineText(name: string): string {
@@ -249,10 +249,10 @@ export function isViewerDevice(device: Pick<PairedDevice, 'id'>, machine: Pick<M
   return machine.remote !== null && device.id === machine.remote.deviceId
 }
 
-export const REVOKE_TITLE = 'Revocar: deja de poder conectarse al momento'
+export const REVOKE_TITLE = 'Revocar'
 
 export function revokeSelfTitle(machineName: string): string {
-  return `Es este equipo. Para dejar de usar ${machineName} desde aquí, quítala de la lista.`
+  return `Es este equipo: quita ${machineName} de la lista`
 }
 
 /** La confirmación en la fila: a este equipo o a la máquina de la lista. */

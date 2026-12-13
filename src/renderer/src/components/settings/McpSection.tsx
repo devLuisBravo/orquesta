@@ -45,9 +45,9 @@ const KIND_LABEL: Record<McpServerSummary['kind'], string> = {
 
 const MCP_LEVEL_TIP: Record<Exclude<ConfigLevel['kind'], 'repo'>, string> = {
   space:
-    'Servidores MCP para todos los repos de este space. Orquesta pasa a sus agentes los aprobados; uno cambiado fuera de la app queda pendiente. Un repo con uno del mismo nombre usa el suyo.',
+    'Servidores MCP para todos los repos de este space.',
   machine:
-    'Servidores MCP para todos los agentes de esta máquina. Orquesta pasa los aprobados; uno cambiado fuera de la app queda pendiente. Un space o un repo con uno del mismo nombre usa el suyo.'
+    'Servidores MCP para todos los agentes de esta máquina.'
 }
 
 export function McpSection({
@@ -137,7 +137,7 @@ export function McpSection({
                       <span className="min-w-0 flex-1 truncate font-mono text-muted select-text">{server.summary}</span>
                     </Tooltip>
                     {own && !own.approved && level.kind !== 'repo' && (
-                      <Tooltip content="Cambió fuera de la app: no se pasa a los agentes hasta que lo apruebes.">
+                      <Tooltip content="Cambió fuera de la app: pendiente de aprobar">
                         <button
                           type="button"
                           aria-label={`Aprobar ${server.name}`}
@@ -162,7 +162,7 @@ export function McpSection({
                         </button>
                       </Tooltip>
                     ) : (
-                      <Tooltip content="El formulario no sabe editarlo: se cambia en la vista «JSON / texto crudo».">
+                      <Tooltip content="Se edita en «JSON / texto crudo»">
                         <span className="shrink-0 text-[11px] text-dim">vista cruda</span>
                       </Tooltip>
                     )}

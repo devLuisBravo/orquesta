@@ -60,14 +60,14 @@ export function inheritedTip(item: InheritedItem, viewKind: ConfigLevelKind): st
   const from = item.from.kind === 'machine' ? 'Heredado de la máquina' : `Heredado del space ${item.fromName ?? ''}`.trim()
   switch (inheritedState(item)) {
     case 'optedOut':
-      return item.optedOutAt === viewKind ? `${from}. No se usa aquí.` : `${from}. El space no lo usa: se cambia en sus ajustes.`
+      return item.optedOutAt === viewKind ? `${from}. No se usa aquí.` : `${from}. El space no lo usa.`
     case 'overridden':
       return item.section === 'hooks'
-        ? `${from}. Ya está igual más abajo: se ejecuta una vez.`
+        ? `${from}. Ya está igual más abajo.`
         : `${from}. Lo sustituye ${BELOW[item.overriddenBy ?? viewKind]}.`
     case 'used':
       return pendingApproval(item)
-        ? `${from}. Pendiente de aprobar allí: no se pasa a los agentes.`
+        ? `${from}. Pendiente de aprobar allí.`
         : `${from}. Se edita allí.`
   }
 }

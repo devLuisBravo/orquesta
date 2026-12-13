@@ -432,10 +432,10 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                   </Switch>
                   <HelpTip label="Más información: Modo orquestador">
                     {kind === 'orchestrator'
-                      ? 'Con el orquestador del repo mandan sus instrucciones; se aplican tus límites de subagentes.'
+                      ? 'Mandan las instrucciones del orquestador del repo.'
                       : levels
-                        ? 'Reparte el trabajo en subagentes con tus instrucciones («Nuevos agentes», en los ajustes de la máquina, del space o del repo).'
-                        : 'Reparte el trabajo en subagentes con tus instrucciones (⚙ Ajustes de la app → Nuevos agentes).'}
+                        ? 'Reparte el trabajo en subagentes con tus instrucciones.'
+                        : 'Reparte el trabajo en subagentes con tus instrucciones.'}
                   </HelpTip>
                 </span>
                 <span className="pl-[38px] text-[11px] text-dim">
@@ -457,7 +457,7 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                     <HelpTip label="Más información: Aislar en worktree" maxWidth={360}>
                       <span className="flex flex-col gap-1">
                         <span>
-                          Trabaja en su propia carpeta y rama, sin pisar a los demás agentes del repo
+                          Su propia carpeta y rama, sin pisar a los demás
                           {inspection.liveAgentCount > 0
                             ? ` (${inspection.liveAgentCount} ${inspection.liveAgentCount === 1 ? 'agente vivo' : 'agentes vivos'} ahora)`
                             : ''}
@@ -597,8 +597,8 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
           <Tooltip
             content={
               levels
-                ? 'Guarda lo que cambies de modelo, esfuerzo, permisos y aislamiento en el nivel del que salía (el repo, su space o la máquina)'
-                : 'Guarda el modelo, el esfuerzo, los permisos y el aislamiento elegidos para los próximos agentes'
+                ? 'Guardar como valores por defecto'
+                : 'Guardar como valores por defecto'
             }
           >
             <label className="mr-auto flex items-center gap-1.5 text-[11px] text-muted">

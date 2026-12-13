@@ -180,7 +180,7 @@ function LimitsForm({
             <NumberSetting
               title="Profundidad"
               label="Profundidad de anidamiento"
-              tip="Niveles de subagentes por debajo de la conversación. Con 1, los subagentes no lanzan otros."
+              tip="Niveles de subagentes. Con 1, no lanzan otros."
               value={values.maxDepth}
               onChange={(maxDepth) => update({ maxDepth })}
               range={MAX_DEPTH_RANGE}

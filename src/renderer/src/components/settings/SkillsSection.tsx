@@ -45,9 +45,9 @@ import {
 type Selection = { kind: 'dir'; dir: string } | { kind: 'new' } | { kind: 'inherited'; key: string } | null
 
 const SKILLS_TIP: Record<ConfigLevel['kind'], string> = {
-  repo: 'Instrucciones que Claude carga cuando hacen falta: una carpeta por skill, con su SKILL.md.',
-  space: 'Skills para todos los repos de este space: una carpeta por skill, con su SKILL.md. Un repo con una del mismo nombre usa la suya.',
-  machine: 'Skills para todos los agentes de esta máquina: una carpeta por skill, con su SKILL.md. Un space o un repo con una del mismo nombre usa la suya.'
+  repo: 'Instrucciones que Claude carga cuando hacen falta.',
+  space: 'Skills para todos los repos de este space.',
+  machine: 'Skills para todos los agentes de esta máquina.'
 }
 
 export function SkillsSection({

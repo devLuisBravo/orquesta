@@ -168,7 +168,7 @@ describe('Tus máquinas', () => {
   })
 
   it('renombrar (también este equipo): sin espacios a los lados; vacío, cancelado o igual no se guarda', () => {
-    expect(renameTitle('Torre')).toBe('Renombrar Torre (o doble clic en el nombre)')
+    expect(renameTitle('Torre')).toBe('Renombrar Torre')
     expect(renamedMachineName('  Torre del salón ', 'Torre')).toBe('Torre del salón')
     expect(renamedMachineName('   ', 'Torre')).toBeNull()
     expect(renamedMachineName(null, 'Torre')).toBeNull()
@@ -178,8 +178,8 @@ describe('Tus máquinas', () => {
   it('ocultar y mostrar un space de una remota', () => {
     expect(toggleHiddenSpace([], 's1')).toEqual(['s1'])
     expect(toggleHiddenSpace(['s1', 's2'], 's1')).toEqual(['s2'])
-    expect(spaceChipTitle('C:\\repos', true)).toBe('C:\\repos · oculto en la columna izquierda. Clic para mostrarlo.')
-    expect(spaceChipTitle('C:\\repos', false)).toBe('C:\\repos · se ve en la columna izquierda. Clic para ocultarlo.')
+    expect(spaceChipTitle('C:\\repos', true)).toBe('C:\\repos · oculto. Clic para mostrarlo')
+    expect(spaceChipTitle('C:\\repos', false)).toBe('C:\\repos · visible. Clic para ocultarlo')
   })
 })
 
@@ -223,15 +223,15 @@ describe('asistente «Conectar una máquina»', () => {
 
 describe('dispositivos emparejados de cada máquina', () => {
   it('ayuda, sin conexión y el dispositivo de este visor', () => {
-    expect(devicesHelpText(1)).toBe('Quién puede conectarse a este equipo. Revocar corta el acceso al momento.')
-    expect(devicesHelpText(2)).toBe('Quién puede conectarse a cada máquina. Revocar corta el acceso al momento.')
+    expect(devicesHelpText(1)).toBe('Quién puede conectarse a este equipo.')
+    expect(devicesHelpText(2)).toBe('Quién puede conectarse a cada máquina.')
     expect(devicesOfflineText('Torre')).toBe(
       'Torre está sin conexión: esta lista es la de la última vez y no se puede cambiar ahora.'
     )
     expect(isViewerDevice({ id: 'visor' }, machine('r'))).toBe(true)
     expect(isViewerDevice({ id: 'otro' }, machine('r'))).toBe(false)
     expect(isViewerDevice({ id: 'visor' }, machine(LOCAL))).toBe(false)
-    expect(revokeSelfTitle('Torre')).toBe('Es este equipo. Para dejar de usar Torre desde aquí, quítala de la lista.')
+    expect(revokeSelfTitle('Torre')).toBe('Es este equipo: quita Torre de la lista')
   })
 
   it('confirmar revocar: a este equipo o a la remota', () => {

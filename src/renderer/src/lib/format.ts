@@ -68,9 +68,7 @@ export function tokensTooltip(tokens: TokenUsage): string {
     `Entrada: ${formatInt(tokens.input)}`,
     `Salida: ${formatInt(tokens.output)}`,
     `Caché escrita: ${formatInt(tokens.cacheCreation)}`,
-    `Caché leída: ${formatInt(tokens.cacheRead)}`,
-    '',
-    'La cifra visible es entrada + caché escrita + salida.'
+    `Caché leída: ${formatInt(tokens.cacheRead)}`
   ].join('\n')
 }
 

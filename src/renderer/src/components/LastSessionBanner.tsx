@@ -40,7 +40,7 @@ export function LastSessionBanner(): React.JSX.Element | null {
       >
         {resuming ? 'Reanudando…' : n === 1 ? 'Reanudar' : 'Reanudar todos'}
       </button>
-      <Tooltip content="Cerrar aviso (siguen entre los dormidos)" side="left">
+      <Tooltip content="Cerrar aviso" side="left">
         <button
           type="button"
           onClick={dismissLastSession}

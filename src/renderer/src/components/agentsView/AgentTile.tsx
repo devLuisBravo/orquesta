@@ -52,7 +52,7 @@ export const AgentTile = memo(function AgentTile({
   const repo = baseName(record.projectPath)
 
   return (
-    <Tooltip content={'Clic: resumen y responder\nDoble clic: abrir su terminal'}>
+    <Tooltip content={'Resumen y respuesta (doble clic: terminal)'}>
       <button
         type="button"
         data-card={id}

@@ -28,7 +28,7 @@ export function NewAgentButton({
   return (
     <div className={`flex gap-1 ${wide ? 'w-full' : ''}`}>
       {/* En spans: deshabilitados, los botones no reciben el ratón y el tooltip no saldría. */}
-      <Tooltip content="Lanza un agente con los valores por defecto. Luego puedes renombrarlo.">
+      <Tooltip content="Con los valores por defecto">
         <span className={`flex ${wide ? 'flex-1' : ''}`}>
           <button
             type="button"
@@ -41,7 +41,7 @@ export function NewAgentButton({
           </button>
         </span>
       </Tooltip>
-      <Tooltip content="Nuevo agente con opciones…">
+      <Tooltip content="Con opciones">
         <span className="flex shrink-0">
           <button
             type="button"

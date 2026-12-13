@@ -215,7 +215,7 @@ function QuickStart({
 
   return (
     <div className="flex flex-col gap-1.5 px-1 py-1">
-      <Tooltip content="Guarda este comando como servidor del repositorio, lo levanta y abre sus logs">
+      <Tooltip content="Guardar como servidor y arrancarlo">
         <button
           type="button"
           disabled={busy}
@@ -360,7 +360,7 @@ export function ServerPanel({
           <PlusIcon className="size-3" />
           Añadir
         </button>
-        <Tooltip content="Buscar comandos de desarrollo en el repo. No ejecuta nada.">
+        <Tooltip content="Buscar comandos de desarrollo">
           <button
             type="button"
             disabled={detect.status === 'loading'}

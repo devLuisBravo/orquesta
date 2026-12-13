@@ -108,7 +108,7 @@ export function AgentColorPicker({
 
   return (
     <>
-      <Tooltip content={`Color: ${label}. Clic para cambiarlo`}>
+      <Tooltip content={`Color: ${label}`}>
         <button
           ref={buttonRef}
           type="button"

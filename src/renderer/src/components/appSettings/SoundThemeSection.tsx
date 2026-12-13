@@ -15,7 +15,7 @@ function SoundCard(): React.JSX.Element {
     <Block title="Sonido">
       <SettingRow
         title="Avisar con sonido"
-        tip="Suena al necesitarte, terminar o fallar un agente. Las notificaciones del sistema van aparte."
+        tip="Suena cuando un agente te necesita, termina o falla."
       >
         <Switch
           label="Avisar con sonido"
@@ -58,7 +58,7 @@ function ThemeCard(): React.JSX.Element {
         title="Tema de la app"
         tip={
           <>
-            Los colores de Claude dentro de la terminal se cambian en cada agente con <code>/theme</code>.
+            Los colores de la terminal se cambian con <code>/theme</code>.
           </>
         }
       >

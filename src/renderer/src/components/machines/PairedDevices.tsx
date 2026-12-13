@@ -19,7 +19,7 @@ import { buttonClass, Notice } from '../settings/ui'
 import { MachineIcon } from '../ui/MachineIcon'
 import { Tooltip } from '../ui/Tooltip'
 
-const SCOPE_FULL_HELP = 'Todo: lanzar y cerrar agentes, escribir en sus terminales y cambiar ajustes.'
+const SCOPE_FULL_HELP = 'Acceso total'
 
 /** La última lista vista de cada máquina: la de una sin conexión se sigue enseñando (atenuada). */
 const lastDevices = new Map<string, PairedDevice[]>()

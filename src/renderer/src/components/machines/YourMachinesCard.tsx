@@ -82,7 +82,7 @@ function MachineRow({
   const about = [machineSystemText(machine), wizardVersionsText(machine)].filter(Boolean).join('\n')
   const warnMessage = status.dot === 'warn' ? (machine.remote?.message ?? null) : null
   // El estado va en el tooltip del icono (y, sin conexión, que lo que se ve es la última foto).
-  const statusTip = `${machineStatusText(machine, now)}${down ? '\nSe ve la última foto, atenuada.' : ''}`
+  const statusTip = machineStatusText(machine, now)
   const dim = down ? 'opacity-50' : ''
 
   // La fila recién conectada, a la vista.

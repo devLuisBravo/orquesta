@@ -24,9 +24,7 @@ const ISOLATION_OPTIONS: { value: IsolationMode; label: string }[] = [
 ]
 
 const ISOLATION_HELP =
-  'Automático: solo si ya hay otro agente vivo en el mismo repo.\n' +
-  'Siempre: cada agente nuevo trabaja en su propio worktree (si el repo tiene commits).\n' +
-  'Nunca: todos trabajan en la carpeta del repo.'
+  'Automático: solo si hay otro agente vivo en el repo.\nSiempre: un worktree por agente.\nNunca: la carpeta del repo.'
 
 const SUBAGENT_MODEL_ALIASES = SUBAGENT_MODELS.filter((m) => m !== 'inherit')
 
@@ -206,7 +204,7 @@ export function AgentDefaultsSection({
 
         <Block
           title="Resumen al terminar"
-          tip="El agente acaba sus respuestas con una línea de resumen que ves en su tarjeta."
+          tip="Una línea de resumen en su tarjeta."
           toggle={{ checked: form.summary, onChange: (summary) => update({ summary }) }}
           actions={<FieldOrigin draft={draft} field="summary" />}
         />
@@ -255,7 +253,7 @@ export function AgentDefaultsSection({
               </div>
             </Controls>
           </SettingRow>
-          <SettingRow title="Subagentes a la vez" disabled={off} tip="Cuántos puede tener en marcha al mismo tiempo.">
+          <SettingRow title="Subagentes a la vez" disabled={off} tip="Cuántos a la vez.">
             <Controls disabled={off}>
               <select
                 aria-label="Subagentes a la vez"
@@ -276,7 +274,7 @@ export function AgentDefaultsSection({
           <SettingRow
             title="Niveles de anidamiento"
             disabled={off}
-            tip="Cuántos niveles de subagentes dentro de subagentes."
+            tip="Cuántos niveles de subagentes anidados."
           >
             <Controls disabled={off}>
               <select
@@ -298,7 +296,7 @@ export function AgentDefaultsSection({
           <SettingRow
             title="Modelo de los subagentes"
             disabled={off}
-            tip="Para los subagentes que no fijan uno propio. Por defecto heredan el del agente."
+            tip="Para los subagentes que no fijan uno."
           >
             <Controls disabled={off}>
               <div className={FIELD}>

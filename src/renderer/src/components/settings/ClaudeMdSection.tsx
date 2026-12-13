@@ -16,15 +16,15 @@ type Layout = 'edit' | 'split' | 'preview'
 /** Qué es el CLAUDE.md de cada nivel (tooltip y subtítulo). */
 const MAIN_TIP: Record<ConfigLevel['kind'], { tip: string; subtitle: string }> = {
   repo: {
-    tip: 'Instrucciones del proyecto que Claude carga en cada sesión. Se versiona: las ve todo el equipo.',
+    tip: 'Instrucciones que Claude carga en cada sesión. Se versiona.',
     subtitle: 'Se versiona'
   },
   space: {
-    tip: 'Instrucciones para todos los repos de este space. Claude Code lo lee antes que el CLAUDE.md de cada repo, que manda si dicen otra cosa.',
+    tip: 'Instrucciones para todos los repos de este space.',
     subtitle: 'En la carpeta del space'
   },
   machine: {
-    tip: 'Instrucciones para todos los agentes de esta máquina. Orquesta las añade al lanzarlos; mandan las del space y las del repo si dicen otra cosa.',
+    tip: 'Instrucciones para todos los agentes de esta máquina.',
     subtitle: 'Para todos los agentes de esta máquina'
   }
 }
@@ -54,7 +54,7 @@ export function ClaudeMdSection({
         tip={
           current === 'main'
             ? main.tip
-            : 'Instrucciones solo tuyas para este proyecto, además de las de CLAUDE.md. No se versiona.'
+            : 'Instrucciones solo tuyas para este proyecto. No se versiona.'
         }
         subtitle={current === 'main' ? main.subtitle : 'Solo tuyo: no se versiona'}
       >

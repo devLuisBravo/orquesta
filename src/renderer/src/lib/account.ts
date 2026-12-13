@@ -166,7 +166,7 @@ export function removeBlockReason(info: Pick<AccountInfo, 'primary' | 'agents'>)
 
 /** `title` del chip de cuenta en la tarjeta de un agente. */
 export function accountChipTitle(info: Pick<AccountInfo, 'name' | 'auth'>): string {
-  return `Cuenta: ${info.name} (${accountKind(info)}). La cuenta de un agente no se cambia: crea uno nuevo con otra cuenta.`
+  return `Cuenta: ${info.name} (${accountKind(info)})`
 }
 
 // ── Cascada (agentes nuevos) ──────────────────────────────────────────────────────────────────────
@@ -282,8 +282,8 @@ export function newAgentAccount(state: AccountsState, input: NewAgentAccountInpu
     `${long}${wanted ? ` (${wanted.name} no tiene sesión)` : ''}.`,
     choice.unverified ? 'No se pudo comprobar su sesión.' : null,
     input.levels
-      ? 'Para los agentes nuevos se cambia en los Ajustes del repositorio o del space, o con «Nuevo agente con opciones…».'
-      : 'Para los agentes nuevos se cambia en los Ajustes del repositorio, en el ⋯ del space (columna izquierda) o con «Nuevo agente con opciones…».'
+      ? 'Se cambia en los ajustes del repo o del space.'
+      : 'Se cambia en los ajustes del repo o en el ⋯ del space.'
   ]
     .filter(Boolean)
     .join(' ')

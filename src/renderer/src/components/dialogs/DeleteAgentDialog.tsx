@@ -92,7 +92,7 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
           <p className={`flex items-center gap-2 px-3.5 py-2.5 ${cardClass}`}>
             <span>{agentStatus === 'closing' ? 'Se está cerrando' : 'Está abierto'}: primero se cerrará.</span>
             <HelpTip label="Más información: cerrar antes de eliminar">
-              Salida limpia; si no responde, se termina el proceso. Después se eliminará.
+              Si no responde, se termina el proceso.
             </HelpTip>
           </p>
         )}

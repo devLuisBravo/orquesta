@@ -385,7 +385,7 @@ export function HealthModal({ machine, onClose }: { machine: MachineInfo; onClos
     <Modal
       title={`Salud de ${machine.name}`}
       subtitle={current.cpu.model ?? undefined}
-      tip="Se mide en esa máquina cada 30 s y, con esta ventana o la tarjeta abiertas, cada pocos segundos. Avisa con la temperatura de la CPU o la GPU a 85 °C, la memoria al 90 % y un disco por debajo del 10 % libre."
+      tip="Se mide en esa máquina. Avisa con CPU o GPU a 85 °C, memoria al 90 % o disco con menos del 10 % libre."
       onClose={onClose}
       width="w-[680px]"
     >

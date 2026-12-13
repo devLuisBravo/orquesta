@@ -132,7 +132,7 @@ function lockedTip(origin: string, spaceName: string | null): string {
       : origin === 'spaceFile'
         ? `el settings.json ${spaceName ? `del space ${spaceName}` : 'del space'}`
         : '.claude/settings.json del repo'
-  return `Lo fija ${where}, que manda: se cambia allí («Límites y modelo» en el repo, o en su archivo).`
+  return `Lo fija ${where}, que manda.`
 }
 
 /** Cómo se ve un campo en el formulario de un nivel. */

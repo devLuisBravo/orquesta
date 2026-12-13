@@ -209,8 +209,7 @@ export function ClaudeStep({ number }: { number: number }): React.JSX.Element {
       action={action}
       tip={
         <>
-          Cada agente es Claude Code (<code>claude</code>) de este equipo, con tu cuenta. El inicio de sesión lo hace
-          Claude Code en una terminal: Orquesta nunca ve tus credenciales.
+          Cada agente es Claude Code (<code>claude</code>) con tu cuenta. Orquesta no ve tus credenciales.
           {appInfo && !hasClaude && (
             <>
               {' '}
@@ -265,8 +264,7 @@ export function GithubStep({ number, machineId }: { number: number; machineId: s
       action={<GithubActionButton github={github} className={stepButton} />}
       tip={
         <>
-          Con GitHub CLI (<code>gh</code>) de este equipo. Si no está, «Conectar GitHub» la instala y después abre el
-          inicio de sesión: copias un código y lo escribes en github.com. Orquesta nunca ve ni guarda tus credenciales.
+          Usa GitHub CLI (<code>gh</code>). Orquesta no guarda tus credenciales.
         </>
       }
     >
@@ -393,7 +391,7 @@ export function SpaceStep({ number }: { number: number }): React.JSX.Element {
           </button>
         </>
       }
-      tip="Un space es una carpeta con varios repos: Orquesta la recorre y lista los repositorios git que hay dentro. Luego puedes añadir más en la columna izquierda."
+      tip="Un space es una carpeta con varios repos."
     />
   )
 }

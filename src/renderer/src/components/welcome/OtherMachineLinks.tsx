@@ -10,9 +10,9 @@ import { Tooltip } from '../ui/Tooltip'
 const link =
   'text-muted hover:text-fg hover:underline disabled:cursor-not-allowed disabled:text-dim disabled:no-underline'
 
-const CONNECT_TIP = 'Maneja desde aquí los agentes de otro PC con Orquesta. Necesita Tailscale en los dos.'
+const CONNECT_TIP = 'Maneja los agentes de otro PC. Necesita Tailscale.'
 const SHOW_CODE_TIP =
-  'Para que otro PC maneje este: activa «Permitir conexiones» en este equipo y enseña un código de un solo uso.'
+  'Para que otro PC maneje este. Activa «Permitir conexiones».'
 
 /**
  * Debajo de los pasos, discreto: «Conectar una máquina que ya tengo» (el asistente; si falta Tailscale, lo dice ahí

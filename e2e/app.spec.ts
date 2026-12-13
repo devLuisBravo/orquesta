@@ -558,7 +558,7 @@ test('16. «Parar este equipo» en Ajustes → Máquinas: se cierran la app y el
   const help = dialog.getByRole('button', { name: 'Más información: Parar este equipo' })
   await help.hover()
   const tooltip = page.getByRole('tooltip')
-  await expect(tooltip).toContainText('Cerrar la ventana no para los agentes')
+  await expect(tooltip).toContainText('Cierra el anfitrión, sus agentes y servidores')
   await expect(help).toHaveAttribute('aria-describedby', (await tooltip.getAttribute('id'))!)
   await page.mouse.move(0, 0)
   await expect(tooltip).toHaveCount(0)

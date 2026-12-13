@@ -9,7 +9,7 @@ export const VOICE_MAX_MS = 10 * 60 * 1000
 export const VOICE_SWITCH_GAP_MS = 400
 
 export const VOICE_TOOLTIP =
-  'Dictar (clic para empezar, clic para enviar). El cuadro de texto del agente tiene que estar vacío. Hacen falta al menos 3 palabras para que se envíe solo'
+  'Dictar'
 
 export interface VoiceState {
   recordingAgentId: string | null

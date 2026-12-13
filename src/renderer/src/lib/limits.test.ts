@@ -63,7 +63,7 @@ describe('limitTooltip', () => {
   it('con nota si los datos son viejos', () => {
     const v = limitView({ usedPercentage: 65, resetsAt: inSeconds(76 * 3_600_000) }, '2026-06-01T10:00:00Z', NOW)
     expect(limitTooltip('Límite de 7 días', v, 'x')).toBe(
-      'Límite de 7 días: 65 % usado · se reinicia en 3 d 4 h\nActualizado hace 2 h; se refresca cada 5 min o cuando responda un agente.'
+      'Límite de 7 días: 65 % usado · se reinicia en 3 d 4 h\nActualizado hace 2 h'
     )
   })
 

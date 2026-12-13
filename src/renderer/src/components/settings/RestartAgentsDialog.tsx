@@ -42,7 +42,7 @@ function RestartAgentsContent({ machineId, level }: { machineId: string; level: 
   return (
     <Modal
       title={level.kind === 'space' ? 'Reiniciar los agentes de este space' : 'Reiniciar los agentes de este proyecto'}
-      tip="Se cierran y se reanudan con la misma conversación."
+      tip="Se reanudan con la misma conversación."
       onClose={() => !busy && close()}
       width="w-[460px]"
     >

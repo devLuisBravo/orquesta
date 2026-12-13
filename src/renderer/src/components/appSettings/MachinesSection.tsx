@@ -29,12 +29,12 @@ import { HelpTip, Tooltip } from '../ui/Tooltip'
 import { Block, SectionFrame, SettingRow, Switch } from './parts'
 
 const LISTEN_HELP =
-  'Para usar este equipo desde el móvil u otro ordenador. Desactivado por defecto; cada dispositivo necesita un código.'
-const PORT_HELP = 'Solo cámbialo si está ocupado. Los clientes lo detectan al emparejar.'
-const PAIR_HELP = 'Un código de un solo uso que caduca a los 5 minutos. Escríbelo en el otro ordenador.'
-const DEVICES_HINT = 'Para emparejar uno, activa «Permitir conexiones» y muestra un código.'
+  'Para usar este equipo desde otro dispositivo. Cada uno necesita un código.'
+const PORT_HELP = 'Solo cámbialo si está ocupado.'
+const PAIR_HELP = 'Código de un solo uso, caduca a los 5 minutos.'
+const DEVICES_HINT = 'Activa «Permitir conexiones» y muestra un código.'
 const STOP_HELP =
-  'Cerrar la ventana no para los agentes: siguen en segundo plano. Esto cierra el anfitrión, sus agentes y servidores (quedan «de la última vez» para reanudarlos) y sale de Orquesta. Hazlo antes de bajar de versión.'
+  'Cierra el anfitrión, sus agentes y servidores, y sale de Orquesta.'
 
 /** La máquina de esta ventana (nombre, icono y sistema), de la lista de máquinas del visor. */
 function useLocalMachine(): MachineInfo | null {

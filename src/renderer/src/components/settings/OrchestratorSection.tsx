@@ -14,15 +14,15 @@ import { InheritedFilePanel } from './Inherited'
 import { buttonClass, SectionHeader, smallButton } from './ui'
 
 const MINE_HELP =
-  'Rellena nombre, descripción, modelo e instrucciones con tu orquestador («Nuevos agentes»: modelo e instrucciones). Verás el diff antes de guardar.'
+  'Rellena el agente con tu orquestador. Verás el diff antes de guardar.'
 
 const TEMPLATE_HELP =
-  'La plantilla le dice que planifique, delegue en subagentes con encargos completos, verifique lo que entregan e informe al terminar.'
+  'Planifica, delega en subagentes, verifica e informa.'
 
 const ORCHESTRATOR_TIP: Record<ConfigLevel['kind'], string> = {
-  repo: 'El agente principal del proyecto: planifica y reparte el trabajo en subagentes.',
-  space: 'El agente principal de los repos de este space: planifica y reparte el trabajo en subagentes. Un repo con el suyo usa el suyo.',
-  machine: 'El agente principal de todos los agentes de esta máquina: planifica y reparte el trabajo en subagentes. Un space o un repo con el suyo usa el suyo.'
+  repo: 'El agente principal del proyecto.',
+  space: 'El agente principal de los repos de este space.',
+  machine: 'El agente principal de esta máquina.'
 }
 
 export function OrchestratorSection({

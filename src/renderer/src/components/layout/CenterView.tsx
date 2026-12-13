@@ -125,7 +125,7 @@ function PaneControls({ index, maximized, closable, title }: PaneControlsProps):
         </button>
       </Tooltip>
       {closable && (
-        <Tooltip content="Cerrar panel (el agente sigue abierto)">
+        <Tooltip content="Cerrar panel">
           <button
             type="button"
             className={iconButton}
