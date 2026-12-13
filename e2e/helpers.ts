@@ -22,6 +22,7 @@ const require = createRequire(__filename)
 export const electronPath: string = require('electron')
 export const ROOT = resolve(__dirname, '..')
 const FAKE_CLAUDE_DIR = join(__dirname, 'fixtures', 'fake-claude')
+const FAKE_GROK_DIR = join(__dirname, 'fixtures', 'fake-grok')
 /** GitHub CLI y winget falsos (`ORQUESTA_GH_CLI`, `ORQUESTA_WINGET_CLI`): ningún test usa la `gh` real. */
 export const FAKE_GH = join(__dirname, 'fixtures', 'fake-gh', 'fake-gh.mjs')
 export const FAKE_WINGET = join(__dirname, 'fixtures', 'fake-gh', 'fake-winget.mjs')
@@ -117,6 +118,8 @@ export interface Env {
    * que recibe por su entrada (una línea JSON `{ "input": … }`).
    */
   claudeLog: string
+  /** El `grok` falso anota aquí cada arranque interactivo (`{ args, env }`) y cada inicio de sesión (`{ login }`). */
+  grokLog: string
   /**
    * La `gh` falsa de este perfil (`ORQUESTA_GH_CLI`): una copia de `fake-gh.mjs`, o una ruta que aún no existe si
    * está «no instalada» (la winget falsa la copia ahí: `ORQUESTA_FAKE_GH_INSTALL_TO`).
@@ -208,7 +211,7 @@ export function createEnv(agents: SeedAgent[] = [], options: CreateEnvOptions = 
     copyFileSync(FAKE_GH, ghCli)
   }
   writeFileSync(ghState, JSON.stringify({ version: '2.106.1', login: null, check: 'ok', ...options.github?.state }))
-  return { base, spaceDir, repoDir, userData, claudeLog: join(base, 'fake-claude.log'), ghCli, ghState }
+  return { base, spaceDir, repoDir, userData, claudeLog: join(base, 'fake-claude.log'), grokLog: join(base, 'fake-grok.log'), ghCli, ghState }
 }
 
 export interface Launched {
@@ -226,15 +229,21 @@ export interface Launched {
 export function appEnv(env: Env, extraEnv: Record<string, string> = {}): Record<string, string> {
   const clean: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) {
-    if (v !== undefined && !k.toUpperCase().startsWith('CLAUDE')) clean[k] = v
+    // Tampoco las `GROK_*` heredadas (`GROK_HOME`…): ningún test toca el `~/.grok` real.
+    if (v !== undefined && !k.toUpperCase().startsWith('CLAUDE') && !k.toUpperCase().startsWith('GROK_')) clean[k] = v
   }
   const pathKey = Object.keys(clean).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
-  // Se quitan del PATH las carpetas con un `claude` real: en Windows Orquesta prefiere `.exe` a `.cmd`.
+  // Se quitan del PATH las carpetas con un `claude` o un `grok` reales: en Windows Orquesta prefiere `.exe` a `.cmd`.
   const others = (clean[pathKey] ?? '')
     .split(delimiter)
-    .filter((dir) => dir && !['claude', 'claude.exe', 'claude.cmd'].some((f) => existsSync(join(dir, f))))
-  clean[pathKey] = [FAKE_CLAUDE_DIR, ...others].join(delimiter)
+    .filter(
+      (dir) =>
+        dir &&
+        !['claude', 'claude.exe', 'claude.cmd', 'grok', 'grok.exe', 'grok.cmd'].some((f) => existsSync(join(dir, f)))
+    )
+  clean[pathKey] = [FAKE_CLAUDE_DIR, FAKE_GROK_DIR, ...others].join(delimiter)
   clean.FAKE_CLAUDE_LOG = env.claudeLog
+  clean.FAKE_GROK_LOG = env.grokLog
   // Ni un token de GitHub del usuario llega a la app (la `gh` falsa no lo mira, pero así tampoco lo heredan).
   for (const k of Object.keys(clean)) if (/^(GH|GITHUB)_(ENTERPRISE_)?TOKEN$/i.test(k)) delete clean[k]
   clean.ORQUESTA_GH_CLI = env.ghCli
@@ -308,6 +317,46 @@ export function claudeLoginCodes(env: Env): string[] {
     entry !== null && typeof entry === 'object' && 'loginCode' in entry && typeof entry.loginCode === 'string'
       ? [entry.loginCode]
       : []
+  )
+}
+
+function grokLog(env: Env): unknown[] {
+  try {
+    return readFileSync(env.grokLog, 'utf8')
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as unknown)
+  } catch {
+    return []
+  }
+}
+
+/** Un arranque interactivo del `grok` falso: sus argumentos y las variables que le llegaron. */
+export interface GrokLaunch {
+  args: string[]
+  env: { GROK_HOME: string | null; DISABLE_TELEMETRY: string | null; ORQUESTA_AGENT_ID: string | null }
+}
+
+/** Cada arranque interactivo del `grok` falso, en orden. */
+export function grokLaunches(env: Env): GrokLaunch[] {
+  return grokLog(env).filter(
+    (entry): entry is GrokLaunch => entry !== null && typeof entry === 'object' && Array.isArray((entry as GrokLaunch).args)
+  )
+}
+
+/** Líneas que ha recibido el `grok` falso por su entrada (lo que se teclea y se envía con Enter). */
+export function grokInputs(env: Env): string[] {
+  return grokLog(env).flatMap((entry) =>
+    entry !== null && typeof entry === 'object' && 'input' in entry && typeof entry.input === 'string'
+      ? [entry.input]
+      : []
+  )
+}
+
+/** Hooks que ha mandado el `grok` falso (nombre del evento), en orden. */
+export function grokHooksSent(env: Env): string[] {
+  return grokLog(env).flatMap((entry) =>
+    entry !== null && typeof entry === 'object' && 'hook' in entry && typeof entry.hook === 'string' ? [entry.hook] : []
   )
 }
 
