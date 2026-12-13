@@ -106,7 +106,8 @@ test('otra máquina: iniciar sesión en una cuenta de allí, su explorador sin c
   const spacesB = page.getByRole('list', { name: `Spaces de ${B_NAME}` })
 
   // ── Explorador de B: su carpeta personal sin `.claude`, `AppData` ni `userdata` (la de Orquesta) ───────────────
-  await page.getByRole('button', { name: `Añadir space en ${B_NAME}` }).click()
+  await page.getByRole('button', { name: `Opciones de la máquina ${B_NAME}` }).click()
+  await page.getByRole('menuitem', { name: 'Añadir space' }).click()
   const spaceBrowser = page.getByRole('dialog', { name: `Añadir space en «${B_NAME}»` })
   const spaceFolders = spaceBrowser.getByRole('list', { name: 'Carpetas' })
   await spaceFolders.getByRole('button', { name: /Carpeta personal/ }).click()

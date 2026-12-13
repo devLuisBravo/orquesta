@@ -282,6 +282,15 @@ export function RestartIcon({ className }: IconProps): React.JSX.Element {
 }
 
 /** Un dispositivo de escritorio emparejado (pantalla con pie). */
+/** Este equipo (el de esta ventana). */
+export function HomeIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M2.75 7.25 8 2.75l5.25 4.5M4.25 6v7.25h7.5V6" />
+    </svg>
+  )
+}
+
 export function MonitorIcon({ className }: IconProps): React.JSX.Element {
   return (
     <svg {...base} className={className}>

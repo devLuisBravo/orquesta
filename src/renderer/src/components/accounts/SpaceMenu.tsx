@@ -220,7 +220,7 @@ export function SpaceMenu({ space }: { space: MachineSpace }): React.JSX.Element
       triggerAriaLabel={label}
       side="right"
       rootClassName="absolute top-1/2 right-1.5 -translate-y-1/2"
-      triggerClassName="hidden size-5 items-center justify-center rounded text-dim group-focus-within:flex group-hover:flex hover:bg-hover hover:text-fg aria-expanded:flex aria-expanded:bg-hover aria-expanded:text-fg"
+      triggerClassName="flex size-5 items-center justify-center rounded text-dim hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg"
       panelClassName={levels ? 'w-52' : 'w-72'}
       trigger={<DotsIcon className="size-3" />}
     >

@@ -242,9 +242,10 @@ test('10. ajustes de la app: el engranaje abre el modal y los límites van abajo
   await expect(gear).toBeFocused()
 
   // ⚙ de la máquina (aparece al pasar el ratón por su fila) → Nuevos agentes, en el centro.
-  const machineGear = page.getByRole('button', { name: /^Ajustes de la máquina / }).first()
-  await machineGear.hover()
-  await machineGear.click()
+  const machineMenu = page.getByRole('button', { name: /^Opciones de la máquina / }).first()
+  await machineMenu.hover()
+  await machineMenu.click()
+  await page.getByRole('menuitem', { name: 'Ajustes de la máquina' }).click()
   const sections = page.getByRole('navigation', { name: 'Secciones de ajustes' })
   await sections.getByRole('button', { name: /^Nuevos agentes/ }).click()
   await expect(page.getByRole('heading', { name: 'Nuevos agentes', exact: true })).toBeVisible()

@@ -330,18 +330,17 @@ export function AgentCard({
             </button>
           </Tooltip>
         )}
-        {/* Su color: un cuadradito que solo aparece con el ratón encima (no se confunde con el punto del estado). */}
+        {/* Su color: un cuadradito (no se confunde con el punto del estado). */}
         <AgentColorPicker
           color={color}
           agentTitle={record.title}
           onChange={onColorChange}
-          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
         />
         <Tooltip content={alive ? 'Eliminar (antes se cierra)' : 'Eliminar'}>
           <button
             type="button"
             onClick={onRequestDelete}
-            className="flex size-5 items-center justify-center rounded text-dim opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-danger focus-visible:opacity-100"
+            className="flex size-5 items-center justify-center rounded text-dim hover:bg-hover hover:text-danger"
             aria-label={`Eliminar: ${record.title}`}
           >
             <TrashIcon className="size-3" />

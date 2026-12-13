@@ -188,7 +188,8 @@ test('otra máquina: emparejar con el asistente, agente allí, perder la conexi�
   const spacesB = page.getByRole('list', { name: 'Spaces de Torre B' })
 
   // Otro space de B: su «＋» abre el explorador de carpetas de su anfitrión (sin rutas desde aquí).
-  await page.getByRole('button', { name: 'Añadir space en Torre B' }).click()
+  await page.getByRole('button', { name: 'Opciones de la máquina Torre B' }).click()
+  await page.getByRole('menuitem', { name: 'Añadir space' }).click()
   const browser = page.getByRole('dialog', { name: 'Añadir space en «Torre B»' })
   const folders = browser.getByRole('list', { name: 'Carpetas' })
   await folders.getByRole('button', { name: /Carpeta personal/ }).click()

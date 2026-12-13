@@ -38,14 +38,13 @@ import {
   type Attention
 } from '@renderer/lib/sidebar'
 import type { TooltipSide } from '@renderer/lib/tooltip'
-import { ChevronIcon, CloseIcon, FolderIcon, GearIcon, PanelLeftIcon, PlusIcon } from '../icons'
+import { ChevronIcon, CloseIcon, DotsIcon, FolderIcon, GearIcon, HomeIcon, PanelLeftIcon, PlusIcon } from '../icons'
 import { MachineIcon } from '../ui/MachineIcon'
 import { Tooltip } from '../ui/Tooltip'
 import { Popover } from '../Popover'
 import { NewProjectDialog } from '../dialogs/NewProjectDialog'
 import { AccountFooter } from '../AccountFooter'
 import { SpaceMenu } from '../accounts/SpaceMenu'
-import { ThisMachinePill } from '../machines/YourMachinesCard'
 import { HealthIndicator } from '../health/HealthIndicator'
 
 /** Los avisos (texto texto, ver `attentionKey`) de un grupo de agentes. */
@@ -238,11 +237,14 @@ function withTip(button: React.JSX.Element, disabled: boolean, wrapperClass = 'b
 // ── Máquinas y spaces ─────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * Fila de una máquina: flecha de plegar, icono del color de la conexión (el estado, en el tooltip), nombre y «Este
- * equipo» en la de esta ventana; plegada, la suma de los avisos de sus spaces. Pulso: su salud (CPU, GPU, RAM, disco
- * y red), si la manda. «＋»: añadir un space en esa máquina (en otra, con el explorador de carpetas de su anfitrión);
- * sin conexión, desactivado. Si su anfitrión tiene ajustes por nivel, un ⚙ al pasar el ratón abre los de la máquina.
+ * Fila de una máquina: flecha de plegar, icono del color de la conexión (el estado, en el tooltip), nombre y una casita
+ * en la de esta ventana; plegada, la suma de los avisos de sus spaces. Pulso: su salud (CPU, GPU, RAM, disco y red), si
+ * la manda. «⋯»: añadir un space en esa máquina (en otra, con el explorador de carpetas de su
+ * anfitrión; sin conexión, desactivado) y, si su anfitrión tiene ajustes por nivel, los ajustes de la máquina.
  */
+const MACHINE_MENU_ITEM =
+  'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-muted hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted'
+
 function MachineRow({
   machine,
   collapsed,
@@ -264,21 +266,16 @@ function MachineRow({
   const tone = machineTone(machine)
   const title = machine.platform ? `${machine.name} · ${PLATFORM_LABEL[machine.platform]}` : machine.name
   const tip = (
-    <TipContent lines={[title, machineStatusText(machine, now), collapsed ? attentionText(attention) : null]} />
+    <TipContent
+      lines={[
+        title,
+        machine.isLocal && 'Este equipo',
+        machineStatusText(machine, now),
+        collapsed ? attentionText(attention) : null
+      ]}
+    />
   )
-  const addLabel = `Añadir space en ${machine.name}`
-  const add = (
-    <button
-      type="button"
-      onClick={onAddSpace}
-      disabled={offline}
-      aria-label={addLabel}
-      className="flex size-5 items-center justify-center rounded text-dim hover:bg-raised hover:text-fg disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-dim"
-    >
-      <PlusIcon className="size-3.5" />
-    </button>
-  )
-  const settingsLabel = `Ajustes de la máquina ${machine.name}`
+  const menuLabel = `Opciones de la máquina ${machine.name}`
   return (
     <div className="group/machine flex h-7 items-center gap-1 rounded-md pr-1 hover:bg-hover">
       <Tooltip content={tip} side={TIP_SIDE}>
@@ -295,7 +292,10 @@ function MachineRow({
           <span className="min-w-0 truncate font-medium">{machine.name}</span>
           <span className="sr-only">, {MACHINE_TONE_LABEL[tone]}</span>
           {machine.isLocal && (
-            <ThisMachinePill />
+            <>
+              <HomeIcon className="size-3 shrink-0 text-dim" />
+              <span className="sr-only">, este equipo</span>
+            </>
           )}
           {collapsed && (
             <span className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -305,23 +305,49 @@ function MachineRow({
           )}
         </button>
       </Tooltip>
-      {onOpenSettings && (
-        // Ocupa su sitio siempre (invisible sin el ratón encima): al aparecer no mueve la salud ni el «＋».
-        <Tooltip content="Ajustes de la máquina: CLAUDE.md, agentes, skills, MCP… para todos sus spaces" side={TIP_SIDE}>
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            aria-label={settingsLabel}
-            className="flex size-5 shrink-0 items-center justify-center rounded text-dim opacity-0 group-hover/machine:opacity-100 group-focus-within/machine:opacity-100 hover:bg-raised hover:text-fg focus-visible:opacity-100"
-          >
-            <GearIcon className="size-3.5" />
-          </button>
-        </Tooltip>
-      )}
       <HealthIndicator machine={machine} />
-      <Tooltip content={`${addLabel} (una carpeta con varios repositorios)`} side={TIP_SIDE}>
-        {withTip(add, offline, 'flex')}
-      </Tooltip>
+      <Popover
+        label={menuLabel}
+        triggerTitle="Añadir space y ajustes de la máquina"
+        triggerAriaLabel={menuLabel}
+        side="right"
+        rootClassName="flex shrink-0"
+        triggerClassName="flex size-5 items-center justify-center rounded text-dim hover:bg-raised hover:text-fg aria-expanded:bg-raised aria-expanded:text-fg"
+        panelClassName="w-52"
+        trigger={<DotsIcon className="size-3" />}
+      >
+        {(close) => (
+          <div role="menu" aria-label={menuLabel} className="flex flex-col p-1.5">
+            <button
+              type="button"
+              role="menuitem"
+              disabled={offline}
+              className={MACHINE_MENU_ITEM}
+              onClick={() => {
+                close()
+                onAddSpace()
+              }}
+            >
+              <PlusIcon className="size-3.5 shrink-0" />
+              Añadir space
+            </button>
+            {onOpenSettings && (
+              <button
+                type="button"
+                role="menuitem"
+                className={MACHINE_MENU_ITEM}
+                onClick={() => {
+                  close()
+                  onOpenSettings()
+                }}
+              >
+                <GearIcon className="size-3.5 shrink-0" />
+                Ajustes de la máquina
+              </button>
+            )}
+          </div>
+        )}
+      </Popover>
     </div>
   )
 }
@@ -602,7 +628,7 @@ export function LeftSidebar(): React.JSX.Element {
   return (
     <aside className="surface flex w-60 shrink-0 flex-col overflow-hidden border-r border-line bg-panel">
       <BlockHeader
-        label="Máquinas"
+        label="Spaces"
         action={
           <Tooltip content="Plegar panel" side={TIP_SIDE}>
             <button
