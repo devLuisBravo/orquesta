@@ -1,4 +1,5 @@
-# Empaquetado de Orquesta. `npm run dist:win` (ZIP portátil), `dist:win-installer` (NSIS), `dist:mac` (dmg, en un Mac) o `dist:linux` (AppImage).
+# Empaquetado de Orquesta. `npm run dist:win` (instalador y ZIP portátil; `dist:win-zip` o `dist:win-installer`, uno
+# solo), `dist:mac` (dmg, en un Mac) o `dist:linux` (AppImage).
 # Sin firma de código: la primera vez Windows (SmartScreen) y macOS (Gatekeeper) piden confirmación.
 appId: com.orquesta.app
 productName: Orquesta
@@ -10,7 +11,8 @@ files:
   - out/**
   - package.json
   - '!**/*.map'
-# Icono de la ventana y del acceso del menú Inicio (en Windows el .exe conserva el de Electron: ver afterPack).
+# Icono de la ventana y de los accesos: el que crea la versión en ZIP y los del Setup (build/installer.nsh). En Windows
+# el .exe conserva el de Electron: ver afterPack.
 extraResources:
   - from: build/icon.ico
     to: icon.ico
@@ -22,11 +24,21 @@ asarUnpack:
   - node_modules/node-pty/**
 # node-pty 1.1 trae binarios N-API precompilados: no hay que recompilar (ni hacen falta Build Tools).
 npmRebuild: false
+# Orquesta se actualiza con su ZIP (src/main/updates/), no con electron-updater: electron-builder no publica nada
+# (la Release la crea release.yml con `gh`) ni deja app-update.yml o latest.yml, aunque haya un GH_TOKEN.
+publish: null
 win:
-  # ZIP portátil: se descomprime y se abre Orquesta.exe (al primer arranque crea su acceso en el menú Inicio).
-  # El instalador NSIS (`npm run dist:win-installer`) necesita ejecutar un .exe sin firma al compilarse:
-  # con Smart App Control activado, Windows lo bloquea.
-  target: zip
+  # Dos salidas de la misma carpeta (dist/win-unpacked, con el Orquesta.exe del afterPack):
+  # - Instalador NSIS, Orquesta-Setup-<versión>.exe: la opción recomendada. Ni él ni su desinstalador van firmados:
+  #   con Smart App Control activado, Windows los bloquea, y también al compilar (electron-builder ejecuta un .exe
+  #   sin firma para generar el desinstalador). En ese PC, `npm run dist:win-zip`.
+  # - ZIP portátil, Orquesta-<versión>-win-x64.zip: la vía para los PC con Smart App Control (Orquesta.exe es el
+  #   electron.exe oficial, que sí pasa). Se descomprime y se abre Orquesta.exe, que al primer arranque crea su
+  #   acceso en el menú Inicio. «Actualizar ahora» descarga este ZIP en las dos instalaciones: su nombre no puede
+  #   cambiar (updateChecker busca «-win-x64.zip»).
+  target:
+    - nsis
+    - zip
   icon: build/icon.png
   # Sin firma: que electron-builder no vuelva a editar el .exe (ver build/afterPack.cjs).
   # Al añadir firma de código, quitar esto y el afterPack.
@@ -34,15 +46,27 @@ win:
   artifactName: ${productName}-${version}-win-${arch}.${ext}
 nsis:
   artifactName: ${productName}-Setup-${version}.${ext}
-  # Un clic, por usuario y sin pedir administrador.
+  # Un clic, por usuario y sin pedir administrador: %LOCALAPPDATA%\Programs\orquesta (sale del `name` de package.json),
+  # donde «Actualizar ahora» puede descomprimir el ZIP sin permisos. Claves en HKCU con el GUID del appId: si cambia
+  # el appId (o se fija `guid`), hay que cambiar src/main/nsisInstall.ts.
   oneClick: true
   perMachine: false
+  # Accesos en el escritorio y en el menú Inicio, con el appId como AppUserModelID (el de app.setAppUserModelId: sin
+  # él no salen las notificaciones). El del menú Inicio es el mismo archivo que crea la versión en ZIP (startMenu.ts).
   createDesktopShortcut: always
   createStartMenuShortcut: true
   shortcutName: Orquesta
   runAfterFinish: true
+  # «Aplicaciones instaladas»: el nombre sin la versión (al actualizar con el ZIP, update.ps1 cambia DisplayVersion) y
+  # el icono de Orquesta (el del .exe es el de Electron).
+  uninstallDisplayName: ${productName}
+  uninstallerIcon: icon.ico
+  # Iconos de los accesos, arranque con Windows al desinstalar…: ver el archivo.
+  include: build/installer.nsh
   # Al desinstalar se conservan los spaces y ajustes (%APPDATA%\Orquesta).
   deleteAppDataOnUninstall: false
+  # elevate.exe es de electron-updater (instalar por máquina con UAC): no se usa.
+  packElevateHelper: false
 mac:
   target: dmg
   icon: build/icon.png

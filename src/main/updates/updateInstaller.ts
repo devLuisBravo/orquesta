@@ -1,15 +1,19 @@
-// «Actualizar ahora» (solo el ZIP portátil de Windows): descarga el ZIP de la versión nueva de GitHub, deja un
-// script de PowerShell que espera a que Orquesta se cierre (la ventana y el anfitrión de esta máquina, que corre
-// con el mismo `Orquesta.exe` y tiene abiertos `app.asar` y `pty.node`), lo descomprime encima de la carpeta de
-// instalación y vuelve a abrir Orquesta con los mismos argumentos. Nunca se ejecuta nada descargado: solo se
+// «Actualizar ahora» (Windows, con el ZIP portátil o con el Setup): descarga el ZIP de la versión nueva de GitHub,
+// deja un script de PowerShell que espera a que Orquesta se cierre (la ventana y el anfitrión de esta máquina, que
+// corre con el mismo `Orquesta.exe` y tiene abiertos `app.asar` y `pty.node`), lo descomprime encima de la carpeta
+// de instalación y vuelve a abrir Orquesta con los mismos argumentos. Nunca se ejecuta nada descargado: solo se
 // descomprime. Al volver, la ventana lanza el anfitrión nuevo, que reanuda los agentes que seguían vivos.
+// Con el Setup (`%LOCALAPPDATA%\Programs\orquesta`, por usuario: no hacen falta permisos) es igual: el ZIP trae los
+// mismos archivos, el desinstalador se queda y borra la carpeta entera, y el script pone la versión nueva en la
+// entrada de «Aplicaciones instaladas» (`nsisInstall.ts`).
 // Las rutas de la instalación son de Windows (`path.win32`, sin depender del SO que ejecuta el código);
 // las de la carpeta temporal (`join`) son del sistema de archivos real donde corre la app.
 
 import { promises as nodeFs } from 'node:fs'
 import { join, win32 } from 'node:path'
 import type { UpdateCheckResult, UpdateInfo, UpdateProgress } from '@shared/types'
-import { DOWNLOAD_RE } from './updateChecker'
+import { NSIS_REGISTRY } from '../nsisInstall'
+import { DOWNLOAD_RE, normalizeVersion } from './updateChecker'
 
 export const EXE_NAME = 'Orquesta.exe'
 export const SCRIPT_FILE = 'update.ps1'
@@ -87,6 +91,10 @@ export interface UpdateScriptInput {
   args: readonly string[]
   /** Carpeta temporal: se borra si todo va bien; si no, queda con `update.log`. */
   workDir: string
+  /** Versión que se instala: la que muestra «Aplicaciones instaladas» si la carpeta es la del Setup. */
+  version: string
+  /** Claves del Setup en el registro (por defecto, las de `nsisInstall.ts`; los tests usan otras). */
+  registry?: { installKey: string; uninstallKey: string }
 }
 
 /** Script de PowerShell 5.1 que hace la actualización. Los datos van como literales entre comillas simples. */
@@ -94,6 +102,9 @@ export function buildUpdateScript(input: UpdateScriptInput): string {
   if (input.pids.length === 0 || input.pids.some((pid) => !Number.isInteger(pid) || pid <= 0)) {
     throw new Error('PID no válido.')
   }
+  // La de `updateChecker` tal cual (sin `v` ni espacios): nada más llega al registro.
+  if (normalizeVersion(input.version) !== input.version) throw new Error('Versión no válida.')
+  const registry = input.registry ?? NSIS_REGISTRY
   const argLine = input.args.map(quoteWindowsArg).join(' ')
   const lines = [
     '# Actualizacion de Orquesta (generado por Orquesta). Solo descomprime el ZIP y vuelve a abrir la app.',
@@ -108,6 +119,9 @@ export function buildUpdateScript(input: UpdateScriptInput): string {
     `$ExePath = ${psQuote(input.exePath)}`,
     `$ArgLine = ${psQuote(argLine)}`,
     `$WorkDir = ${psQuote(input.workDir)}`,
+    `$Version = ${psQuote(input.version)}`,
+    `$InstallKey = ${psQuote(registry.installKey)}`,
+    `$UninstallKey = ${psQuote(registry.uninstallKey)}`,
     `$LogPath = Join-Path $WorkDir ${psQuote(LOG_FILE)}`,
     '$failed = $false',
     '',
@@ -124,6 +138,22 @@ export function buildUpdateScript(input: UpdateScriptInput): string {
     '    if ($p -and $p.ProcessName -eq [IO.Path]::GetFileNameWithoutExtension($ExePath)) { return $true }',
     '  }',
     '  return $false',
+    '}',
+    '',
+    // Instalada con el Setup: «Aplicaciones instaladas» mostraría la versión que instaló. Solo si su entrada
+    // existe y es de esta carpeta (una copia en ZIP en otra carpeta no toca la del Setup). Si falla, va al log.
+    'function Update-InstalledVersion {',
+    '  try {',
+    '    if (-not (Test-Path -LiteralPath $UninstallKey) -or -not (Test-Path -LiteralPath $InstallKey)) { return }',
+    '    $location = (Get-ItemProperty -LiteralPath $InstallKey).InstallLocation',
+    '    if (-not $location) { return }',
+    "    $here = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\\')",
+    "    if ([IO.Path]::GetFullPath($location).TrimEnd('\\') -ne $here) { return }",
+    "    Set-ItemProperty -LiteralPath $UninstallKey -Name 'DisplayVersion' -Value $Version",
+    '    Write-UpdateLog ("Version en Aplicaciones instaladas: " + $Version)',
+    '  } catch {',
+    '    Write-UpdateLog ("No se pudo poner la version en Aplicaciones instaladas: " + $_.Exception.Message)',
+    '  }',
     '}',
     '',
     'try {',
@@ -143,6 +173,7 @@ export function buildUpdateScript(input: UpdateScriptInput): string {
     '      Start-Sleep -Seconds 2',
     '    }',
     '  }',
+    '  Update-InstalledVersion',
     '} catch {',
     '  $failed = $true',
     '  Write-UpdateLog ("Error al actualizar: " + $_.Exception.Message)',
@@ -382,7 +413,8 @@ export class UpdateInstaller {
         installDir,
         exePath: win32.join(installDir, EXE_NAME),
         args: this.deps.argv.slice(1),
-        workDir
+        workDir,
+        version: update.version
       })
       // Con BOM: sin él, PowerShell 5.1 lee el script en la página de códigos ANSI y rompe las rutas con tildes.
       await fs.writeFile(scriptPath, `\uFEFF${script}`, 'utf8')

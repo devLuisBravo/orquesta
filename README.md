@@ -35,19 +35,23 @@ Tú diriges y ellos ejecutan. Es trabajar en ola.
 
 ## Instalar (Windows 10 y 11)
 
-1. Descarga el último `Orquesta-x.y.z-win-x64.zip` desde [Releases](https://github.com/devLuisBravo/orquesta/releases/latest).
-2. Clic derecho en el ZIP → **Propiedades** → marca **Desbloquear** → Aceptar.
-3. Descomprímelo fuera de OneDrive, por ejemplo en `%LOCALAPPDATA%\Programs\Orquesta`.
-4. Abre `Orquesta.exe`. La primera vez crea su acceso en el menú Inicio.
-5. La bienvenida te guía: instalar Claude Code si no lo tienes, iniciar sesión con tu cuenta de Claude y elegir tu carpeta de repositorios. También puedes conectar GitHub y Tailscale; son opcionales, y Tailscale solo hace falta para manejar otro PC.
+1. Descarga el último `Orquesta-Setup-x.y.z.exe` desde [Releases](https://github.com/devLuisBravo/orquesta/releases/latest) y ábrelo. Se instala solo para tu usuario, sin pedir permisos de administrador, y crea sus accesos en el escritorio y en el menú Inicio.
+2. Orquesta aún no está firmada: si Windows muestra «Windows protegió tu PC», pulsa **Más información** y después **Ejecutar de todas formas**.
+3. La bienvenida te guía: instalar Claude Code si no lo tienes, iniciar sesión con tu cuenta de Claude y elegir tu carpeta de repositorios. También puedes conectar GitHub y Tailscale; son opcionales, y Tailscale solo hace falta para manejar otro PC.
+
+Se desinstala desde **Configuración → Aplicaciones → Aplicaciones instaladas**. Tus proyectos y ajustes se conservan.
+
+**Si Smart App Control bloquea el instalador**, usa el ZIP portátil:
+
+1. Descarga `Orquesta-x.y.z-win-x64.zip`. Clic derecho en el ZIP → **Propiedades** → marca **Desbloquear** → Aceptar.
+2. Descomprímelo fuera de OneDrive, por ejemplo en `%LOCALAPPDATA%\Programs\Orquesta`.
+3. Abre `Orquesta.exe`. La primera vez crea su acceso en el menú Inicio.
 
 **Necesitas** una cuenta de Claude con acceso a Claude Code (Pro, Max, Team…). Se recomienda tener [Git para Windows](https://git-scm.com).
 
-Orquesta aún no está firmada. Si Windows muestra «Windows protegió tu PC», pulsa «Más información» y después «Ejecutar de todas formas».
-
 ## Actualizar
 
-Orquesta te avisa cuando hay una versión nueva. Pulsa **Actualizar ahora**: la descarga, se cierra, se instala encima y se vuelve a abrir sola. Tus proyectos, agentes y ajustes se conservan.
+Orquesta te avisa cuando hay una versión nueva. Pulsa **Actualizar ahora**: la descarga, se cierra, se instala encima y se vuelve a abrir sola. Funciona igual con el instalador y con el ZIP. Tus proyectos, agentes y ajustes se conservan.
 
 Si vienes de la 1.0.3 o de una anterior, esta vez hazlo a mano: cierra Orquesta y descomprime el ZIP nuevo encima de la carpeta anterior.
 
@@ -68,7 +72,7 @@ npm install
 npm run dev          # la app en desarrollo
 npm test             # tests unitarios
 npm run test:e2e     # tests de extremo a extremo
-npm run dist:win     # ZIP portátil en dist/
+npm run dist:win     # instalador y ZIP portátil en dist/
 npm run release      # publica una versión en GitHub (necesita gh)
 ```
 

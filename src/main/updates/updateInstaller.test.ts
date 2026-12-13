@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, win32 } from 'node:path'
@@ -59,6 +60,14 @@ describe('canInstall', () => {
     expect(canInstallUpdate(LOC, update())).toBe(true)
   })
 
+  it('también instalada con el Setup (por usuario, en %LOCALAPPDATA%\\Programs)', () => {
+    const dir = 'C:\\Users\\ana\\AppData\\Local\\Programs\\orquesta'
+    const files = [`${dir}\\Orquesta.exe`, `${dir}\\Uninstall Orquesta.exe`]
+    const loc: InstallLocation = { ...LOC, execPath: `${dir}\\Orquesta.exe`, exists: (p) => files.includes(p) }
+    expect(installDirFor(loc)).toBe(dir)
+    expect(canInstallUpdate(loc, update())).toBe(true)
+  })
+
   it('cada condición que falta lo impide', () => {
     expect(canInstallUpdate({ ...LOC, isPackaged: false }, update())).toBe(false)
     expect(canInstallUpdate({ ...LOC, platform: 'darwin' }, update())).toBe(false)
@@ -95,7 +104,8 @@ describe('script de actualización', () => {
       installDir: INSTALL,
       exePath: EXE,
       args: ['--user-data-dir=C:\\Mis datos', "it's", 'di "hola"'],
-      workDir: 'C:\\Users\\Ana María\\AppData\\Local\\Temp\\orquesta-update-1.2.0'
+      workDir: 'C:\\Users\\Ana María\\AppData\\Local\\Temp\\orquesta-update-1.2.0',
+      version: '1.2.0'
     })
     // La ventana y su anfitrión: los dos tienen que haber salido.
     expect(script).toContain('$OrquestaPids = @(4321, 8765)')
@@ -113,10 +123,42 @@ describe('script de actualización', () => {
     expect(script).toContain('Start-Process -FilePath $ExePath -ArgumentList $ArgLine -WorkingDirectory $InstallDir')
     expect(script).toContain('Remove-Item -LiteralPath $WorkDir -Recurse -Force')
     expect(script).toContain("$LogPath = Join-Path $WorkDir 'update.log'")
-    const base = { zipPath: 'a', installDir: 'b', exePath: 'c', args: [], workDir: 'd' }
+    const base = { zipPath: 'a', installDir: 'b', exePath: 'c', args: [], workDir: 'd', version: '1.2.0' }
     expect(() => buildUpdateScript({ ...base, pids: [0] })).toThrow()
     expect(() => buildUpdateScript({ ...base, pids: [12, -1] })).toThrow()
     expect(() => buildUpdateScript({ ...base, pids: [] })).toThrow()
+    for (const version of ['', 'v1.2.0', '1.2', "1.2.0'; rm x", '1.2.0 beta']) {
+      expect(() => buildUpdateScript({ ...base, pids: [12], version })).toThrow('Versión')
+    }
+    for (const version of ['1.3.0-beta.1', '1.3.0+build.7']) {
+      expect(() => buildUpdateScript({ ...base, pids: [12], version })).not.toThrow()
+    }
+  })
+
+  it('con el Setup, pone la versión nueva en «Aplicaciones instaladas» si su entrada es de esta carpeta', () => {
+    const script = buildUpdateScript({
+      pids: [4321],
+      zipPath: 'C:\\Temp\\update.zip',
+      installDir: INSTALL,
+      exePath: EXE,
+      args: [],
+      workDir: 'C:\\Temp',
+      version: '1.2.0'
+    })
+    expect(script).toContain("$Version = '1.2.0'")
+    // Las claves del NSIS de electron-builder (GUID del appId, en HKCU: es por usuario).
+    expect(script).toContain("$InstallKey = 'HKCU:\\Software\\1f8816b2-a00b-5d62-b65f-2a6109c1e3a9'")
+    expect(script).toContain(
+      "$UninstallKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\1f8816b2-a00b-5d62-b65f-2a6109c1e3a9'"
+    )
+    expect(script).toContain('if (-not (Test-Path -LiteralPath $UninstallKey) -or -not (Test-Path -LiteralPath $InstallKey))')
+    expect(script).toContain('$location = (Get-ItemProperty -LiteralPath $InstallKey).InstallLocation')
+    expect(script).toContain("Set-ItemProperty -LiteralPath $UninstallKey -Name 'DisplayVersion' -Value $Version")
+    // Solo tras descomprimir bien, y antes de volver a abrir la app.
+    const call = script.indexOf('  Update-InstalledVersion\r\n')
+    expect(call).toBeGreaterThan(script.indexOf('Expand-Archive -LiteralPath'))
+    expect(call).toBeLessThan(script.indexOf('} catch {\r\n  $failed = $true'))
+    expect(call).toBeLessThan(script.indexOf('Start-Process -FilePath $ExePath'))
   })
 })
 
@@ -260,6 +302,7 @@ describe('UpdateInstaller', () => {
     expect(script.startsWith('\uFEFF')).toBe(true)
     expect(script).toContain('$OrquestaPids = @(999, 1234)')
     expect(script).toContain(`$ArgLine = '"--user-data-dir=C:\\Mis datos"'`)
+    expect(script).toContain("$Version = '1.2.0'")
     const ps = win32.join('C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     expect(spawn).toHaveBeenCalledWith(
       ps,
@@ -339,11 +382,17 @@ describe('launcherCommand', () => {
 
 describe.skipIf(process.platform !== 'win32')('update.ps1 de verdad (Windows)', () => {
   let root = ''
+  // Las claves del Setup, en una clave temporal de HKCU (nunca las de verdad): `Install` y `Uninstall`.
+  let regRoot = ''
+  let registry = { installKey: '', uninstallKey: '' }
   beforeEach(async () => {
     // Espacios y comillas (también tipográficas) en todas las rutas.
     root = await fs.mkdtemp(join(tmpdir(), "orquesta update O'Brien \u2019 "))
+    regRoot = `HKCU:\\Software\\Orquesta-test-${randomUUID()}`
+    registry = { installKey: `${regRoot}\\Install`, uninstallKey: `${regRoot}\\Uninstall` }
   })
   afterEach(async () => {
+    ps('Remove-Item -LiteralPath $env:ORQ_KEY -Recurse -Force -ErrorAction SilentlyContinue', { ORQ_KEY: regRoot })
     // Un proceso relanzado puede tardar en soltar su carpeta (antivirus, cwd): se reintenta.
     await fs.rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
   })
@@ -363,6 +412,38 @@ ${run.stderr}`
 
   const powershell = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 
+  /** Una orden de PowerShell; los datos van por variables de entorno (rutas con comillas). */
+  const ps = (command: string, env: Record<string, string>) =>
+    spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', command], {
+      env: { ...process.env, ...env },
+      windowsHide: true,
+      encoding: 'utf8'
+    })
+
+  /** Lo que escribe el Setup: `InstallLocation` en una clave y la entrada de «Aplicaciones instaladas» en otra. */
+  const fakeSetupEntry = (installLocation: string, displayVersion: string): void => {
+    const run = ps(
+      [
+        'New-Item -Path $env:ORQ_ROOT -Force | Out-Null',
+        'New-Item -Path $env:ORQ_INSTALL -Force | Out-Null',
+        'New-Item -Path $env:ORQ_UNINSTALL -Force | Out-Null',
+        'New-ItemProperty -LiteralPath $env:ORQ_INSTALL -Name InstallLocation -Value $env:ORQ_LOCATION -Force | Out-Null',
+        'New-ItemProperty -LiteralPath $env:ORQ_UNINSTALL -Name DisplayVersion -Value $env:ORQ_VERSION -Force | Out-Null'
+      ].join('; '),
+      {
+        ORQ_ROOT: regRoot,
+        ORQ_INSTALL: registry.installKey,
+        ORQ_UNINSTALL: registry.uninstallKey,
+        ORQ_LOCATION: installLocation,
+        ORQ_VERSION: displayVersion
+      }
+    )
+    expect(run.status, run.stderr).toBe(0)
+  }
+
+  const displayVersion = (): string =>
+    ps('(Get-ItemProperty -LiteralPath $env:ORQ_KEY).DisplayVersion', { ORQ_KEY: registry.uninstallKey }).stdout.trim()
+
   it('espera a los PID (la ventana y el anfitrión), descomprime encima y vuelve a abrir con los mismos argumentos', async () => {
     const installDir = join(root, 'Mi App')
     const workDir = join(root, 'temp dir')
@@ -376,6 +457,8 @@ ${run.stderr}`
     const hostExited = new Promise<void>((resolve) => host.once('exit', () => resolve()))
     await fs.writeFile(join(installDir, 'viejo.txt'), 'viejo', 'utf8')
     await fs.writeFile(join(srcDir, 'nuevo.txt'), 'nuevo', 'utf8')
+    // Instalada con el Setup en esta carpeta (en el registro, con otras mayúsculas y con barra final).
+    fakeSetupEntry(`${installDir.toUpperCase()}\\`, '1.0.0')
     const zipPath = join(workDir, 'update.zip')
     const zip = spawnSync(
       powershell,
@@ -397,7 +480,9 @@ ${run.stderr}`
       installDir,
       exePath,
       args: ['/c', 'copy', 'viejo.txt', 'relanzado con espacios.txt'],
-      workDir
+      workDir,
+      version: '1.2.0',
+      registry
     })
     const scriptPath = join(workDir, 'update.ps1')
     await fs.writeFile(scriptPath, `\uFEFF${script}`, 'utf8')
@@ -425,8 +510,50 @@ ${run.stderr}`
     const marker = join(installDir, 'relanzado con espacios.txt')
     for (let i = 0; i < 100 && !existsSync(marker); i++) await new Promise((r) => setTimeout(r, 100))
     expect(await fs.readFile(marker, 'utf8')).toBe('viejo')
+    // «Aplicaciones instaladas» muestra la versión nueva.
+    expect(displayVersion()).toBe('1.2.0')
     // Todo fue bien: la carpeta temporal (con el ZIP, el script y sin update.log) ya no está.
     expect(existsSync(workDir)).toBe(false)
+  }, 60_000)
+
+  it('una copia en otra carpeta no toca la entrada del Setup', async () => {
+    const installDir = join(root, 'Copia ZIP')
+    const workDir = join(root, 'temp dir')
+    await Promise.all([fs.mkdir(installDir), fs.mkdir(workDir)])
+    const exePath = join(installDir, 'Orquesta.exe')
+    await fs.copyFile(join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'cmd.exe'), exePath)
+    await fs.writeFile(join(workDir, 'nuevo.txt'), 'nuevo', 'utf8')
+    const zipPath = join(workDir, 'update.zip')
+    const zip = ps('Compress-Archive -LiteralPath $env:ORQ_SRC -DestinationPath $env:ORQ_ZIP', {
+      ORQ_SRC: join(workDir, 'nuevo.txt'),
+      ORQ_ZIP: zipPath
+    })
+    expect(zip.status, zip.stderr).toBe(0)
+    const dead = spawnSync(join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'cmd.exe'), ['/c', 'exit 0'], {
+      windowsHide: true
+    })
+    // El Setup está instalado en otra carpeta.
+    fakeSetupEntry(join(root, 'Otra carpeta'), '1.0.0')
+    const script = buildUpdateScript({
+      pids: [dead.pid as number],
+      zipPath,
+      installDir,
+      exePath,
+      args: ['/c', 'exit 0'],
+      workDir,
+      version: '1.3.0',
+      registry
+    })
+    const scriptPath = join(workDir, 'update.ps1')
+    await fs.writeFile(scriptPath, `\uFEFF${script}`, 'utf8')
+    const run = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], {
+      cwd: tmpdir(),
+      windowsHide: true,
+      encoding: 'utf8'
+    })
+    expect(run.status, diagnostics(workDir, run)).toBe(0)
+    expect(existsSync(join(installDir, 'nuevo.txt'))).toBe(true)
+    expect(displayVersion()).toBe('1.0.0')
   }, 60_000)
 
   it('el lanzador deja el script corriendo aunque el proceso que lo lanzó salga enseguida', async () => {

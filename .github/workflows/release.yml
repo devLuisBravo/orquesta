@@ -1,4 +1,4 @@
-# Publicación de Orquesta: compila el ZIP portátil de Windows y crea la Release en GitHub.
+# Publicación de Orquesta: compila el instalador y el ZIP portátil de Windows y crea la Release en GitHub.
 # Se dispara al subir un tag `v*` (lo hace `npm run release`). Con «Run workflow» se prueba sin publicar:
 # por defecto deja un borrador. De momento solo Windows (macOS y Linux están aparcados).
 name: Release
@@ -87,7 +87,8 @@ jobs:
       # Reintentos solo en CI (ver ci.yml). Los e2e ya los pasa ci.yml en el mismo commit.
       - run: npm test -- --retry=2
 
-      - name: ZIP portátil de Windows
+      # Orquesta-Setup-<versión>.exe y Orquesta-<versión>-win-x64.zip (electron-builder.yml, win.target).
+      - name: Instalador y ZIP portátil de Windows
         run: npm run dist:win
 
       # Orquesta.exe tiene que ser el electron.exe oficial sin tocar: si no, Smart App Control lo bloquea
@@ -110,11 +111,14 @@ jobs:
         working-directory: dist
         run: |
           ZIP="Orquesta-$VERSION-win-x64.zip"
-          if [ ! -f "$ZIP" ]; then
-            echo "::error::No se encontró dist/$ZIP tras el build."
-            exit 1
-          fi
-          sha256sum "$ZIP" > SHA256SUMS
+          SETUP="Orquesta-Setup-$VERSION.exe"
+          for FILE in "$ZIP" "$SETUP"; do
+            if [ ! -f "$FILE" ]; then
+              echo "::error::No se encontró dist/$FILE tras el build."
+              exit 1
+            fi
+          done
+          sha256sum "$SETUP" "$ZIP" > SHA256SUMS
           cat SHA256SUMS
 
       - name: Crear la Release
@@ -135,7 +139,9 @@ jobs:
           {
             echo "Orquesta $VERSION"
             echo
-            echo "Para actualizar: en Orquesta, «Actualizar ahora». O cierra Orquesta y descomprime el ZIP nuevo encima de la carpeta actual. No se pierde nada de lo guardado."
+            echo "Para instalar: descarga Orquesta-Setup-$VERSION.exe y ábrelo. Si Windows avisa con «Windows protegió tu PC», pulsa «Más información» y «Ejecutar de todas formas». Si Smart App Control lo bloquea, usa el ZIP: descomprímelo y abre Orquesta.exe."
+            echo
+            echo "Para actualizar: en Orquesta, «Actualizar ahora». O cierra Orquesta y abre el instalador nuevo; con el ZIP, descomprime el nuevo encima de la carpeta actual. No se pierde nada de lo guardado."
             echo
             echo "$HEADER"
             echo
@@ -152,7 +158,7 @@ jobs:
             ARGS+=(--verify-tag)
           fi
 
-          gh release create "$TAG" "dist/Orquesta-$VERSION-win-x64.zip" dist/SHA256SUMS \
+          gh release create "$TAG" "dist/Orquesta-Setup-$VERSION.exe" "dist/Orquesta-$VERSION-win-x64.zip" dist/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
             --title "Orquesta $VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md" \

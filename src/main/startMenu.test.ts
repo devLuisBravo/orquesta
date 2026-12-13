@@ -77,4 +77,29 @@ describe('ensureStartMenuShortcut', () => {
     expect(ensureStartMenuShortcut(input(shell, [LINK, EXE]))).toBe('replaced')
     expect(writes[0]?.details.appUserModelId).toBe('com.orquesta.app')
   })
+
+  describe('instalada con el Setup (desinstalador junto al exe)', () => {
+    const DIR = 'C:\\Users\\ana\\AppData\\Local\\Programs\\orquesta'
+    const NSIS_EXE = `${DIR}\\Orquesta.exe`
+    const UNINSTALLER = `${DIR}\\Uninstall Orquesta.exe`
+
+    it('el acceso es del instalador: no lo crea aunque falte (lo movió o lo renombró el usuario)', () => {
+      const { shell, writes } = fakeShell(null)
+      expect(ensureStartMenuShortcut(input(shell, [NSIS_EXE, UNINSTALLER], { execPath: NSIS_EXE }))).toBe('installer')
+      expect(writes).toEqual([])
+    })
+
+    it('ni lo cambia, apunte a donde apunte', () => {
+      const { shell, writes } = fakeShell({ target: 'C:\\Viejo\\Orquesta.exe' })
+      const files = [LINK, NSIS_EXE, UNINSTALLER]
+      expect(ensureStartMenuShortcut(input(shell, files, { execPath: NSIS_EXE }))).toBe('installer')
+      expect(writes).toEqual([])
+    })
+
+    it('una copia en ZIP junto a la instalación respeta el acceso del Setup (mismo nombre de archivo)', () => {
+      const { shell, writes } = fakeShell({ target: NSIS_EXE, appUserModelId: 'com.orquesta.app' })
+      expect(ensureStartMenuShortcut(input(shell, [LINK, EXE, NSIS_EXE, UNINSTALLER]))).toBe('present')
+      expect(writes).toEqual([])
+    })
+  })
 })

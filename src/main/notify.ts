@@ -5,12 +5,16 @@ import { app, nativeImage, Notification } from 'electron'
 import type { BrowserWindow } from 'electron'
 import type { AgentAlertKind, AgentInfo, AgentRef } from '@shared/types'
 import { notificationText } from './client/alertText'
+import { APP_ID } from './nsisInstall'
 
 export { notificationText }
 
-/** `setAppUserModelId`: sin él, Windows no muestra las notificaciones ni enlaza el clic. */
+/**
+ * `setAppUserModelId`: sin él, Windows no muestra las notificaciones ni enlaza el clic. Empaquetada, el `appId` (el
+ * mismo que llevan el acceso del menú Inicio de la versión en ZIP y los del Setup).
+ */
 export function appUserModelId(isPackaged: boolean, execPath: string): string {
-  return isPackaged ? 'com.orquesta.app' : execPath
+  return isPackaged ? APP_ID : execPath
 }
 
 export function badgeDescription(count: number): string {

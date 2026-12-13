@@ -1,10 +1,12 @@
 // Acceso de Orquesta en el menú Inicio de Windows (versión portátil, sin instalador).
 // Windows solo muestra las notificaciones de una app si hay un acceso en el menú Inicio con su
-// AppUserModelID. El instalador NSIS ya lo crea; la versión en ZIP lo crea aquí al arrancar.
+// AppUserModelID. El Setup (NSIS) crea el suyo, con el mismo nombre y el mismo AppUserModelID, y lo quita al
+// desinstalar; la versión en ZIP lo crea aquí al arrancar.
 // Todas las rutas son de Windows: se usa `path.win32` a propósito, sea cual sea el SO que ejecuta el código.
 
 import { win32 } from 'node:path'
 import type { ShortcutDetails } from 'electron'
+import { isNsisInstall } from './nsisInstall'
 import { samePath } from './spaces/scanRepos'
 
 export const SHORTCUT_NAME = 'Orquesta.lnk'
@@ -27,15 +29,18 @@ export interface StartMenuInput {
   exists(path: string): boolean
 }
 
-export type StartMenuResult = 'skipped' | 'present' | 'created' | 'replaced'
+export type StartMenuResult = 'skipped' | 'installer' | 'present' | 'created' | 'replaced'
 
 /**
  * Crea el acceso si no existe. Si existe pero apunta a un ejecutable que ya no está (se movió la
  * carpeta), lo actualiza. Si apunta a otra copia de Orquesta que sigue existiendo, no lo toca:
  * el AppUserModelID es el mismo y las notificaciones funcionan igual.
+ * Instalada con el Setup, no hace nada: los accesos son del instalador. Uno propio duplicaría el suyo si el
+ * usuario lo movió o lo renombró, y el desinstalador no lo quitaría.
  */
 export function ensureStartMenuShortcut(input: StartMenuInput): StartMenuResult {
   if (input.platform !== 'win32' || !input.isPackaged) return 'skipped'
+  if (isNsisInstall(input.execPath, input.exists)) return 'installer'
   const dir = win32.join(input.appDataDir, 'Microsoft', 'Windows', 'Start Menu', 'Programs')
   const link = win32.join(dir, SHORTCUT_NAME)
   const details: ShortcutDetails = {

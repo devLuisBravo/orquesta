@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* global process, console */
 // Lanza una versión de Orquesta: comprueba que todo está en orden, crea el tag `vX.Y.Z` y lo sube.
-// El ZIP de Windows y la Release los construye y publica GitHub Actions (.github/workflows/release.yml).
+// El instalador, el ZIP de Windows y la Release los construye y publica GitHub Actions (.github/workflows/release.yml).
 // Uso: `npm run release` (con la versión ya subida en package.json, el commit en main y la CI en verde).
 
 import { spawnSync } from 'node:child_process'
