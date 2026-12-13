@@ -1,16 +1,12 @@
 // Tipos del dominio. Sin Node ni DOM: los usan main, preload y renderer.
 
 import { GITHUB_SETUP_TASKS } from './github'
+import { PROVIDERS } from './providers'
+import type { AnnouncedProvider, EffortLevel, PermissionMode, ProviderId } from './providers'
 
-export const MODEL_ALIASES = ['sonnet', 'opus', 'haiku', 'fable'] as const
-export type ModelAlias = (typeof MODEL_ALIASES)[number]
-
-export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
-export type EffortLevel = (typeof EFFORT_LEVELS)[number]
-
-/** Modos de `--permission-mode` que ofrece la app. `bypassPermissions` no se ofrece a propósito. */
-export const PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk'] as const
-export type PermissionMode = (typeof PERMISSION_MODES)[number]
+// Catálogos de Claude Code: viven en `./providers` (sin dependencias de vuelta) y se reexportan con sus nombres.
+export { EFFORT_LEVELS, MODEL_ALIASES, PERMISSION_MODES } from './providers'
+export type { EffortLevel, ModelAlias, PermissionMode } from './providers'
 
 export type AgentKind = 'orchestrator' | 'claude'
 
@@ -298,9 +294,9 @@ export interface SetupTaskInfo {
 
 // ── Cuentas ─────────────────────────────────────────────────────────────────────────────────────
 
-/** Proveedores de cuentas. Solo Claude por ahora; el campo existe para poder añadir otros. */
-export const ACCOUNT_PROVIDERS = ['claude'] as const
-export type AccountProvider = (typeof ACCOUNT_PROVIDERS)[number]
+/** Proveedores de cuentas: los de `PROVIDERS` (`./providers`). */
+export const ACCOUNT_PROVIDERS = PROVIDERS
+export type AccountProvider = ProviderId
 
 /** Nombre por defecto de la cuenta 1 (la del entorno heredado). Se puede renombrar. */
 export const PRIMARY_ACCOUNT_NAME = 'Principal'
@@ -403,6 +399,17 @@ export interface HostInfo {
   claudePath: string | null
   /** Salida de `claude --version`, p. ej. "2.1.335 (Claude Code)". */
   claudeVersion: string | null
+  /**
+   * Cada proveedor que conoce este anfitrión, con su CLI encontrada (o null). Aditivo: un anfitrión anterior a los
+   * proveedores no lo manda; `claudePath` y `claudeVersion` se conservan para él.
+   */
+  providers?: HostProvider[]
+}
+
+/** CLI de un proveedor en el anfitrión. */
+export interface HostProvider extends AnnouncedProvider {
+  /** Ruta resuelta de su CLI o null si no se encontró. */
+  path: string | null
 }
 
 /** Opciones de «Parar este equipo» (canal de ámbito `local` `host:stop`). */
@@ -870,6 +877,11 @@ export interface LaunchRequest {
   orchestrate?: boolean
   /** Cuenta elegida al crearlo; omitida = la del repo, la del space o la global (ver `resolveAccount`). */
   accountId?: string
+  /**
+   * Proveedor del agente; omitido = Claude. Un anfitrión antiguo lo ignora y lanzaría Claude: el visor solo lo manda
+   * a un anfitrión que lo anuncie en `providers` (ver `hostAcceptsProvider`).
+   */
+  provider?: ProviderId
   /** Tamaño inicial del PTY; main usa 120x32 si se omite. */
   cols?: number
   rows?: number
@@ -915,6 +927,8 @@ export interface AgentRecord {
    * anteriores a las cuentas: entonces es la cuenta 1.
    */
   accountId?: string
+  /** Proveedor (la CLI del agente). Falta en los registros anteriores a los proveedores: entonces es Claude. */
+  provider?: ProviderId
   /**
    * Solo lo calcula main al devolver el historial (`agentsHistory`): nunca se guarda en `orquesta.json`
    * (el esquema zod no lo incluye). Falta si no se pudo saber.

@@ -39,6 +39,7 @@ import {
   type SendContract
 } from './ipc'
 import { DEVICE_ID_PATTERN } from './protocol'
+import { PROVIDERS } from './providers'
 import {
   ACCOUNT_NAME_MAX,
   ACCOUNT_PROVIDERS,
@@ -109,6 +110,8 @@ export const EffortSchema = z.enum(EFFORT_LEVELS)
 export const PermissionModeSchema = z.enum(PERMISSION_MODES)
 export const AgentStatusSchema = z.enum(AGENT_STATUSES)
 export const AgentKindSchema = z.enum(['orchestrator', 'claude'])
+/** Proveedor de un agente. Siempre opcional donde se usa: sin valor, es Claude (`agentProvider`). */
+export const ProviderIdSchema = z.enum(PROVIDERS)
 
 const TermSizeSchema = z.int().min(2).max(1000)
 
@@ -126,6 +129,7 @@ export const LaunchRequestSchema: z.ZodType<LaunchRequest> = z.object({
   color: z.enum(AGENT_COLORS).optional(),
   orchestrate: z.boolean().optional(),
   accountId: IdSchema.optional(),
+  provider: ProviderIdSchema.optional(),
   cols: TermSizeSchema.optional(),
   rows: TermSizeSchema.optional()
 })
@@ -191,7 +195,9 @@ export const AgentRecordSchema: z.ZodType<AgentRecord> = z.object({
   endedWithApp: z.boolean().optional(),
   orchestrate: z.boolean().optional(),
   // Opcional: los registros anteriores a las cuentas no lo tienen (son de la cuenta 1).
-  accountId: IdSchema.optional()
+  accountId: IdSchema.optional(),
+  // Opcional: los registros anteriores a los proveedores no lo tienen (son de Claude).
+  provider: ProviderIdSchema.optional()
 })
 
 /** Nombre de una cuenta (lo pone el usuario). */
