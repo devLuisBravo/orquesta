@@ -203,6 +203,25 @@ describe('AppStore: proveedor de los agentes', () => {
     await b.load()
     expect(b.getAgents()[0]?.provider).toBe('claude')
   })
+
+  it('agentes uno a uno: uno inválido se descarta sin apartar el archivo; Grok y uno desconocido se conservan', async () => {
+    const ok = agent('aaaaaaaa-2222-4333-8444-555555555555', 'closed')
+    const grok = { ...agent('bbbbbbbb-2222-4333-8444-555555555555', 'closed'), provider: 'grok', effort: 'minimal', permissionMode: 'bypassPermissions' }
+    const future = { ...agent('cccccccc-2222-4333-8444-555555555555', 'closed'), provider: 'codex' }
+    const broken = { id: 'dddddddd-2222-4333-8444-555555555555', title: 7 }
+    const file = { version: 1, spaces: [space], activeSpaceId: space.id, agents: [ok, broken, grok, future, ok, 'nada'] }
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(file), 'utf8')
+    const s = new AppStore(dir)
+    await s.load()
+    expect(s.getAgents().map((a) => a.id)).toEqual([ok.id, grok.id, future.id])
+    expect(s.getAgent(grok.id)).toMatchObject({ provider: 'grok', effort: 'minimal', permissionMode: 'bypassPermissions' })
+    const kept = s.getAgent(future.id)
+    expect(kept?.provider).toBe('codex')
+    // Nunca se trata como Claude.
+    expect(kept && recordProvider(kept)).toBeNull()
+    expect(s.getSpaces()).toHaveLength(1)
+    expect((await fs.readdir(dir)).some((f) => f.includes('.corrupt-'))).toBe(false)
+  })
 })
 
 describe('AppStore: ajustes y migración desde la Fase 1', () => {

@@ -64,7 +64,8 @@ const StoreFileSchema = z.object({
   version: z.literal(1),
   spaces: z.array(SpaceSchema),
   activeSpaceId: z.string().nullable(),
-  agents: z.array(AgentRecordSchema),
+  // Cada agente se valida por separado (`normalizeAgents`): uno raro (o de una versión más nueva) no aparta el archivo.
+  agents: z.array(z.unknown()),
   // Fase 2. Opcional (un orquesta.json de la Fase 1 no lo tiene) y laxo: unos ajustes raros
   // no deben hacer que se aparte todo el archivo como corrupto; se normalizan al cargar.
   settings: z.unknown().optional(),
@@ -90,6 +91,7 @@ const StoreFileSchema = z.object({
 })
 
 type NormalizedKeys =
+  | 'agents'
   | 'settings'
   | 'servers'
   | 'disabledHooks'
@@ -112,6 +114,7 @@ type NormalizedKeys =
 export type StoredSettings = ClientPrefs & HostSettings
 
 export type StoreData = Omit<z.infer<typeof StoreFileSchema>, NormalizedKeys> & {
+  agents: AgentRecord[]
   settings: StoredSettings
   servers: DevServerConfig[]
   disabledHooks: DisabledHook[]
@@ -295,6 +298,26 @@ export function normalizeDisabledHooks(raw: unknown[] | undefined): { hooks: Dis
     }
   }
   return { hooks, dropped }
+}
+
+/**
+ * Agentes guardados que validan; el resto se descarta uno a uno (sin apartar el archivo), igual que un id repetido.
+ * Un `provider` que esta versión no conoce se conserva tal cual (el agente se ve, pero no se lanza).
+ */
+export function normalizeAgents(raw: unknown[] | undefined): { agents: AgentRecord[]; dropped: number } {
+  const agents: AgentRecord[] = []
+  let dropped = 0
+  const seen = new Set<string>()
+  for (const item of raw ?? []) {
+    const parsed = AgentRecordSchema.safeParse(item)
+    if (parsed.success && !seen.has(parsed.data.id)) {
+      seen.add(parsed.data.id)
+      agents.push(parsed.data)
+    } else {
+      dropped++
+    }
+  }
+  return { agents, dropped }
 }
 
 /** Servidores guardados que validan; el resto se descarta uno a uno (sin apartar el archivo). */
@@ -516,6 +539,8 @@ export class AppStore {
     try {
       // Un BOM (p. ej. si se editó con el Bloc de notas o PowerShell 5.1) no hace el archivo inválido.
       const parsed = StoreFileSchema.parse(JSON.parse(raw.replace(/^\uFEFF/, '')))
+      const agents = normalizeAgents(parsed.agents)
+      if (agents.dropped > 0) console.warn(`[appStore] Se descartan ${agents.dropped} agentes no válidos de ${STORE_FILE}.`)
       const { servers, dropped } = normalizeServers(parsed.servers)
       if (dropped > 0) console.warn(`[appStore] Se descartan ${dropped} servidores no válidos de ${STORE_FILE}.`)
       const disabled = normalizeDisabledHooks(parsed.disabledHooks)
@@ -528,6 +553,7 @@ export class AppStore {
       const spaceIds = new Set(parsed.spaces.map((sp) => sp.id))
       this.data = {
         ...parsed,
+        agents: agents.agents,
         settings: normalizeSettings(parsed.settings),
         servers,
         disabledHooks: disabled.hooks,
