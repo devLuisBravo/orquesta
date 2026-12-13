@@ -1,5 +1,6 @@
-// Canales del visor del «Perfil» (`profile:*`) y de la página del inicio de sesión de GitHub (`github:open-device`):
-// solo de nuestra ventana, validados con zod; la página, solo https de github.com (con Electron de mentira).
+// Canales del visor del «Perfil» (`profile:*`) y de las páginas de inicio de sesión (`github:open-device` y
+// `account:open-device`): solo de nuestra ventana, validados con zod; la página, solo https de github.com o de los
+// dominios de inicio de sesión de cada proveedor (con Electron de mentira).
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CLIENT_INVOKE } from '@shared/ipc'
 import type { IpcResult } from '@shared/ipc'
@@ -20,7 +21,7 @@ vi.mock('electron', () => ({
   shell: { openExternal }
 }))
 
-const { githubDeviceUrlToOpen, registerProfileAndGithubIpc } = await import('./ipc')
+const { accountDeviceUrlToOpen, githubDeviceUrlToOpen, registerProfileAndGithubIpc } = await import('./ipc')
 
 const frame = {}
 const window = { isDestroyed: () => false, webContents: { id: 7, mainFrame: frame } }
@@ -49,7 +50,12 @@ beforeEach(() => {
 describe('profile:*', () => {
   it('lee y guarda el alias (recortado; vacío o null, sin alias)', async () => {
     expect([...handlers.keys()].sort()).toEqual(
-      [CLIENT_INVOKE.githubOpenDevice, CLIENT_INVOKE.profileGet, CLIENT_INVOKE.profileSet].sort()
+      [
+        CLIENT_INVOKE.accountOpenDevice,
+        CLIENT_INVOKE.githubOpenDevice,
+        CLIENT_INVOKE.profileGet,
+        CLIENT_INVOKE.profileSet
+      ].sort()
     )
     expect(await call(CLIENT_INVOKE.profileGet)).toEqual({ ok: true, value: { alias: null } })
     expect(await call(CLIENT_INVOKE.profileSet, '  Luis ')).toEqual({ ok: true, value: { alias: 'Luis' } })
@@ -97,5 +103,30 @@ describe('github:open-device', () => {
     }
     expect(openExternal).not.toHaveBeenCalled()
     expect(() => githubDeviceUrlToOpen('https://gist.github.io/')).toThrow('Solo se abren páginas https de github.com.')
+  })
+})
+
+describe('account:open-device', () => {
+  it('abre la página de inicio de sesión de un proveedor (normalizada)', async () => {
+    const url = 'https://accounts.x.ai/oauth2/device?user_code=ABCD-1234'
+    expect(await call(CLIENT_INVOKE.accountOpenDevice, url)).toEqual({ ok: true, value: undefined })
+    expect(openExternal).toHaveBeenCalledWith(url)
+    expect(accountDeviceUrlToOpen('https://Auth.X.ai/device')).toBe('https://auth.x.ai/device')
+  })
+
+  it('cualquier otra cosa, ni se abre', async () => {
+    for (const url of [
+      'http://accounts.x.ai/oauth2/device',
+      'https://accounts.x.ai.evil.example/oauth2/device',
+      'https://evil.example/?u=https://accounts.x.ai/',
+      'https://user@accounts.x.ai/oauth2/device',
+      'https://accounts.x.ai:8443/oauth2/device',
+      'file:///C:/Windows/System32/calc.exe',
+      'javascript:alert(1)',
+      42
+    ]) {
+      expect((await call(CLIENT_INVOKE.accountOpenDevice, url)).ok).toBe(false)
+    }
+    expect(openExternal).not.toHaveBeenCalled()
   })
 })
