@@ -7,7 +7,11 @@ const appInfo: HostInfo = {
   platform: 'win32',
   appVersion: '1.2.0',
   claudePath: 'C:\\claude.exe',
-  claudeVersion: '2.1.335 (Claude Code)'
+  claudeVersion: '2.1.335 (Claude Code)',
+  providers: [
+    { id: 'claude', version: '2.1.335 (Claude Code)', path: 'C:\\claude.exe' },
+    { id: 'grok', version: 'grok 1.0.112 (87734434fd21)', path: 'C:\\grok.exe' }
+  ]
 }
 const gh: GithubStatus = { installed: true, version: '2.106.1', loggedIn: false, host: 'github.com' }
 
@@ -17,6 +21,7 @@ describe('versionRows', () => {
     expect(rows.map((r) => [r.name, r.state, r.text])).toEqual([
       ['Orquesta', 'version', '1.2.0'],
       ['Claude Code', 'version', '2.1.335'],
+      ['Grok', 'version', '1.0.112'],
       ['GitHub CLI', 'version', '2.106.1'],
       ['Tailscale', 'version', '1.80.2']
     ])
@@ -32,6 +37,20 @@ describe('versionRows', () => {
       versionRows({ appInfo: info, github: null, tailscale: null }).find((r) => r.id === 'claude')?.text
     expect(claude({ ...appInfo, claudePath: null, claudeVersion: null })).toBe('no instalado')
     expect(claude({ ...appInfo, claudeVersion: null })).toBe('instalado')
+  })
+})
+
+describe('versionRows: Grok', () => {
+  const grok = (info: HostInfo): string | undefined =>
+    versionRows({ appInfo: info, github: null, tailscale: null }).find((r) => r.id === 'grok')?.text
+
+  it('no instalado si el anfitrión no encontró su CLI', () => {
+    expect(grok({ ...appInfo, providers: [{ id: 'grok', version: null, path: null }] })).toBe('no instalado')
+    expect(grok({ ...appInfo, providers: [] })).toBe('no instalado')
+  })
+
+  it('un anfitrión anterior a los proveedores no lo dice: «—»', () => {
+    expect(grok({ ...appInfo, providers: undefined })).toBe('—')
   })
 })
 

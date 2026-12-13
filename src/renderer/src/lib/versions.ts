@@ -1,4 +1,4 @@
-// Ajustes de la app → General → «Versiones»: Orquesta, la herramienta de cada proveedor de IA (hoy Claude Code),
+// Ajustes de la app → General → «Versiones»: Orquesta, la herramienta de cada proveedor de IA (Claude Code, Grok),
 // GitHub CLI y Tailscale de este equipo. Funciones puras, sin React.
 import type { GithubStatus } from '@shared/github'
 import { ACCOUNT_PROVIDERS, type AccountProvider, type HostInfo, type TailscaleResult } from '@shared/types'
@@ -25,6 +25,18 @@ function installed(version: string | null | undefined): ToolVersion {
   return version ? { state: 'version', text: version } : { state: 'installed', text: 'instalado' }
 }
 
+/** Primer número de versión de una salida de `--version` («grok 1.0.112 (8773…)» → «1.0.112»). */
+function versionNumber(output: string | null | undefined): string | undefined {
+  return output?.match(/\d+(?:\.\d+)+/)?.[0] ?? (output?.trim() || undefined)
+}
+
+/** Lo que anuncia el anfitrión de un proveedor (`HostInfo.providers`); sin la lista (anfitrión antiguo), «—». */
+function announced(info: HostInfo, id: AccountProvider): ToolVersion {
+  if (!info.providers) return PENDING
+  const entry = info.providers.find((p) => p.id === id)
+  return !entry || entry.path === null ? MISSING : installed(versionNumber(entry.version))
+}
+
 /**
  * La herramienta de cada proveedor de IA (el `provider` de las cuentas): su nombre y lo que se sabe de ella en el
  * `HostInfo` de la máquina. Un proveedor nuevo obliga a añadir aquí su fila.
@@ -34,7 +46,9 @@ const AI_TOOLS: Readonly<Record<AccountProvider, { name: string; read(info: Host
   claude: {
     name: 'Claude Code',
     read: (info) => (info.claudePath === null ? MISSING : installed(info.claudeVersion?.trim().split(/\s+/)[0]))
-  }
+  },
+  // `grok --version` da «grok 1.0.112 (87734434fd21)».
+  grok: { name: 'Grok', read: (info) => announced(info, 'grok') }
 }
 
 /** GitHub CLI (`gh`) de este equipo; null mientras no se sepa. */

@@ -1,11 +1,17 @@
-// Logo de la herramienta de una cuenta (hoy solo Claude Code). Cada logo es un recurso sin modificar, en `assets/`.
+// Logo de la herramienta de una cuenta o un agente. El de Claude es un recurso sin modificar, en `assets/`; el de Grok,
+// un monograma provisional propio (su logo es marca registrada: lo decide el usuario).
 import type { AccountProvider } from '@shared/types'
 // Chispa de Claude («Claude Spark - Clay» del kit de prensa de Anthropic), tal cual.
 import claudeSparkUrl from '@renderer/assets/claude-spark.svg'
 
-/** Recurso y nombre de cada proveedor. */
-const PROVIDER_LOGOS: Readonly<Record<AccountProvider, { src: string; name: string }>> = {
-  claude: { src: claudeSparkUrl, name: 'Claude Code' }
+/** Recurso de cada proveedor con logo en archivo; los demás van con un monograma en SVG. */
+const PROVIDER_LOGOS: Readonly<Partial<Record<AccountProvider, string>>> = {
+  claude: claudeSparkUrl
+}
+
+/** Letra del monograma provisional de los proveedores sin logo en archivo. */
+const PROVIDER_MONOGRAMS: Readonly<Partial<Record<AccountProvider, string>>> = {
+  grok: 'G'
 }
 
 /**
@@ -25,17 +31,45 @@ export function ProviderLogo({
   /** Texto alternativo; sin él, decorativo. */
   label?: string
 }): React.JSX.Element | null {
-  const logo = Object.hasOwn(PROVIDER_LOGOS, provider) ? PROVIDER_LOGOS[provider] : null
-  if (!logo) return null
+  const src = Object.hasOwn(PROVIDER_LOGOS, provider) ? PROVIDER_LOGOS[provider] : undefined
+  if (src) {
+    return (
+      <img
+        src={src}
+        width={size}
+        height={size}
+        alt={label ?? ''}
+        aria-hidden={label ? undefined : true}
+        draggable={false}
+        className={`shrink-0 select-none ${className}`}
+      />
+    )
+  }
+  const letter = Object.hasOwn(PROVIDER_MONOGRAMS, provider) ? PROVIDER_MONOGRAMS[provider] : undefined
+  if (!letter) return null
+  // Monograma neutro: la letra en un cuadrado redondeado, del color del texto de alrededor.
   return (
-    <img
-      src={logo.src}
+    <svg
       width={size}
       height={size}
-      alt={label ?? ''}
+      viewBox="0 0 16 16"
+      role={label ? 'img' : undefined}
+      aria-label={label}
       aria-hidden={label ? undefined : true}
-      draggable={false}
       className={`shrink-0 select-none ${className}`}
-    />
+    >
+      <rect x="0.75" y="0.75" width="14.5" height="14.5" rx="3.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <text
+        x="8"
+        y="11.6"
+        textAnchor="middle"
+        fontSize="10"
+        fontWeight="700"
+        fontFamily="ui-sans-serif, system-ui, sans-serif"
+        fill="currentColor"
+      >
+        {letter}
+      </text>
+    </svg>
   )
 }

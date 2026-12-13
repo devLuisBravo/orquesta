@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { AccountProvider, AgentColor, AgentRecord } from '@shared/types'
 import { STATE_STYLE, seenState, stateLabel } from '@renderer/lib/agentState'
-import { formatTokens, isAlive, PERMISSION_LABELS, tokensTooltip, visibleTokens } from '@renderer/lib/format'
+import { AGENT_PERMISSION_LABELS, formatTokens, isAlive, tokensTooltip, visibleTokens } from '@renderer/lib/format'
 import {
   clampPercent,
   CONTEXT_TOOLTIP,
@@ -96,7 +96,7 @@ function whereText(record: AgentRecord): string | null {
 function permissionText(record: AgentRecord): string | null {
   const mode = record.permissionMode
   if (!mode || mode === 'default') return null
-  return PERMISSION_LABELS[mode].split(' (')[0]
+  return AGENT_PERMISSION_LABELS[mode].split(' (')[0]
 }
 
 /**

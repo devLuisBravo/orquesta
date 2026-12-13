@@ -1,11 +1,11 @@
-import type { EffortLevel } from '@shared/types'
+import type { AgentEffort } from '@shared/types'
 import { effortBars, effortLabelColor, effortRainbow, effortTooltip } from '@renderer/lib/effort'
 import type { ResolvedTheme } from '@renderer/lib/theme'
 import { useStore } from '@renderer/state/store'
 import { Tooltip } from './ui/Tooltip'
 
 interface EffortBarsProps {
-  level: EffortLevel | null
+  level: AgentEffort | null
   size?: 'sm' | 'md'
   showLabel?: boolean
 }

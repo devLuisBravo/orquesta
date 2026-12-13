@@ -21,6 +21,12 @@ describe('effortBars', () => {
     }
   })
 
+  it('los de Grok: none sin barras y minimal una', () => {
+    expect(effortFilledCount('none')).toBe(0)
+    expect(effortFilledCount('minimal')).toBe(1)
+    expect(effortTooltip('none')).toContain('Esfuerzo: none')
+  })
+
   it('las rellenas van primero y con el color del nivel', () => {
     expect(effortBars('high')).toEqual([
       { filled: true, color: EFFORT_COLOR.high },

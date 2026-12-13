@@ -1,4 +1,6 @@
 import type {
+  AgentEffort,
+  AgentPermissionMode,
   AgentStatus,
   EffortLevel,
   PermissionMode,
@@ -16,7 +18,10 @@ export function isAlive(status: AgentStatus): boolean {
   return status === 'running' || status === 'closing'
 }
 
-export const EFFORT_LABELS: Record<EffortLevel, string> = {
+/** Esfuerzo de un agente de cualquier proveedor (Grok añade `none` y `minimal`). */
+export const AGENT_EFFORT_LABELS: Record<AgentEffort, string> = {
+  none: 'Ninguno',
+  minimal: 'Mínimo',
   low: 'Bajo',
   medium: 'Medio',
   high: 'Alto',
@@ -24,12 +29,32 @@ export const EFFORT_LABELS: Record<EffortLevel, string> = {
   max: 'Máximo'
 }
 
-export const PERMISSION_LABELS: Record<PermissionMode, string> = {
+/** Solo los de Claude Code (sus ajustes y «Nuevos agentes»). */
+export const EFFORT_LABELS: Record<EffortLevel, string> = {
+  low: AGENT_EFFORT_LABELS.low,
+  medium: AGENT_EFFORT_LABELS.medium,
+  high: AGENT_EFFORT_LABELS.high,
+  xhigh: AGENT_EFFORT_LABELS.xhigh,
+  max: AGENT_EFFORT_LABELS.max
+}
+
+/** Modo de permisos de un agente de cualquier proveedor (Grok ofrece `bypassPermissions`). */
+export const AGENT_PERMISSION_LABELS: Record<AgentPermissionMode, string> = {
   default: 'Manual (pregunta antes de actuar)',
   acceptEdits: 'Aceptar ediciones',
   plan: 'Modo plan (solo planifica)',
   auto: 'Automático',
-  dontAsk: 'No preguntar'
+  dontAsk: 'No preguntar',
+  bypassPermissions: 'Sin permisos (lo aprueba todo)'
+}
+
+/** Solo los que ofrece la app para Claude Code (`bypassPermissions` no). */
+export const PERMISSION_LABELS: Record<PermissionMode, string> = {
+  default: AGENT_PERMISSION_LABELS.default,
+  acceptEdits: AGENT_PERMISSION_LABELS.acceptEdits,
+  plan: AGENT_PERMISSION_LABELS.plan,
+  auto: AGENT_PERMISSION_LABELS.auto,
+  dontAsk: AGENT_PERMISSION_LABELS.dontAsk
 }
 
 export const BASE_SOURCE_LABELS: Record<WorktreeBaseModeSource, string> = {
