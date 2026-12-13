@@ -120,7 +120,7 @@ test('otra máquina: iniciar sesión en una cuenta de allí, su explorador sin c
   await expect(spaceBrowser).toBeHidden()
 
   // ── «Añadir carpeta existente…» en el space de B: con su explorador, y queda en ese space ─────────────────────
-  await spacesB.getByRole('button', { name: 'space-e2e' }).click()
+  await spacesB.getByRole('button', { name: 'space-e2e', exact: true }).click()
   await page.getByRole('button', { name: /repo-e2e/ }).hover()
   await expect(page.getByRole('tooltip')).toContainText(envB.repoDir)
   await page.getByRole('button', { name: 'Añadir repositorio' }).click()
@@ -205,7 +205,7 @@ test('otra máquina: avisos «en Torre B» (ninguno desconectada) y su servidor 
   const localB = await connectLocal(envB)
 
   // Un agente en B.
-  await page.getByRole('list', { name: `Spaces de ${B_NAME}` }).getByRole('button', { name: 'space-e2e' }).click()
+  await page.getByRole('list', { name: `Spaces de ${B_NAME}` }).getByRole('button', { name: 'space-e2e', exact: true }).click()
   await page.getByRole('button', { name: /repo-e2e/ }).click()
   await page.getByRole('button', { name: 'Nuevo agente', exact: true }).last().click()
   await expect.poll(() => claudeLaunches(envB).length, { timeout: 30_000 }).toBe(1)

@@ -113,7 +113,7 @@ test('otra máquina: emparejar con el asistente, agente allí, perder la conexi�
   app = launched.app
   const page = launched.page
   // Una sola máquina: también su fila en la columna, con su space debajo.
-  await expect(page.getByRole('button', { name: 'space-e2e' })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'space-e2e', exact: true })).toHaveCount(1)
   await expect(page.getByRole('button', { name: 'Conectar máquina' })).toBeVisible()
 
   // ── El asistente: Elige → Código → Listo ───────────────────────────────────────────────────────────────────
@@ -174,7 +174,7 @@ test('otra máquina: emparejar con el asistente, agente allí, perder la conexi�
   // Su space se ve en la columna: marcado en su «⋯».
   await rowB.getByRole('button', { name: 'Más acciones de Torre B' }).click()
   const menuB = page.getByRole('menu', { name: 'Acciones de Torre B' })
-  await expect(menuB.getByRole('menuitemcheckbox', { name: 'space-e2e' })).toHaveAttribute('aria-checked', 'true')
+  await expect(menuB.getByRole('menuitemcheckbox', { name: 'space-e2e', exact: true })).toHaveAttribute('aria-checked', 'true')
   await page.keyboard.press('Escape')
   await expect(menuB).toHaveCount(0)
   await settings.getByRole('button', { name: 'Cerrar ajustes' }).click()
@@ -198,7 +198,7 @@ test('otra máquina: emparejar con el asistente, agente allí, perder la conexi�
   await expect(browser).toBeHidden()
   await expect(spacesB.getByRole('button', { name: 'otros', exact: true })).toHaveAttribute('aria-current', 'true')
 
-  await spacesB.getByRole('button', { name: 'space-e2e' }).click()
+  await spacesB.getByRole('button', { name: 'space-e2e', exact: true }).click()
   const repo = page.getByRole('button', { name: /repo-e2e/ })
   // Su ruta, en el tooltip de la fila.
   await repo.hover()
@@ -240,7 +240,7 @@ test('otra máquina: emparejar con el asistente, agente allí, perder la conexi�
   const off = await localB.invoke(HOST_LOCAL_INVOKE.listenSet, [{ enabled: false }])
   if (!off.ok) throw new Error(off.error)
   await expect(headerB).not.toContainText('Conectada', { timeout: 15_000 })
-  await expect(spacesB.getByRole('button', { name: 'space-e2e' })).toBeDisabled()
+  await expect(spacesB.getByRole('button', { name: 'space-e2e', exact: true })).toBeDisabled()
   localB.send(HOST_SEND.agentWrite, [agentId, 'durante el corte\r'])
   await expect.poll(() => claudeInputs(envB), { timeout: 15_000 }).toContain('durante el corte')
   const on = await localB.invoke(HOST_LOCAL_INVOKE.listenSet, [{ enabled: true, port }])
@@ -256,13 +256,13 @@ test('otra máquina: emparejar con el asistente, agente allí, perder la conexi�
   await localB.close()
   await stopHost(envB.userData)
   await expect(headerB).not.toContainText('Conectada', { timeout: 15_000 })
-  await expect(spacesB.getByRole('button', { name: 'space-e2e' })).toBeDisabled()
-  await expect(spacesB.getByRole('button', { name: 'space-e2e' })).toHaveClass(/text-dim/)
+  await expect(spacesB.getByRole('button', { name: 'space-e2e', exact: true })).toBeDisabled()
+  await expect(spacesB.getByRole('button', { name: 'space-e2e', exact: true })).toHaveClass(/text-dim/)
 
   // ── Vuelve: A reconecta sola. Ese agente ya no vive allí (es «de la última vez»): su terminal no se borra ─────
   await startB()
   await expect(headerB).toContainText('Conectada', { timeout: 45_000 })
-  await expect(spacesB.getByRole('button', { name: 'space-e2e' })).toBeEnabled()
+  await expect(spacesB.getByRole('button', { name: 'space-e2e', exact: true })).toBeEnabled()
   await expect
     .poll(
       async () =>
@@ -288,7 +288,7 @@ test('otra máquina: emparejar con el asistente, agente allí, perder la conexi�
   await settings.getByRole('button', { name: 'Cerrar ajustes' }).click()
   await expect(headerB).toHaveCount(0)
   await expect(spacesB).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'space-e2e' })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'space-e2e', exact: true })).toHaveCount(1)
   // B sigue escuchando y con su dispositivo: quitar no revoca nada allí.
   localB = await connectLocal(envB)
   const listen = await localB.invoke(HOST_LOCAL_INVOKE.listenGet, [])

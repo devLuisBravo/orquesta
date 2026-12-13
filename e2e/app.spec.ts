@@ -58,7 +58,7 @@ function seedSleeping(agent: SeedAgent): void {
 
 test('1. distribución de la interfaz', async () => {
   const page = await start()
-  const space = page.getByRole('button', { name: 'space-e2e' })
+  const space = page.getByRole('button', { name: 'space-e2e', exact: true })
   await expect(space).toBeVisible()
   await expect(space.locator('svg')).toBeVisible()
   await expect(page.getByRole('button', { name: /repo-e2e/ })).toBeVisible()
@@ -391,7 +391,7 @@ test('13. vista Agentes: tarjeta con su estado, minimodal, responder con texto y
 
   // Una tarjeta por agente vivo, agrupada por space, con su estado y su repo.
   const field = page.locator('[data-center="agents"]')
-  await expect(field.getByRole('region', { name: 'space-e2e' })).toBeVisible()
+  await expect(field.getByRole('region', { name: 'space-e2e', exact: true })).toBeVisible()
   const card = field.locator('[data-card]').filter({ hasText: 'Agente 1' })
   await expect(card).toHaveCount(1)
   await expect(card).toContainText('En espera')
