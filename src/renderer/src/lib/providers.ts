@@ -1,0 +1,169 @@
+// Lo que la interfaz enseña de cada proveedor de IA (Claude, Grok): nombre, qué se puede añadir en una máquina, qué
+// se oculta según sus capacidades y los catálogos del diálogo de nuevo agente. Puro: sin DOM ni store.
+import {
+  DEFAULT_PROVIDER,
+  hostAcceptsProvider,
+  PROVIDER_INFO,
+  PROVIDERS,
+  recordProvider,
+  unknownProviderMessage,
+  type AgentEffort,
+  type AgentPermissionMode,
+  type ProviderCapabilities,
+  type ProviderId,
+  type ProviderModelsResult,
+  type StoredProviderId
+} from '@shared/providers'
+import type { HostInfo } from '@shared/types'
+
+/** Nombre del proveedor para la interfaz («Claude Code», «Grok»). */
+export function providerName(provider: ProviderId): string {
+  return PROVIDER_INFO[provider].name
+}
+
+type BooleanCapability = {
+  [K in keyof ProviderCapabilities]: ProviderCapabilities[K] extends boolean ? K : never
+}[keyof ProviderCapabilities]
+
+/** ¿Tiene el proveedor esa capacidad? Uno desconocido (null) no tiene ninguna. */
+export function hasCapability(provider: ProviderId | null, capability: BooleanCapability): boolean {
+  return provider !== null && PROVIDER_INFO[provider].capabilities[capability]
+}
+
+// ── Agentes ──────────────────────────────────────────────────────────────────────────────────────
+
+/** Lo que se enseña de un agente según su proveedor (desconocido: nada de lo suyo). */
+export interface AgentFeatures {
+  /** Barras de 5 h y 7 d y su parte del límite. */
+  limits: boolean
+  /** Botón de dictado. */
+  voice: boolean
+  /** «Te necesita» se responde desde Orquesta (Aceptar/Rechazar); si no, en su terminal. */
+  answerHere: boolean
+  /** Su terminal captura el ratón: aviso «Selecciona con Mayús». */
+  mouseHint: boolean
+}
+
+export function agentFeatures(provider: ProviderId | null): AgentFeatures {
+  return {
+    limits: hasCapability(provider, 'rateLimits'),
+    voice: hasCapability(provider, 'voice'),
+    answerHere: hasCapability(provider, 'heldPermissions'),
+    mouseHint: hasCapability(provider, 'mouseCapture')
+  }
+}
+
+/** Proveedor de un registro: sin el campo, Claude; null si esta versión no lo conoce. */
+export function agentProviderOf(record: { provider?: StoredProviderId | null }): ProviderId | null {
+  return recordProvider(record)
+}
+
+/** Por qué no se puede lanzar ni reanudar un agente (proveedor desconocido); null si se puede. */
+export function agentBlockedReason(record: { provider?: StoredProviderId | null }): string | null {
+  return recordProvider(record) === null ? unknownProviderMessage(String(record.provider)) : null
+}
+
+// ── Cuentas ──────────────────────────────────────────────────────────────────────────────────────
+
+/** Una IA que se puede elegir al añadir una cuenta en una máquina. */
+export interface AddableProvider {
+  id: ProviderId
+  name: string
+  /** Su CLI está en esa máquina (null = aún no se sabe). */
+  installed: boolean | null
+}
+
+/**
+ * Las IAs con las que se puede añadir una cuenta en una máquina: Claude siempre (cualquier anfitrión lo admite) y las
+ * demás solo si su anfitrión las anuncia (uno antiguo no tiene `account:create-for`). `info` null: aún no se sabe.
+ */
+export function addableProviders(info: HostInfo | null | undefined): AddableProvider[] {
+  const out: AddableProvider[] = []
+  for (const id of PROVIDERS) {
+    if (!hostAcceptsProvider(info?.providers, id)) continue
+    const entry = info?.providers?.find((p) => p.id === id)
+    const installed = !info ? null : id === DEFAULT_PROVIDER ? info.claudePath !== null : (entry?.path ?? null) !== null
+    out.push({ id, name: providerName(id), installed })
+  }
+  return out
+}
+
+/** «Grok no está instalado en esta máquina.» */
+export function notInstalledText(provider: ProviderId): string {
+  return `${providerName(provider)} no está instalado en esta máquina.`
+}
+
+// ── Nuevo agente: catálogos por proveedor ────────────────────────────────────────────────────────
+
+/** Valor del selector de modelo para «el de su CLI» y para escribir uno a mano. */
+export const DEFAULT_MODEL_CHOICE = ''
+export const CUSTOM_MODEL_CHOICE = '__custom__'
+
+export interface ModelOption {
+  value: string
+  label: string
+}
+
+/** «El de Claude Code», «El de Grok»: lo que pasa si no se pide nada. */
+export function cliDefaultLabel(provider: ProviderId): string {
+  return `El de ${providerName(provider)}`
+}
+
+/**
+ * Opciones del selector de modelo. Con lista fija (Claude): su CLI, los alias y «Otro». Con `dynamicModels` (Grok):
+ * «Por defecto (<modelo>)», los que dé su CLI (`provider:models`) y «Otro».
+ */
+export function modelOptions(provider: ProviderId, models: ProviderModelsResult | null): ModelOption[] {
+  const info = PROVIDER_INFO[provider]
+  if (!info.capabilities.dynamicModels) {
+    return [
+      { value: DEFAULT_MODEL_CHOICE, label: cliDefaultLabel(provider) },
+      ...info.models.map((alias) => ({ value: alias, label: alias })),
+      { value: CUSTOM_MODEL_CHOICE, label: 'Otro (ID completo)…' }
+    ]
+  }
+  const fallback = models?.defaultModel ?? models?.models.find((m) => m.isDefault)?.id ?? null
+  return [
+    { value: DEFAULT_MODEL_CHOICE, label: fallback ? `Por defecto (${fallback})` : 'Por defecto' },
+    ...(models?.models ?? []).map((m) => ({ value: m.id, label: m.id })),
+    { value: CUSTOM_MODEL_CHOICE, label: 'Otro (ID)…' }
+  ]
+}
+
+/** Opción del selector para un modelo: el suyo si está en la lista; si no, «Otro». null o vacío: el por defecto. */
+export function modelChoiceOf(options: readonly ModelOption[], model: string | null): string {
+  if (!model) return DEFAULT_MODEL_CHOICE
+  return options.some((o) => o.value === model && o.value !== CUSTOM_MODEL_CHOICE) ? model : CUSTOM_MODEL_CHOICE
+}
+
+export function effortOptions(provider: ProviderId): readonly AgentEffort[] {
+  return PROVIDER_INFO[provider].efforts
+}
+
+export function permissionOptions(provider: ProviderId): readonly AgentPermissionMode[] {
+  return PROVIDER_INFO[provider].permissionModes
+}
+
+/** Modelo, esfuerzo y permisos de partida de un agente nuevo. */
+export interface LaunchChoices {
+  model: string | null
+  effort: AgentEffort | null
+  permissionMode: AgentPermissionMode | null
+}
+
+/**
+ * De partida: los «Nuevos agentes» si el proveedor los usa (`launchDefaults`); si no, ninguno (los de su CLI). Un
+ * valor que el proveedor no admite se queda en ninguno.
+ */
+export function initialLaunchChoices(provider: ProviderId, prefs: LaunchChoices): LaunchChoices {
+  if (!PROVIDER_INFO[provider].capabilities.launchDefaults) return { model: null, effort: null, permissionMode: null }
+  const effort = prefs.effort && effortOptions(provider).includes(prefs.effort) ? prefs.effort : null
+  const mode =
+    prefs.permissionMode && permissionOptions(provider).includes(prefs.permissionMode) ? prefs.permissionMode : null
+  return { model: prefs.model, effort, permissionMode: mode }
+}
+
+/** `provider` de la petición de lanzamiento: omitido en Claude (un anfitrión antiguo no lo conoce). */
+export function launchProviderField(provider: ProviderId): { provider?: ProviderId } {
+  return provider === DEFAULT_PROVIDER ? {} : { provider }
+}

@@ -1,3 +1,4 @@
+import { PROVIDER_INFO, PROVIDER_LOGIN_HOSTS, type ProviderId } from '@shared/providers'
 import type { SetupTask, SetupTaskInfo } from '@shared/types'
 
 export const SETUP_TASK_LABEL: Record<SetupTask, string> = {
@@ -17,9 +18,19 @@ export function loginTaskKey(accountId: string): string {
   return setupTaskKey({ task: 'login', accountId })
 }
 
-/** «Iniciar sesión en Claude · Trabajo» (con el nombre de la cuenta, si lo hay). */
-export function setupTaskLabel(info: Pick<SetupTaskInfo, 'task'>, accountName?: string | null): string {
-  const label = SETUP_TASK_LABEL[info.task]
+/**
+ * «Iniciar sesión en Claude · Trabajo» (con el nombre de la cuenta, si lo hay). El inicio de sesión de una cuenta de
+ * otro proveedor lleva su nombre: «Iniciar sesión en Grok · Trabajo».
+ */
+export function setupTaskLabel(
+  info: Pick<SetupTaskInfo, 'task'>,
+  accountName?: string | null,
+  provider?: ProviderId | null
+): string {
+  const label =
+    info.task === 'login' && provider && provider !== 'claude'
+      ? `Iniciar sesión en ${PROVIDER_INFO[provider].name}`
+      : SETUP_TASK_LABEL[info.task]
   return info.task === 'login' && accountName ? `${label} · ${accountName}` : label
 }
 
@@ -45,11 +56,18 @@ export function upsertTask(tasks: SetupTasks, info: SetupTaskInfo): SetupTasks {
 // ── Inicio de sesión en otra máquina: la URL se abre en este navegador ──────────────────────────────
 
 /**
- * Dominios de los que se abre sola la URL del inicio de sesión de una cuenta de otra máquina. `claude auth login`
- * intenta abrir el navegador de la máquina donde corre (que no es la tuya), así que la abre este visor, solo si es
- * https y de Claude o Anthropic: lo que manda otra máquina nunca abre cualquier cosa aquí.
+ * Dominios de los que se abre sola la URL del inicio de sesión de una cuenta de otra máquina: los de su proveedor en
+ * el contrato (`PROVIDER_LOGIN_HOSTS`). `claude auth login` intenta abrir el navegador de la máquina donde corre (que
+ * no es la tuya), así que la abre este visor, solo si es https y de uno de esos dominios (o un subdominio): lo que
+ * manda otra máquina nunca abre cualquier cosa aquí.
  */
-const LOGIN_HOSTS = ['claude.ai', 'claude.com', 'anthropic.com']
+export function loginHosts(provider: ProviderId): readonly string[] {
+  const hosts = PROVIDER_LOGIN_HOSTS[provider]
+  // El contrato aún no lista los de Claude (su inicio de sesión es por navegador, no por código): hasta que los
+  // tenga, los de siempre.
+  return hosts.length === 0 && provider === 'claude' ? CLAUDE_BROWSER_LOGIN_HOSTS : hosts
+}
+const CLAUDE_BROWSER_LOGIN_HOSTS = ['claude.ai', 'claude.com', 'anthropic.com']
 /** Lo que se mira de la salida (el final): la URL sale al principio y la pantalla se repinta entera. */
 export const LOGIN_OUTPUT_TAIL = 64 * 1024
 
@@ -60,8 +78,8 @@ const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z
 const URL_IN_LINE = /https:\/\/[^\s"'<>`]+/g
 const URL_CHARS = /^[^\s"'<>`]+$/
 
-/** ¿Es una URL de inicio de sesión que se puede abrir sola aquí? (https y de un dominio de `LOGIN_HOSTS`). */
-export function isLoginUrl(url: string): boolean {
+/** ¿Es una URL de inicio de sesión que se puede abrir sola aquí? (https y de un dominio de `loginHosts`). */
+export function isLoginUrl(url: string, provider: ProviderId = 'claude'): boolean {
   let parsed: URL
   try {
     parsed = new URL(url)
@@ -70,7 +88,7 @@ export function isLoginUrl(url: string): boolean {
   }
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return false
   const host = parsed.hostname.toLowerCase()
-  return LOGIN_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))
+  return loginHosts(provider).some((h) => host === h || host.endsWith(`.${h}`))
 }
 
 /** Sin la puntuación que suele ir pegada detrás de una URL en un texto. */
@@ -82,7 +100,7 @@ function trimUrl(url: string): string {
  * La última URL de inicio de sesión de la salida de una terminal (enlaces OSC 8 o texto; si la terminal partió la
  * URL en varias líneas, se vuelve a unir), o null. Solo las que valen para `isLoginUrl`.
  */
-export function findLoginUrl(output: string): string | null {
+export function findLoginUrl(output: string, provider: ProviderId = 'claude'): string | null {
   const found: string[] = []
   for (const match of output.matchAll(OSC8_LINK)) if (match[1]) found.push(match[1])
   const lines = output.replace(ANSI, '').split(/\r\n|\r|\n/)
@@ -100,7 +118,7 @@ export function findLoginUrl(output: string): string | null {
       found.push(trimUrl(url))
     }
   }
-  for (let i = found.length - 1; i >= 0; i--) if (isLoginUrl(found[i])) return found[i]
+  for (let i = found.length - 1; i >= 0; i--) if (isLoginUrl(found[i], provider)) return found[i]
   return null
 }
 

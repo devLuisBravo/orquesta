@@ -27,6 +27,7 @@ describe('claves de las tareas', () => {
     expect(setupTaskLabel(loginA, 'Trabajo')).toBe('Iniciar sesión en Claude · Trabajo')
     expect(setupTaskLabel(loginA, null)).toBe('Iniciar sesión en Claude')
     expect(setupTaskLabel(install, 'Trabajo')).toBe('Instalar Claude Code')
+    expect(setupTaskLabel(loginA, 'Trabajo', 'grok')).toBe('Iniciar sesión en Grok · Trabajo')
   })
 
   it('estado', () => {
@@ -77,6 +78,16 @@ describe('URL del inicio de sesión de otra máquina', () => {
     expect(isLoginUrl('https://user:pass@claude.ai/x')).toBe(false)
     expect(isLoginUrl('javascript:alert(1)')).toBe(false)
     expect(isLoginUrl('no es una url')).toBe(false)
+  })
+
+  it('cada proveedor, sus dominios (los del contrato)', () => {
+    expect(isLoginUrl('https://accounts.x.ai/device', 'grok')).toBe(true)
+    expect(isLoginUrl('https://auth.x.ai/oauth', 'grok')).toBe(true)
+    expect(isLoginUrl('https://accounts.x.ai/device')).toBe(false)
+    expect(isLoginUrl(URL_OK, 'grok')).toBe(false)
+    expect(findLoginUrl('Open https://accounts.x.ai/device?code=AB-12 and enter', 'grok')).toBe(
+      'https://accounts.x.ai/device?code=AB-12'
+    )
   })
 
   it('la encuentra en el texto, con colores y puntuación detrás', () => {

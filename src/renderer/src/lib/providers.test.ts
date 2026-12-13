@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest'
+import { MODEL_ALIASES, unknownProviderMessage, type ProviderModelsResult } from '@shared/providers'
+import type { HostInfo } from '@shared/types'
+import {
+  addableProviders,
+  agentBlockedReason,
+  agentFeatures,
+  CUSTOM_MODEL_CHOICE,
+  DEFAULT_MODEL_CHOICE,
+  effortOptions,
+  initialLaunchChoices,
+  launchProviderField,
+  modelChoiceOf,
+  modelOptions,
+  permissionOptions
+} from './providers'
+
+const host: HostInfo = { platform: 'win32', appVersion: '1.4.0', claudePath: 'C:\\claude.exe', claudeVersion: '2.1' }
+
+const grokModels: ProviderModelsResult = {
+  provider: 'grok',
+  models: [
+    { id: 'grok-4.7-build', isDefault: false },
+    { id: 'grok-4.7-build-fast', isDefault: true }
+  ],
+  defaultModel: 'grok-4.7-build-fast',
+  loggedIn: true,
+  error: null
+}
+
+describe('agentFeatures', () => {
+  it('Claude: límites, dictado y respuestas desde Orquesta; sin aviso de ratón', () => {
+    expect(agentFeatures('claude')).toEqual({ limits: true, voice: true, answerHere: true, mouseHint: false })
+  })
+
+  it('Grok: sin límites ni dictado, se responde en la terminal y avisa del ratón', () => {
+    expect(agentFeatures('grok')).toEqual({ limits: false, voice: false, answerHere: false, mouseHint: true })
+  })
+
+  it('un proveedor desconocido no tiene nada', () => {
+    expect(agentFeatures(null)).toEqual({ limits: false, voice: false, answerHere: false, mouseHint: false })
+  })
+})
+
+describe('agentBlockedReason', () => {
+  it('solo los de un proveedor desconocido', () => {
+    expect(agentBlockedReason({})).toBeNull()
+    expect(agentBlockedReason({ provider: 'grok' })).toBeNull()
+    expect(agentBlockedReason({ provider: 'codex' })).toBe(unknownProviderMessage('codex'))
+  })
+})
+
+describe('addableProviders', () => {
+  it('un anfitrión sin la lista (antiguo): solo Claude', () => {
+    expect(addableProviders(host).map((p) => p.id)).toEqual(['claude'])
+  })
+
+  it('las que anuncia, con su CLI instalada o no', () => {
+    const info: HostInfo = { ...host, providers: [{ id: 'claude', version: '2.1', path: 'C:\\claude.exe' }, { id: 'grok', version: null, path: null }] }
+    expect(addableProviders(info)).toEqual([
+      { id: 'claude', name: 'Claude Code', installed: true },
+      { id: 'grok', name: 'Grok', installed: false }
+    ])
+  })
+
+  it('aún sin saber nada de la máquina: Claude, sin saber si está', () => {
+    expect(addableProviders(null)).toEqual([{ id: 'claude', name: 'Claude Code', installed: null }])
+  })
+})
+
+describe('modelOptions', () => {
+  it('Claude: el de su CLI, los alias y «Otro»', () => {
+    const options = modelOptions('claude', null)
+    expect(options.map((o) => o.value)).toEqual([DEFAULT_MODEL_CHOICE, ...MODEL_ALIASES, CUSTOM_MODEL_CHOICE])
+    expect(options[0].label).toBe('El de Claude Code')
+  })
+
+  it('Grok: «Por defecto (<modelo>)», los de su CLI y texto libre', () => {
+    const options = modelOptions('grok', grokModels)
+    expect(options.map((o) => o.label)).toEqual([
+      'Por defecto (grok-4.7-build-fast)',
+      'grok-4.7-build',
+      'grok-4.7-build-fast',
+      'Otro (ID)…'
+    ])
+  })
+
+  it('Grok sin lista todavía (o sin CLI): por defecto y texto libre', () => {
+    expect(modelOptions('grok', null).map((o) => o.value)).toEqual([DEFAULT_MODEL_CHOICE, CUSTOM_MODEL_CHOICE])
+  })
+
+  it('modelChoiceOf: el de la lista, «Otro» o el por defecto', () => {
+    const options = modelOptions('grok', grokModels)
+    expect(modelChoiceOf(options, 'grok-4.7-build')).toBe('grok-4.7-build')
+    expect(modelChoiceOf(options, 'grok-5')).toBe(CUSTOM_MODEL_CHOICE)
+    expect(modelChoiceOf(options, null)).toBe(DEFAULT_MODEL_CHOICE)
+    expect(modelChoiceOf(modelOptions('claude', null), 'opus')).toBe('opus')
+  })
+})
+
+describe('catálogos y valores de partida', () => {
+  it('cada proveedor, sus esfuerzos y modos', () => {
+    expect(effortOptions('grok')).toContain('none')
+    expect(effortOptions('claude')).not.toContain('none')
+    expect(permissionOptions('grok')).toContain('bypassPermissions')
+    expect(permissionOptions('grok')).not.toContain('acceptEdits')
+    expect(permissionOptions('claude')).not.toContain('bypassPermissions')
+  })
+
+  it('sin launchDefaults (Grok) no se rellenan los «Nuevos agentes» de Claude', () => {
+    const prefs = { model: 'opus', effort: 'high' as const, permissionMode: 'acceptEdits' as const }
+    expect(initialLaunchChoices('claude', prefs)).toEqual(prefs)
+    expect(initialLaunchChoices('grok', prefs)).toEqual({ model: null, effort: null, permissionMode: null })
+  })
+
+  it('el proveedor viaja en la petición salvo en Claude', () => {
+    expect(launchProviderField('claude')).toEqual({})
+    expect(launchProviderField('grok')).toEqual({ provider: 'grok' })
+  })
+})
