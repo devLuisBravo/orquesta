@@ -18,6 +18,7 @@ import {
   machineStatusLine,
   machineSystemText,
   machineVersionsText,
+  machineWarning,
   needsRepair,
   openAgentsCount,
   openAgentsText,
@@ -112,6 +113,22 @@ describe('Tus máquinas', () => {
     expect(machineStatusLine(machine('r', { status: 'auth-failed' }), NOW)).toMatchObject({ dot: 'warn', text: 'Sin acceso' })
     expect(machineStatusLine(machine('r', { status: 'incompatible' }), NOW).text).toBe('Versión distinta')
     expect(machineStatusLine(machine('r', { status: 'mismatch' }), NOW).text).toBe('Otra máquina')
+  })
+
+  it('aviso bajo la fila: el de los estados con aviso y, sin conexión, el de un bloqueo de este equipo', () => {
+    const withMessage = (status: MachineInfo['status'], message: string | null): MachineInfo => {
+      const m = machine('r', { status })
+      return { ...m, remote: m.remote && { ...m.remote, message } }
+    }
+    const warning = (m: MachineInfo): string | null => machineWarning(m, machineStatusLine(m, NOW))
+    expect(warning(withMessage('auth-failed', 'Vuelve a emparejarla.'))).toBe('Vuelve a emparejarla.')
+    expect(warning(withMessage('offline', 'Este equipo bloquea la conexión a Tailscale.'))).toBe(
+      'Este equipo bloquea la conexión a Tailscale.'
+    )
+    expect(warning(withMessage('offline', null))).toBeNull()
+    expect(warning(withMessage('online', 'viejo'))).toBeNull()
+    expect(warning(withMessage('connecting', 'viejo'))).toBeNull()
+    expect(warning(machine(LOCAL))).toBeNull()
   })
 
   it('sistema, tipo y versiones (lo que se sepa)', () => {

@@ -595,7 +595,7 @@ if (isHostLaunch(process.argv)) {
       profile: store,
       stopMachine: () => stopMachine(true),
       remotes: () => remotes,
-      machineAddress: (machineId) => remotes?.get(machineId)?.record.address ?? null
+      machineAddress: (machineId) => remotes?.reachableAddress(machineId) ?? null
     })
     createWindow()
     updates.start()

@@ -17,6 +17,8 @@
 // - Emparejar con este mismo equipo (su propia dirección) no se guarda: se quita en su anfitrión el dispositivo recién
 //   creado y se avisa.
 // - Al salir (`close`): se cierra cada conexión y se guarda lo pendiente (`flush`).
+// - Conexiones y emparejamientos abren el TCP con un mismo `MachineDialer` (`dial.ts`): prueban las otras direcciones
+//   de Tailscale de la máquina (de `tailscale status` del anfitrión local) y recuerdan la que funcionó.
 //
 // No usa Electron.
 
@@ -24,6 +26,8 @@ import { HOST_EVENT, HOST_INVOKE } from '@shared/ipc'
 import { parseMachineIcon, parseMachineIconChoice } from '@shared/machineIcons'
 import type { ClientKind } from '@shared/protocol'
 import type { MachineIconId, MachineInfo, MachinePeer, TailscaleStatus } from '@shared/types'
+import { createMachineDialer } from './dial'
+import type { MachineDialer } from './dial'
 import type { LocalHost } from './localHost'
 import { formatMachineAddress, parseMachineAddress } from './machineAddress'
 import type { MachineAddress } from './machineAddress'
@@ -86,6 +90,8 @@ export interface RemoteMachinesOptions {
   localHost(): Pick<LocalHost, 'dispatch'> | null
   /** Solo tests. */
   pair?: PairFunction
+  /** Solo tests. Por defecto, uno con el `tailscale status` del anfitrión local. */
+  dialer?: MachineDialer
   timings?: Partial<MachineConnectionTimings>
 }
 
@@ -118,11 +124,13 @@ export class RemoteMachines {
   private readonly remotes = new Map<string, RemoteMachine>()
   private readonly disposers: (() => void)[] = []
   private readonly pair: PairFunction
+  private readonly dialer: MachineDialer
   private started = false
   private closed = false
 
   constructor(private readonly options: RemoteMachinesOptions) {
     this.pair = options.pair ?? pairOverTcp
+    this.dialer = options.dialer ?? createMachineDialer({ tailscaleStatus: () => this.tailscaleStatus() })
   }
 
   /** Conecta las guardadas y las pone en la lista. */
@@ -141,11 +149,16 @@ export class RemoteMachines {
 
   /** Equipos de la red de Tailscale de este equipo (vacío si Tailscale no está en marcha). */
   async peers(): Promise<MachinePeer[]> {
-    const host = this.options.localHost()
-    if (!host) return []
-    const result = await host.dispatch(HOST_INVOKE.tailscaleStatus, [])
-    if (!result.ok || result.value.kind !== 'running') return []
-    return machinePeers(result.value.status, this.options.store.list())
+    const status = await this.tailscaleStatus()
+    return status ? machinePeers(status, this.options.store.list()) : []
+  }
+
+  /**
+   * La dirección con la que se llega ahora a una máquina de la lista (la de su conexión, que puede ser su otra IP de
+   * Tailscale); null si no está.
+   */
+  reachableAddress(machineId: string): string | null {
+    return this.remotes.get(machineId)?.reachableAddress ?? null
   }
 
   /**
@@ -160,7 +173,7 @@ export class RemoteMachines {
     if (!code.ok) throw new Error(code.message)
     if (!this.options.store.canStoreTokens()) throw new Error(TOKEN_ENCRYPTION_UNAVAILABLE_MESSAGE)
 
-    const result = await this.pair(parsed.address, code.code, this.device())
+    const result = await this.pair(parsed.address, code.code, this.device(), { dial: this.dialer.dial })
     if (!result.ok) throw new Error(result.message)
     if (result.machineId === this.options.router.localMachineId) {
       await this.forgetSelf(result.deviceId)
@@ -194,7 +207,7 @@ export class RemoteMachines {
     const address = parseMachineAddress(formatMachineAddress(record.address, record.port))
     if (!address.ok) throw new Error(address.error)
 
-    const result = await this.pair(address.address, code.code, this.device())
+    const result = await this.pair(address.address, code.code, this.device(), { dial: this.dialer.dial })
     if (!result.ok) throw new Error(result.message)
     if (result.machineId !== machineId) throw new Error(REMOTE_MISMATCH_MESSAGE)
     this.ensureOpen()
@@ -270,6 +283,14 @@ export class RemoteMachines {
     return { deviceId: this.options.deviceId(), deviceName: this.options.deviceName(), kind: this.options.client.kind }
   }
 
+  /** `tailscale status` de este equipo (por su anfitrión); null si no está en marcha o no se puede saber. */
+  private async tailscaleStatus(): Promise<TailscaleStatus | null> {
+    const host = this.options.localHost()
+    if (!host) return null
+    const result = await host.dispatch(HOST_INVOKE.tailscaleStatus, [])
+    return result.ok && result.value.kind === 'running' ? result.value.status : null
+  }
+
   private require(machineId: string): RemoteMachine {
     if (machineId === this.options.router.localMachineId) throw new Error(LOCAL_MACHINE_ACTION_MESSAGE)
     const remote = this.remotes.get(machineId)
@@ -289,12 +310,17 @@ export class RemoteMachines {
       store: this.options.store,
       machineId,
       client: this.options.client,
+      dial: this.dialer.dial,
       ...(this.options.timings ? { timings: this.options.timings } : {})
     })
     remote.onStatusChange((status) => {
       if (status !== 'online') return
       void this.adoptName(remote)
       void this.adoptHostIcon(remote, parseMachineIcon(remote.connection.welcome?.machineIcon))
+    })
+    // Su aviso cambió sin cambiar el estado (p. ej., ya no la bloquea este equipo): la lista nueva a la ventana.
+    remote.onInfoChange(() => {
+      if (this.remotes.get(machineId) === remote) this.options.router.refresh()
     })
     remote.connection.onEvent((channel, payload) => {
       if (channel !== HOST_EVENT.machineIconChanged) return

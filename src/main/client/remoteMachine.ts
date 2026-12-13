@@ -16,11 +16,16 @@
 //   minuto conectada y al caerse (`markSeen`: en disco como mucho una vez por minuto; `flush()` del store al salir).
 // - Para el estado, `status`/`onStatusChange` de aquí, no los de `connection` (que no sabe de `mismatch` ni de
 //   `disconnected`). `connection` sirve para `invoke`, `send`, `subscribe`, `onEvent` y `onBuffer`.
+// - El TCP se abre con `dial` (`dial.ts`: las otras direcciones de Tailscale de la máquina y la que funcionó la última
+//   vez). Si el último intento no conectó porque este equipo lo bloquea (VPN como Cloudflare WARP), `offline` lleva
+//   ese aviso en `message` (y `onInfoChange` avisa si cambia sin cambiar el estado). La dirección guardada no cambia.
 //
 // No usa Electron.
 
 import type { ClientKind } from '@shared/protocol'
 import type { MachineLinkStatus } from '@shared/types'
+import { dialBlockedMessage, directDial } from './dial'
+import type { DialResult, TcpDial } from './dial'
 import { MachineConnection } from './machineConnection'
 import type { MachineConnectionTimings, MachineStatus, TcpEndpoint, WelcomeInfo } from './machineConnection'
 import { formatMachineAddress } from './machineAddress'
@@ -61,6 +66,8 @@ export interface RemoteMachineOptions {
   machineId: string
   client: { kind: ClientKind; version: string }
   timings?: Partial<MachineConnectionTimings>
+  /** Cómo se abre el TCP (`MachineDialer.dial`, con alternativas y memoria). Por defecto, la dirección tal cual. */
+  dial?: TcpDial
   /** Solo tests. */
   seenRefreshMs?: number
   now?: () => number
@@ -75,12 +82,18 @@ export class RemoteMachine {
   private state: RemoteMachineStatus
   private stopReason: StopReason | null = null
   private tokenProblem: string | null = null
+  /** Aviso del último intento si no conectó porque este equipo lo bloquea; null si no. */
+  private blockedProblem: string | null = null
+  /** La dirección por la que conectó la última vez (la guardada o una alternativa). */
+  private connectedHost: string | null = null
   private lastRecord: MachineRecord
   private seenTimer: NodeJS.Timeout | null = null
   private closed = false
   private readonly listeners = new Set<(status: RemoteMachineStatus) => void>()
+  private readonly infoListeners = new Set<() => void>()
   private readonly disposeStatus: () => void
   private readonly store: RemoteMachineStore
+  private readonly dialTcp: TcpDial
   private readonly now: () => number
   private readonly seenRefreshMs: number
 
@@ -90,6 +103,7 @@ export class RemoteMachine {
     if (!record) throw new Error(MACHINE_NOT_FOUND_MESSAGE)
     this.machineId = options.machineId
     this.store = options.store
+    this.dialTcp = options.dial ?? directDial
     this.now = options.now ?? Date.now
     this.seenRefreshMs = options.seenRefreshMs ?? REMOTE_SEEN_REFRESH_MS
     this.lastRecord = record
@@ -98,7 +112,8 @@ export class RemoteMachine {
       token: () => this.token(),
       client: options.client,
       timings: { ...DEFAULT_REMOTE_MACHINE_TIMINGS, ...options.timings },
-      acceptWelcome: (welcome) => this.checkWelcome(welcome)
+      acceptWelcome: (welcome) => this.checkWelcome(welcome),
+      dial: (target, signal) => this.dial(target, signal)
     })
     this.disposeStatus = this.connection.onStatus((status) => this.onConnectionStatus(status))
     if (record.disconnectedAt !== null) {
@@ -114,7 +129,10 @@ export class RemoteMachine {
     return this.state
   }
 
-  /** Texto para la interfaz cuando hace falta hacer algo (`auth-failed`, `incompatible`, `mismatch`); si no, null. */
+  /**
+   * Texto para la interfaz cuando hace falta hacer algo (`auth-failed`, `incompatible`, `mismatch`, u `offline` porque
+   * este equipo bloquea la conexión); si no, null.
+   */
   get message(): string | null {
     switch (this.state) {
       case 'auth-failed':
@@ -123,9 +141,19 @@ export class RemoteMachine {
         return remoteIncompatibleMessage(this.record.name)
       case 'mismatch':
         return REMOTE_MISMATCH_MESSAGE
+      case 'offline':
+        return this.blockedProblem
       default:
         return null
     }
+  }
+
+  /**
+   * La dirección con la que se llega ahora a esta máquina (sin puerto): mientras está conectada, por la que conectó
+   * (puede ser su otra IP de Tailscale); si no, la guardada.
+   */
+  get reachableAddress(): string {
+    return this.state === 'online' && this.connectedHost ? this.connectedHost : this.record.address
   }
 
   /** ms desde 1970: ahora si está conectada; si no, la última vez que lo estuvo (null si nunca). */
@@ -146,6 +174,14 @@ export class RemoteMachine {
     this.listeners.add(listener)
     return () => {
       this.listeners.delete(listener)
+    }
+  }
+
+  /** Avisa si cambia `message` sin cambiar el estado (p. ej., ya no es un bloqueo de este equipo). Devuelve la baja. */
+  onInfoChange(listener: () => void): () => void {
+    this.infoListeners.add(listener)
+    return () => {
+      this.infoListeners.delete(listener)
     }
   }
 
@@ -187,6 +223,7 @@ export class RemoteMachine {
     this.setStatus('disconnected')
     this.closed = true
     this.listeners.clear()
+    this.infoListeners.clear()
     this.disposeStatus()
     await this.connection.close()
   }
@@ -202,6 +239,20 @@ export class RemoteMachine {
     }
     this.lastRecord = record
     return { host: record.address, port: record.port }
+  }
+
+  /** Abre el TCP y apunta por dónde conectó o si lo bloquea este equipo. */
+  private async dial(target: TcpEndpoint, signal: AbortSignal): Promise<DialResult> {
+    const result = await this.dialTcp(target, signal)
+    if (result.ok) this.connectedHost = result.host
+    const blocked = dialBlockedMessage(result)
+    if (blocked !== this.blockedProblem) {
+      this.blockedProblem = blocked
+      if (blocked) console.warn(`[machine] ${this.describe()}: ${blocked}`)
+      // Sigue `offline` (un reintento no pasa por `connecting` para la interfaz): el aviso nuevo, a la lista.
+      if (this.state === 'offline' && !this.closed) this.notifyInfo()
+    }
+    return result
   }
 
   /** El token guardado. Si no se puede leer, no tiene sentido reintentar: `auth-failed` hasta volver a emparejar. */
@@ -286,6 +337,16 @@ export class RemoteMachine {
     for (const listener of [...this.listeners]) {
       try {
         listener(status)
+      } catch (error) {
+        console.error('[machine] Error en un oyente:', error)
+      }
+    }
+  }
+
+  private notifyInfo(): void {
+    for (const listener of [...this.infoListeners]) {
+      try {
+        listener()
       } catch (error) {
         console.error('[machine] Error en un oyente:', error)
       }

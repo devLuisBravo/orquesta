@@ -73,7 +73,10 @@ export interface ClientIpcDeps {
   autostart: Pick<AutostartController, 'info' | 'set'>
   /** Las otras máquinas (`client/remoteMachines.ts`); null si no se pudo abrir `machines.json`. */
   remotes(): RemoteMachinesApi | null
-  /** Dirección por Tailscale de otra máquina (sin puerto), para abrir sus servidores; null si no se sabe. */
+  /**
+   * Dirección por Tailscale de otra máquina (sin puerto), para abrir sus servidores: la de su conexión (puede ser su
+   * otra IP de Tailscale, si la guardada la bloquea este equipo); null si no se sabe.
+   */
   machineAddress?(machineId: string): string | null
 }
 

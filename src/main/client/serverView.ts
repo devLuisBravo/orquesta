@@ -4,9 +4,11 @@
 // abrir lo decide el visor:
 // - En su máquina, esa URL tal cual.
 // - En otra, `http://<dirección>:<puerto>` con la dirección con la que este visor llega a ella por Tailscale (su
-//   nombre de MagicDNS o su IP, la de `machines.json`). Antes se comprueba que responde desde aquí: muchos servidores
-//   de desarrollo (Vite, Next, Angular…) solo escuchan en el localhost de su máquina y desde fuera no se ven. Si no
-//   responde, no se abre nada y la interfaz explica cómo arrancarlo para que escuche fuera (`--host 0.0.0.0`).
+//   nombre de MagicDNS o su IP, la de `machines.json`, o la otra IP de Tailscale por la que conectó si la guardada la
+//   bloquea este equipo: `RemoteMachine.reachableAddress`). Antes se comprueba que responde desde aquí: muchos
+//   servidores de desarrollo (Vite, Next, Angular…) solo escuchan en el localhost de su máquina y desde fuera no se
+//   ven. Si no responde, no se abre nada y la interfaz explica cómo arrancarlo para que escuche fuera
+//   (`--host 0.0.0.0`).
 //   Un túnel por la conexión del anfitrión queda para más adelante.
 //
 // No usa Electron.

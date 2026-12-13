@@ -10,6 +10,7 @@ import {
   machineStatusLine,
   machineSummaryText,
   machineSystemText,
+  machineWarning,
   needsRepair,
   openAgentsCount,
   openAgentsText,
@@ -80,7 +81,7 @@ function MachineRow({
   const live = machine.isLocal || machine.status === 'online'
   const hidden = machine.remote?.hiddenSpaces ?? []
   const about = [machineSystemText(machine), wizardVersionsText(machine)].filter(Boolean).join('\n')
-  const warnMessage = status.dot === 'warn' ? (machine.remote?.message ?? null) : null
+  const warnMessage = machineWarning(machine, status)
   // El estado va en el tooltip del icono (y, sin conexión, que lo que se ve es la última foto).
   const statusTip = machineStatusText(machine, now)
   const dim = down ? 'opacity-50' : ''

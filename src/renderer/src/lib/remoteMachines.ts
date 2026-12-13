@@ -45,6 +45,15 @@ export function machineStatusLine(machine: MachineInfo, now: number): MachineSta
   }
 }
 
+/**
+ * El aviso bajo la fila de una remota: qué hacer cuando no se conecta sola (sin acceso, versión distinta, otra
+ * máquina) o, sin conexión, si es porque este equipo bloquea la conexión. null si nada.
+ */
+export function machineWarning(machine: MachineInfo, line: MachineStatusLine): string | null {
+  if (line.dot !== 'warn' && machine.status !== 'offline') return null
+  return machine.remote?.message ?? null
+}
+
 /** «Windows 11 · Portátil»: sistema y tipo, lo que se sepa. */
 export function machineSystemText(machine: Pick<MachineInfo, 'platform' | 'kind'>): string {
   const parts: string[] = []

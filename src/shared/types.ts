@@ -551,7 +551,10 @@ export interface RemoteMachineInfo {
   icon: MachineIconId | null
   /** La desconectó el usuario (epoch ms); null si no. */
   disconnectedAt: number | null
-  /** Qué hacer cuando no se conecta sola (`auth-failed`, `incompatible`, `mismatch`); null si nada. */
+  /**
+   * Qué hacer cuando no se conecta sola (`auth-failed`, `incompatible`, `mismatch`, u `offline` porque este equipo
+   * bloquea la conexión: VPN como Cloudflare WARP); null si nada.
+   */
   message: string | null
 }
 

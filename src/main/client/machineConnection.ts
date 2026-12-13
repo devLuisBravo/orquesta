@@ -12,6 +12,8 @@
 // - Sin noticias del anfitrión (manda `ping` cada 15 s) durante `idleTimeoutMs`, da la conexión por muerta.
 // - `disconnect()` corta sin cerrar para siempre (queda `idle` hasta `reconnectNow`), y `acceptWelcome` puede
 //   rechazar un `welcome` (otra máquina en esa dirección) antes de quedar `online`: igual, `idle` y sin mandar nada.
+// - Un endpoint TCP se abre con `dial` (`dial.ts`: con las direcciones alternativas de Tailscale, si quien la crea se
+//   las da) y el saludo va por el socket que gane.
 //
 // No usa Electron.
 
@@ -39,6 +41,8 @@ import type {
 } from '@shared/protocol'
 import type { AgentDataEvent } from '@shared/types'
 import { CLIENT_FRAME_MAX_BYTES, encodeFrame, FrameDecoder, HOST_FRAME_MAX_BYTES } from '../net/framing'
+import { directDial } from './dial'
+import type { DialResult, TcpDial } from './dial'
 
 export type MachineStatus = 'idle' | 'connecting' | 'online' | 'offline' | 'auth-failed' | 'incompatible' | 'closed'
 
@@ -80,6 +84,11 @@ export interface MachineConnectionOptions {
    * se corta sin mandar nada más, queda `idle` sin reintentar y `ready()` falla; `reconnectNow()` vuelve a probar.
    */
   acceptWelcome?(welcome: WelcomeInfo): boolean
+  /**
+   * Cómo se abre un endpoint TCP (p. ej., probando las otras direcciones de Tailscale de esa máquina). Por defecto,
+   * la dirección tal cual. Se aborta con el tope del saludo o al cortar.
+   */
+  dial?: TcpDial
 }
 
 export const OFFLINE_MESSAGE = 'Sin conexión con el anfitrión.'
@@ -113,6 +122,8 @@ export class MachineConnection {
   private readonly timings: MachineConnectionTimings
   private state: MachineStatus = 'idle'
   private socket: Socket | null = null
+  /** El marcado TCP en curso (antes de tener socket): se aborta al cortar. */
+  private dialing: AbortController | null = null
   private welcomeInfo: WelcomeInfo | null = null
   private failure: { code: FailCode; message: string } | null = null
   private nextId = 1
@@ -273,15 +284,53 @@ export class MachineConnection {
     }
     if (this.state !== 'connecting') return
 
-    const socket = typeof endpoint === 'string' ? connect({ path: endpoint }) : connect({ host: endpoint.host, port: endpoint.port })
+    if (typeof endpoint === 'string') {
+      const socket = connect({ path: endpoint })
+      // Conectar y saludar tienen un tope juntos: sin `welcome` a tiempo, se corta y se reintenta.
+      this.handshakeTimer = setTimeout(() => socket.destroy(), this.timings.handshakeTimeoutMs)
+      this.attach(socket, token, false)
+      return
+    }
+
+    // Por TCP, igual: el tope cuenta desde que se empieza a marcar (y aborta lo que siga marcando).
+    const controller = new AbortController()
+    this.dialing = controller
+    let dialed: Socket | null = null
+    this.handshakeTimer = setTimeout(() => {
+      if (dialed) dialed.destroy()
+      else controller.abort()
+    }, this.timings.handshakeTimeoutMs)
+    let result: DialResult
+    try {
+      result = await (this.options.dial ?? directDial)({ host: endpoint.host, port: endpoint.port }, controller.signal)
+    } catch (error) {
+      console.warn('[machine] No se pudo abrir la conexión:', error instanceof Error ? error.message : error)
+      result = { ok: false, aborted: false, blocked: false, tried: [], failures: [] }
+    }
+    if (this.dialing !== controller) {
+      // Se cortó mientras se marcaba (`drop`): ya está todo hecho, y por aquí no se manda nada.
+      if (result.ok) result.socket.destroy()
+      return
+    }
+    this.dialing = null
+    if (!result.ok || result.socket.destroyed) {
+      if (result.ok) result.socket.destroy()
+      this.lost()
+      return
+    }
+    dialed = result.socket
+    this.attach(result.socket, token, true)
+  }
+
+  /** Atiende un socket (ya conectado o aún conectando) y saluda en cuanto esté conectado. */
+  private attach(socket: Socket, token: string, connected: boolean): void {
     this.socket = socket
     const decoder = new FrameDecoder({ maxBytes: HOST_FRAME_MAX_BYTES })
-    // Conectar y saludar tienen un tope juntos: sin `welcome` a tiempo, se corta y se reintenta.
-    this.handshakeTimer = setTimeout(() => socket.destroy(), this.timings.handshakeTimeoutMs)
-    socket.on('connect', () => {
+    const hello = (): void => {
       if (this.socket !== socket) return
       this.write({ t: 'hello', protocol: PROTOCOL, minProtocol: MIN_PROTOCOL, client: this.options.client, token })
-    })
+    }
+    if (!connected) socket.on('connect', hello)
     socket.on('data', (chunk: Buffer) => {
       if (this.socket !== socket) return
       this.touch()
@@ -300,6 +349,7 @@ export class MachineConnection {
       this.socket = null
       this.lost()
     })
+    if (connected) hello()
   }
 
   /** Se cayó (o no se pudo abrir): falla lo pendiente y, si procede, se reintenta más tarde. */
@@ -439,6 +489,9 @@ export class MachineConnection {
     this.clearTimers()
     this.failPending(message)
     this.rejectReady(new Error(message))
+    const dialing = this.dialing
+    this.dialing = null
+    dialing?.abort()
     const socket = this.socket
     this.socket = null
     if (!socket || socket.destroyed) return Promise.resolve()

@@ -1,11 +1,16 @@
 import { randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { connect as netConnect } from 'node:net'
+import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOST_EVENT, HOST_INVOKE } from '@shared/ipc'
 import type { HostEventChannel, IpcResult } from '@shared/ipc'
 import type { MachineIconId, MachineInfo, MachineLinkStatus, TailscaleStatus } from '@shared/types'
+import { createMachineDialer } from './dial'
+import type { DialConnect, MachineDialer } from './dial'
 import type { MachineStatus, WelcomeInfo } from './machineConnection'
 import { localRoutedMachine, MachineRouter } from './machineRouter'
 import type { RoutedConnection } from './machineRouter'
@@ -111,7 +116,7 @@ afterEach(async () => {
   rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
-function remotes(overrides: { pair?: PairFunction } = {}): RemoteMachines {
+function remotes(overrides: { pair?: PairFunction; dialer?: MachineDialer } = {}): RemoteMachines {
   const machines = new RemoteMachines({
     store,
     router,
@@ -228,6 +233,63 @@ describe('RemoteMachines: emparejar', () => {
     expect(store.list()).toHaveLength(1)
     expect(store.readToken(machineId)).not.toBe(before)
     await until(machineId, 'online')
+  })
+})
+
+describe('RemoteMachines: otras direcciones de Tailscale', () => {
+  // Las de «torre» en `tailscaleStatus()`.
+  const V4 = '100.64.0.2'
+  const V6 = 'fd7a:115c:a1e0::2'
+  const BLOCKED =
+    'Este equipo bloquea la conexión a Tailscale. Suele ser una VPN como Cloudflare WARP; también se ha probado la IPv6.'
+
+  /** Desde este equipo, la IPv4 da `EACCES` (como con Cloudflare WARP) y la IPv6 llega al anfitrión de pruebas. */
+  function warpNet(port: () => number): { connect: DialConnect; state: { v6Works: boolean } } {
+    const state = { v6Works: true }
+    const connect: DialConnect = ({ host }) => {
+      if (host === V6 && state.v6Works) return netConnect({ host: '127.0.0.1', port: port() })
+      const code = host === V4 ? 'EACCES' : 'ECONNREFUSED'
+      const socket = Object.assign(new EventEmitter(), { destroy: () => undefined })
+      queueMicrotask(() => socket.emit('error', Object.assign(new Error(code), { code })))
+      return socket as unknown as Socket
+    }
+    return { connect, state }
+  }
+
+  it('con la IPv4 bloqueada, empareja y conecta por la IPv6: guarda la IPv4 y recuerda la IPv6', async () => {
+    const host = await remoteHost('torre')
+    const net = warpNet(() => host.port)
+    const dialer = createMachineDialer({ tailscaleStatus: async () => tailscaleStatus(), connect: net.connect })
+    const machines = remotes({ dialer })
+    vi.spyOn(console, 'info').mockImplementation(() => undefined)
+
+    const { machineId } = await machines.pairNew(`${V4}:${host.port}`, host.createCode())
+    await until(machineId, 'online')
+    expect(store.get(machineId)).toMatchObject({ address: V4, port: host.port })
+    expect(router.info(machineId)?.remote).toMatchObject({ address: `${V4}:${host.port}`, message: null })
+    expect(dialer.preferred(V4)).toBe(V6)
+    expect(machines.reachableAddress(machineId)).toBe(V6)
+  })
+
+  it('bloqueadas las dos: el error del emparejamiento y el aviso de la lista lo dicen', async () => {
+    const host = await remoteHost('torre')
+    const net = warpNet(() => host.port)
+    const dialer = createMachineDialer({ tailscaleStatus: async () => tailscaleStatus(), connect: net.connect })
+    const machines = remotes({ dialer })
+    vi.spyOn(console, 'info').mockImplementation(() => undefined)
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const { machineId } = await machines.pairNew(`${V4}:${host.port}`, host.createCode())
+    await until(machineId, 'online')
+
+    net.state.v6Works = false
+    await expect(machines.pairNew(`${V4}:${host.port}`, host.createCode())).rejects.toThrow(BLOCKED)
+
+    // Se cae y los reintentos no llegan por ninguna: sigue `offline`, ahora con el aviso (también en la lista enviada).
+    await host.stop()
+    await until(machineId, 'offline')
+    await vi.waitFor(() => expect(router.info(machineId)?.remote?.message).toBe(BLOCKED))
+    expect(lists.at(-1)?.find((m) => m.machineId === machineId)?.remote?.message).toBe(BLOCKED)
+    expect(machines.reachableAddress(machineId)).toBe(V4)
   })
 })
 

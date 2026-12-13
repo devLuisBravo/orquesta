@@ -9,6 +9,8 @@ import { DEVICE_NAME_INPUT_MAX, PROTOCOL } from '@shared/protocol'
 import { auditLogPaths } from '../host/audit'
 import { PAIR_RATE_PER_MINUTE } from '../host/pairing'
 import { encodeFrame, FrameDecoder, HOST_FRAME_MAX_BYTES } from '../net/framing'
+import { directDial } from './dial'
+import type { DialFailure, DialResult, TcpDial } from './dial'
 import { MachineConnection } from './machineConnection'
 import { parseMachineAddress } from './machineAddress'
 import {
@@ -275,5 +277,64 @@ describe('pairOverTcp: lo que puede fallar antes o fuera del anfitrión', () => 
   it('errores de conexión: un nombre que no se resuelve es `not-found`; el resto, `unreachable`', () => {
     for (const code of ['ENOTFOUND', 'EAI_AGAIN', 'EAI_NONAME']) expect(connectErrorCode(code)).toBe('not-found')
     for (const code of ['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'ETIMEDOUT', undefined]) expect(connectErrorCode(code)).toBe('unreachable')
+  })
+})
+
+describe('pairOverTcp con `dial` (otras direcciones de Tailscale)', () => {
+  const V4 = '100.64.0.7'
+  const V6 = 'fd7a:115c:a1e0::7'
+  const failed = (failures: DialFailure[], tried = failures.map((f) => f.host)): Extract<DialResult, { ok: false }> => ({
+    ok: false,
+    aborted: false,
+    blocked: failures.some((f) => f.code === 'EACCES' || f.code === 'EPERM'),
+    tried,
+    failures
+  })
+
+  it('empareja por el socket que da `dial` (aunque sea otra dirección) y devuelve la dirección escrita', async () => {
+    const host = await remoteHost()
+    const asked: string[] = []
+    const dial: TcpDial = async (target, signal) => {
+      asked.push(target.host)
+      // La «IPv6» de la torre es el anfitrión de pruebas.
+      const result = await directDial({ host: '127.0.0.1', port: host.port }, signal)
+      return result.ok ? { ...result, host: V6 } : result
+    }
+    const result = await pairOverTcp(V4, host.createCode(), device(), { dial })
+    expect(result).toMatchObject({ ok: true, machineId: host.machineId, address: { host: V4, port: 47100, kind: 'ipv4' } })
+    expect(asked).toEqual([V4])
+  })
+
+  it('bloqueada por este equipo (también la IPv6): `blocked`, en una o dos frases', async () => {
+    const dial: TcpDial = async () => failed([{ host: V4, code: 'EACCES' }, { host: V6, code: 'ECONNREFUSED' }])
+    expect(failure(await pairOverTcp(V4, 'ABC-123', device(), { dial }))).toEqual({
+      code: 'blocked',
+      message:
+        'Este equipo bloquea la conexión a Tailscale. Suele ser una VPN como Cloudflare WARP; también se ha probado la IPv6.'
+    })
+  })
+
+  it('sin bloqueo: un nombre que no existe es `not-found`; si se probaron sus IPs, `unreachable`', async () => {
+    const notFound: TcpDial = async () => failed([{ host: 'torre.tail1234.ts.net', code: 'ENOTFOUND' }])
+    expect(failure(await pairOverTcp('torre.tail1234.ts.net', 'ABC-123', device(), { dial: notFound })).code).toBe('not-found')
+    const unreachable: TcpDial = async () =>
+      failed([
+        { host: 'torre.tail1234.ts.net', code: 'ENOTFOUND' },
+        { host: V4, code: 'ECONNREFUSED' }
+      ])
+    expect(failure(await pairOverTcp('torre.tail1234.ts.net', 'ABC-123', device(), { dial: unreachable }))).toEqual({
+      code: 'unreachable',
+      message: pairUnreachableMessage('torre.tail1234.ts.net')
+    })
+  })
+
+  it('el tope de conectar aborta `dial`; cancelar también', async () => {
+    const hanging: TcpDial = (_target, signal) =>
+      new Promise((resolve) => signal.addEventListener('abort', () => resolve({ ...failed([]), aborted: true })))
+    expect(failure(await pairOverTcp(V4, 'ABC-123', device(), { dial: hanging, connectTimeoutMs: 50 })).code).toBe('unreachable')
+    const controller = new AbortController()
+    const pending = pairOverTcp(V4, 'ABC-123', device(), { dial: hanging, signal: controller.signal })
+    setTimeout(() => controller.abort(), 20)
+    expect(failure(await pending).code).toBe('cancelled')
   })
 })

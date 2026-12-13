@@ -8,16 +8,20 @@
 //   caducado o anulado (a propósito: no se puede saber cuál), así que aquí hay un solo mensaje para todos.
 // - Tiempos: 10 s para conectar (Tailscale puede tardar en abrir el camino) y 15 s para la respuesta (el anfitrión
 //   pregunta a Tailscale quién es este equipo y guarda el dispositivo antes de contestar).
+// - El TCP se abre con `dial` (`dial.ts`: con las otras direcciones de Tailscale de esa máquina, si quien llama se lo
+//   da). Si no conecta por ninguna y alguna la bloqueó este equipo (VPN como Cloudflare WARP), el error lo dice.
+//   La dirección del resultado es siempre la escrita, aunque haya conectado por otra.
 // - El token solo va en el resultado: nunca a logs ni a errores.
 //
 // No usa Electron.
 
-import { connect } from 'node:net'
 import type { Socket } from 'node:net'
 import { DEVICE_ID_PATTERN, DEVICE_NAME_INPUT_MAX, MIN_PROTOCOL, PROTOCOL } from '@shared/protocol'
 import type { ClientKind, PairMessage } from '@shared/protocol'
 import { normalizePairCode, PAIR_CODE_ALPHABET, PAIR_CODE_LENGTH } from '../host/pairing'
 import { CLIENT_FRAME_MAX_BYTES, encodeFrame, FrameDecoder } from '../net/framing'
+import { dialBlockedMessage, directDial } from './dial'
+import type { DialResult, TcpDial } from './dial'
 import { parseMachineAddress } from './machineAddress'
 import type { MachineAddress } from './machineAddress'
 
@@ -42,6 +46,8 @@ export type PairErrorCode =
   | 'rate'
   /** No se pudo conectar (nadie escucha, sin ruta, no contesta al conectar). */
   | 'unreachable'
+  /** No se pudo conectar porque este equipo lo bloquea (`EACCES`/`EPERM`: VPN como Cloudflare WARP, cortafuegos). */
+  | 'blocked'
   /** El nombre no se resuelve. */
   | 'not-found'
   /** Conectó, pero no respondió a tiempo. */
@@ -90,6 +96,8 @@ export interface PairOverTcpOptions {
   responseTimeoutMs?: number
   /** Para cancelar (cerrar el asistente): el resultado es `cancelled`. */
   signal?: AbortSignal
+  /** Cómo se abre el TCP (`MachineDialer.dial`, con alternativas y memoria). Por defecto, la dirección tal cual. */
+  dial?: TcpDial
 }
 
 export const PAIR_CODE_LENGTH_MESSAGE = `El código tiene ${PAIR_CODE_LENGTH} caracteres.`
@@ -208,41 +216,73 @@ export async function pairOverTcp(
   return exchange(target, message, options)
 }
 
-function exchange(target: MachineAddress, request: PairMessage, options: PairOverTcpOptions): Promise<PairOverTcpResult> {
+async function exchange(
+  target: MachineAddress,
+  request: PairMessage,
+  options: PairOverTcpOptions
+): Promise<PairOverTcpResult> {
   const connectTimeoutMs = options.connectTimeoutMs ?? PAIR_CONNECT_TIMEOUT_MS
+  // Conectar (por la dirección que sea) tiene su tope; cancelar también corta lo que siga marcando.
+  const controller = new AbortController()
+  const stop = (): void => controller.abort()
+  options.signal?.addEventListener('abort', stop, { once: true })
+  const timer = setTimeout(stop, connectTimeoutMs)
+  let dialed: DialResult
+  try {
+    dialed = await (options.dial ?? directDial)({ host: target.host, port: target.port }, controller.signal)
+  } catch {
+    dialed = { ok: false, aborted: false, blocked: false, tried: [], failures: [] }
+  } finally {
+    clearTimeout(timer)
+    options.signal?.removeEventListener('abort', stop)
+  }
+  if (options.signal?.aborted) {
+    if (dialed.ok) dialed.socket.destroy()
+    return { ok: false, code: 'cancelled', message: PAIR_CANCELLED_MESSAGE }
+  }
+  if (!dialed.ok) return connectFailure(dialed, target)
+  return talk(dialed.socket, target, request, options)
+}
+
+/** No conectó por ninguna dirección: bloqueado por este equipo, nombre que no existe o no se llega. */
+function connectFailure(result: Extract<DialResult, { ok: false }>, target: MachineAddress): PairFailure {
+  const blocked = dialBlockedMessage(result)
+  if (blocked) return { ok: false, code: 'blocked', message: blocked }
+  const notFound =
+    !result.aborted &&
+    result.failures.length > 0 &&
+    result.failures.every((f) => connectErrorCode(f.code ?? undefined) === 'not-found')
+  if (notFound) return { ok: false, code: 'not-found', message: pairNotFoundMessage(target.host) }
+  return { ok: false, code: 'unreachable', message: pairUnreachableMessage(target.display) }
+}
+
+/** Ya conectado: manda `pair` y espera `paired` o `fail`. */
+function talk(
+  socket: Socket,
+  target: MachineAddress,
+  request: PairMessage,
+  options: PairOverTcpOptions
+): Promise<PairOverTcpResult> {
   const responseTimeoutMs = options.responseTimeoutMs ?? PAIR_RESPONSE_TIMEOUT_MS
   const where = target.display
 
   return new Promise<PairOverTcpResult>((resolve) => {
     let settled = false
-    let connected = false
-    let timer: NodeJS.Timeout | null = null
-    const socket: Socket = connect({ host: target.host, port: target.port })
     const decoder = new FrameDecoder({ maxBytes: PAIR_RESPONSE_MAX_BYTES })
 
     const finish = (result: PairOverTcpResult): void => {
       if (settled) return
       settled = true
-      if (timer) clearTimeout(timer)
+      clearTimeout(timer)
       options.signal?.removeEventListener('abort', onAbort)
       socket.destroy()
       resolve(result)
     }
     const failure = (code: PairErrorCode, message: string): void => finish({ ok: false, code, message })
     const onAbort = (): void => failure('cancelled', PAIR_CANCELLED_MESSAGE)
+    const timer = setTimeout(() => failure('timeout', pairTimeoutMessage(where)), responseTimeoutMs)
     options.signal?.addEventListener('abort', onAbort, { once: true })
 
-    timer = setTimeout(() => failure('unreachable', pairUnreachableMessage(where)), connectTimeoutMs)
-    socket.once('connect', () => {
-      connected = true
-      if (timer) clearTimeout(timer)
-      timer = setTimeout(() => failure('timeout', pairTimeoutMessage(where)), responseTimeoutMs)
-      try {
-        socket.write(encodeFrame(request, { maxBytes: CLIENT_FRAME_MAX_BYTES }))
-      } catch {
-        failure('rejected', pairRejectedMessage(where, 'no se pudo mandar la petición.'))
-      }
-    })
     socket.on('data', (chunk: Buffer) => {
       try {
         decoder.push(chunk, (raw) => {
@@ -253,15 +293,17 @@ function exchange(target: MachineAddress, request: PairMessage, options: PairOve
         failure('not-orquesta', pairNotOrquestaMessage(where))
       }
     })
-    socket.on('error', (error: NodeJS.ErrnoException) => {
-      if (connected) failure('closed', pairClosedMessage(where))
-      else if (connectErrorCode(error.code) === 'not-found') failure('not-found', pairNotFoundMessage(target.host))
-      else failure('unreachable', pairUnreachableMessage(where))
-    })
-    socket.on('close', () => {
-      if (connected) failure('closed', pairClosedMessage(where))
-      else failure('unreachable', pairUnreachableMessage(where))
-    })
+    socket.on('error', () => failure('closed', pairClosedMessage(where)))
+    socket.on('close', () => failure('closed', pairClosedMessage(where)))
+    if (socket.destroyed) {
+      failure('closed', pairClosedMessage(where))
+      return
+    }
+    try {
+      socket.write(encodeFrame(request, { maxBytes: CLIENT_FRAME_MAX_BYTES }))
+    } catch {
+      failure('rejected', pairRejectedMessage(where, 'no se pudo mandar la petición.'))
+    }
   })
 }
 
