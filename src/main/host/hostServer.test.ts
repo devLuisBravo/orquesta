@@ -106,9 +106,12 @@ describe('hostServer: saludo', () => {
       hostVersion: '9.9.9',
       buildId: DEV_BUILD_ID,
       claudeVersion: FAKE_CLAUDE_VERSION,
+      // Sin rutas: solo id y versión.
+      providers: [{ id: 'claude', version: FAKE_CLAUDE_VERSION }],
       scope: 'local',
       caps: [CAP_CONFIG_LEVELS]
     })
+    expect(welcome.providers?.[0]).not.toHaveProperty('path')
     expect(welcome.now).toBeGreaterThanOrEqual(before - 1000)
     expect(server.server.viewerCount).toBe(1)
     c.socket.destroy()

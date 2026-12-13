@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DisabledHook } from '@shared/config'
+import { agentProvider } from '@shared/providers'
 import type { AccountRecord, AgentRecord, DevServerConfig, RateLimits, Space } from '@shared/types'
 import { DEFAULT_AGENT_DEFAULTS, DEFAULT_CLIENT_PREFS, DEFAULT_HOST_SETTINGS } from '@shared/types'
 import {
@@ -178,6 +179,29 @@ describe('AppStore: proyectos externos de un space', () => {
     const b = new AppStore(dir)
     await b.load()
     expect(b.getSpacesState().spaces[0]?.extraProjects).toEqual(['D:\\otros\\web'])
+  })
+})
+
+describe('AppStore: proveedor de los agentes', () => {
+  it('un agente guardado sin provider se carga entero y es de Claude', async () => {
+    const old = { version: 1, spaces: [space], activeSpaceId: space.id, agents: [agent('aaaaaaaa-2222-4333-8444-555555555555', 'closed')] }
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(old), 'utf8')
+    const s = new AppStore(dir)
+    await s.load()
+    const [loaded] = s.getAgents()
+    expect(loaded).toEqual(agent('aaaaaaaa-2222-4333-8444-555555555555', 'closed'))
+    expect(loaded && agentProvider(loaded)).toBe('claude')
+    expect((await fs.readdir(dir)).some((f) => f.includes('.corrupt-'))).toBe(false)
+  })
+
+  it('provider: ida y vuelta', async () => {
+    const a = new AppStore(dir)
+    await a.load()
+    a.upsertAgent({ ...agent('aaaaaaaa-2222-4333-8444-555555555555', 'closed'), provider: 'claude' })
+    await a.flush()
+    const b = new AppStore(dir)
+    await b.load()
+    expect(b.getAgents()[0]?.provider).toBe('claude')
   })
 })
 

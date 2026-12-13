@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NO_ACCOUNT_WITH_SESSION_MESSAGE } from '@shared/accounts'
 import type { AccountsState, AgentRecord, ClaudeAuthStatus, SetupTaskInfo, Space } from '@shared/types'
 import type { Env } from '../env/shellEnv'
+import { buildSpawnCommand } from '../agents/buildArgs'
+import { LOGIN_ARGS } from '../procs/setupTasks'
 import type { SetupRunOptions } from '../procs/setupTasks'
 import { createClaudeAdapter } from '../providers/claude/claudeAdapter'
 import { createProviderRegistry } from '../providers/registry'
@@ -145,6 +147,20 @@ describe('AccountService: alta, nombre y baja', () => {
     // El estado nunca lleva rutas.
     expect(JSON.stringify(t.emitted.at(-1))).not.toContain(userData.replace(/\\/g, '\\\\'))
     expect(t.emitted.at(-1)?.accounts.map((a) => a.name)).toEqual(['Principal', 'Trabajo'])
+  })
+
+  it('crear e iniciar sesión pasan por el adaptador del proveedor (por defecto, Claude)', async () => {
+    const asked: string[] = []
+    const getCliPath = async (provider: string) => {
+      asked.push(provider)
+      return '/bin/claude'
+    }
+    const t = await setup({ overrides: { getCliPath } })
+    await t.service.create('Trabajo', 80, 24, 'claude')
+    expect(t.store.getAccount(IDS[0] as string)?.provider).toBe('claude')
+    expect(asked).toEqual(['claude', 'claude']) // al crear y al lanzar su inicio de sesión
+    // El comando del inicio de sesión es el de siempre: `claude auth login --claudeai`.
+    expect(t.runs[0]?.options.command).toEqual(buildSpawnCommand('/bin/claude', LOGIN_ARGS, process.platform))
   })
 
   it('crear: sin claude, o en macOS con un claude antiguo, no se crea nada', async () => {

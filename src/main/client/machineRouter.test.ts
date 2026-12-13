@@ -10,6 +10,7 @@ import {
   linkStatusOf,
   localRoutedMachine,
   MachineRouter,
+  requestedProvider,
   UNKNOWN_MACHINE_MESSAGE
 } from './machineRouter'
 import type { RemoteMachineLike, RoutedConnection, RoutedMachine } from './machineRouter'
@@ -172,6 +173,28 @@ describe('MachineRouter', () => {
     router.send(REMOTE, HOST_SEND.agentWrite, ['a', 'hola'])
     expect(remote.sent).toEqual([{ channel: HOST_SEND.agentWrite, args: ['a', 'hola'] }])
     expect(local.sent).toEqual([])
+  })
+
+  it('lanzar: sin provider o con Claude va siempre; un proveedor desconocido no sale', async () => {
+    const { router } = setup()
+    const remote = new FakeConnection(REMOTE) // anfitrión antiguo: su `welcome` no trae `providers`
+    router.add(fromRemoteMachine(fakeRemote(remote)))
+    const request = { projectPath: 'C:\\dev\\a', title: 'A', kind: 'claude', worktree: false }
+    expect((await router.invoke(REMOTE, HOST_INVOKE.agentLaunch, [request])).ok).toBe(true)
+    expect((await router.invoke(REMOTE, HOST_INVOKE.agentLaunch, [{ ...request, provider: 'claude' }])).ok).toBe(true)
+    expect(await router.invoke(REMOTE, HOST_INVOKE.agentLaunch, [{ ...request, provider: 'grok' }])).toEqual({
+      ok: false,
+      error: 'Proveedor no válido.'
+    })
+    expect(remote.invoked.filter((c) => c.channel === HOST_INVOKE.agentLaunch)).toHaveLength(2)
+  })
+
+  it('requestedProvider: sin provider, Claude; uno que esta versión no conoce, null', () => {
+    expect(requestedProvider({})).toBe('claude')
+    expect(requestedProvider(undefined)).toBe('claude')
+    expect(requestedProvider({ provider: 'claude' })).toBe('claude')
+    expect(requestedProvider({ provider: 'grok' })).toBeNull()
+    expect(requestedProvider({ provider: 7 })).toBeNull()
   })
 
   it('máquina desconocida o canal que no es del anfitrión: error, sin llamar a nadie', async () => {

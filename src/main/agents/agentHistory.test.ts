@@ -168,6 +168,21 @@ describe('AgentHistory', () => {
     expect(() => history.forget(NEW_ID)).toThrow('archívalo')
   })
 
+  it('reanudar: la CLI es la del proveedor del registro (sin provider, Claude); sin ella, error', async () => {
+    const asked: string[] = []
+    const { history, ptys } = setup({
+      getCliPath: async (provider) => {
+        asked.push(provider)
+        return '/bin/claude'
+      }
+    })
+    await history.resume(ARCHIVED, 100, 30)
+    expect(asked).toEqual(['claude'])
+    expect(ptys[0]?.options.file).toBe('/bin/claude')
+    const missing = setup({ getCliPath: async () => null })
+    await expect(missing.history.resume(SLEEPY, 100, 30)).rejects.toThrow('No se encontró el ejecutable de claude')
+  })
+
   it('reanudar uno archivado: lo desarchiva, entra en la sesión y sale del historial', async () => {
     const { history, ptys, records } = setup()
     const info = await history.resume(ARCHIVED, 100, 30)
