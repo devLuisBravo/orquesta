@@ -5,6 +5,7 @@ import { promises as fs } from 'node:fs'
 import { basename, dirname, isAbsolute } from 'node:path'
 import { isGithubSetupTask } from '@shared/github'
 import { HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
+import { agentProvider } from '@shared/providers'
 import { slugify, uniqueSlug } from '@shared/slug'
 import type {
   ClaudeAuthStatus,
@@ -34,6 +35,7 @@ import type { ConfigLevels } from '../config/levels'
 import type { Env } from '../env/shellEnv'
 import type { ProcRunner } from '../procs/procRunner'
 import type { SetupManager } from '../procs/setupTasks'
+import { cliPathOf } from '../providers/registry'
 import type { ServerManager } from '../servers/serverManager'
 import { createProjectFolder, findParentRepo, gitInit, PendingInitStore } from '../spaces/projects'
 import { findRegisteredRepo, findRegisteredRepoSpace, isGitRepo, isScanLocation, samePath, scanRepos } from '../spaces/scanRepos'
@@ -278,8 +280,9 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
 
     [HOST_INVOKE.agentLaunch]: async (request) => {
       const { repo, spaceId } = await requireRepoSpace(store, request.projectPath)
-      const hostInfo = await deps.getHostInfo()
-      if (!hostInfo.claudePath) {
+      // CLI del proveedor pedido (sin `provider`, Claude). Un visor solo lo pide si este anfitrión lo anuncia.
+      const cliPath = cliPathOf(await deps.getHostInfo(), agentProvider(request))
+      if (!cliPath) {
         throw new Error('No se encontró el ejecutable de claude. Instala Claude Code y reinicia Orquesta.')
       }
       // Cuenta en cascada (elegida > repo > space > global, solo con sesión) y su entorno (`CLAUDE_CONFIG_DIR`).
@@ -318,7 +321,8 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
       }
 
       const info = manager.launch({
-        claudePath: hostInfo.claudePath,
+        cliPath,
+        ...(request.provider ? { provider: request.provider } : {}),
         env,
         accountId,
         projectPath: repo,

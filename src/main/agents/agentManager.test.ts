@@ -90,7 +90,7 @@ function setup(overrides: Partial<AgentManagerDeps> = {}) {
 }
 
 const PLAN: AgentLaunchPlan = {
-  claudePath: 'C:\\x\\claude.exe',
+  cliPath: 'C:\\x\\claude.exe',
   env: { Path: 'C:\\x', ELECTRON_RUN_AS_NODE: '1', CLAUDECODE: '1', ComSpec: 'C:\\Windows\\cmd.exe' },
   projectPath: 'C:\\dev\\a',
   title: 'Revisión "UI" home',
@@ -736,7 +736,7 @@ describe('AgentManager: reanudar y cierre de la app (Fase 5)', () => {
     archivedAt: '2026-11-02T10:00:00.000Z',
     endedWithApp: true
   }
-  const RESUME = { claudePath: 'C:\\x\\claude.exe', env: { Path: 'C:\\x', CLAUDECODE: '1' }, session: SESSION }
+  const RESUME = { cliPath: 'C:\\x\\claude.exe', env: { Path: 'C:\\x', CLAUDECODE: '1' }, session: SESSION }
 
   it('lanzar y reanudar desactivan la vista de agentes (segundo plano), aunque el entorno diga 0', () => {
     const { manager, ptys } = setup()
@@ -1016,7 +1016,7 @@ describe('AgentManager: modo orquestador', () => {
     const info = manager.launch(PLAN)
     ;(ptys[0] as FakePty).exit(0)
     setDefaults({ ...DEFAULTS, maxConcurrentSubagents: 5, orchestrate: false })
-    manager.resume(info.record, { claudePath: '/x/claude', env: { PATH: '/x' }, worktreeExists: false })
+    manager.resume(info.record, { cliPath: '/x/claude', env: { PATH: '/x' }, worktreeExists: false })
     const pty = ptys[1] as FakePty
     expect(argsOf(pty)).toContain('--resume')
     expect(argsOf(pty).slice(-2)).toEqual(['--append-system-prompt-file', FILE])
@@ -1040,12 +1040,12 @@ describe('AgentManager: modo orquestador', () => {
       createdAt: '2026-11-01T10:00:00.000Z',
       lastStatus: 'closed'
     }
-    manager.resume({ ...base, orchestrate: true }, { claudePath: '/x/claude', env: {}, worktreeExists: false })
+    manager.resume({ ...base, orchestrate: true }, { cliPath: '/x/claude', env: {}, worktreeExists: false })
     let pty = ptys[0] as FakePty
     expect(argsOf(pty)).not.toContain('--append-system-prompt-file')
     expect(pty.options.env['CLAUDE_CODE_SUBAGENT_MODEL']).toBe('sonnet')
     pty.exit(0)
-    manager.resume({ ...base, id: 'abababab-2222-4333-8444-555555555555', kind: 'claude' }, { claudePath: '/x/claude', env: {}, worktreeExists: false })
+    manager.resume({ ...base, id: 'abababab-2222-4333-8444-555555555555', kind: 'claude' }, { cliPath: '/x/claude', env: {}, worktreeExists: false })
     pty = ptys[1] as FakePty
     expect(argsOf(pty)).not.toContain('--append-system-prompt-file')
     expect(pty.options.env['CLAUDE_CODE_SUBAGENT_MODEL']).toBeUndefined()
@@ -1102,7 +1102,7 @@ describe('AgentManager: prompt de sistema añadido (orquestador y resumen)', () 
     const { manager, ptys, ensured } = run({ ...base, orchestrate: false, summary: true })
     const info = manager.get(IDS[0] as string)
     ;(ptys[0] as FakePty).exit(0)
-    manager.resume(info.record, { claudePath: '/x/claude', env: { PATH: '/x' }, worktreeExists: false })
+    manager.resume(info.record, { cliPath: '/x/claude', env: { PATH: '/x' }, worktreeExists: false })
     const args = (ptys[1] as FakePty).options.args as string[]
     expect(args).toContain('--resume')
     expect(args.slice(-2)).toEqual(['--append-system-prompt-file', FILE])
@@ -1171,7 +1171,7 @@ describe('AgentManager: cascada (archivos por lanzamiento)', () => {
     const info = manager.launch({ ...PLAN, effort: 'high', permissionMode: 'plan', orchestrate: true, cascade: CASCADE })
     ;(ptys[0] as FakePty).exit(0)
     const next = { ...CASCADE, mcpConfigPath: null, addDir: null, runDir: '/u/cascade/run/fedcba9876543210' }
-    manager.resume(info.record, { claudePath: '/x/claude', env: { PATH: '/x' }, worktreeExists: false, session: SESSION, cascade: next })
+    manager.resume(info.record, { cliPath: '/x/claude', env: { PATH: '/x' }, worktreeExists: false, session: SESSION, cascade: next })
     expect(argsOf(ptys[1] as FakePty)).toEqual([
       '--resume', IDS[0],
       '--permission-mode', 'plan',
@@ -1232,13 +1232,13 @@ describe('AgentManager: cuentas', () => {
       createdAt: '2026-11-01T10:00:00.000Z',
       lastStatus: 'closed'
     }
-    const resumed = manager.resume(old, { claudePath: 'C:\\x\\claude.exe', env: { Path: 'C:\\x' }, worktreeExists: false, accountId: PRIMARY })
+    const resumed = manager.resume(old, { cliPath: 'C:\\x\\claude.exe', env: { Path: 'C:\\x' }, worktreeExists: false, accountId: PRIMARY })
     expect(resumed.record.accountId).toBe(PRIMARY)
     ;(ptys[0] as FakePty).exit(0)
     // Con cuenta propia, se conserva aunque el plan traiga otra.
     const mine = manager.resume(
       { ...old, id: 'eeeeeeee-2222-4333-8444-555555555555', accountId: ACCOUNT },
-      { claudePath: 'C:\\x\\claude.exe', env: { Path: 'C:\\x', CLAUDE_CONFIG_DIR: ACCOUNT_DIR }, worktreeExists: false, accountId: PRIMARY }
+      { cliPath: 'C:\\x\\claude.exe', env: { Path: 'C:\\x', CLAUDE_CONFIG_DIR: ACCOUNT_DIR }, worktreeExists: false, accountId: PRIMARY }
     )
     expect(mine.record.accountId).toBe(ACCOUNT)
     expect((ptys[1] as FakePty).options.env['CLAUDE_CONFIG_DIR']).toBe(ACCOUNT_DIR)

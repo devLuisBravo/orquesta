@@ -23,6 +23,8 @@ import type {
   TerminalSizeEvent,
   TokenUsage
 } from '@shared/types'
+import { agentProvider } from '@shared/providers'
+import type { ProviderId } from '@shared/providers'
 import { worktreeBranch } from '@shared/slug'
 import type { Env } from '../env/shellEnv'
 import { extractSummary, MAX_BACKGROUND_TASKS, MAX_TASK_DESCRIPTION, truncate } from '../hooks/payload'
@@ -32,14 +34,20 @@ import { samePath } from '../spaces/scanRepos'
 import { INITIAL_ACTIVITY, MAIN_ORIGIN, nextActivity, nextWorkSpan, sameWaiting } from './activity'
 import type { ActivityResult, ActivityState, HookEventName } from './activity'
 import { InterruptWatcher, INTERRUPT_POLL_MS } from './interruptWatcher'
-import { appendedSystemPrompt, mergeEnv, orchestratorEnv } from './orchestrator'
-import { buildClaudeArgs, buildResumeArgs, buildSpawnCommand, isConversationMissing, isSessionInBackground, resumeSessionId } from './buildArgs'
+import { defaultProviderRegistry } from '../providers/registry'
+import type { ProviderRegistry } from '../providers/registry'
+import type { ProviderAdapter, ProviderLaunch, ProviderLaunchFiles } from '../providers/types'
+import { appendedSystemPrompt, orchestratorEnv } from './orchestrator'
+import { buildSpawnCommand, isConversationMissing, isSessionInBackground, resumeSessionId } from './buildArgs'
 import type { ProcInfo, ProcessTreeOps } from './processTree'
 import { reapSurvivors, snapshotTree } from './processTree'
 import { RequestQueue, REQUEST_EXPIRE_MS } from './requests'
 import type { PermissionHookOutput, RequestInput } from './requests'
 import { SubagentTracker } from './subagents'
 import type { SubagentFiles, SubagentHookInput } from './subagents'
+
+// Se movió a `./ptyEnv` (lo usan también las tareas, los servidores y los adaptadores); se reexporta para no romper.
+export { buildPtyEnv } from './ptyEnv'
 
 export interface AgentManagerOptions {
   batchMs: number
@@ -115,6 +123,8 @@ export interface AgentManagerDeps {
   agentDefaults?: () => AgentDefaults
   /** Escribe las instrucciones de orquestador y devuelve su ruta (null si no se pudo). */
   instructionsFile?: { ensure(text: string): string | null } | null
+  /** Adaptadores de proveedor (argv y entorno de cada CLI). Omitido = el registro por defecto. */
+  providers?: ProviderRegistry
   newId?: () => string
   /** Ids de las peticiones (permisos, preguntas y planes). */
   newRequestId?: () => string
@@ -124,7 +134,10 @@ export interface AgentManagerDeps {
 
 /** Lanzamiento ya resuelto por quien llama (ruta canónica, orquestador, slug y rama). */
 export interface AgentLaunchPlan {
-  claudePath: string
+  /** CLI del proveedor (`claude` hoy). */
+  cliPath: string
+  /** Omitido = Claude; si viene, se anota en el registro. */
+  provider?: ProviderId
   env: Env
   projectPath: string
   title: string
@@ -172,7 +185,8 @@ export interface AgentCascadeLaunch {
 
 /** Reanudación de un agente guardado (`claude --resume`), ya resuelta por quien llama. */
 export interface AgentResumePlan {
-  claudePath: string
+  /** CLI del proveedor del registro. */
+  cliPath: string
   env: Env
   /** ¿Sigue existiendo la carpeta del worktree del registro? Si no, no se reanuda (iría a la rama de la raíz). */
   worktreeExists: boolean
@@ -270,6 +284,16 @@ interface LaunchExtras {
   runDir: string | null
 }
 
+/** Los archivos de `LaunchExtras` tal como los recibe el adaptador. */
+function launchFiles(extras: LaunchExtras): ProviderLaunchFiles {
+  return {
+    settingsPath: extras.settingsPath,
+    mcpConfigPath: extras.mcpConfigPath,
+    addDir: extras.addDir,
+    instructionsPath: extras.promptPath
+  }
+}
+
 /** Eventos tras los que no queda nada que responder en ese agente: 204 a todo lo retenido. */
 const RELEASE_ALL_EVENTS = new Set<HookEventName>(['UserPromptSubmit', 'Stop', 'StopFailure', 'SessionEnd'])
 /** Trabajo de un origen: sus peticiones vencidas ya se respondieron en la terminal. */
@@ -279,45 +303,13 @@ const MAIN_WORK_EVENTS = new Set<HookEventName>(['UserPromptSubmit', 'PreToolUse
 
 /** Datos del lanzamiento del PTY (comunes a `launch` y `resume`). */
 interface SpawnSpec {
-  claudePath: string
+  cliPath: string
+  /** Entorno de la cuenta (de él sale `ComSpec` en Windows). */
   env: Env
-  args: string[]
-  /** Variables que se añaden después de filtrar el entorno (modo orquestador). */
-  extraEnv?: Env
+  /** Argumentos y entorno del PTY que da el adaptador del proveedor. */
+  launch: ProviderLaunch
   cols?: number
   rows?: number
-  session?: AgentSessionHooks | null
-}
-
-/**
- * Marcadores de una sesión de Claude Code padre (si Orquesta se arranca desde una). Si los hereda,
- * el `claude` del agente se cree hijo: desactiva el transcript, hereda el esfuerzo y recibe el token
- * de mensajería del padre. La configuración del usuario (`CLAUDE_CODE_MAX_…`, `ANTHROPIC_*`…) se conserva.
- */
-const PARENT_SESSION_VARS = new Set([
-  'CLAUDECODE',
-  'CLAUDE_PID',
-  'CLAUDE_EFFORT',
-  'CLAUDE_CODE_ENTRYPOINT',
-  'CLAUDE_CODE_EXECPATH',
-  'CLAUDE_CODE_SESSION_ID',
-  'CLAUDE_CODE_SESSION_ATTENDED',
-  'CLAUDE_CODE_SSE_PORT'
-])
-// `ORQUESTA_`: si Orquesta se arranca desde un agente de otra Orquesta, no hereda su token ni su puerto.
-const PARENT_SESSION_PREFIXES = ['ELECTRON_', 'CLAUDE_CODE_CHILD_', 'CLAUDE_CODE_MESSAGING_', 'ORQUESTA_']
-
-/** Entorno del PTY: PATH resuelto, colores y sin variables de Electron ni de una sesión de Claude Code padre. */
-export function buildPtyEnv(base: Env): Env {
-  const env: Env = {}
-  for (const [k, v] of Object.entries(base)) {
-    const upper = k.toUpperCase()
-    if (PARENT_SESSION_VARS.has(upper) || PARENT_SESSION_PREFIXES.some((p) => upper.startsWith(p))) continue
-    env[k] = v
-  }
-  env['TERM'] = 'xterm-256color'
-  env['COLORTERM'] = 'truecolor'
-  return env
 }
 
 /**
@@ -389,6 +381,7 @@ export class AgentManager {
       color
     }
     if (plan.accountId) record.accountId = plan.accountId
+    if (plan.provider) record.provider = plan.provider
     const defaults = plan.cascade ? null : (this.deps.agentDefaults?.() ?? null)
     const orchestrate = plan.orchestrate ?? defaults?.orchestrate ?? false
     const extras = this.launchExtras(plan.kind, orchestrate, defaults, plan.cascade ?? null, plan.session ?? null)
@@ -397,7 +390,7 @@ export class AgentManager {
     entry.runDir = extras.runDir
     this.agents.set(id, entry)
 
-    const args = buildClaudeArgs({
+    const launch = this.adapterOf(record).buildLaunch({
       sessionId: id,
       title: plan.title,
       agentName: plan.agentName,
@@ -405,12 +398,14 @@ export class AgentManager {
       model: plan.model,
       effort: plan.effort,
       permissionMode: plan.permissionMode,
-      settingsPath: extras.settingsPath,
-      mcpConfigPath: extras.mcpConfigPath,
-      addDir: extras.addDir,
-      appendSystemPromptFile: extras.promptPath
+      files: launchFiles(extras),
+      env: plan.env,
+      extraEnv: extras.env,
+      session: plan.session ?? null,
+      agentId: id
     })
-    return this.start(entry, { ...plan, args, extraEnv: extras.env }, plan.worktree)
+    const spec = { cliPath: plan.cliPath, env: plan.env, launch, cols: plan.cols, rows: plan.rows }
+    return this.start(entry, spec, plan.worktree)
   }
 
   /** Carpetas `run/<sha>` de la cascada que usan los agentes vivos (no se pueden borrar). */
@@ -485,21 +480,28 @@ export class AgentManager {
       plan.session ?? null
     )
     entry.runDir = extras.runDir
-    const args = buildResumeArgs({
+    const launch = this.adapterOf(record).buildResume({
       sessionId,
       worktreeSlug: worktree?.slug ?? null,
       permissionMode: record.permissionMode,
       effort: record.effort,
-      settingsPath: extras.settingsPath,
-      mcpConfigPath: extras.mcpConfigPath,
-      addDir: extras.addDir,
-      appendSystemPromptFile: extras.promptPath
+      files: launchFiles(extras),
+      env: plan.env,
+      extraEnv: extras.env,
+      session: plan.session ?? null,
+      agentId: record.id
     })
     entry.missingTail = ''
     entry.resumedSessionId = sessionId
     entry.resumeDeadline = Date.now() + this.opts.resumeCheckMs
     entry.missingTimer = setTimeout(() => this.stopMissingCheck(entry), this.opts.resumeCheckMs)
-    return this.start(entry, { ...plan, args, extraEnv: extras.env }, worktree)
+    const spec = { cliPath: plan.cliPath, env: plan.env, launch, cols: plan.cols, rows: plan.rows }
+    return this.start(entry, spec, worktree)
+  }
+
+  /** Adaptador del proveedor del agente (sin `provider` en el registro, Claude). */
+  private adapterOf(record: AgentRecord): ProviderAdapter {
+    return (this.deps.providers ?? defaultProviderRegistry()).get(agentProvider(record))
   }
 
   /**
@@ -627,8 +629,8 @@ export class AgentManager {
   private start(entry: AgentEntry, spec: SpawnSpec, worktree: AgentWorktree | null): AgentInfo {
     const { record } = entry
     const command = buildSpawnCommand(
-      spec.claudePath,
-      spec.args,
+      spec.cliPath,
+      spec.launch.args,
       this.deps.platform,
       spec.env['ComSpec'] ?? spec.env['COMSPEC']
     )
@@ -639,7 +641,7 @@ export class AgentManager {
         file: command.file,
         args: command.args,
         cwd: record.projectPath,
-        env: this.ptyEnv(spec.env, spec.session ?? null, record.id, spec.extraEnv),
+        env: spec.launch.env,
         ...size
       })
       entry.pty = pty
@@ -1091,20 +1093,6 @@ export class AgentManager {
     } catch (error) {
       console.error('[agents] Error al emitir un aviso:', error)
     }
-  }
-
-  private ptyEnv(base: Env, session: AgentSessionHooks | null, id: string, extra?: Env): Env {
-    // Lo del modo orquestador va después del filtro: sustituye a lo heredado, pero un `env` del repo manda.
-    const env = mergeEnv(buildPtyEnv(base), extra ?? {})
-    // Orquesta es el gestor de agentes: una sesión pasada a segundo plano escapa a su PTY y no se puede reanudar.
-    // Va al final para mandar sobre el `env` del repo y el `extra`. https://code.claude.com/docs/en/env-vars
-    env['CLAUDE_CODE_DISABLE_AGENT_VIEW'] = '1'
-    if (session) {
-      env['ORQUESTA_TOKEN'] = session.token
-      env['ORQUESTA_PORT'] = String(session.port)
-      env['ORQUESTA_AGENT_ID'] = id
-    }
-    return env
   }
 
   /**

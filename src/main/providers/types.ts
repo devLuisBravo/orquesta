@@ -1,0 +1,144 @@
+// Interfaz de un proveedor de IA: lo que Orquesta sabe hacer con su CLI (encontrarla, preparar la sesión, lanzar y
+// reanudar un agente, y la sesión de cada cuenta). Los tipos son neutros: lo de Claude es un caso particular.
+
+import type { EffortLevel, PermissionMode, ProviderId, ProviderInfo } from '@shared/providers'
+import type { TokenUsage } from '@shared/types'
+import type { Env } from '../env/shellEnv'
+import type { UsageWindows } from '../stats/usageProbe'
+
+/** La CLI en esta máquina. */
+export interface ProviderDetection {
+  /** Ruta resuelta (en Windows, .exe/.cmd) o null si no se encontró. */
+  path: string | null
+  /** Salida de `--version`; null si no está o no se supo. */
+  version: string | null
+}
+
+/**
+ * Sesión de una cuenta según la CLI (solo datos de cuenta, nunca credenciales). `ClaudeAuthStatus` encaja tal cual;
+ * un proveedor que no sepa el plan o el email los deja sin poner.
+ */
+export interface ProviderAuthStatus {
+  /** null si no se pudo comprobar. */
+  loggedIn: boolean | null
+  method?: string | null
+  email?: string | null
+  plan?: string | null
+  orgName?: string | null
+}
+
+/** Ejecutable y argumentos (como `buildSpawnCommand`: en Windows, `args` ya entrecomillado). */
+export interface ProviderSpawnCommand {
+  file: string
+  args: string[] | string
+}
+
+/** Lo que necesita el agente para informar a Orquesta (servidor de hooks). */
+export interface ProviderSessionHooks {
+  token: string
+  port: number
+}
+
+/** Archivos que Orquesta genera para un lanzamiento (con o sin cascada). null = no se pasa. */
+export interface ProviderLaunchFiles {
+  /** Settings de la sesión (hooks y status line); en Claude, `--settings`. */
+  settingsPath: string | null
+  /** Servidores MCP heredados; en Claude, `--mcp-config`. */
+  mcpConfigPath: string | null
+  /** Carpeta con agentes y skills heredados; en Claude, `--add-dir`. */
+  addDir: string | null
+  /** Instrucciones extra (orquestador y resumen) en un archivo; en Claude, `--append-system-prompt-file`. */
+  instructionsPath: string | null
+}
+
+/** Entorno del PTY: el de la cuenta, lo que añade el lanzamiento y los datos del servidor de hooks. */
+export interface ProviderEnvInput {
+  /** Entorno de la cuenta (ya con su carpeta de configuración). */
+  env: Env
+  /** Variables que se ponen después de filtrar el entorno (límites del modo orquestador, `env` de la cascada). */
+  extraEnv?: Env
+  /** null si el servidor de hooks no arrancó: el agente no informará de su estado. */
+  session: ProviderSessionHooks | null
+  /** Id del agente en Orquesta (va al entorno para los hooks). */
+  agentId: string
+}
+
+export interface ProviderLaunchInput extends ProviderEnvInput {
+  /** Id de la sesión nueva (con `fixedSessionId`, el del agente). */
+  sessionId: string
+  title: string
+  /** Agente con nombre (orquestador); en Claude, `--agent`. */
+  agentName?: string | null
+  /** Nombre del worktree que crea la CLI. */
+  worktreeSlug?: string | null
+  model?: string | null
+  effort?: EffortLevel | null
+  permissionMode?: PermissionMode | null
+  files: ProviderLaunchFiles
+}
+
+export interface ProviderResumeInput extends ProviderEnvInput {
+  /** Sesión que se reanuda. */
+  sessionId: string
+  /** Solo si el worktree sigue existiendo. */
+  worktreeSlug?: string | null
+  permissionMode?: PermissionMode | null
+  effort?: EffortLevel | null
+  files: ProviderLaunchFiles
+}
+
+/** Argumentos de la CLI y entorno del PTY (el ejecutable lo pone quien lanza, con `buildSpawnCommand`). */
+export interface ProviderLaunch {
+  args: string[]
+  env: Env
+}
+
+/** Archivos de sesión de la máquina (hooks y status line), una vez por arranque del anfitrión. */
+export interface ProviderSessionInput {
+  userDataDir: string
+  port: number
+  /** `node` absoluto; null = envoltorio con Electron. */
+  nodePath: string | null
+  electronPath: string
+  platform: NodeJS.Platform
+  voiceLanguage?: string | null
+}
+
+export interface ProviderSessionFiles {
+  /** Lo que se pasa a cada agente (en Claude, `--settings`). */
+  settingsPath: string
+  statusLinePath: string
+  statusLineCommand: string
+}
+
+export interface ProviderAdapter {
+  readonly id: ProviderId
+  readonly info: ProviderInfo
+
+  // ── Lanzar ──
+
+  /** Busca la CLI y su versión. Nunca lanza. */
+  detect(env: Env): Promise<ProviderDetection>
+  /** Entorno de una cuenta: `configDir` null = la cuenta heredada (el entorno tal cual). */
+  accountEnv(base: Env, configDir: string | null, platform?: NodeJS.Platform): Env
+  /** Deja los archivos de sesión (hooks y status line) que se pasan a cada agente. */
+  prepareSession(input: ProviderSessionInput): Promise<ProviderSessionFiles>
+  buildLaunch(input: ProviderLaunchInput): ProviderLaunch
+  buildResume(input: ProviderResumeInput): ProviderLaunch
+
+  // ── Cuentas ──
+
+  /** Sesión de la cuenta del entorno `env`. Sin CLI o si falla, `loggedIn: null`. Nunca lanza. */
+  authStatus(cliPath: string | null, env: Env): Promise<ProviderAuthStatus>
+  /** Inicio de sesión en una terminal visible. Lanza (en español) si no hay CLI. */
+  loginCommand(cliPath: string | null, platform: NodeJS.Platform, comspec?: string): ProviderSpawnCommand
+  /** Cierra la sesión de la cuenta del entorno `env` con la propia CLI. Lanza (en español) si no se pudo. */
+  logoutCommand(cliPath: string | null, env: Env): Promise<void>
+
+  // ── Estados y tokens (opcionales) ──
+
+  /** Tokens de una línea del transcript de un agente (con su id, para no contar dos veces); null si no trae. */
+  readUsage?(line: string): { id: string; usage: TokenUsage } | null
+  /** Límites de uso de la cuenta del entorno `env`, sin modelo; null si no se pudo. */
+  rateLimits?(cliPath: string, env: Env, cwd: string): Promise<UsageWindows | null>
+}

@@ -316,7 +316,7 @@ class FakePty implements PtyProcess {
 
 const AGENT_ID = 'aaaaaaaa-2222-4333-8444-555555555555'
 const PLAN: AgentLaunchPlan = {
-  claudePath: '/usr/bin/claude',
+  cliPath: '/usr/bin/claude',
   env: { PATH: '/usr/bin' },
   projectPath: '/dev/a',
   title: 'Agente',

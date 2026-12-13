@@ -98,14 +98,14 @@ function setup(overrides: Partial<AgentHistoryDeps> = {}) {
     manager,
     store,
     getEnv: async () => ({ PATH: '/bin' }),
-    getClaudePath: async () => '/bin/claude',
+    getCliPath: async () => '/bin/claude',
     getSessionHooks: async () => ({ settingsPath: '/o/session.json', token: 't', port: 9 }),
     pathExists: async () => true,
     now: () => new Date('2026-12-03T12:00:00.000Z'),
     ...overrides
   })
   const launchPlan = {
-    claudePath: '/bin/claude',
+    cliPath: '/bin/claude',
     env: {},
     projectPath: 'C:\\dev\\a',
     title: 'Nuevo',

@@ -6,6 +6,8 @@ import { NO_ACCOUNT_WITH_SESSION_MESSAGE } from '@shared/accounts'
 import type { AccountsState, AgentRecord, ClaudeAuthStatus, SetupTaskInfo, Space } from '@shared/types'
 import type { Env } from '../env/shellEnv'
 import type { SetupRunOptions } from '../procs/setupTasks'
+import { createClaudeAdapter } from '../providers/claude/claudeAdapter'
+import { createProviderRegistry } from '../providers/registry'
 import { AppStore } from '../store/appStore'
 import {
   ACCOUNT_NOT_FOUND_MESSAGE,
@@ -63,6 +65,8 @@ async function setup(
     platform?: NodeJS.Platform
     baseEnv?: Env
     live?: (string | null)[]
+    /** `claude auth logout` falso; omitido = anota la carpeta. */
+    logout?: (env: Env) => Promise<void>
     overrides?: Partial<AccountServiceDeps>
   } = {}
 ) {
@@ -84,15 +88,20 @@ async function setup(
     inheritedConfigDir: inherited,
     platform: opts.platform ?? process.platform,
     getEnv: async () => opts.baseEnv ?? { PATH: '/bin' },
-    getClaudePath: async () => (opts.claudePath === undefined ? '/bin/claude' : opts.claudePath),
-    getClaudeVersion: async () => opts.version ?? '2.1.337 (Claude Code)',
-    authStatus: async (_path, env) => {
-      authCalls.push(env['CLAUDE_CONFIG_DIR'])
-      return (opts.auth ?? (() => LOGGED_IN('yo@example.com')))(env['CLAUDE_CONFIG_DIR'])
-    },
-    logout: async (_path, env) => {
-      logouts.push(env['CLAUDE_CONFIG_DIR'])
-    },
+    getCliPath: async () => (opts.claudePath === undefined ? '/bin/claude' : opts.claudePath),
+    getCliVersion: async () => opts.version ?? '2.1.337 (Claude Code)',
+    providers: createProviderRegistry([
+      createClaudeAdapter({
+        authStatus: async (_path, env) => {
+          authCalls.push(env['CLAUDE_CONFIG_DIR'])
+          return (opts.auth ?? (() => LOGGED_IN('yo@example.com')))(env['CLAUDE_CONFIG_DIR'])
+        },
+        logout: async (_path, env) => {
+          if (opts.logout) return opts.logout(env)
+          logouts.push(env['CLAUDE_CONFIG_DIR'])
+        }
+      })
+    ]),
     setup: {
       run: async (task, _cols, _rows, options = {}) => {
         runs.push({ accountId: options.accountId, env: options.env, options })
@@ -199,10 +208,8 @@ describe('AccountService: alta, nombre y baja', () => {
   it('quitar: si el logout falla, sigue y borra la carpeta igualmente', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const t = await setup({
-      overrides: {
-        logout: async () => {
-          throw new Error('timeout')
-        }
+      logout: async () => {
+        throw new Error('timeout')
       }
     })
     await t.service.create('Trabajo', 80, 24)

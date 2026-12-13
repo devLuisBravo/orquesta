@@ -1,6 +1,8 @@
 // Agentes guardados (Fase 5): historial, reanudar y reiniciar, archivar, restaurar y olvidar,
 // y estado y borrado seguro de su worktree. Une el AgentManager (sesión) con el store (registros).
 
+import { agentProvider } from '@shared/providers'
+import type { ProviderId } from '@shared/providers'
 import type { AgentExpiry, AgentInfo, AgentRecord, WorktreeStatus } from '@shared/types'
 import type { Env } from '../env/shellEnv'
 import type { AppStore } from '../store/appStore'
@@ -17,7 +19,8 @@ export interface AgentHistoryDeps {
    * para reanudar con la misma carpeta. Lanza si la cuenta ya no existe. Omitido = `getEnv()` sin cuenta.
    */
   getAgentAccount?(record: AgentRecord): Promise<{ accountId: string; env: Env }>
-  getClaudePath(): Promise<string | null>
+  /** CLI del proveedor (la del agente: sin `provider` en el registro, `claude`), o null si no está. */
+  getCliPath(provider: ProviderId): Promise<string | null>
   /** Caducidad de la conversación del registro (solo lectura); null si no se sabe. Omitido = sin avisos. */
   getExpiry?(record: AgentRecord): Promise<AgentExpiry | null>
   /** `--settings` y entorno de los hooks; null si el servidor de hooks no está disponible. */
@@ -71,7 +74,7 @@ export class AgentHistory {
     return this.list()
   }
 
-  /** `claude --resume` del agente (de otra ejecución o de esta sesión ya cerrado). */
+  /** Reanuda el agente con la CLI de su proveedor (`claude --resume`), de otra ejecución o de esta sesión ya cerrado. */
   async resume(id: string, cols: number, rows: number): Promise<AgentInfo> {
     if (this.resuming.has(id)) throw new Error('Ese agente ya se está reanudando.')
     this.resuming.set(id, null)
@@ -83,13 +86,13 @@ export class AgentHistory {
         if (this.isBeingRemoved(wtPath)) throw new Error('Se está borrando el worktree de este agente.')
         this.resuming.set(id, wtPath)
       }
-      const claudePath = await this.deps.getClaudePath()
-      if (!claudePath) throw new Error('No se encontró el ejecutable de claude. Instala Claude Code y reinicia Orquesta.')
+      const cliPath = await this.deps.getCliPath(agentProvider(record))
+      if (!cliPath) throw new Error('No se encontró el ejecutable de claude. Instala Claude Code y reinicia Orquesta.')
       if (!(await this.deps.pathExists(record.projectPath))) throw new Error('La carpeta del proyecto ya no existe.')
       const worktreeExists = record.worktree ? await this.deps.pathExists(record.worktree.path) : false
       const [account, session] = await Promise.all([this.agentAccount(record), this.deps.getSessionHooks()])
       const cascade = this.deps.prepareResume ? await this.deps.prepareResume(record, session) : null
-      return this.deps.manager.resume(record, { claudePath, ...account, worktreeExists, cols, rows, session, cascade })
+      return this.deps.manager.resume(record, { cliPath, ...account, worktreeExists, cols, rows, session, cascade })
     } finally {
       this.resuming.delete(id)
     }

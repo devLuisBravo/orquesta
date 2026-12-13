@@ -8,6 +8,8 @@ import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { NO_ACCOUNT_WITH_SESSION_MESSAGE, resolveAccount } from '@shared/accounts'
+import { DEFAULT_PROVIDER } from '@shared/providers'
+import type { ProviderId } from '@shared/providers'
 import type {
   AccountChoice,
   AccountCreateResult,
@@ -23,9 +25,11 @@ import type {
 import { UNKNOWN_AUTH } from '../env/claudeAuth'
 import type { Env } from '../env/shellEnv'
 import type { SetupManager } from '../procs/setupTasks'
+import type { ProviderRegistry } from '../providers/registry'
+import type { ProviderAdapter, ProviderAuthStatus } from '../providers/types'
 import { isInside } from '../stats/transcriptUsage'
 import type { AppStore } from '../store/appStore'
-import { accountEnv, authOverrides, multiAccountVersionWarning } from './accountEnv'
+import { authOverrides, multiAccountVersionWarning } from './accountEnv'
 
 /** Comprobación periódica (prudente) de la sesión de cada cuenta. */
 export const AUTH_REFRESH_MS = 15 * 60_000
@@ -60,13 +64,12 @@ export interface AccountServiceDeps {
   platform: NodeJS.Platform
   /** Entorno heredado (PATH resuelto). */
   getEnv(): Promise<Env>
-  getClaudePath(): Promise<string | null>
-  /** Salida de `claude --version`, o null. */
-  getClaudeVersion(): Promise<string | null>
-  /** `claude auth status` con ese entorno (solo datos de cuenta). */
-  authStatus(claudePath: string, env: Env): Promise<ClaudeAuthStatus>
-  /** `claude auth logout` con ese entorno. Lanza si falla. */
-  logout(claudePath: string, env: Env): Promise<void>
+  /** CLI encontrada de ese proveedor, o null. */
+  getCliPath(provider: ProviderId): Promise<string | null>
+  /** Salida de `--version` de la CLI de ese proveedor, o null. */
+  getCliVersion(provider: ProviderId): Promise<string | null>
+  /** Adaptadores: entorno de cada cuenta, estado de su sesión, inicio y cierre (`claude auth …` en Claude). */
+  providers: Pick<ProviderRegistry, 'get'>
   /** Tareas de inicio de sesión (terminal visible), una por cuenta. */
   setup: Pick<SetupManager, 'run' | 'get' | 'stop'>
   /** Cuentas de los agentes vivos de la sesión (null = registro sin cuenta: la 1). */
@@ -125,7 +128,11 @@ export class AccountService {
   }
 
   private async checkEnvironment(): Promise<void> {
-    const [env, version] = await Promise.all([this.deps.getEnv(), this.deps.getClaudeVersion().catch(() => null)])
+    // Variables y aviso de versión de Claude Code (los únicos que hay por ahora).
+    const [env, version] = await Promise.all([
+      this.deps.getEnv(),
+      this.deps.getCliVersion(DEFAULT_PROVIDER).catch(() => null)
+    ])
     const overrides = authOverrides(env, this.deps.platform)
     const warning = multiAccountVersionWarning(this.deps.platform, version)
     if (overrides.join() === this.overrides.join() && warning === this.versionWarning) return
@@ -180,7 +187,7 @@ export class AccountService {
   /** Entorno de una cuenta: la 1, el heredado tal cual; las demás, con su `CLAUDE_CONFIG_DIR`. */
   async envFor(accountId: string): Promise<Env> {
     const account = this.require(accountId)
-    return accountEnv(await this.deps.getEnv(), account.configDir, this.deps.platform)
+    return this.adapterOf(account).accountEnv(await this.deps.getEnv(), account.configDir, this.deps.platform)
   }
 
   /** Cuenta y entorno de un agente guardado, para reanudarlo con la misma carpeta. */
@@ -254,8 +261,11 @@ export class AccountService {
     const run = (async (): Promise<ClaudeAuthStatus> => {
       let status: ClaudeAuthStatus
       try {
-        const claudePath = await this.deps.getClaudePath()
-        status = claudePath ? await this.deps.authStatus(claudePath, await this.envFor(accountId)) : { ...UNKNOWN_AUTH }
+        const account = this.require(accountId)
+        const cliPath = await this.deps.getCliPath(account.provider)
+        status = cliPath
+          ? toAccountAuth(await this.adapterOf(account).authStatus(cliPath, await this.envFor(accountId)))
+          : { ...UNKNOWN_AUTH }
       } catch {
         status = { ...UNKNOWN_AUTH }
       }
@@ -313,14 +323,14 @@ export class AccountService {
 
   // ── Cambios ──
 
-  /** Crea la cuenta (carpeta propia) y lanza su inicio de sesión en una terminal visible. */
-  async create(name: string, cols: number, rows: number): Promise<AccountCreateResult> {
+  /** Crea la cuenta (carpeta propia) de ese proveedor y lanza su inicio de sesión en una terminal visible. */
+  async create(name: string, cols: number, rows: number, provider: ProviderId = DEFAULT_PROVIDER): Promise<AccountCreateResult> {
     await this.assertMultiAccountAllowed()
-    if (!(await this.deps.getClaudePath())) throw new Error(NO_CLAUDE_MESSAGE)
+    if (!(await this.deps.getCliPath(provider))) throw new Error(NO_CLAUDE_MESSAGE)
     const id = this.newId()
     const configDir = join(this.accountsRoot(), id)
     await fs.mkdir(configDir, { recursive: true, mode: 0o700 })
-    this.deps.store.addAccount({ id, name, provider: 'claude', configDir, createdAt: this.now().toISOString() })
+    this.deps.store.addAccount({ id, name, provider, configDir, createdAt: this.now().toISOString() })
     this.emit()
     const login = await this.login(id, cols, rows)
     return { account: this.info(this.require(id), 0), login }
@@ -373,9 +383,13 @@ export class AccountService {
       await fs.mkdir(account.configDir, { recursive: true, mode: 0o700 })
     }
     const env = await this.envFor(accountId)
+    // El comando lo da el adaptador de su proveedor (lanza si no está su CLI); la tarea sigue siendo `login`.
+    const cliPath = await this.deps.getCliPath(account.provider)
+    const command = this.adapterOf(account).loginCommand(cliPath, this.deps.platform, env['ComSpec'] ?? env['COMSPEC'])
     const info = await this.deps.setup.run('login', cols, rows, {
       accountId,
       env,
+      command,
       // Al terminar se vuelve a comprobar la sesión (y se avisa: la tarea terminó aunque la sesión no cambie).
       onExit: () => void this.refreshAuth(accountId).then(() => this.emit())
     })
@@ -385,10 +399,10 @@ export class AccountService {
 
   /** `claude auth logout` de la cuenta y nueva comprobación de su sesión. */
   async logout(accountId: string): Promise<AccountsState> {
-    this.require(accountId)
-    const claudePath = await this.deps.getClaudePath()
-    if (!claudePath) throw new Error(NO_CLAUDE_MESSAGE)
-    await this.deps.logout(claudePath, await this.envFor(accountId))
+    const account = this.require(accountId)
+    const cliPath = await this.deps.getCliPath(account.provider)
+    if (!cliPath) throw new Error(NO_CLAUDE_MESSAGE)
+    await this.adapterOf(account).logoutCommand(cliPath, await this.envFor(accountId))
     await this.refreshAuth(accountId)
     this.deps.onLoggedOut?.(accountId)
     this.emit()
@@ -420,6 +434,11 @@ export class AccountService {
 
   // ── Interno ──
 
+  /** Adaptador del proveedor de la cuenta. */
+  private adapterOf(account: AccountRecord): ProviderAdapter {
+    return this.deps.providers.get(account.provider)
+  }
+
   private require(accountId: string): AccountRecord {
     const account = this.deps.store.getAccount(accountId)
     if (!account) throw new Error(ACCOUNT_NOT_FOUND_MESSAGE)
@@ -435,8 +454,9 @@ export class AccountService {
   private async logoutQuietly(accountId: string): Promise<void> {
     if (this.auth.get(accountId)?.loggedIn === false) return
     try {
-      const claudePath = await this.deps.getClaudePath()
-      if (claudePath) await this.deps.logout(claudePath, await this.envFor(accountId))
+      const account = this.require(accountId)
+      const cliPath = await this.deps.getCliPath(account.provider)
+      if (cliPath) await this.adapterOf(account).logoutCommand(cliPath, await this.envFor(accountId))
     } catch (error) {
       console.warn('[accounts] No se pudo cerrar la sesión de la cuenta antes de quitarla:', error)
     }
@@ -457,6 +477,17 @@ export class AccountService {
       return
     }
     await fs.rm(realDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 })
+  }
+}
+
+/** Sesión tal como la guarda y la enseña Orquesta: lo que el proveedor no sepa, a null. */
+function toAccountAuth(status: ProviderAuthStatus): ClaudeAuthStatus {
+  return {
+    loggedIn: status.loggedIn,
+    method: status.method ?? null,
+    email: status.email ?? null,
+    plan: status.plan ?? null,
+    orgName: status.orgName ?? null
   }
 }
 

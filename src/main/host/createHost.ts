@@ -21,6 +21,7 @@ import type {
   ClaudeAuthStatus,
   HostInfo,
   HostLiveWork,
+  HostProvider,
   HostSettings,
   HostStatus,
   HostStopOptions,
@@ -55,11 +56,13 @@ import { refreshWindowsPath } from '../env/windowsPath'
 import { createHookRouter } from '../hooks/hookRouter'
 import { HookServer } from '../hooks/hookServer'
 import type { HookPayload } from '../hooks/payload'
-import { findNode, writeSessionFiles, writeSessionSettings } from '../hooks/sessionSettings'
+import { findNode, writeSessionSettings } from '../hooks/sessionSettings'
 import type { SessionFiles } from '../hooks/sessionSettings'
 import { permissionHookSources, userHasPermissionHooks } from '../hooks/userPermissionHooks'
 import { ProcRunner } from '../procs/procRunner'
 import { SetupManager } from '../procs/setupTasks'
+import { createClaudeAdapter } from '../providers/claude/claudeAdapter'
+import { cliPathOf, cliVersionOf, createProviderRegistry } from '../providers/registry'
 import { nodePtyFactory } from '../pty/ptyFactory'
 import type { PtyFactory } from '../pty/ptyFactory'
 import { ServerManager, STOP_ALL_TIMEOUT_MS } from '../servers/serverManager'
@@ -321,6 +324,16 @@ export function createHost(options: HostOptions): Host {
   const platform = options.platform ?? process.platform
   const execPath = options.execPath ?? process.execPath
   const sys: HostSystem = { ...defaultSystem(platform), ...options.system }
+  // Adaptadores de proveedor con el sistema de este anfitrión (los tests lo sustituyen).
+  const providers = createProviderRegistry([
+    createClaudeAdapter({
+      findClaude: (env) => sys.findClaude(env),
+      claudeVersion: (claudePath, env) => sys.claudeVersion(claudePath, env),
+      authStatus: (claudePath, env) => sys.claudeAuthStatus(claudePath, env),
+      logout: (claudePath, env) => sys.claudeAuthLogout(claudePath, env),
+      probeUsage: (claudePath, env, cwd) => sys.probeUsage(claudePath, env, cwd)
+    })
+  ])
   const paths = hostPaths(options.userDataDir)
   const listeners = new Set<HostEmit>(options.emit ? [options.emit] : [])
   const emit: HostEmit = (channel, payload) => {
@@ -351,15 +364,19 @@ export function createHost(options: HostOptions): Host {
     if (!hostInfoPromise) {
       hostInfoPromise = (async () => {
         const env = await envPromise
-        const claudePath = await sys.findClaude(env)
-        const version = claudePath ? await sys.claudeVersion(claudePath, env) : null
+        // Cada proveedor con su adaptador; `claudePath` y `claudeVersion` se conservan (visores y canales antiguos).
+        const found: HostProvider[] = await Promise.all(
+          providers.list().map(async (adapter) => ({ id: adapter.id, ...(await adapter.detect(env)) }))
+        )
         const info: HostInfo = {
           platform: platformName(platform),
           appVersion: options.appVersion,
-          claudePath,
-          claudeVersion: version
+          claudePath: cliPathOf({ claudePath: null, providers: found }, 'claude'),
+          claudeVersion: cliVersionOf({ claudeVersion: null, providers: found }, 'claude'),
+          providers: found
         }
-        if (!claudePath) hostInfoPromise = null
+        // Si falta alguna CLI, se vuelve a buscar en la siguiente llamada (p. ej. recién instalada).
+        if (found.some((p) => !p.path)) hostInfoPromise = null
         return info
       })()
     }
@@ -433,6 +450,7 @@ export function createHost(options: HostOptions): Host {
   const manager: AgentManager = new AgentManager({
     ptyFactory: sys.ptyFactory,
     platform,
+    providers,
     persist: (record) => store.upsertAgent(record),
     emitData: (event) => emit(HOST_EVENT.agentData, event),
     emitSize: (event) => emit(HOST_EVENT.agentSize, event),
@@ -458,7 +476,7 @@ export function createHost(options: HostOptions): Host {
     store,
     getEnv: () => envPromise,
     getAgentAccount: (record) => accounts.agentAccount(record),
-    getClaudePath: async () => (await getHostInfo()).claudePath,
+    getCliPath: async (provider) => cliPathOf(await getHostInfo(), provider),
     getExpiry: (record) => expiryOf(record, accounts.configDirOf(record.accountId)),
     getSessionHooks: () => getSessionHooks(),
     // `--settings`, `--mcp-config` y `--add-dir` no se restauran con `--resume`: la cascada de ahora.
@@ -509,10 +527,9 @@ export function createHost(options: HostOptions): Host {
     inheritedConfigDir: inheritedConfigDir(cleanEnv(sys.processEnv), sys.homeDir),
     platform,
     getEnv: () => envPromise,
-    getClaudePath: async () => (await getHostInfo()).claudePath,
-    getClaudeVersion: async () => (await getHostInfo()).claudeVersion,
-    authStatus: (claudePath, env) => sys.claudeAuthStatus(claudePath, buildPtyEnv(env)),
-    logout: (claudePath, env) => sys.claudeAuthLogout(claudePath, buildPtyEnv(env)),
+    getCliPath: async (provider) => cliPathOf(await getHostInfo(), provider),
+    getCliVersion: async (provider) => cliVersionOf(await getHostInfo(), provider),
+    providers,
     setup,
     liveAgentAccounts: () => manager.liveAgents().map((r) => r.accountId ?? null),
     limits: (accountId) => limits.find(accountId),
@@ -689,7 +706,8 @@ export function createHost(options: HostOptions): Host {
         try {
           const port = await hookServer.start()
           const env = await envPromise
-          const files = await writeSessionFiles({
+          // Hooks y status line de Claude Code (el único proveedor con ellos por ahora).
+          const files = await providers.get('claude').prepareSession({
             userDataDir: paths.userDataDir,
             port,
             // Con Node, el mismo que ejecuta el anfitrión; con Electron, el del PATH o, si no hay, el envoltorio.

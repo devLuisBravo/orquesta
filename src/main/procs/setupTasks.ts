@@ -5,7 +5,7 @@
 
 import { randomUUID } from 'node:crypto'
 import type { SetupTask, SetupTaskInfo } from '@shared/types'
-import { buildPtyEnv } from '../agents/agentManager'
+import { buildPtyEnv } from '../agents/ptyEnv'
 import { buildSpawnCommand } from '../agents/buildArgs'
 import type { Env } from '../env/shellEnv'
 import type { ProcRunner, ProcSpawn } from './procRunner'
