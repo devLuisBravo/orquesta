@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RateLimits } from '@shared/types'
 import type { AgentHookEvent, AgentStatusUpdate } from '../agents/agentManager'
+import { createClaudeAdapter } from '../providers/claude/claudeAdapter'
+import { createGrokAdapter } from '../providers/grok/grokAdapter'
+import { createProviderRegistry } from '../providers/registry'
 import { AccountLimits } from '../stats/accountLimits'
 import { RateLimitsState } from '../stats/rateLimits'
 import { createHookRouter } from './hookRouter'
@@ -32,7 +35,10 @@ function setup() {
       applyHook: (id, hook) => hooks.push([id, hook]),
       applyStatus: (id, status) => statuses.push([id, status]),
       setLimitShare: (id, percent) => shares.push([id, percent]),
-      accountOf: (id) => (id === AGENT_2 ? ACCOUNT_2 : ACCOUNT)
+      accountOf: (id) => (id === AGENT_2 ? ACCOUNT_2 : ACCOUNT),
+      providerOf: () => 'claude',
+      sessionOf: () => SESSION,
+      markInterrupted: () => undefined
     },
     usage: {
       track: (id, path) => tracked.push([id, path]),
@@ -238,7 +244,10 @@ describe('createHookRouter: PermissionRequest retenido', () => {
         applyHook: (id, hook) => hooks.push([id, hook]),
         applyStatus: () => undefined,
         setLimitShare: () => undefined,
-        accountOf: () => ACCOUNT
+        accountOf: () => ACCOUNT,
+        providerOf: () => 'claude',
+        sessionOf: () => SESSION,
+        markInterrupted: () => undefined
       },
       usage: { track: () => undefined, refresh: () => undefined },
       limits: new AccountLimits({ now: () => NOW }),
@@ -342,5 +351,97 @@ describe('RateLimitsState: guardado y carga (1.0.3)', () => {
     expect(s.get()).toEqual({ fiveHour: null, sevenDay: SEVEN, updatedAt: '2026-12-02T10:00:00.000Z' })
     s.restore(null)
     expect(s.get().sevenDay).toEqual(SEVEN)
+  })
+})
+
+describe('createHookRouter: Grok (hooks por la URL y status line con freno)', () => {
+  afterEach(() => vi.useRealTimers())
+
+  function setupGrok(statusThrottleMs?: number) {
+    const hooks: [string, AgentHookEvent][] = []
+    const statuses: [string, AgentStatusUpdate][] = []
+    const interrupted: [string, boolean][] = []
+    const turnEnds: string[] = []
+    const tracked: string[] = []
+    const router = createHookRouter({
+      agents: {
+        resolveAgentId: (header, sessionId) => (header === AGENT || sessionId === AGENT ? AGENT : null),
+        applyHook: (id, hook) => hooks.push([id, hook]),
+        applyStatus: (id, status) => statuses.push([id, status]),
+        setLimitShare: () => undefined,
+        accountOf: () => ACCOUNT,
+        providerOf: (id) => (id === AGENT ? 'grok' : null),
+        sessionOf: (id) => (id === AGENT ? AGENT : null),
+        markInterrupted: (id, onlyIfWaiting) => interrupted.push([id, onlyIfWaiting])
+      },
+      usage: { track: (id) => tracked.push(id), refresh: () => undefined },
+      limits: new AccountLimits({ now: () => NOW }),
+      emitRateLimits: () => undefined,
+      providers: createProviderRegistry([createClaudeAdapter(), createGrokAdapter()]),
+      onTurnEnd: (id) => turnEnds.push(id),
+      ...(statusThrottleMs !== undefined ? { statusThrottleMs } : {})
+    })
+    return { router, hooks, statuses, interrupted, turnEnds, tracked }
+  }
+
+  it('cada evento lo interpreta el adaptador del proveedor del agente', () => {
+    const t = setupGrok()
+    t.router.onUrlHook?.(AGENT, 'UserPromptSubmit', { agentHeader: AGENT, body: { session_id: AGENT, prompt: 'hola', prompt_id: 'p1' } })
+    t.router.onUrlHook?.(AGENT, 'Stop', {
+      agentHeader: AGENT,
+      body: { session_id: AGENT, prompt_id: 'p1', reason: 'end_turn', last_assistant_message: 'Resumen: listo' }
+    })
+    // El `Stop` falso del cierre se ignora.
+    t.router.onUrlHook?.(AGENT, 'Stop', { agentHeader: AGENT, body: { session_id: AGENT, reason: 'shutdown' } })
+    expect(t.hooks.map(([id, h]) => [id, h.event, h.lastAssistantMessage ?? null])).toEqual([
+      [AGENT, 'UserPromptSubmit', null],
+      [AGENT, 'Stop', 'Resumen: listo']
+    ])
+    // Al terminar el turno, los tokens salen de la CLI (no del transcript).
+    expect(t.turnEnds).toEqual([AGENT])
+    expect(t.tracked).toEqual([])
+  })
+
+  it('StopCancelled → interrumpido; PermissionDenied → solo si esperaba al usuario', () => {
+    const t = setupGrok()
+    t.router.onUrlHook?.(AGENT, 'PermissionDenied', { agentHeader: AGENT, body: { session_id: AGENT, tool_name: 'write' } })
+    t.router.onUrlHook?.(AGENT, 'StopCancelled', { agentHeader: AGENT, body: { session_id: AGENT, reason: 'permission_rejected' } })
+    expect(t.interrupted).toEqual([
+      [AGENT, true],
+      [AGENT, false]
+    ])
+    expect(t.hooks).toEqual([])
+  })
+
+  it('un agente desconocido (o sin adaptador que lea la URL) no hace nada', () => {
+    const t = setupGrok()
+    const other = 'eeeeeeee-2222-4333-8444-555555555555'
+    t.router.onUrlHook?.(other, 'UserPromptSubmit', { agentHeader: other, body: { session_id: other } })
+    expect(t.hooks).toEqual([])
+  })
+
+  it('status line: como mucho una por segundo y siempre la última; sin leer transcript', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    const t = setupGrok()
+    const status = (pct: number) => ({
+      agentHeader: AGENT,
+      body: {
+        session_id: AGENT,
+        transcript_path: 'C:\\grok\\sessions\\x.jsonl',
+        model: { id: 'grok-4.6', display_name: 'Grok 4.6' },
+        context_window: { used_percentage: pct },
+        cost: { total_cost_usd: 0.02 },
+        effort: { level: 'minimal' }
+      }
+    })
+    for (let i = 1; i <= 5; i++) t.router.onStatus(status(i))
+    expect(t.statuses.map(([, s]) => s.contextPercent)).toEqual([1])
+    expect(t.statuses[0]?.[1]).toMatchObject({ model: 'Grok 4.6', effort: 'minimal', costUsd: 0.02 })
+    vi.advanceTimersByTime(1000)
+    expect(t.statuses.map(([, s]) => s.contextPercent)).toEqual([1, 5])
+    vi.advanceTimersByTime(5000)
+    expect(t.statuses).toHaveLength(2)
+    expect(t.tracked).toEqual([])
   })
 })

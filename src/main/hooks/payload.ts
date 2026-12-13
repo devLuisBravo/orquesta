@@ -1,7 +1,8 @@
 // Lectura defensiva de lo que llega al servidor de hooks: solo los campos que usamos, con tipos y topes.
 
-import { EFFORT_LEVELS } from '@shared/types'
-import type { AgentBackgroundTask, EffortLevel, RateLimitWindow, RateLimits } from '@shared/types'
+import { AGENT_EFFORT_LEVELS } from '@shared/providers'
+import type { AgentEffort } from '@shared/providers'
+import type { AgentBackgroundTask, RateLimitWindow, RateLimits } from '@shared/types'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_STRING = 4096
@@ -264,7 +265,7 @@ export interface StatusPayload {
   model: string | null | undefined
   contextPercent: number | null | undefined
   /** `effort.level`. La doc: falta si el modelo no admite esfuerzo → null (solo si el JSON trae `model`). */
-  effort: EffortLevel | null | undefined
+  effort: AgentEffort | null | undefined
   costUsd: number | null | undefined
   /** null si el JSON no traía `rate_limits`. */
   rateLimits: Omit<RateLimits, 'updatedAt'> | null
@@ -305,10 +306,11 @@ export function parseStatusPayload(body: unknown): StatusPayload {
     contextPercent = n === null ? null : clampPercent(n)
   }
 
-  let effort: EffortLevel | null | undefined
+  let effort: AgentEffort | null | undefined
   if (isRecord(o['effort'])) {
+    // Los de cualquier proveedor (Grok también manda `none` y `minimal`).
     const level = o['effort']['level']
-    effort = (EFFORT_LEVELS as readonly unknown[]).includes(level) ? (level as EffortLevel) : null
+    effort = (AGENT_EFFORT_LEVELS as readonly unknown[]).includes(level) ? (level as AgentEffort) : null
   } else if (isRecord(o['model'])) {
     effort = null
   }

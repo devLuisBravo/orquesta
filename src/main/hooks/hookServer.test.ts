@@ -1,12 +1,13 @@
 import { request } from 'node:http'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HookEventName } from '../agents/activity'
 import { HookServer } from './hookServer'
 import type { HookRequest } from './hookServer'
 
 interface Received {
-  kind: 'hook' | 'status'
-  event?: HookEventName
+  kind: 'hook' | 'status' | 'url'
+  event?: HookEventName | string
+  agentId?: string
   request: HookRequest
 }
 
@@ -72,6 +73,10 @@ beforeEach(async () => {
     onStatus: (request) => {
       if (throwInHandler) throw new Error('boom')
       received.push({ kind: 'status', request })
+    },
+    onUrlHook: (agentId, event, request) => {
+      if (throwInHandler) throw new Error('boom')
+      received.push({ kind: 'url', agentId, event, request })
     }
   })
   port = await server.start()
@@ -294,5 +299,52 @@ describe('HookServer: PermissionRequest retenido', () => {
     const reply = await pending
     expect(reply.status).toBe(200)
     expect(JSON.parse(reply.body)).toEqual(DECISION)
+  })
+})
+
+describe('hooks con el token en la URL (Grok)', () => {
+  const AGENT = 'aaaaaaaa-2222-4333-8444-555555555555'
+  const urlPath = (token: string, event = 'Stop', agent = AGENT): string => `/hook/${token}/${agent}/${event}`
+
+  it('token bueno: 204 vacío al momento y el handler recibe agente, evento y cuerpo', async () => {
+    const reply = await send({ path: urlPath(server.token, 'UserPromptSubmit'), headers: { Authorization: '' }, body: '{"prompt":"hola"}' })
+    expect(reply.status).toBe(204)
+    expect(reply.body).toBe('')
+    await waitFor(1)
+    expect(received).toEqual([
+      { kind: 'url', agentId: AGENT, event: 'UserPromptSubmit', request: { agentHeader: AGENT, body: { prompt: 'hola' } } }
+    ])
+  })
+
+  it('token malo, otro host o GET: 403 sin cuerpo y nada llega al handler', async () => {
+    for (const opts of [
+      { path: urlPath('otro-token') },
+      { path: urlPath(`${server.token}x`) },
+      { path: urlPath(server.token), host: `localhost:${port}` },
+      { path: urlPath(server.token), method: 'GET' }
+    ]) {
+      const reply = await send(opts)
+      expect(reply.status).toBe(403)
+      expect(reply.body).toBe('')
+    }
+    await new Promise((r) => setTimeout(r, 30))
+    expect(received).toEqual([])
+  })
+
+  it('agente que no es un UUID o evento con caracteres raros: no es esta ruta (204 vacío, nada)', async () => {
+    expect((await send({ path: urlPath(server.token, 'Stop', 'no-es-uuid') })).status).toBe(204)
+    expect((await send({ path: urlPath(server.token, 'Sto-p') })).status).toBe(204)
+    await new Promise((r) => setTimeout(r, 30))
+    expect(received).toEqual([])
+  })
+
+  it('cuerpo que no es JSON: body null; un handler que falla no rompe la respuesta', async () => {
+    expect((await send({ path: urlPath(server.token), body: 'no json' })).status).toBe(204)
+    await waitFor(1)
+    expect(received[0]?.request.body).toBeNull()
+    throwInHandler = true
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    expect((await send({ path: urlPath(server.token) })).status).toBe(204)
+    logged.mockRestore()
   })
 })

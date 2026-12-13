@@ -4,6 +4,10 @@
 // app (permiso, `AskUserQuestion` o `ExitPlanMode`) y entonces devuelve exactamente esa respuesta. Nunca decide
 // por su cuenta: sin ventana, si vence el plazo o si se contesta en la terminal, 204 vacío o se suelta la
 // conexión, y decide el diálogo de Claude Code, que sigue activo en paralelo.
+//
+// Los proveedores cuyos hooks no admiten cabeceras (Grok) mandan el token y el agente en la ruta:
+// `/hook/<token>/<agente>/<Evento>`. Misma regla: solo 127.0.0.1, token comparado en tiempo constante y 204 vacío al
+// momento; con un token malo, 403 sin cuerpo. Nunca se retiene ni se decide nada.
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -35,6 +39,11 @@ export interface HookServerHandlers {
    * Sin este handler, `PermissionRequest` va a `onHook` con 204 inmediato, como los demás.
    */
   onHeldHook?(event: HookEventName, request: HookRequest, signal: AbortSignal): Promise<HeldHookReply> | HeldHookReply
+  /**
+   * Hook con el token y el agente en la ruta (`/hook/<token>/<agente>/<Evento>`), ya autenticado y respondido con 204.
+   * `event` es el nombre tal cual (lo interpreta el adaptador del proveedor del agente). Sin este handler, se ignora.
+   */
+  onUrlHook?(agentId: string, event: string, request: HookRequest): void
 }
 
 /** Eventos que se pueden retener hasta que responda el usuario. */
@@ -77,7 +86,13 @@ interface Held {
 
 const digest = (s: string): Buffer => createHash('sha256').update(s, 'utf8').digest()
 
-type Route = { kind: 'hook'; event: HookEventName } | { kind: 'status' }
+type Route =
+  | { kind: 'hook'; event: HookEventName }
+  | { kind: 'status' }
+  | { kind: 'url-hook'; token: string; agentId: string; event: string }
+
+/** `/hook/<token>/<agente>/<Evento>`: el agente es un UUID y el evento, solo letras. */
+const URL_HOOK_RE = /^\/hook\/([^/]{1,512})\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/([A-Za-z]{1,64})$/i
 
 function parseRoute(url: string | undefined): Route | null {
   if (!url) return null
@@ -85,12 +100,24 @@ function parseRoute(url: string | undefined): Route | null {
   if (path === '/status') return { kind: 'status' }
   const m = /^\/hook\/([A-Za-z]+)$/.exec(path)
   if (m && isHookEventName(m[1] as string)) return { kind: 'hook', event: m[1] as HookEventName }
+  const u = URL_HOOK_RE.exec(path)
+  if (u) {
+    let token: string
+    try {
+      token = decodeURIComponent(u[1] as string)
+    } catch {
+      return null
+    }
+    return { kind: 'url-hook', token, agentId: (u[2] as string).toLowerCase(), event: u[3] as string }
+  }
   return null
 }
 
 export class HookServer {
   readonly token: string
   private readonly tokenDigest: Buffer
+  /** El token solo (el de la ruta `/hook/<token>/…`). */
+  private readonly urlTokenDigest: Buffer
   private readonly maxBody: number
   private readonly timeouts: HookServerTimeouts
   private readonly held = new Set<Held>()
@@ -103,6 +130,7 @@ export class HookServer {
   ) {
     this.token = options.token ?? randomBytes(32).toString('hex')
     this.tokenDigest = digest(`Bearer ${this.token}`)
+    this.urlTokenDigest = digest(this.token)
     this.maxBody = options.maxBodyBytes ?? MAX_BODY_BYTES
     this.timeouts = { ...DEFAULT_HOOK_TIMEOUTS, ...options.timeouts }
   }
@@ -159,6 +187,13 @@ export class HookServer {
     return timingSafeEqual(digest(auth), this.tokenDigest)
   }
 
+  /** Token de la ruta: POST, `Host` 127.0.0.1 con nuestro puerto y el token en tiempo constante. */
+  private isUrlAuthorized(req: IncomingMessage, token: string): boolean {
+    if (req.method !== 'POST') return false
+    if (req.headers.host !== `${HOOK_HOST}:${this.boundPort}`) return false
+    return timingSafeEqual(digest(token), this.urlTokenDigest)
+  }
+
   private onRequest(req: IncomingMessage, res: ServerResponse): void {
     const reply = (): void => {
       if (res.headersSent || res.writableEnded) return
@@ -166,16 +201,25 @@ export class HookServer {
       res.end()
     }
 
-    let route: Route | null = null
-    let authorized = false
+    let parsed: Route | null
     try {
-      authorized = this.isAuthorized(req)
-      route = authorized ? parseRoute(req.url) : null
+      parsed = parseRoute(req.url)
     } catch {
-      route = null
+      parsed = null
+    }
+    if (parsed?.kind === 'url-hook') {
+      this.onUrlHook(req, res, parsed, reply)
+      return
     }
 
-    if (!authorized || !route) {
+    let authorized: boolean
+    try {
+      authorized = this.isAuthorized(req)
+    } catch {
+      authorized = false
+    }
+    const route = authorized ? parsed : null
+    if (!route) {
       // Inválido: 204 vacío y se descarta lo que quede del cuerpo, sin leerlo.
       res.setHeader('Connection', 'close')
       req.resume()
@@ -184,10 +228,51 @@ export class HookServer {
     }
 
     const agentHeader = typeof req.headers[AGENT_HEADER] === 'string' ? (req.headers[AGENT_HEADER] as string) : null
+    this.readBody(req, reply, (body) => {
+      if (route.kind === 'hook' && HELD_EVENTS.has(route.event) && this.handlers.onHeldHook && this.server) {
+        this.hold(route.event, { agentHeader, body }, res)
+        return
+      }
+      reply()
+      this.dispatch(route, { agentHeader, body })
+    })
+  }
+
+  /** `/hook/<token>/<agente>/<Evento>`: 403 vacío con un token malo; si vale, 204 al momento y luego el handler. */
+  private onUrlHook(
+    req: IncomingMessage,
+    res: ServerResponse,
+    route: Extract<Route, { kind: 'url-hook' }>,
+    reply: () => void
+  ): void {
+    let authorized: boolean
+    try {
+      authorized = this.isUrlAuthorized(req, route.token)
+    } catch {
+      authorized = false
+    }
+    if (!authorized) {
+      res.setHeader('Connection', 'close')
+      req.resume()
+      res.statusCode = 403
+      res.end()
+      return
+    }
+    this.readBody(req, reply, (body) => {
+      reply()
+      try {
+        this.handlers.onUrlHook?.(route.agentId, route.event, { agentHeader: route.agentId, body })
+      } catch (error) {
+        console.error('[hooks] Error al procesar un evento:', error)
+      }
+    })
+  }
+
+  /** Lee el cuerpo (JSON, con tope); `body` es null si no era JSON o pasaba del tope. */
+  private readBody(req: IncomingMessage, onError: () => void, done: (body: unknown) => void): void {
     const chunks: Buffer[] = []
     let size = 0
     let overflow = false
-
     req.on('data', (chunk: Buffer) => {
       if (overflow) return
       size += chunk.length
@@ -198,7 +283,7 @@ export class HookServer {
       }
       chunks.push(chunk)
     })
-    req.on('error', () => reply())
+    req.on('error', () => onError())
     req.on('end', () => {
       let body: unknown = null
       if (!overflow) {
@@ -208,12 +293,7 @@ export class HookServer {
           body = null
         }
       }
-      if (route.kind === 'hook' && HELD_EVENTS.has(route.event) && this.handlers.onHeldHook && this.server) {
-        this.hold(route.event, { agentHeader, body }, res)
-        return
-      }
-      reply()
-      this.dispatch(route, { agentHeader, body })
+      done(body)
     })
   }
 
@@ -263,7 +343,7 @@ export class HookServer {
   private dispatch(route: Route, request: HookRequest): void {
     try {
       if (route.kind === 'status') this.handlers.onStatus(request)
-      else this.handlers.onHook(route.event, request)
+      else if (route.kind === 'hook') this.handlers.onHook(route.event, request)
     } catch (error) {
       console.error('[hooks] Error al procesar un evento:', error)
     }
