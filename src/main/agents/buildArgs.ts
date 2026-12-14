@@ -4,7 +4,11 @@ import type { EffortLevel, PermissionMode } from '@shared/types'
 
 export interface ClaudeArgsInput {
   sessionId: string
-  title: string
+  /**
+   * `--name` de la sesión; null = sin nombre, para que Claude Code escriba su `ai-title` en el transcript (con
+   * `--name` no lo genera) y Orquesta pueda autotitular el agente.
+   */
+  title: string | null
   /** Valor de `--agent` (orquestador). */
   agentName?: string | null
   /** Nombre del worktree para `-w`. */
@@ -35,11 +39,12 @@ function pushFileArgs(
 }
 
 /**
- * `--session-id <uuid> --name <título> [--agent <n>] [-w <slug>] [--model] [--effort] [--permission-mode]
+ * `--session-id <uuid> [--name <título>] [--agent <n>] [-w <slug>] [--model] [--effort] [--permission-mode]
  * [--settings <ruta>] [--mcp-config <ruta>] [--add-dir <ruta>] [--append-system-prompt-file <ruta>]`
  */
 export function buildClaudeArgs(input: ClaudeArgsInput): string[] {
-  const args = ['--session-id', input.sessionId, '--name', input.title]
+  const args = ['--session-id', input.sessionId]
+  if (input.title !== null) args.push('--name', input.title)
   if (input.agentName) args.push('--agent', input.agentName)
   if (input.worktreeSlug) args.push('-w', input.worktreeSlug)
   if (input.model) args.push('--model', input.model)

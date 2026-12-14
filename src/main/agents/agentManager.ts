@@ -17,6 +17,7 @@ import type {
   AgentRecord,
   AgentRequestResponse,
   AgentRuntimeState,
+  AgentTitleSource,
   AgentWorktree,
   BufferDelta,
   PtySize,
@@ -27,6 +28,8 @@ import type {
 import { DEFAULT_PROVIDER, PROVIDER_INFO, recordProvider, unknownProviderMessage } from '@shared/providers'
 import type { AgentEffort, AgentPermissionMode, ProviderId } from '@shared/providers'
 import { worktreeBranch } from '@shared/slug'
+import { AUTO_TITLE_MAX_UPDATES, nextAutoTitle, titleSourceOf } from '@shared/agentTitle'
+import type { SessionTitles } from '../stats/transcriptUsage'
 import type { Env } from '../env/shellEnv'
 import { extractSummary, MAX_BACKGROUND_TASKS, MAX_TASK_DESCRIPTION, truncate } from '../hooks/payload'
 import type { PtyFactory, PtyProcess } from '../pty/ptyFactory'
@@ -211,6 +214,8 @@ export interface AgentLaunchPlan {
    * `permissionMode` y `orchestrate` ya resueltos. Omitida: como antes de la cascada.
    */
   cascade?: AgentCascadeLaunch | null
+  /** Origen del título; omitido = automático solo si es «Agente N» (`titleSourceOf`). */
+  titleSource?: AgentTitleSource
 }
 
 /** Archivos y variables de la cascada para un lanzamiento o una reanudación. */
@@ -345,6 +350,10 @@ interface AgentEntry {
   turnReader: { reader: TurnFileReader | null; idle: NodeJS.Timeout | null; reread: NodeJS.Timeout | null } | null
   /** Primera tarea por pegar (CLI `.cmd`) cuando su terminal calle; null si no hay. */
   pendingPaste: { text: string; quiet: NodeJS.Timeout | null; deadline: NodeJS.Timeout | null } | null
+  /** Prompts del principal desde que se lanzó o reanudó en esta sesión (el refinamiento del título espera al segundo). */
+  prompts: number
+  /** Último `ai-title` leído del transcript; null si aún no hay. */
+  aiTitle: string | null
 }
 
 /** Archivos y variables que se añaden a un lanzamiento o una reanudación (con o sin cascada). */
@@ -455,9 +464,11 @@ export class AgentManager {
     const color =
       plan.color ??
       pickAgentColor(this.liveAgents((r) => samePath(r.projectPath, plan.projectPath)).map((r) => r.color))
+    const titleSource = plan.titleSource ?? titleSourceOf({ title: plan.title })
     const record: AgentRecord = {
       id,
       title: plan.title,
+      titleSource,
       projectPath: plan.projectPath,
       kind: plan.kind,
       agentName: plan.agentName,
@@ -483,7 +494,8 @@ export class AgentManager {
 
     const launchBase = adapter.buildLaunch({
       sessionId: id,
-      title: plan.title,
+      // Con título automático, sin nombre de sesión: así Claude Code escribe su `ai-title`.
+      title: titleSource === 'auto' ? null : plan.title,
       agentName: plan.agentName,
       worktreeSlug: plan.worktree?.slug ?? null,
       worktreeRef: plan.worktree?.baseRef ?? null,
@@ -765,7 +777,9 @@ export class AgentManager {
       env: null,
       transcriptPath: null,
       turnReader: null,
-      pendingPaste: null
+      pendingPaste: null,
+      prompts: 0,
+      aiTitle: null
     }
     return entry
   }
@@ -832,8 +846,10 @@ export class AgentManager {
   rename(id: string, title: string): AgentInfo {
     const e = this.require(id)
     const next = title.trim()
-    if (next && e.record.title !== next) {
+    if (next && (e.record.title !== next || e.record.titleSource !== 'user')) {
+      // Puesto a mano: el autotítulo ya no lo toca.
       e.record.title = next
+      e.record.titleSource = 'user'
       this.deps.persist(e.record)
     }
     const info = this.info(e)
@@ -952,9 +968,59 @@ export class AgentManager {
       agentToolResponseId: hook.agentToolResponseId ?? null
     })
     this.feedTurnFromHook(e, hook, state.activity, subagentsChanged)
-    if (activityChanged || sessionChanged || messageChanged || requestChanged) this.deps.emitUpdate(this.info(e))
+    const titleChanged = hook.event === 'UserPromptSubmit' && !hook.agentId && this.onMainPrompt(e, hook)
+    if (activityChanged || sessionChanged || messageChanged || requestChanged || titleChanged) this.deps.emitUpdate(this.info(e))
     else if (subagentsChanged) this.scheduleSubagentEmit(e)
     if (alert) this.alert(e, alert)
+  }
+
+  // ── Autotítulo (2-3 palabras del tema de la sesión, sin tokens) ──
+
+  /**
+   * Títulos leídos del transcript en la lectura de tokens. Un `custom-title` nuevo en un agente lanzado sin nombre es
+   * un `/rename` en la terminal: pasa a ser del usuario. Si no, el `ai-title` de Claude Code, comprimido.
+   */
+  applySessionTitles(id: string, titles: SessionTitles): void {
+    const e = this.agents.get(id)
+    if (!e) return
+    const { record } = e
+    // Solo los lanzados como automáticos llevan `titleSource` (los anteriores pudieron lanzarse con `--name`).
+    if (record.titleSource === 'auto' && titles.customTitle !== null && titles.customTitle !== record.title) {
+      record.title = titles.customTitle.slice(0, 120)
+      record.titleSource = 'user'
+      this.deps.persist(record)
+      this.deps.emitUpdate(this.info(e))
+      return
+    }
+    if (titles.aiTitle === null || titles.aiTitle === e.aiTitle) return
+    e.aiTitle = titles.aiTitle
+    if (this.tryAutoTitle(e, titles.aiTitle, e.prompts >= 2)) this.deps.emitUpdate(this.info(e))
+  }
+
+  /** Prompt del principal: cuenta para el refinamiento y, si el proveedor no da título, es la fuente. */
+  private onMainPrompt(e: AgentEntry, hook: AgentHookEvent): boolean {
+    e.prompts++
+    const provider = recordProvider(e.record)
+    if (provider === null) return false
+    if (PROVIDER_INFO[provider].capabilities.autoTitle === 'transcript') {
+      // Un `ai-title` que llegó antes del segundo mensaje se aplica ahora.
+      return e.aiTitle !== null && e.prompts >= 2 && this.tryAutoTitle(e, e.aiTitle, true)
+    }
+    const text = hook.turn?.type === 'prompt' ? hook.turn.text : (hook.prompt ?? null)
+    // Sin resumen de la sesión, el primer prompt con tema fija el título (el siguiente suele ser un «sí, hazlo»).
+    if (text === null || /^\s*[/<]/.test(text)) return false
+    return this.tryAutoTitle(e, text, false, AUTO_TITLE_MAX_UPDATES)
+  }
+
+  /** Aplica el siguiente título automático si toca (`nextAutoTitle`); true si cambió. */
+  private tryAutoTitle(e: AgentEntry, candidate: string, canRefine: boolean, fixCount?: number): boolean {
+    const next = nextAutoTitle(e.record, candidate, canRefine)
+    if (!next) return false
+    e.record.title = next.title
+    e.record.titleSource = 'auto'
+    e.record.autoTitleCount = fixCount ?? next.autoTitleCount
+    this.deps.persist(e.record)
+    return true
   }
 
   // ── Peticiones (permisos, preguntas y planes) ──

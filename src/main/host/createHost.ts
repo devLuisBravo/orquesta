@@ -456,7 +456,9 @@ export function createHost(options: HostOptions): Host {
   // Transcripts: solo dentro de `<carpeta de la cuenta del agente>/projects` (la 1: `CLAUDE_CONFIG_DIR` o `~/.claude`).
   const usage = new UsageTracker({
     projectsDir: (agentId) => accounts.projectsDirOf(manager.accountIdOf(agentId)),
-    onUpdate: (agentId, tokens) => manager.setTokens(agentId, tokens)
+    onUpdate: (agentId, tokens) => manager.setTokens(agentId, tokens),
+    // Autotítulo: el `ai-title` (o un `/rename`) que Claude Code escribe en el transcript, en la misma lectura.
+    onTitles: (agentId, titles) => manager.applySessionTitles(agentId, titles)
   })
   // Límites de 5 h y 7 d por cuenta. Se guardan en `orquesta.json` para verlos al arrancar, antes de que responda
   // ningún agente.

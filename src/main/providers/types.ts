@@ -77,7 +77,8 @@ export interface ProviderEnvInput {
 export interface ProviderLaunchInput extends ProviderEnvInput {
   /** Id de la sesión nueva (con `fixedSessionId`, el del agente). */
   sessionId: string
-  title: string
+  /** Nombre de la sesión en la CLI; null si el título es automático (Claude: sin `--name`, ver `buildClaudeArgs`). */
+  title: string | null
   /** Agente con nombre (orquestador); en Claude, `--agent`. */
   agentName?: string | null
   /** Nombre del worktree que crea la CLI. */

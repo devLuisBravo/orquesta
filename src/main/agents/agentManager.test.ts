@@ -1858,3 +1858,82 @@ describe('AgentManager: primera tarea', () => {
     expect((ptys[0] as FakePty).written).toEqual([])
   })
 })
+
+describe('AgentManager: autotítulo', () => {
+  const hook = (event: AgentHookEvent['event'], extra: Partial<AgentHookEvent> = {}): AgentHookEvent => ({
+    event,
+    sessionId: null,
+    agentId: null,
+    notificationType: null,
+    toolName: null,
+    reason: null,
+    ...extra
+  })
+  const prompt = (text: string): AgentHookEvent =>
+    hook('UserPromptSubmit', { prompt: text, turn: { type: 'prompt', promptId: null, text } })
+  const ai = (aiTitle: string | null, customTitle: string | null = null) => ({ aiTitle, customTitle })
+
+  it('«Agente N» se lanza sin --name y toma el ai-title; se refina una vez tras el segundo mensaje', () => {
+    const { manager, ptys, persisted, updates } = setup()
+    manager.launch({ ...PLAN, title: 'Agente 1' })
+    const id = IDS[0] as string
+    expect((ptys[0] as FakePty).options.args).toBe(`--session-id ${IDS[0]}`)
+    expect(manager.get(id).record.titleSource).toBe('auto')
+    manager.applyHook(id, prompt('Cambia la UI de Foco'))
+    manager.applySessionTitles(id, ai('Cambios de UI en Foco y Terminales'))
+    expect(manager.get(id).record).toMatchObject({ title: 'Cambios UI Foco', autoTitleCount: 1 })
+    expect(persisted.at(-1)?.title).toBe('Cambios UI Foco')
+    expect(updates.at(-1)?.record.title).toBe('Cambios UI Foco')
+    // Antes del segundo mensaje no se refina; al llegar, sí (con el que ya estaba leído).
+    manager.applySessionTitles(id, ai('Rediseño de Ajustes y bienvenida'))
+    expect(manager.get(id).record.title).toBe('Cambios UI Foco')
+    manager.applyHook(id, prompt('y también los ajustes'))
+    expect(manager.get(id).record).toMatchObject({ title: 'Rediseño Ajustes bienvenida', autoTitleCount: 2 })
+    // Después, fijo.
+    manager.applySessionTitles(id, ai('Otra cosa completamente distinta'))
+    expect(manager.get(id).record.title).toBe('Rediseño Ajustes bienvenida')
+  })
+
+  it('el título de la tarea (Foco) es automático; un nombre puesto a mano nunca cambia', () => {
+    const { manager, ptys } = setup()
+    manager.launch({ ...PLAN, title: 'login-github', titleSource: 'auto' })
+    manager.launch({ ...PLAN, title: 'Mi agente' })
+    const [auto, mine] = IDS as [string, string]
+    expect((ptys[1] as FakePty).options.args).toContain('--name "Mi agente"')
+    manager.applySessionTitles(auto, ai('Añadir login con GitHub'))
+    manager.applySessionTitles(mine, ai('Añadir login con GitHub'))
+    expect(manager.get(auto).record.title).toBe('Login GitHub')
+    expect(manager.get(mine).record.title).toBe('Mi agente')
+  })
+
+  it('renombrar desde la app lo deja como del usuario', () => {
+    const { manager } = setup()
+    manager.launch({ ...PLAN, title: 'Agente 1' })
+    const id = IDS[0] as string
+    manager.rename(id, 'Agente 1')
+    expect(manager.get(id).record.titleSource).toBe('user')
+    manager.applySessionTitles(id, ai('Cambios de UI en Foco'))
+    expect(manager.get(id).record.title).toBe('Agente 1')
+  })
+
+  it('un /rename en la terminal (custom-title) pasa a ser del usuario', () => {
+    const { manager } = setup()
+    manager.launch({ ...PLAN, title: 'Agente 1' })
+    const id = IDS[0] as string
+    manager.applySessionTitles(id, ai('Cambios de UI', 'mi-sesion'))
+    expect(manager.get(id).record).toMatchObject({ title: 'mi-sesion', titleSource: 'user' })
+  })
+
+  it('Grok: el primer prompt con tema fija el título', () => {
+    const providers = createProviderRegistry([createClaudeAdapter(), createGrokAdapter()])
+    const { manager } = setup({ providers })
+    manager.launch({ ...PLAN, cliPath: 'C:\\x\\grok.exe', provider: 'grok', env: { Path: 'C:\\x' }, title: 'Agente 1' })
+    const id = IDS[0] as string
+    manager.applyHook(id, prompt('hola'))
+    expect(manager.get(id).record.title).toBe('Agente 1')
+    manager.applyHook(id, prompt('Añadir login con GitHub y revisar ciberseguridad'))
+    expect(manager.get(id).record.title).toBe('Login GitHub ciberseguridad')
+    manager.applyHook(id, prompt('Ahora cambia el dashboard de ventas'))
+    expect(manager.get(id).record.title).toBe('Login GitHub ciberseguridad')
+  })
+})

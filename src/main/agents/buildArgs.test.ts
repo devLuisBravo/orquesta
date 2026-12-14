@@ -26,6 +26,8 @@ const ID = '11111111-2222-4333-8444-555555555555'
 describe('buildClaudeArgs', () => {
   it('mínimo: session-id y name', () => {
     expect(buildClaudeArgs({ sessionId: ID, title: 'Hola' })).toEqual(['--session-id', ID, '--name', 'Hola'])
+    // Título automático: sin `--name`, para que Claude Code escriba su `ai-title`.
+    expect(buildClaudeArgs({ sessionId: ID, title: null })).toEqual(['--session-id', ID])
   })
 
   it('con todo, en orden', () => {

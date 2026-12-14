@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { basename, dirname, isAbsolute } from 'node:path'
+import { launchTitleSource } from '@shared/agentTitle'
 import { isDefaultsProvider } from '@shared/cascade'
 import type { ProviderAgentDefaultsPatch } from '@shared/cascade'
 import { isGithubSetupTask } from '@shared/github'
@@ -388,7 +389,8 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
           instructions: extra.text || null,
           cascade: null,
           session,
-          initialPrompt: request.initialPrompt ?? null
+          initialPrompt: request.initialPrompt ?? null,
+          titleSource: launchTitleSource(request)
         })
         accounts.emit() // un agente más en esa cuenta
         return info
@@ -436,7 +438,8 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
         // `model`, `effort`, `permissionMode`, `orchestrate` y `cascade`, ya resueltos.
         ...prep.plan,
         session,
-        initialPrompt: request.initialPrompt ?? null
+        initialPrompt: request.initialPrompt ?? null,
+        titleSource: launchTitleSource(request)
       })
       accounts.emit() // un agente más en esa cuenta
       return info
