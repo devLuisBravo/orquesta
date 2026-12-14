@@ -21,6 +21,7 @@ describe('secciones de los ajustes de la app', () => {
       'Máquinas',
       'Cuentas de IA',
       'Nuevos agentes',
+      'Assist',
       'Atajos'
     ])
   })

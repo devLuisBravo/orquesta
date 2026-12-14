@@ -20,6 +20,16 @@ import { MachinesSection } from './MachinesSection'
 import { ShortcutsSection } from './ShortcutsSection'
 import { SoundThemeSection } from './SoundThemeSection'
 import { useAgentDefaultsDraft, type AgentDefaultsDraft } from './useAgentDefaultsDraft'
+import { AssistSection } from './AssistSection'
+import { AssistIcon } from '../focus/FocusIcons'
+
+function AssistNavIcon({ className }: { className?: string }): React.JSX.Element {
+  return (
+    <span className={`inline-flex ${className ?? ''}`}>
+      <AssistIcon />
+    </span>
+  )
+}
 
 /** El icono de cada sección en el índice, para distinguirlas de un vistazo. */
 const SECTION_ICONS: Record<AppSettingsSection, (props: { className?: string }) => React.JSX.Element> = {
@@ -28,6 +38,7 @@ const SECTION_ICONS: Record<AppSettingsSection, (props: { className?: string }) 
   agents: RobotSmallIcon,
   accounts: UserIcon,
   sound: SpeakerIcon,
+  assist: AssistNavIcon,
   shortcuts: KeyboardIcon
 }
 
@@ -201,6 +212,8 @@ function SectionBody({ section, draft }: { section: AppSettingsSection; draft: A
       return <AccountsSection />
     case 'sound':
       return <SoundThemeSection />
+    case 'assist':
+      return <AssistSection />
     case 'shortcuts':
       return <ShortcutsSection />
   }
