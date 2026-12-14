@@ -103,7 +103,8 @@ export function createClaudeAdapter(system: Partial<ClaudeSystem> = {}): Provide
         // Solo los de Claude Code (la petición ya se validó con su catálogo).
         effort: isEffortLevel(input.effort) ? input.effort : null,
         permissionMode: isPermissionMode(input.permissionMode) ? input.permissionMode : null,
-        ...fileArgs(input.files)
+        ...fileArgs(input.files),
+        strictMcpConfig: input.assist === true
       })
       return { args, env: claudeAgentEnv(input) }
     },
@@ -114,7 +115,8 @@ export function createClaudeAdapter(system: Partial<ClaudeSystem> = {}): Provide
         worktreeSlug: input.worktreeSlug ?? null,
         permissionMode: isPermissionMode(input.permissionMode) ? input.permissionMode : null,
         effort: isEffortLevel(input.effort) ? input.effort : null,
-        ...fileArgs(input.files)
+        ...fileArgs(input.files),
+        strictMcpConfig: input.assist === true
       })
       return { args, env: claudeAgentEnv(input) }
     },

@@ -14,7 +14,7 @@ import treeKill from 'tree-kill'
 import { HOST_EVENT } from '@shared/ipc'
 import type { HostEventChannel, HostEventContract } from '@shared/ipc'
 import type { StreamKind } from '@shared/protocol'
-import { recordProvider } from '@shared/providers'
+import { missingCliMessage, providerAcceptsEffort, recordProvider } from '@shared/providers'
 import type { ProviderId } from '@shared/providers'
 import type {
   AccountsState,
@@ -116,6 +116,10 @@ import { startMcpServer } from '../mcp/mcpServer'
 import type { McpServerHandle } from '../mcp/mcpServer'
 import { McpTokens } from '../mcp/tokens'
 import { createLinkTools } from '../mcp/tools'
+import { ASSIST_FAST_MODEL, ASSIST_NAME } from '@shared/assist'
+import type { AssistConfig } from '@shared/assist'
+import { AssistFolder, createAssistGit } from '../assist/assistFolder'
+import { AssistService } from '../assist/assistService'
 import type { HostPaths } from './paths'
 
 /**
@@ -508,15 +512,21 @@ export function createHost(options: HostOptions): Host {
   const mcpTokens = new McpTokens()
   let mcpServer: McpServerHandle | null = null
   const agentUpdateListeners = new Set<(info: AgentInfo) => void>()
+  /** Assist (se arma más abajo, con los canales): mira la salida y los cambios de su agente. */
+  let assist: AssistService | null = null
   const manager: AgentManager = new AgentManager({
     ptyFactory: sys.ptyFactory,
     platform,
     providers,
     persist: (record) => store.upsertAgent(record),
-    emitData: (event) => emit(HOST_EVENT.agentData, event),
+    emitData: (event) => {
+      emit(HOST_EVENT.agentData, event)
+      assist?.onAgentData(event.id, event.data)
+    },
     emitSize: (event) => emit(HOST_EVENT.agentSize, event),
     emitUpdate: (info) => {
       emit(HOST_EVENT.agentUpdate, info)
+      assist?.onAgentUpdate(info)
       for (const listener of agentUpdateListeners) {
         try {
           listener(info)
@@ -526,8 +536,10 @@ export function createHost(options: HostOptions): Host {
       }
     },
     mcpAccess: {
-      issue: (agentId) =>
-        mcpServer ? { [MCP_PORT_ENV]: String(mcpServer.port), [MCP_TOKEN_ENV]: mcpTokens.issue(agentId) } : null,
+      issue: (agentId, issueOptions) =>
+        mcpServer
+          ? { [MCP_PORT_ENV]: String(mcpServer.port), [MCP_TOKEN_ENV]: mcpTokens.issue(agentId, issueOptions) }
+          : null,
       revoke: (agentId) => mcpTokens.revoke(agentId)
     },
     emitTurn: (event) => emit(HOST_EVENT.agentTurn, event),
@@ -560,6 +572,16 @@ export function createHost(options: HostOptions): Host {
     getSessionHooks: () => getSessionHooks(),
     // `--settings`, `--mcp-config` y `--add-dir` no se restauran con `--resume`: la cascada de ahora.
     prepareResume: (record, session) => cascade.prepareResume(record, session),
+    // Assist: sus archivos de ahora y el mensaje que lo despertó.
+    prepareAssistResume: async (record, accountId, session) => {
+      const initialPrompt = assist?.takeResumePrompt() ?? null
+      if (recordProvider(record) === 'claude') return { cascade: await cascade.prepareAssist(session), initialPrompt }
+      const provider = recordProvider(record)
+      if (provider && accountId) {
+        await accounts.prepareLaunch(accountId, session?.providers?.[provider] ?? null, { mcp: true })
+      }
+      return { cascade: null, instructions: null, mcp: true, initialPrompt }
+    },
     // Grok: sin cascada; sus hooks y su status line en el `GROK_HOME` de la cuenta y las instrucciones por `--rules`.
     prepareProviderResume: async (record, accountId, session) => {
       const provider = recordProvider(record)
@@ -1066,7 +1088,68 @@ export function createHost(options: HostOptions): Host {
     setDocsLevel: (level, patch) => store.setDocsLevel(level, patch)
   })
 
+  // Assist en esta máquina (si es su casa): su carpeta, su conversación del día y lo que propone y hace.
+  const assistFolder = new AssistFolder(paths.userDataDir, createAssistGit(() => envPromise))
+  /** La conversación nueva de Assist: su IA, su cuenta y sus archivos (sin cascada de repo). */
+  async function launchAssist(config: AssistConfig, initialPrompt: string): Promise<AgentInfo> {
+    const provider = config.provider
+    const { accountId } = await accounts.resolveForLaunch({
+      chosen: config.accountId,
+      repo: assistFolder.paths.dir,
+      spaceId: null,
+      provider
+    })
+    const cliPath = cliPathOf(await getHostInfo(), provider)
+    if (!cliPath) throw new Error(missingCliMessage(provider))
+    const env = await accounts.envFor(accountId)
+    const session = await getSessionHooks()
+    const base = {
+      cliPath,
+      env,
+      accountId,
+      projectPath: assistFolder.paths.dir,
+      title: ASSIST_NAME,
+      titleSource: 'user' as const,
+      kind: 'assist' as const,
+      agentName: null,
+      worktree: null,
+      branch: null,
+      model: config.model ?? ASSIST_FAST_MODEL[provider],
+      effort: providerAcceptsEffort(provider, config.effort) ? config.effort : null,
+      orchestrate: false,
+      session,
+      initialPrompt
+    }
+    let info: AgentInfo
+    if (provider === 'claude') {
+      // Modo de permisos `default`: lo de fuera de `notas/` pregunta aunque el usuario tenga otro por defecto.
+      info = manager.launch({ ...base, permissionMode: 'default', cascade: await cascade.prepareAssist(session) })
+    } else {
+      await accounts.prepareLaunch(accountId, session?.providers?.[provider] ?? null, { mcp: true })
+      info = manager.launch({ ...base, provider, permissionMode: null, cascade: null, instructions: null, mcp: true })
+    }
+    accounts.emit()
+    return info
+  }
+  assist = new AssistService({
+    store,
+    manager,
+    folder: assistFolder,
+    accountProvider: (accountId) => accounts.providerOf(accountId),
+    launch: launchAssist,
+    resume: (agentId) => history.resume(agentId, 120, 32),
+    archive: (agentId) => {
+      try {
+        history.archive(agentId)
+      } catch (error) {
+        console.warn('[assist] No se pudo archivar la conversación anterior:', error)
+      }
+    },
+    emit: (state) => emit(HOST_EVENT.assistChanged, state)
+  })
+
   const handlers = createHostHandlers({
+    assist: () => assist,
     store,
     manager,
     history,

@@ -294,3 +294,13 @@ describe('grok: archivos de sesión y de la cuenta', () => {
     expect(await fs.readFile(join(grokHome, 'config.toml'), 'utf8')).toBe('[models]\ndefault = "grok-4.6"\n')
   })
 })
+
+describe('grok: Assist', () => {
+  it('--trust de su carpeta y --deny de lo que nunca puede usar; un agente normal, nunca --trust', () => {
+    const assist = launch({ assist: true, mcp: true }).args
+    expect(assist).toContain('--trust')
+    expect(assist.join(' ')).toContain('--deny Bash')
+    expect(assist.join(' ')).toContain('--deny WebFetch')
+    expect(launch({ mcp: true }).args).not.toContain('--trust')
+  })
+})

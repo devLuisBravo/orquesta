@@ -65,6 +65,12 @@ describe('buildClaudeArgs', () => {
     const args = buildClaudeArgs({ sessionId: ID, title: 't', agentName: null, worktreeSlug: '', model: null, settingsPath: null })
     expect(args).toEqual(['--session-id', ID, '--name', 't'])
   })
+
+  it('Assist: --strict-mcp-config junto a su --mcp-config (sin él, nada)', () => {
+    const args = buildClaudeArgs({ sessionId: ID, title: 'Assist', settingsPath: 's.json', mcpConfigPath: 'm.json', strictMcpConfig: true })
+    expect(args).toEqual(['--session-id', ID, '--name', 'Assist', '--settings', 's.json', '--strict-mcp-config', '--mcp-config', 'm.json'])
+    expect(buildClaudeArgs({ sessionId: ID, title: 't', strictMcpConfig: true })).not.toContain('--strict-mcp-config')
+  })
 })
 
 describe('quoteWindowsArg', () => {

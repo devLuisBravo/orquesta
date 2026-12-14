@@ -47,6 +47,7 @@ import { appendedSystemPrompt, composeSystemPrompt, orchestratorEnv } from '../a
 import { withDocsLine } from '../docs/agentLine'
 import type { DocsAgentInfo } from '../docs/agentLine'
 import { AGENTS_MD_SETTINGS } from '../hooks/sessionSettings'
+import { ASSIST_ALLOW_RULES, ASSIST_DENY_RULES } from '@shared/assist'
 import { grokAgentDefaults } from '../providers/grok/grokInstructions'
 import type { ConfigLevels } from '../config/levels'
 import type { ConfigService } from '../config/configService'
@@ -372,6 +373,37 @@ export class CascadeService {
    * con su modo orquestador. Los flags siguen siendo los del registro. Si el repo ya no es de ningún space, solo el
    * equipo y el propio repo.
    */
+  /**
+   * Los archivos de Assist (Claude), sin nada heredado: su carpeta no es un repo de ningún space. `--settings` con la
+   * sesión de Orquesta, el MCP de Orquesta permitido, escribir solo en `notas/` y lo que nunca puede usar (manda aunque
+   * la carpeta no esté en confianza: paso 0); `--mcp-config` solo con el de Orquesta (va con `--strict-mcp-config`).
+   */
+  async prepareAssist(session: AgentSessionHooks | null): Promise<AgentCascadeLaunch> {
+    const settings = mergeSettings(await this.sessionSettings(session), {
+      permissions: {
+        allow: [CLAUDE_MCP_ALLOW_RULE, ...ASSIST_ALLOW_RULES],
+        deny: [...ASSIST_DENY_RULES]
+      }
+    })
+    const paths = await this.deps.launchFiles.ensure({
+      settings,
+      mcpServers: withOrquestaMcp({}, true),
+      agents: [],
+      skills: [],
+      prompt: ''
+    })
+    this.maybePrune()
+    return {
+      settingsPath: paths.settingsPath,
+      mcpConfigPath: paths.mcpConfigPath,
+      addDir: null,
+      promptPath: null,
+      env: {},
+      runDir: paths.dir,
+      mcp: true
+    }
+  }
+
   async prepareResume(record: AgentRecord, session: AgentSessionHooks | null): Promise<AgentCascadeLaunch> {
     let roots: ConfigRoot[]
     try {

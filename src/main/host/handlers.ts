@@ -218,8 +218,15 @@ export interface LaunchOrigin {
   createdBy?: AgentCreatedBy
 }
 
-/** ¿Algún nivel de esta máquina enciende «Agentes que se coordinan»? (equipo, spaces o repos). */
-export function anyLinksEnabled(store: Pick<AppStore, 'getHostSettings' | 'anyAgentDefaultsPatch'>): boolean {
+/**
+ * ¿Lleva alguna cuenta de Grok de esta máquina el MCP de Orquesta? Si algún nivel enciende «Agentes que se coordinan»
+ * (equipo, spaces o repos) o Assist vive aquí con Grok.
+ */
+export function anyLinksEnabled(
+  store: Pick<AppStore, 'getHostSettings' | 'anyAgentDefaultsPatch'> & Partial<Pick<AppStore, 'getAssist'>>
+): boolean {
+  const assist = store.getAssist?.()
+  if (assist?.enabled && assist.provider === 'grok') return true
   return store.getHostSettings().agentDefaults.linksEnabled || store.anyAgentDefaultsPatch((p) => p.linksEnabled === true)
 }
 

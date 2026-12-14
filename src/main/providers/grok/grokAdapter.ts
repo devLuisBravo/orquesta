@@ -5,6 +5,7 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { GROK_MCP_ALLOW_RULE } from '@shared/agentLinks'
+import { ASSIST_DENY_RULES } from '@shared/assist'
 import { PROVIDER_INFO, providerAcceptsEffort, providerAcceptsPermissionMode } from '@shared/providers'
 import type { TokenUsage } from '@shared/types'
 import { mergeEnv } from '../../agents/orchestrator'
@@ -106,15 +107,23 @@ export function grokAgentEnv(input: ProviderEnvInput): Env {
   return env
 }
 
-/** `-m`, `--effort`, `--permission-mode` y `--rules`, solo si se piden (y si son de Grok). Nunca `--trust`. */
+/**
+ * `-m`, `--effort`, `--permission-mode` y `--rules`, solo si se piden (y si son de Grok). `--trust` solo para Assist,
+ * en su carpeta de Orquesta, con `--deny` de lo que nunca puede usar.
+ */
 function flagArgs(input: {
   model?: string | null
   effort?: string | null
   permissionMode?: string | null
   instructions?: string | null
   mcp?: boolean
+  assist?: boolean
 }): string[] {
   const args: string[] = []
+  if (input.assist) {
+    args.push('--trust')
+    for (const rule of ASSIST_DENY_RULES) args.push('--deny', rule)
+  }
   if (input.model) args.push('-m', input.model)
   if (input.effort && providerAcceptsEffort('grok', input.effort)) args.push('--effort', input.effort)
   if (input.permissionMode && providerAcceptsPermissionMode('grok', input.permissionMode)) {

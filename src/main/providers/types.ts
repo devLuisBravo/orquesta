@@ -79,6 +79,12 @@ export interface ProviderEnvInput {
    * herramientas; en Claude, nada: va en los archivos de la cascada.
    */
   mcp?: boolean
+  /**
+   * Es Assist (`@shared/assist`), en su carpeta de Orquesta: en Claude, solo los MCP de `--mcp-config`
+   * (`--strict-mcp-config`; sus permisos van en `--settings`); en Grok, `--trust` de esa carpeta y `--deny` de lo que
+   * nunca puede usar.
+   */
+  assist?: boolean
 }
 
 export interface ProviderLaunchInput extends ProviderEnvInput {
