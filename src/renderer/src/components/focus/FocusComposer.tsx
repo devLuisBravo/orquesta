@@ -24,6 +24,8 @@ import { VoiceButton } from '../VoiceButton'
 import { useNewAgentForm } from '../dialogs/useNewAgentForm'
 import { respondTo } from '../agentsView/useRequestResponder'
 import { AgentAvatar } from './AgentAvatar'
+import { FocusWhere } from './FocusWhere'
+import { FxSelect } from './FxSelect'
 import { AssistIcon, Chevron, MicSmall, PlusSmall } from './FocusIcons'
 import { RecipientPicker, recipientName } from './RecipientPicker'
 import { advance, noteOk, openTerminal, resumeSubject, sendWhenReady, sleepSubject, stayInFocus } from './focusActions'
@@ -144,15 +146,7 @@ function CardComposer({ model }: { model: FocusModel }): React.JSX.Element {
         {targetKind === 'assist' ? (
           'todas tus máquinas y agentes'
         ) : address ? (
-          <>
-            {address.text}
-            {current?.record.branch && (
-              <>
-                {' · '}
-                <code>{current.record.branch}</code>
-              </>
-            )}
-          </>
+          <FocusWhere address={address} branch={current?.record.branch ?? null} />
         ) : null}
       </span>
     </div>
@@ -297,80 +291,62 @@ function NewAgentComposer({
         </div>
       )}
       <div className="fx-chips">
-        <label className="fx-chip">
-          <span className="fx-cl">Repo</span>
-          <select
-            aria-label="Repo"
-            value={repoKey}
-            onChange={(e) => {
-              const repo = repoOptions.find((r) => `${r.machineId}|${r.path}` === e.target.value)
-              if (repo) setTarget({ kind: 'new', project: { machineId: repo.machineId, path: repo.path } })
-            }}
-          >
-            {repoOptions.map((r) => (
-              <option key={`${r.machineId}|${r.path}`} value={`${r.machineId}|${r.path}`}>
-                {model.addressOf({ machineId: r.machineId, path: r.path }).text}
-              </option>
-            ))}
-          </select>
-        </label>
+        <FxSelect
+          label="Repo"
+          value={repoKey}
+          options={repoOptions.map((r) => {
+            const where = model.addressOf({ machineId: r.machineId, path: r.path })
+            return { value: `${r.machineId}|${r.path}`, label: where.repo, node: <FocusWhere address={where} /> }
+          })}
+          onChange={(key) => {
+            const repo = repoOptions.find((r) => `${r.machineId}|${r.path}` === key)
+            if (repo) setTarget({ kind: 'new', project: { machineId: repo.machineId, path: repo.path } })
+          }}
+        />
         {form.showAccount && form.accountsState && (
-          <label className="fx-chip">
-            <span className="fx-cl">Cuenta</span>
-            <select aria-label="Cuenta" value={form.accountValue} onChange={(e) => form.setPickedAccount(e.target.value)}>
-              {form.accountsState.accounts.map((account) => (
-                <option key={account.id} value={account.id} disabled={!hasSession(account)}>
-                  {accountOptionLabel(account)}
-                  {hasSession(account) ? '' : ' — sin sesión'}
-                </option>
-              ))}
-            </select>
-          </label>
+          <FxSelect
+            label="Cuenta"
+            value={form.accountValue}
+            options={form.accountsState.accounts.map((account) => ({
+              value: account.id,
+              label: `${accountOptionLabel(account)}${hasSession(account) ? '' : ' — sin sesión'}`,
+              disabled: !hasSession(account)
+            }))}
+            onChange={form.setPickedAccount}
+          />
         )}
-        <label className="fx-chip">
-          <span className="fx-cl">Rama</span>
-          <select
-            aria-label="Rama"
-            value={form.worktree && form.canWorktree ? 'worktree' : 'actual'}
-            onChange={(e) => form.setWorktree(e.target.value === 'worktree')}
-          >
-            <option value="worktree" disabled={!form.canWorktree}>
-              Worktree nuevo
-            </option>
-            <option value="actual">Rama actual</option>
-          </select>
-        </label>
+        <FxSelect
+          label="Rama"
+          value={form.worktree && form.canWorktree ? 'worktree' : 'actual'}
+          options={[
+            { value: 'worktree', label: 'Worktree nuevo', disabled: !form.canWorktree },
+            { value: 'actual', label: 'Rama actual' }
+          ]}
+          onChange={(v) => form.setWorktree(v === 'worktree')}
+        />
         <button type="button" className="fx-chip fx-tg" aria-expanded={details} onClick={() => setDetails((v) => !v)}>
           Detalles <Chevron dir={details ? 'up' : 'down'} />
         </button>
       </div>
       {details && (
         <div className="fx-chips">
-          <label className="fx-chip">
-            <span className="fx-cl">Modelo</span>
-            <select aria-label="Modelo" value={form.modelChoice} onChange={(e) => form.setModelChoice(e.target.value)}>
-              {form.options
-                .filter((o) => o.value !== CUSTOM_MODEL_CHOICE)
-                .map((o) => (
-                  <option key={o.value} value={o.value} disabled={o.value === '' && form.fixed('model')}>
-                    {o.label}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <label className="fx-chip">
-            <span className="fx-cl">Esfuerzo</span>
-            <select aria-label="Esfuerzo" value={form.effort} onChange={(e) => form.setEffort(e.target.value as AgentEffort | '')}>
-              <option value="" disabled={form.fixed('effort')}>
-                {cliDefaultLabel(form.provider)}
-              </option>
-              {effortOptions(form.provider).map((level) => (
-                <option key={level} value={level}>
-                  {AGENT_EFFORT_LABELS[level]}
-                </option>
-              ))}
-            </select>
-          </label>
+          <FxSelect
+            label="Modelo"
+            value={form.modelChoice}
+            options={form.options
+              .filter((o) => o.value !== CUSTOM_MODEL_CHOICE)
+              .map((o) => ({ value: o.value, label: o.label, disabled: o.value === '' && form.fixed('model') }))}
+            onChange={form.setModelChoice}
+          />
+          <FxSelect
+            label="Esfuerzo"
+            value={form.effort}
+            options={[
+              { value: '', label: cliDefaultLabel(form.provider), disabled: form.fixed('effort') },
+              ...effortOptions(form.provider).map((level) => ({ value: level, label: AGENT_EFFORT_LABELS[level] }))
+            ]}
+            onChange={(v) => form.setEffort(v as AgentEffort | '')}
+          />
           <span className="fx-chip-note">
             Permisos: {form.permissionMode ? AGENT_PERMISSION_LABELS[form.permissionMode].split(' (')[0] : 'los del repo'}
             {form.hint('permissionMode', form.permissionMode || null) ? ` (${form.hint('permissionMode', form.permissionMode || null)})` : ''}

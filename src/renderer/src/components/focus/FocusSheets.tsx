@@ -21,6 +21,8 @@ import { plural, type FocusSubject } from '@renderer/lib/focus'
 import { serverKey, type ProjectRef } from '@renderer/lib/machines'
 import { SERVER_STYLE, isServerActive } from '@renderer/lib/servers'
 import { AgentAvatar } from './AgentAvatar'
+import { FocusWhere } from './FocusWhere'
+import { FxSelect } from './FxSelect'
 import { CheckSmall, Chevron, CloseSmall } from './FocusIcons'
 import { openTerminal, resumeSubject, sleepSubject } from './focusActions'
 import type { FocusModel } from './useFocusModel'
@@ -34,7 +36,7 @@ function Row({ k, children }: { k: React.ReactNode; children: React.ReactNode })
   )
 }
 
-function SheetHead({ title, sub, avatar }: { title: string; sub: string; avatar?: React.ReactNode }): React.JSX.Element {
+function SheetHead({ title, sub, avatar }: { title: string; sub: React.ReactNode; avatar?: React.ReactNode }): React.JSX.Element {
   const setSheet = useFocusStore((s) => s.setSheet)
   return (
     <div className="fx-sh-head">
@@ -88,7 +90,11 @@ function AgentSheet({ subject, model }: { subject: FocusSubject; model: FocusMod
 
   return (
     <aside className="fx-sheet" aria-label={`Opciones de ${record.title}`}>
-      <SheetHead title={record.title} sub={address.text} avatar={<AgentAvatar record={record} size="sm" />} />
+      <SheetHead
+        title={record.title}
+        sub={<FocusWhere address={address} branch={record.branch} />}
+        avatar={<AgentAvatar record={record} size="sm" />}
+      />
       <div className="fx-sh-body">
         <section className="fx-sh-sec">
           <Row k="Nombre">
@@ -197,7 +203,14 @@ function RepoSheet({ project, model }: { project: ProjectRef; model: FocusModel 
   ).length
   return (
     <aside className="fx-sheet" aria-label={`Ajustes de ${address.repo}`}>
-      <SheetHead title={address.repo} sub={`${address.text} · ${plural(count, 'agente', 'agentes')}`} />
+      <SheetHead
+        title={address.repo}
+        sub={
+          <>
+            <FocusWhere address={address} /> · {plural(count, 'agente', 'agentes')}
+          </>
+        }
+      />
       <div className="fx-sh-body">
         <AgentsMdSection project={project} />
         <NewAgentsSection project={project} />
@@ -410,35 +423,30 @@ function NewAgentsSection({ project }: { project: ProjectRef }): React.JSX.Eleme
     <section className="fx-sh-sec">
       <h3>Nuevos agentes</h3>
       <Row k="Modelo">
-        <select
-          aria-label="Modelo de los agentes nuevos"
+        <FxSelect
+          label="Modelo de los agentes nuevos"
+          showLabel={false}
           disabled={!resolved}
           value={resolved?.model ?? ''}
-          onChange={(e) => set({ model: e.target.value || null })}
-        >
-          {models
-            .filter((o) => o.value !== '__custom__')
-            .map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-        </select>
+          options={models.filter((o) => o.value !== '__custom__').map((o) => ({ value: o.value, label: o.label }))}
+          onChange={(v) => set({ model: v || null })}
+        />
       </Row>
       <Row k="Permisos">
-        <select
-          aria-label="Permisos de los agentes nuevos"
+        <FxSelect
+          label="Permisos de los agentes nuevos"
+          showLabel={false}
           disabled={!resolved}
           value={resolved?.permissionMode ?? ''}
-          onChange={(e) => set({ permissionMode: (e.target.value || null) as PermissionMode | null })}
-        >
-          <option value="">Los del repo</option>
-          {permissionOptions('claude').map((mode) => (
-            <option key={mode} value={mode}>
-              {PERMISSION_LABELS[mode as PermissionMode]?.split(' (')[0] ?? mode}
-            </option>
-          ))}
-        </select>
+          options={[
+            { value: '', label: 'Los del repo' },
+            ...permissionOptions('claude').map((mode) => ({
+              value: mode,
+              label: PERMISSION_LABELS[mode as PermissionMode]?.split(' (')[0] ?? mode
+            }))
+          ]}
+          onChange={(v) => set({ permissionMode: (v || null) as PermissionMode | null })}
+        />
       </Row>
       <Row k="Cada uno en su worktree">
         <span className="fx-seg">
