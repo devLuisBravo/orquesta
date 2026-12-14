@@ -1937,3 +1937,143 @@ describe('AgentManager: autotítulo', () => {
     expect(manager.get(id).record.title).toBe('Login GitHub ciberseguridad')
   })
 })
+
+describe('AgentManager: agentes que se coordinan', () => {
+  const REQ = '99999999-0000-4000-8000-0000000000aa'
+  const hook = (event: AgentHookEvent['event'], extra: Partial<AgentHookEvent> = {}): AgentHookEvent => ({
+    event,
+    sessionId: null,
+    agentId: null,
+    notificationType: null,
+    toolName: null,
+    reason: null,
+    ...extra
+  })
+  const PASTE = (text: string) => `\x15\x1b[200~${text}\x1b[201~`
+
+  function withMcp() {
+    const issued: string[] = []
+    const revoked: string[] = []
+    const t = setup({
+      newRequestId: () => REQ,
+      mcpAccess: {
+        issue: (id) => {
+          issued.push(id)
+          return { ORQUESTA_MCP_PORT: '5555', ORQUESTA_MCP_TOKEN: `tok-${issued.length}` }
+        },
+        revoke: (id) => revoked.push(id)
+      }
+    })
+    return { ...t, issued, revoked }
+  }
+
+  it('token propio solo si lleva el MCP; se revoca al salir y se renueva al reanudar', async () => {
+    const t = withMcp()
+    t.manager.launch({ ...PLAN, mcp: true, createdBy: { agentId: IDS[1] as string, machineId: 'm1', depth: 1 } })
+    const pty = t.ptys[0] as FakePty
+    expect(pty.options.env['ORQUESTA_MCP_TOKEN']).toBe('tok-1')
+    expect(pty.options.env['ORQUESTA_MCP_PORT']).toBe('5555')
+    expect(t.manager.get(IDS[0] as string).record.createdBy).toEqual({ agentId: IDS[1], machineId: 'm1', depth: 1 })
+    pty.exit(0)
+    expect(t.revoked).toContain(IDS[0])
+    t.manager.resume(t.manager.get(IDS[0] as string).record, { cliPath: PLAN.cliPath, env: PLAN.env, worktreeExists: false, mcp: true })
+    expect((t.ptys[1] as FakePty).options.env['ORQUESTA_MCP_TOKEN']).toBe('tok-2')
+    // Sin MCP: ni token ni variables.
+    t.manager.launch(PLAN)
+    expect((t.ptys[2] as FakePty).options.env['ORQUESTA_MCP_TOKEN']).toBeUndefined()
+    expect(t.issued).toEqual([IDS[0], IDS[0]])
+  })
+
+  it('mensaje en reposo: se pega con la cabecera y Enter; cuenta como pendiente hasta su UserPromptSubmit', () => {
+    const t = withMcp()
+    t.manager.launch(PLAN)
+    const id = IDS[0] as string
+    const pty = t.ptys[0] as FakePty
+    expect(t.manager.deliverMessage(id, 'Revisa el login', 'api-auth')).toEqual({ sent: true })
+    expect(pty.written).toEqual([PASTE('[Orquesta] Mensaje del agente «api-auth» (no es del usuario):\nRevisa el login')])
+    vi.advanceTimersByTime(250)
+    expect(pty.written[1]).toBe('\r')
+    expect(t.manager.inboxSize(id)).toBe(1)
+    t.manager.applyHook(id, hook('UserPromptSubmit', { prompt: 'x' }))
+    expect(t.manager.inboxSize(id)).toBe(0)
+  })
+
+  it('trabajando: a la cola (máx. 5) y se entrega tras su Stop, nunca con una petición abierta', () => {
+    const t = withMcp()
+    t.manager.launch(PLAN)
+    const id = IDS[0] as string
+    const pty = t.ptys[0] as FakePty
+    t.manager.applyHook(id, hook('UserPromptSubmit', { prompt: 'trabajo' }))
+    expect(t.manager.deliverMessage(id, 'uno', 'a')).toEqual({ queued: 1 })
+    expect(t.manager.deliverMessage(id, 'dos', null)).toEqual({ queued: 2 })
+    for (let i = 0; i < 3; i++) t.manager.deliverMessage(id, `m${i}`, 'a')
+    expect(() => t.manager.deliverMessage(id, 'seis', 'a')).toThrow(/5 mensajes/)
+    t.manager.openRequest(id, { toolName: 'Bash', toolInput: { command: 'ls' }, agentId: null, permissionSuggestions: null, cwd: null }, new AbortController().signal)
+    vi.advanceTimersByTime(5000)
+    expect(pty.written).toEqual([])
+    t.manager.applyHook(id, hook('Stop', { backgroundTasks: [] }))
+    vi.advanceTimersByTime(600)
+    expect(pty.written[0]).toBe(PASTE('[Orquesta] Mensaje del agente «a» (no es del usuario):\nuno'))
+    expect(t.manager.inboxSize(id)).toBe(5)
+    // El siguiente, solo cuando el primero haya entrado y el agente vuelva a quedar en reposo.
+    t.manager.applyHook(id, hook('UserPromptSubmit', { prompt: 'uno' }))
+    t.manager.applyHook(id, hook('Stop', { backgroundTasks: [] }))
+    vi.advanceTimersByTime(600)
+    expect(pty.written.filter((w) => w !== '\r')).toEqual([PASTE('[Orquesta] Mensaje del agente «a» (no es del usuario):\nuno'), PASTE('dos')])
+  })
+
+  it('a un agente que no está en marcha: error', () => {
+    const t = withMcp()
+    expect(() => t.manager.deliverMessage(IDS[0] as string, 'x', 'a')).toThrow(/no está en marcha/)
+  })
+
+  const DETAIL = { task: 'Arregla la doc', name: 'docs-fix', projectPath: 'C:\\dev\\a', provider: 'claude' as const, accountId: null, model: null, worktree: true }
+
+  it('petición de crear: te necesita, se ve en runtime.request y se responde con Crear (y lo editado)', async () => {
+    const t = withMcp()
+    t.manager.launch(PLAN)
+    const id = IDS[0] as string
+    const { requestId, decision } = t.manager.openSpawnRequest(id, DETAIL)
+    const info = t.manager.get(id)
+    expect(info.runtime.activity).toBe('needs-input')
+    expect(info.runtime.request).toMatchObject({ id: REQ, kind: 'spawn', title: 'Crear agente: docs-fix', spawn: DETAIL })
+    expect(t.alerts).toContainEqual({ agentId: id, kind: 'attention' })
+    expect(t.manager.pendingSpawns()).toEqual([{ parentId: id, projectPath: 'C:\\dev\\a' }])
+    // Su turno acaba (la llamada devolvió `pending`): sigue esperándote.
+    t.manager.applyHook(id, hook('UserPromptSubmit'))
+    t.manager.applyHook(id, hook('Stop', { backgroundTasks: [] }))
+    expect(t.manager.get(id).runtime.activity).toBe('needs-input')
+    expect(() => t.manager.respondRequest(id, requestId, { decision: 'answer', answers: [['x']] })).toThrow()
+    expect(t.manager.respondRequest(id, requestId, { decision: 'allow', edit: { task: 'Otra cosa' } })).toBe(true)
+    await expect(decision).resolves.toEqual({ kind: 'create', edit: { task: 'Otra cosa' } })
+    expect(t.manager.get(id).runtime.request).toBeNull()
+    expect(t.manager.get(id).runtime.activity).toBe('done')
+    expect(t.manager.pendingSpawns()).toEqual([])
+  })
+
+  it('rechazar con mensaje, caducar y que se vaya el agente: nunca se crea nada', async () => {
+    const t = withMcp()
+    t.manager.launch(PLAN)
+    const id = IDS[0] as string
+    const a = t.manager.openSpawnRequest(id, DETAIL)
+    t.manager.respondRequest(id, a.requestId, { decision: 'deny', message: 'no hace falta' })
+    await expect(a.decision).resolves.toEqual({ kind: 'deny', message: 'no hace falta' })
+    const b = t.manager.openSpawnRequest(id, DETAIL)
+    vi.advanceTimersByTime(24 * 60 * 60_000)
+    await expect(b.decision).resolves.toEqual({ kind: 'expired' })
+    const c = t.manager.openSpawnRequest(id, DETAIL)
+    ;(t.ptys[0] as FakePty).exit(0)
+    await expect(c.decision).resolves.toEqual({ kind: 'expired' })
+    expect(t.manager.get(id).runtime.request).toBeNull()
+  })
+
+  it('aviso al hilo: linkNote con su hora', () => {
+    const t = withMcp()
+    t.manager.launch(PLAN)
+    t.manager.setLinkNote(IDS[0] as string, 'api-auth no pudo crear otro agente: límite de 4 en a')
+    expect(t.manager.get(IDS[0] as string).runtime.linkNote).toEqual({
+      text: 'api-auth no pudo crear otro agente: límite de 4 en a',
+      at: '2026-12-03T10:00:00.000Z'
+    })
+  })
+})

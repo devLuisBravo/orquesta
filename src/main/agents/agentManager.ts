@@ -1,6 +1,8 @@
 // Agentes vivos de esta ejecución: PTYs, lotes de salida, buffer de repetición, salida limpia y kill.
 
 import { randomUUID } from 'node:crypto'
+import { AGENT_MESSAGE_QUEUE_MAX, agentMessageText, SPAWN_REQUEST_TTL_MS } from '@shared/agentLinks'
+import type { AgentCreatedBy } from '@shared/agentLinks'
 import { AGENT_COLORS } from '@shared/types'
 import { TURN_EMIT_MS, TURN_FIELDS, TURN_WATCH_LEASE_MS } from '@shared/turn'
 import type { AgentTurnEvent, TurnField, TurnTimeline, TurnTimelineRequest } from '@shared/turn'
@@ -15,8 +17,11 @@ import type {
   AgentInfo,
   AgentKind,
   AgentRecord,
+  AgentRequest,
   AgentRequestResponse,
   AgentRuntimeState,
+  AgentSpawnDetail,
+  AgentSpawnEdit,
   AgentTitleSource,
   AgentWorktree,
   BufferDelta,
@@ -99,6 +104,12 @@ export interface AgentManagerOptions {
   pasteDeadlineMs: number
   /** Pausa entre el pegado y el Enter (juntos, la CLI tomaría el Enter como parte del pegado). */
   pasteEnterMs: number
+  /** Un mensaje de otro agente se pega tanto después de que el destinatario quede en reposo (su prompt ya pintado). */
+  messageDelayMs: number
+  /** Si tras pegar un mensaje no llega su `UserPromptSubmit` en este tiempo, deja de contar como pendiente. */
+  messageStartMs: number
+  /** Una petición de crear un agente sin respuesta caduca (nunca se crea nada solo). */
+  spawnRequestTtlMs: number
 }
 
 export const DEFAULT_AGENT_OPTIONS: AgentManagerOptions = {
@@ -115,7 +126,10 @@ export const DEFAULT_AGENT_OPTIONS: AgentManagerOptions = {
   interruptPollMs: INTERRUPT_POLL_MS,
   pasteQuietMs: 800,
   pasteDeadlineMs: 15_000,
-  pasteEnterMs: 250
+  pasteEnterMs: 250,
+  messageDelayMs: 600,
+  messageStartMs: 20_000,
+  spawnRequestTtlMs: SPAWN_REQUEST_TTL_MS
 }
 
 /** Error de un agente reanudado cuya conversación ya no existe. */
@@ -166,8 +180,13 @@ export interface AgentManagerDeps {
   /** Adaptadores de proveedor (argv y entorno de cada CLI). Omitido = el registro por defecto. */
   providers?: ProviderRegistry
   newId?: () => string
-  /** Ids de las peticiones (permisos, preguntas y planes). */
+  /** Ids de las peticiones (permisos, preguntas, planes y crear agentes). */
   newRequestId?: () => string
+  /**
+   * Tokens del MCP de Orquesta: el entorno del PTY (puerto y token propio) de un agente que lo lleva, o null si el
+   * servidor no está; `revoke` al salir su proceso. Omitido = ningún agente lo lleva.
+   */
+  mcpAccess?: { issue(agentId: string): Env | null; revoke(agentId: string): void } | null
   now?: () => Date
   options?: Partial<AgentManagerOptions>
 }
@@ -216,6 +235,10 @@ export interface AgentLaunchPlan {
   cascade?: AgentCascadeLaunch | null
   /** Origen del título; omitido = automático solo si es «Agente N» (`titleSourceOf`). */
   titleSource?: AgentTitleSource
+  /** Lleva el MCP de Orquesta (los proveedores sin cascada; en Claude lo dice `cascade.mcp`). */
+  mcp?: boolean
+  /** Lo creó otro agente (`agent_new`). */
+  createdBy?: AgentCreatedBy
 }
 
 /** Archivos y variables de la cascada para un lanzamiento o una reanudación. */
@@ -255,6 +278,8 @@ export interface AgentResumePlan {
   cascade?: AgentCascadeLaunch | null
   /** Como `AgentLaunchPlan.instructions` (los proveedores sin cascada). */
   instructions?: string | null
+  /** Como `AgentLaunchPlan.mcp`. */
+  mcp?: boolean
 }
 
 /** Lo que necesita el PTY para informar a Orquesta: `--settings` y el entorno. */
@@ -356,6 +381,27 @@ interface AgentEntry {
   prompts: number
   /** Último `ai-title` leído del transcript; null si aún no hay. */
   aiTitle: string | null
+  /** Mensajes de otros agentes por entregar (trabajaba o te esperaba): se pegan uno a uno al quedar en reposo. */
+  inbox: string[]
+  /** Mensaje ya pegado cuyo `UserPromptSubmit` no ha llegado (y su plazo). */
+  messageStart: NodeJS.Timeout | null
+  /** Entrega programada del siguiente mensaje de `inbox`. */
+  messageTimer: NodeJS.Timeout | null
+  /** Peticiones de crear un agente (`agent_new` con `ask`): no vienen de un hook; las sostiene Orquesta. */
+  spawns: SpawnItem[]
+}
+
+/** Qué decidió el usuario sobre una petición de crear un agente. */
+export type SpawnDecision =
+  | { kind: 'create'; edit: AgentSpawnEdit }
+  | { kind: 'deny'; message: string | null }
+  /** Caducó o el agente que la pidió ya no está: no se crea nada. */
+  | { kind: 'expired' }
+
+interface SpawnItem {
+  request: AgentRequest
+  settle(decision: SpawnDecision): void
+  timer: NodeJS.Timeout | null
 }
 
 /** Archivos y variables que se añaden a un lanzamiento o una reanudación (con o sin cascada). */
@@ -486,6 +532,7 @@ export class AgentManager {
     }
     if (plan.accountId) record.accountId = plan.accountId
     if (plan.provider) record.provider = plan.provider
+    if (plan.createdBy) record.createdBy = { ...plan.createdBy }
     const defaults = plan.cascade ? null : (this.deps.agentDefaults?.() ?? null)
     const orchestrate = plan.orchestrate ?? defaults?.orchestrate ?? false
     const extras = this.launchExtras(plan.kind, orchestrate, defaults, plan.cascade ?? null, plan.session ?? null)
@@ -493,6 +540,7 @@ export class AgentManager {
     const entry = this.newEntry(record, id)
     entry.runDir = extras.runDir
     this.agents.set(id, entry)
+    const mcpEnv = this.issueMcp(id, plan.mcp ?? plan.cascade?.mcp ?? false)
 
     const launchBase = adapter.buildLaunch({
       sessionId: id,
@@ -507,9 +555,10 @@ export class AgentManager {
       files: launchFiles(extras),
       instructions: plan.instructions ?? null,
       env: plan.env,
-      extraEnv: extras.env,
+      extraEnv: mcpEnv ? { ...(extras.env ?? {}), ...mcpEnv } : extras.env,
       session: plan.session ?? null,
-      agentId: id
+      agentId: id,
+      mcp: mcpEnv !== null
     })
     // La primera tarea nunca se teclea: va como prompt inicial o, con un `.cmd`, se pega cuando la CLI esté lista.
     const prompt = cleanInitialPrompt(plan.initialPrompt)
@@ -602,6 +651,7 @@ export class AgentManager {
       this.stopMissingCheck(previous)
       previous.interrupts?.stop()
       previous.requests.releaseAll()
+      this.dropLinks(previous)
       entry.buffer = previous.buffer
       // Lector de tokens y reparto de 5 h desde cero: se recalculan del transcript con los hooks nuevos.
       this.deps.onRemoved?.(record.id)
@@ -618,6 +668,7 @@ export class AgentManager {
       plan.session ?? null
     )
     entry.runDir = extras.runDir
+    const mcpEnv = this.issueMcp(record.id, plan.mcp ?? plan.cascade?.mcp ?? false)
     const launch = adapter.buildResume({
       sessionId,
       worktreeSlug: worktree?.slug ?? null,
@@ -627,9 +678,10 @@ export class AgentManager {
       files: launchFiles(extras),
       instructions: plan.instructions ?? null,
       env: plan.env,
-      extraEnv: extras.env,
+      extraEnv: mcpEnv ? { ...(extras.env ?? {}), ...mcpEnv } : extras.env,
       session: plan.session ?? null,
-      agentId: record.id
+      agentId: record.id,
+      mcp: mcpEnv !== null
     })
     entry.missingTail = ''
     entry.resumedSessionId = sessionId
@@ -781,7 +833,11 @@ export class AgentManager {
       turnReader: null,
       pendingPaste: null,
       prompts: 0,
-      aiTitle: null
+      aiTitle: null,
+      inbox: [],
+      messageStart: null,
+      messageTimer: null,
+      spawns: []
     }
     return entry
   }
@@ -822,6 +878,7 @@ export class AgentManager {
         errorMessage: `No se pudo lanzar claude: ${error instanceof Error ? error.message : String(error)}`
       }
       record.lastStatus = 'error'
+      this.deps.mcpAccess?.revoke(record.id)
       entry.resolveExited()
     }
 
@@ -917,6 +974,7 @@ export class AgentManager {
     this.stopMissingCheck(e)
     e.interrupts?.stop()
     e.requests.releaseAll()
+    this.dropLinks(e)
     this.agents.delete(id)
     this.deps.onRemoved?.(id)
   }
@@ -971,9 +1029,11 @@ export class AgentManager {
     })
     this.feedTurnFromHook(e, hook, state.activity, subagentsChanged)
     const titleChanged = hook.event === 'UserPromptSubmit' && !hook.agentId && this.onMainPrompt(e, hook)
+    if (hook.event === 'UserPromptSubmit' && !hook.agentId) this.clearMessageStart(e)
     if (activityChanged || sessionChanged || messageChanged || requestChanged || titleChanged) this.deps.emitUpdate(this.info(e))
     else if (subagentsChanged) this.scheduleSubagentEmit(e)
     if (alert) this.alert(e, alert)
+    this.scheduleMessage(e)
   }
 
   // ── Autotítulo (2-3 palabras del tema de la sesión, sin tokens) ──
@@ -1053,7 +1113,10 @@ export class AgentManager {
    */
   respondRequest(id: string, requestId: string, response: AgentRequestResponse): boolean {
     const e = this.agents.get(id)
-    if (!e || !this.acceptsTelemetry(e)) return false
+    if (!e) return false
+    const spawn = e.spawns.find((item) => item.request.id === requestId)
+    if (spawn) return this.respondSpawn(e, spawn, response)
+    if (!this.acceptsTelemetry(e)) return false
     if (!e.requests.respond(requestId, response)) return false
     this.syncRequest(e)
     if (e.requests.size === 0) this.setActivity(e, nextActivity(e.activityState, { type: 'answered' }).state)
@@ -1101,7 +1164,9 @@ export class AgentManager {
 
   /** Copia la petición visible a `runtime.request`. true si cambió. */
   private syncRequest(e: AgentEntry): boolean {
-    const next = e.requests.current()
+    const hook = e.requests.current()
+    const spawn = e.spawns[0]?.request ?? null
+    const next = hook?.state === 'pending' ? hook : spawn ? structuredClone(spawn) : hook
     const prev = e.runtime.request
     if (prev === null && next === null) return false
     if (prev && next && prev.id === next.id && prev.state === next.state) return false
@@ -1129,6 +1194,166 @@ export class AgentManager {
     }
     this.syncInterruptWatch(e)
     if (changed) this.deps.emitUpdate(this.info(e))
+  }
+
+  // ── Agentes que se coordinan (MCP de Orquesta) ──
+
+  /** Token propio del MCP si el agente lo lleva; su entorno (puerto y token) o null. */
+  private issueMcp(id: string, on: boolean): Env | null {
+    if (!on || !this.deps.mcpAccess) return null
+    return this.deps.mcpAccess.issue(id)
+  }
+
+  /** Al salir o quitarse: fuera su token, sus mensajes por entregar y sus peticiones de crear (caducan). */
+  private dropLinks(e: AgentEntry): void {
+    this.deps.mcpAccess?.revoke(e.record.id)
+    e.inbox = []
+    this.clearMessageStart(e)
+    if (e.messageTimer) clearTimeout(e.messageTimer)
+    e.messageTimer = null
+    const spawns = e.spawns
+    e.spawns = []
+    for (const item of spawns) {
+      if (item.timer) clearTimeout(item.timer)
+      item.settle({ kind: 'expired' })
+    }
+  }
+
+  /**
+   * Mensaje para un agente vivo, de otro agente (`fromName`: con la cabecera «no es del usuario») o de Orquesta (`null`:
+   * el texto tal cual, ya con su propia marca). En reposo se pega y se pulsa Enter; trabajando o esperándote, a la cola
+   * (nunca se teclea encima de un diálogo). Lanza si no está vivo o la cola está llena.
+   */
+  deliverMessage(id: string, text: string, fromName: string | null): { sent: true } | { queued: number } {
+    const e = this.agents.get(id)
+    if (!e || e.runtime.status !== 'running' || !e.pty) throw new Error('Ese agente no está en marcha.')
+    if (e.inbox.length >= AGENT_MESSAGE_QUEUE_MAX) {
+      throw new Error(`Ese agente ya tiene ${AGENT_MESSAGE_QUEUE_MAX} mensajes por leer.`)
+    }
+    const full = fromName === null ? text : agentMessageText(fromName, text)
+    if (e.inbox.length === 0 && this.atRest(e)) {
+      this.pasteMessage(e, full)
+      return { sent: true }
+    }
+    e.inbox.push(full)
+    this.scheduleMessage(e)
+    return { queued: e.inbox.length }
+  }
+
+  /** Mensajes de otros agentes aún sin empezar: en cola o pegados sin su `UserPromptSubmit`. 0 si no está. */
+  inboxSize(id: string): number {
+    const e = this.agents.get(id)
+    return e ? e.inbox.length + (e.messageStart ? 1 : 0) : 0
+  }
+
+  /** Puede recibir un prompt ahora: en reposo, sin nada que responder ni otro mensaje a medio entrar. */
+  private atRest(e: AgentEntry): boolean {
+    if (e.runtime.status !== 'running' || !e.pty || e.pendingPaste || e.messageStart) return false
+    if (e.requests.size > 0) return false
+    const activity = e.activityState.activity
+    return activity === 'idle' || activity === 'done' || activity === 'waiting' || activity === 'failed'
+  }
+
+  /** El siguiente mensaje de la cola, un poco después de quedar en reposo (su prompt ya pintado). */
+  private scheduleMessage(e: AgentEntry): void {
+    if (e.inbox.length === 0 || e.messageTimer || !this.atRest(e)) return
+    e.messageTimer = setTimeout(() => {
+      e.messageTimer = null
+      if (this.agents.get(e.record.id) !== e || !this.atRest(e)) return
+      const next = e.inbox.shift()
+      if (next !== undefined) this.pasteMessage(e, next)
+      this.deps.emitUpdate(this.info(e))
+    }, this.opts.messageDelayMs)
+  }
+
+  /** Como la primera tarea: pegado de una sola escritura y, tras una pausa, Enter (vale igual para Claude y Grok). */
+  private pasteMessage(e: AgentEntry, text: string): void {
+    if (!e.pty) return
+    e.pty.write(initialPromptPaste(text))
+    setTimeout(() => {
+      if (e.pty && e.runtime.status === 'running') e.pty.write('\r')
+    }, this.opts.pasteEnterMs)
+    this.clearMessageStart(e)
+    e.messageStart = setTimeout(() => {
+      e.messageStart = null
+      this.scheduleMessage(e)
+    }, this.opts.messageStartMs)
+  }
+
+  private clearMessageStart(e: AgentEntry): void {
+    if (e.messageStart) clearTimeout(e.messageStart)
+    e.messageStart = null
+  }
+
+  /**
+   * Abre una petición `spawn` en el agente que quiere crear otro: entra en Foco como «Te necesita» y se responde como
+   * las demás (`respondRequest`). `decision` se cumple cuando el usuario responde, al caducar o si el agente se va.
+   */
+  openSpawnRequest(parentId: string, detail: AgentSpawnDetail): { requestId: string; decision: Promise<SpawnDecision> } {
+    const e = this.agents.get(parentId)
+    if (!e || e.runtime.status !== 'running') throw new Error('Ese agente no está en marcha.')
+    const title = detail.name ?? detail.task.split(/\r?\n/)[0]?.trim().slice(0, 120) ?? 'Agente nuevo'
+    const request: AgentRequest = {
+      id: this.newRequestId(),
+      kind: 'spawn',
+      toolName: 'mcp__orquesta__agent_new',
+      subagentId: null,
+      title: `Crear agente: ${title}`,
+      detail: null,
+      questions: [],
+      plan: null,
+      spawn: { ...detail },
+      createdAt: this.now().toISOString(),
+      state: 'pending'
+    }
+    let settle: (decision: SpawnDecision) => void = () => undefined
+    const decision = new Promise<SpawnDecision>((resolve) => (settle = resolve))
+    const item: SpawnItem = { request, settle, timer: null }
+    item.timer = setTimeout(() => {
+      item.timer = null
+      this.removeSpawn(e, item, { kind: 'expired' })
+    }, this.opts.spawnRequestTtlMs)
+    const wasAsking = e.spawns.length > 0 || e.runtime.activity === 'needs-input'
+    e.spawns.push(item)
+    this.syncRequest(e)
+    this.deps.emitUpdate(this.info(e))
+    if (!wasAsking) this.alert(e, 'attention')
+    return { requestId: request.id, decision }
+  }
+
+  /** Peticiones de crear sin responder (cuentan para los límites). */
+  pendingSpawns(): { parentId: string; projectPath: string }[] {
+    const out: { parentId: string; projectPath: string }[] = []
+    for (const e of this.agents.values()) {
+      for (const item of e.spawns) out.push({ parentId: e.record.id, projectPath: item.request.spawn?.projectPath ?? '' })
+    }
+    return out
+  }
+
+  /** «Crear» (con lo editado) o «Rechazar con mensaje». Lanza si la respuesta no es de las que valen aquí. */
+  private respondSpawn(e: AgentEntry, item: SpawnItem, response: AgentRequestResponse): boolean {
+    if (response.decision === 'allow') this.removeSpawn(e, item, { kind: 'create', edit: response.edit ?? {} })
+    else if (response.decision === 'deny') this.removeSpawn(e, item, { kind: 'deny', message: response.message })
+    else throw new Error('Para crear un agente: Crear, Editar o Rechazar.')
+    return true
+  }
+
+  private removeSpawn(e: AgentEntry, item: SpawnItem, decision: SpawnDecision): void {
+    const i = e.spawns.indexOf(item)
+    if (i === -1) return
+    e.spawns.splice(i, 1)
+    if (item.timer) clearTimeout(item.timer)
+    item.settle(decision)
+    this.syncRequest(e)
+    if (this.agents.get(e.record.id) === e) this.deps.emitUpdate(this.info(e))
+  }
+
+  /** Aviso sin color al hilo de Foco del agente (creó otro, llegó a un límite). */
+  setLinkNote(id: string, text: string): void {
+    const e = this.agents.get(id)
+    if (!e) return
+    e.runtime.linkNote = { text: text.slice(0, 300), at: this.now().toISOString() }
+    this.deps.emitUpdate(this.info(e))
   }
 
   // ── Interrupciones (Esc en la terminal sin petición retenida) ──
@@ -1177,6 +1402,7 @@ export class AgentManager {
     changed = this.setActivity(e, nextActivity(e.activityState, { type: 'interrupted' }).state) || changed
     this.syncInterruptWatch(e)
     if (changed) this.deps.emitUpdate(this.info(e))
+    this.scheduleMessage(e)
   }
 
   /**
@@ -1688,6 +1914,7 @@ export class AgentManager {
     e.subagents.interruptRunning()
     this.stopSubagentEmit(e)
     e.requests.releaseAll()
+    this.dropLinks(e)
     this.syncRequest(e)
     e.runtime.exitCode = exitCode
     this.stopTurnEmit(e)
@@ -1778,10 +2005,14 @@ export class AgentManager {
   }
 
   private info(e: AgentEntry): AgentInfo {
+    // Una petición de crear abierta: te necesita, aunque su turno ya acabara (la llamada devolvió `pending`).
+    const spawn = e.spawns[0]?.request ?? null
+    const asking = spawn !== null && e.runtime.activity !== 'needs-input' && e.runtime.status === 'running'
     return {
       record: structuredClone(e.record),
       runtime: {
         ...e.runtime,
+        ...(asking ? { activity: 'needs-input' as const, activitySince: spawn.createdAt } : {}),
         tokens: e.runtime.tokens ? { ...e.runtime.tokens } : null,
         waiting: e.runtime.waiting ? structuredClone(e.runtime.waiting) : null,
         request: e.runtime.request ? structuredClone(e.runtime.request) : null,
