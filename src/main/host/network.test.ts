@@ -128,6 +128,8 @@ interface StartOptions {
   /** Lo que se guarda en `host.json` antes de abrir la red. */
   listen?: { enabled?: boolean; port?: number }
   pollIntervalMs?: number
+  listeningPollMs?: number
+  interfaceAddresses?: () => string
   /** false: como el anfitrión dentro de la ventana (sin red). */
   withNetwork?: boolean
   /** Piezas del sistema falso del anfitrión de prueba que se sustituyen. */
@@ -154,7 +156,10 @@ async function start(options: StartOptions = {}): Promise<Started> {
       server: server.server,
       setLockTcp: server.setTcp,
       tailscale,
-      pollIntervalMs: options.pollIntervalMs
+      pollIntervalMs: options.pollIntervalMs,
+      // Estos tests cambian la respuesta de Tailscale sin tocar las interfaces: se pregunta en cada vuelta.
+      listeningPollMs: options.listeningPollMs ?? options.pollIntervalMs,
+      ...(options.interfaceAddresses ? { interfaceAddresses: options.interfaceAddresses } : {})
     })
     network.start()
   }
@@ -287,6 +292,34 @@ describe('red: escucha por Tailscale', () => {
   it('activada en host.json: escucha al arrancar, sin pedirlo', async () => {
     await start({ listen: { enabled: true, port: 0 } })
     expect((await listening()).addresses).toEqual(['127.0.0.1'])
+  })
+
+  it('escuchando, no pregunta a Tailscale en cada vuelta: solo si cambian las IPs de las interfaces (o pasa el rato largo)', async () => {
+    let interfaces = '100.64.0.1'
+    await start({
+      listen: { enabled: true, port: 0 },
+      pollIntervalMs: 20,
+      listeningPollMs: 60_000,
+      interfaceAddresses: () => interfaces
+    })
+    await listening(['127.0.0.1'])
+    const calls = tailscale.statusCalls
+    await new Promise((done) => setTimeout(done, 200))
+    expect(tailscale.statusCalls).toBe(calls)
+
+    // Cambia la IP de Tailscale del equipo: se pregunta en la siguiente vuelta y se escucha en la nueva.
+    tailscale.result = running(['127.0.0.2'])
+    interfaces = '100.64.0.2'
+    await listening(['127.0.0.2'])
+    expect(tailscale.statusCalls).toBe(calls + 1)
+    await new Promise((done) => setTimeout(done, 200))
+    expect(tailscale.statusCalls).toBe(calls + 1)
+
+    // Sin escuchar (Tailscale parado), en cada vuelta, para volver en cuanto se pueda.
+    tailscale.result = { kind: 'stopped' }
+    await net().tailscaleStatus()
+    const stoppedCalls = tailscale.statusCalls
+    await vi.waitFor(() => expect(tailscale.statusCalls).toBeGreaterThan(stoppedCalls + 2))
   })
 
   it('al cambiar las IPs, vuelve a escuchar en las nuevas con el mismo puerto y corta lo que entró por la vieja', async () => {

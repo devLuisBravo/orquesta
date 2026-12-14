@@ -18,6 +18,7 @@
 // servidor responde `paired` con el token y cierra. El código solo sale por los canales locales
 // (`pair:create`/`pair:active`); `pair:changed` dice que cambió, nunca cuál es. Nada de tokens ni códigos en el log.
 
+import { networkInterfaces } from 'node:os'
 import type { TailscaleAvailability } from '@shared/availability'
 import { HOST_EVENT } from '@shared/ipc'
 import type { HostEventChannel, HostEventContract } from '@shared/ipc'
@@ -41,11 +42,30 @@ import { readListenConfig, updateListenConfig } from './hostLock'
 import type { HostLock } from './hostLock'
 import type { DeviceAuth, PairOutcome, RemoteAccess, TcpBinding } from './hostServer'
 import { normalizeOrigin, Pairing } from './pairing'
-import { createTailscale, listenAddresses } from './tailscale'
+import { createTailscale, isTailscaleAddress, listenAddresses } from './tailscale'
 import type { TailscaleClient, TailscaleWhois } from './tailscale'
 
-/** Cada cuánto se mira Tailscale con la escucha activada. */
+/**
+ * Con la escucha activada, cada cuánto se da una vuelta. Si no escucha (Tailscale parado, sin sesión, sin IP…), en
+ * cada vuelta se pregunta a Tailscale (`tailscale status --json`), para empezar en cuanto se pueda.
+ */
 export const LISTEN_POLL_MS = 30_000
+/**
+ * Escuchando, `tailscale status` (un proceso: 0,1 s de CPU y 1 s de reloj) solo cada 5 min, salvo que cambien las IPs
+ * de Tailscale de las interfaces del equipo (`os.networkInterfaces`, sin procesos), que se mira en cada vuelta: una IP
+ * que cambia o desaparece se nota igual que antes. Además se pregunta siempre que hace falta: al abrir la vista de
+ * máquinas o el asistente (`tailscale:status`), al conectar con otra máquina y al iniciar sesión.
+ */
+export const LISTEN_STABLE_POLL_MS = 5 * 60_000
+
+/** Las IPs de Tailscale de las interfaces de este equipo, ordenadas (para ver si cambian). */
+export function tailscaleInterfaceAddresses(): string {
+  const found: string[] = []
+  for (const list of Object.values(networkInterfaces())) {
+    for (const entry of list ?? []) if (isTailscaleAddress(entry.address)) found.push(entry.address)
+  }
+  return found.sort().join(',')
+}
 
 export const NETWORK_UNAVAILABLE_MESSAGE = 'Las conexiones con otros equipos no están disponibles en este anfitrión.'
 export const PAIR_WRONG_CODE_MESSAGE = 'Código incorrecto o caducado. Pide uno nuevo en el otro equipo.'
@@ -96,8 +116,12 @@ export interface HostNetworkOptions {
   tailscale?: TailscaleClient
   /** Solo pruebas (`ORQUESTA_TAILSCALE_CLI`): esta CLI en vez de buscarla. */
   tailscaleCli?: string
-  /** Cada cuánto se mira Tailscale con la escucha activada. Omitido, 30 s. */
+  /** Cada cuánto se da una vuelta con la escucha activada. Omitido, `LISTEN_POLL_MS`. */
   pollIntervalMs?: number
+  /** Escuchando y sin cambios en las interfaces, cada cuánto se pregunta a Tailscale. Omitido, `LISTEN_STABLE_POLL_MS`. */
+  listeningPollMs?: number
+  /** Las IPs de Tailscale de las interfaces (omitido, `tailscaleInterfaceAddresses`); solo pruebas. */
+  interfaceAddresses?: () => string
   /** Reloj (ms desde 1970). */
   now?: () => number
 }
@@ -155,6 +179,10 @@ export class HostNetwork implements HostNetworkApi, RemoteAccess {
   /** Lo último que se avisó con `listen:changed` (para no repetir). */
   private lastPublished: string
   private readonly pollMs: number
+  private readonly listeningPollMs: number
+  /** Cuándo se preguntó a Tailscale por última vez y qué IPs de Tailscale tenían entonces las interfaces. */
+  private lastStatusAt = Number.NEGATIVE_INFINITY
+  private lastInterfaces = ''
   private readonly unsubscribers: (() => void)[] = []
 
   private constructor(
@@ -167,6 +195,7 @@ export class HostNetwork implements HostNetworkApi, RemoteAccess {
   ) {
     this.config = config
     this.pollMs = options.pollIntervalMs ?? LISTEN_POLL_MS
+    this.listeningPollMs = options.listeningPollMs ?? LISTEN_STABLE_POLL_MS
     this.lastPublished = JSON.stringify(this.info())
     this.unsubscribers.push(
       pairing.onChange((active, reason) =>
@@ -279,7 +308,7 @@ export class HostNetwork implements HostNetworkApi, RemoteAccess {
 
   tailscaleStatus(): Promise<TailscaleResult> {
     return this.enqueue(async () => {
-      const status = await this.tailscale.status()
+      const status = await this.askTailscale()
       if (this.config.enabled && !this.stopped) await this.apply(status)
       return status
     })
@@ -371,7 +400,7 @@ export class HostNetwork implements HostNetworkApi, RemoteAccess {
       return
     }
     this.startPolling()
-    const result = status ?? (await this.tailscale.status())
+    const result = status ?? (await this.askTailscale())
     if (this.stopped || !this.config.enabled) return
     switch (result.kind) {
       case 'not-installed':
@@ -439,11 +468,34 @@ export class HostNetwork implements HostNetworkApi, RemoteAccess {
     else console.warn(line)
   }
 
+  /** `tailscale status`, anotando cuándo y las IPs de Tailscale de las interfaces en ese momento. */
+  private async askTailscale(): Promise<TailscaleResult> {
+    this.lastInterfaces = this.interfaces()
+    const result = await this.tailscale.status()
+    this.lastStatusAt = Date.now()
+    return result
+  }
+
+  private interfaces(): string {
+    try {
+      return (this.options.interfaceAddresses ?? tailscaleInterfaceAddresses)()
+    } catch {
+      return ''
+    }
+  }
+
+  /** ¿Toca preguntar a Tailscale en esta vuelta? Escuchando, solo si cambiaron las interfaces o pasó el rato largo. */
+  private pollDue(): boolean {
+    if (this.state.kind !== 'listening') return true
+    if (this.interfaces() !== this.lastInterfaces) return true
+    return Date.now() - this.lastStatusAt >= this.listeningPollMs
+  }
+
   private startPolling(): void {
     if (this.pollTimer || this.stopped) return
     this.pollTimer = setInterval(() => {
       // Si la vuelta anterior aún espera (Tailscale lento), no se apila otra.
-      if (this.pollQueued) return
+      if (this.pollQueued || !this.pollDue()) return
       this.pollQueued = true
       this.enqueue(async () => {
         this.pollQueued = false
