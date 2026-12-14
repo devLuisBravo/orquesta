@@ -90,7 +90,7 @@ export function TopBar(): React.JSX.Element {
   const welcome = useWelcomeVisible()
 
   return (
-    <header className="titlebar grid h-9 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-line bg-panel pl-4">
+    <header className="titlebar grid h-9 shrink-0 grid-cols-[1fr_auto_1fr] items-center bg-page pl-4">
       <div className="flex items-center gap-2">
         <img src={logoUrl} alt="" className="size-5 rounded" draggable={false} />
         <span className="font-semibold tracking-wide text-fg">Orquesta</span>

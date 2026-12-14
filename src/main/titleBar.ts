@@ -30,10 +30,10 @@ export interface WindowFrameOptions {
 }
 
 /** Los tokens de `renderer/src/styles.css` que usa la ventana: fondo (`--color-bg`), cabecera y su texto. */
-export const WINDOW_COLORS: Record<WindowTheme, { bg: string; panel: string; fg: string }> = {
-  dark: { bg: '#0c0c0f', panel: '#111114', fg: '#f3f3f6' },
-  dim: { bg: '#1e1e22', panel: '#252529', fg: '#ededf1' },
-  light: { bg: '#fbfbfc', panel: '#f1f1f4', fg: '#0d0d10' }
+export const WINDOW_COLORS: Record<WindowTheme, { bg: string; page: string; panel: string; fg: string }> = {
+  dark: { bg: '#0c0c0f', page: '#08080a', panel: '#111114', fg: '#f3f3f6' },
+  dim: { bg: '#1e1e22', page: '#1a1a1e', panel: '#252529', fg: '#ededf1' },
+  light: { bg: '#fbfbfc', page: '#f1f1f4', panel: '#f1f1f4', fg: '#0d0d10' }
 }
 
 /** `system` sigue al sistema (`nativeTheme.shouldUseDarkColors`). */
@@ -47,10 +47,10 @@ export function hasCustomTitleBar(platform: NodeJS.Platform): boolean {
   return platform === 'win32'
 }
 
-/** Botones nativos: fondo de la cabecera (`--color-panel`) y símbolos de su texto (`--color-fg`). */
+/** Botones nativos: fondo de la cabecera, que es el de la página (`--color-page`), y símbolos de su texto (`--color-fg`). */
 export function titleBarOverlay(theme: WindowTheme): TitleBarOverlayStyle {
   const colors = WINDOW_COLORS[theme]
-  return { color: colors.panel, symbolColor: colors.fg, height: TITLE_BAR_OVERLAY_HEIGHT }
+  return { color: colors.page, symbolColor: colors.fg, height: TITLE_BAR_OVERLAY_HEIGHT }
 }
 
 /** Opciones de `BrowserWindow` que dependen de la plataforma y del tema: fondo y, en Windows, la barra propia. */

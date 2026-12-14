@@ -40,9 +40,9 @@ describe('windowTheme', () => {
 
 describe('titleBarOverlay', () => {
   it('fondo de la cabecera, símbolos de su texto y su alto sin el borde', () => {
-    expect(titleBarOverlay('dark')).toEqual({ color: '#111114', symbolColor: '#f3f3f6', height: 35 })
+    expect(titleBarOverlay('dark')).toEqual({ color: '#08080a', symbolColor: '#f3f3f6', height: 35 })
     expect(titleBarOverlay('light')).toEqual({ color: '#f1f1f4', symbolColor: '#0d0d10', height: 35 })
-    expect(titleBarOverlay('dim')).toEqual({ color: '#252529', symbolColor: '#ededf1', height: 35 })
+    expect(titleBarOverlay('dim')).toEqual({ color: '#1a1a1e', symbolColor: '#ededf1', height: 35 })
   })
 
   it('el alto es el de la cabecera menos su borde de abajo', () => {
@@ -75,12 +75,13 @@ describe('coinciden con el renderer', () => {
     const selector = THEME_BLOCKS[theme]
     expect(cssToken(css, selector, '--color-bg')).toBe(WINDOW_COLORS[theme].bg)
     expect(cssToken(css, selector, '--color-panel')).toBe(WINDOW_COLORS[theme].panel)
+    expect(cssToken(css, selector, '--color-page')).toBe(WINDOW_COLORS[theme].page)
     expect(cssToken(css, selector, '--color-fg')).toBe(WINDOW_COLORS[theme].fg)
   })
 
   it('la cabecera mide lo mismo (h-9 = 36 px) y es la barra de título', () => {
     const header = /<header\s+className="([^"]*)"/.exec(read('../renderer/src/components/layout/TopBar.tsx'))?.[1] ?? ''
-    expect(header.split(/\s+/)).toEqual(expect.arrayContaining(['titlebar', 'h-9']))
+    expect(header.split(/\s+/)).toEqual(expect.arrayContaining(['titlebar', 'h-9', 'bg-page']))
     expect(TITLE_BAR_HEIGHT).toBe(9 * 4)
   })
 
