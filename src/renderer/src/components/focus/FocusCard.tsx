@@ -3,7 +3,6 @@ import type { AgentRequest, AgentRequestQuestion } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { useFocusStore } from '@renderer/state/focusStore'
 import { getApi } from '@renderer/lib/api'
-import { useNow } from '@renderer/lib/clock'
 import { agentProviderOf, providerName } from '@renderer/lib/providers'
 import { isTextField } from '@renderer/lib/shortcuts'
 import {
@@ -22,7 +21,6 @@ import {
   askLabel,
   plural,
   SHAPE_WORD,
-  sinceText,
   stateTone,
   type AskKind,
   type FocusSubject
@@ -50,17 +48,16 @@ export function focusComposer(): void {
 export function FocusCard({ subject, model }: { subject: FocusSubject; model: FocusModel }): React.JSX.Element {
   const seenSince = useStore((s) => s.seenDone[subject.key])
   const setSheet = useFocusStore((s) => s.setSheet)
-  const now = useNow()
   const turn = useAgentTurn(subject)
   const [moreAsked, setMoreAsked] = useState(false)
   const [moreDid, setMoreDid] = useState(false)
   const shape = model.shapeOf(subject)
   const kind = askKind(subject, seenSince)
-  const { record, runtime } = subject
+  const { record } = subject
   const provider = agentProviderOf(record) ?? 'claude'
   const address = model.addressOf({ machineId: subject.machineId, path: record.projectPath })
-  const waited = runtime && model.inQueue ? sinceText(shape, runtime.activitySince, now) : null
-  const tail = waited ?? (turn.runningSubagents > 0 ? plural(turn.runningSubagents, 'subagente', 'subagentes') : null)
+  // El tiempo va a la izquierda del hilo (`FocusThread`); aquí, solo los subagentes en marcha.
+  const tail = turn.runningSubagents > 0 ? plural(turn.runningSubagents, 'subagente', 'subagentes') : null
   const longAsk =
     (turn.asked?.length ?? 0) > 190 || (turn.asked?.split('\n').length ?? 0) > 3 || turn.followUps.length > 0
   const moreDidAvailable = turn.facts.length > 0 || turn.didFull !== null

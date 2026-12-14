@@ -1755,3 +1755,78 @@
   background: var(--color-thread);
   opacity: 1;
 }
+
+/* =====================================================================================================================
+   Filas de «Después» en dos líneas y el tiempo a la izquierda de la línea del hilo, como la columna de horas de una
+   línea de tiempo («espera 5 min», «falló hace…», «terminó hace…»), alineado con el punto de cada fila.
+   ===================================================================================================================== */
+.fx-page {
+  container: fx-page / inline-size;
+}
+.fx-when {
+  position: absolute;
+  right: calc(100% + 40px);
+  width: 144px;
+  overflow: hidden;
+  color: var(--color-dim);
+  font-size: 12px;
+  line-height: 16px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.fx-ti.fx-on > .fx-when {
+  top: 28px;
+}
+.fx-ti.fx-pending > .fx-when {
+  top: 20px;
+}
+.fx-ti.fx-pending > .fx-node {
+  top: 18px;
+}
+.fx-pend {
+  height: auto;
+  min-height: 56px;
+  grid-template-columns: 22px minmax(120px, 230px) minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 16px;
+}
+.fx-qwho {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.fx-pend .fx-qaddr {
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 16px;
+  overflow: hidden;
+}
+.fx-pend .fx-qaddr .ui-where-m,
+.fx-pend .fx-qaddr .ui-where-s {
+  color: var(--color-muted);
+}
+.fx-pend .fx-qaddr .ui-where-b {
+  line-height: 16px;
+}
+.fx-pend .fx-qwhat {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--color-muted);
+  font-size: 13px;
+  line-height: 18px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* Si la página no deja sitio a la izquierda para el tiempo (ventana estrecha u hoja abierta), el hilo y la caja se
+   apartan lo justo. */
+@container fx-page (max-width: 1016px) {
+  .fx-col,
+  .fx-composer-in {
+    margin-left: 128px;
+  }
+}

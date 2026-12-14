@@ -1,7 +1,7 @@
 import { useStore } from '@renderer/state/store'
 import { useFocusStore, type FocusLogEntry } from '@renderer/state/focusStore'
 import { useNow } from '@renderer/lib/clock'
-import { askKind, clockText, plural, shortWhat, sinceText, stateTone, todayText } from '@renderer/lib/focus'
+import { askKind, clockText, plural, rowSummary, sinceText, stateTone, todayText } from '@renderer/lib/focus'
 import { AgentGlyph } from '../ui/AgentGlyph'
 import { Where } from '../ui/Where'
 import { StateShape } from './StateShape'
@@ -13,6 +13,11 @@ import { defaultProject } from './FocusComposer'
 import type { FocusModel } from './useFocusModel'
 import { Button } from '../ui/Button'
 import { surfaceClass } from '../ui/Surface'
+
+/** El tiempo de una fila del hilo, a la izquierda de la línea (como la columna de horas de una línea de tiempo). */
+function When({ text }: { text: string | null }): React.JSX.Element | null {
+  return text ? <span className="fx-when">{text}</span> : null
+}
 
 function LogText({ entry }: { entry: FocusLogEntry }): React.JSX.Element {
   return (
@@ -142,6 +147,7 @@ export function FocusThread({ model }: { model: FocusModel }): React.JSX.Element
 
         {current ? (
           <div className="fx-ti fx-on">
+            <When text={current.runtime ? sinceText(model.shapeOf(current), current.runtime.activitySince, now) : null} />
             <span className="fx-node">
               <StateShape shape={model.shapeOf(current)} />
             </span>
@@ -174,6 +180,7 @@ export function FocusThread({ model }: { model: FocusModel }): React.JSX.Element
           const kind = askKind(subject, seenDone[key])
           return (
             <div key={key} className="fx-ti fx-pending">
+              <When text={subject.runtime ? sinceText(shape, subject.runtime.activitySince, now) : null} />
               <span className="fx-node">
                 <StateShape shape={shape} />
               </span>
@@ -188,10 +195,16 @@ export function FocusThread({ model }: { model: FocusModel }): React.JSX.Element
                 }
               >
                 <AgentGlyph record={subject.record} size="sm" />
-                <span className="fx-qname">{subject.record.title}</span>
-                <span className="fx-qwhat">{shortWhat(kind, subject.runtime?.request ?? null, subject.runtime?.summary ?? subject.runtime?.lastMessage ?? null)}</span>
-                <Where className="fx-qaddr" address={model.addressOf({ machineId: subject.machineId, path: subject.record.projectPath })} />
-                <span className="fx-qtime">{subject.runtime ? sinceText(shape, subject.runtime.activitySince, now) : ''}</span>
+                <span className="fx-qwho">
+                  <span className="fx-qname">{subject.record.title}</span>
+                  <Where
+                    className="fx-qaddr"
+                    nowrap
+                    address={model.addressOf({ machineId: subject.machineId, path: subject.record.projectPath })}
+                    branch={subject.record.branch}
+                  />
+                </span>
+                <span className="fx-qwhat">{rowSummary(kind, subject.runtime)}</span>
               </button>
             </div>
           )

@@ -19,6 +19,7 @@ import {
   slashQuery,
   stateTone,
   titleFromTask,
+  rowSummary,
   sinceText,
   waitText,
   type ComposerTarget
@@ -223,6 +224,13 @@ describe('textos', () => {
     expect(waitText(since, at(7))).toBe('7 min')
     expect(waitText(since, at(65))).toBe('1 h 05 min')
     expect(waitText('x', at(1))).toBeNull()
+  })
+
+  it('rowSummary: resumen, si no último mensaje, si no lo que pide', () => {
+    expect(rowSummary('done', { summary: 'Hecho **todo**', lastMessage: 'x', request: null })).toBe('Hecho todo')
+    expect(rowSummary('done', { summary: '  ', lastMessage: 'Último', request: null })).toBe('Último')
+    expect(rowSummary('terminal', { summary: null, lastMessage: null, request: null })).toBe('Te necesita en su terminal')
+    expect(rowSummary('error', null)).toBe('Falló su último paso')
   })
 
   it('sinceText dice qué es el tiempo según el estado', () => {

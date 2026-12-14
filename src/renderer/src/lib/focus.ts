@@ -170,6 +170,18 @@ export function shortWhat(kind: AskKind, request: AgentRequest | null, summary: 
   }
 }
 
+/**
+ * Lo último que dijo un agente, para su fila de «Después»: el resumen del turno, si no su último mensaje y, sin
+ * ninguno, lo que pide (pregunta, permiso…). En una línea y sin Markdown; la fila lo recorta a dos líneas.
+ */
+export function rowSummary(
+  kind: AskKind,
+  runtime: Pick<AgentRuntimeState, 'summary' | 'lastMessage' | 'request'> | null
+): string {
+  const said = runtime?.summary?.trim() || runtime?.lastMessage?.trim()
+  return said ? oneLine(said, 280) : shortWhat(kind, runtime?.request ?? null, null)
+}
+
 /** Texto en una línea, sin Markdown, recortado. */
 export function oneLine(text: string, max: number): string {
   return truncateText(stripMarkdown(text).replace(/\s+/g, ' ').trim(), max)
