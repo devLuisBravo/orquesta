@@ -34,7 +34,9 @@ const STEPS: { step: Step; label: string; title: string; lead: string }[] = [
 export function WelcomeScreen(): React.JSX.Element {
   const localMachineId = useStore((s) => s.localMachineId)
   const notice = useStore((s) => s.notice)
-  const ais = useStore((s) => welcomeAis(s.appInfo, s.accounts))
+  const appInfo = useStore((s) => s.appInfo)
+  const accounts = useStore((s) => s.accounts)
+  const ais = welcomeAis(appInfo, accounts)
   const aiReady = anyAiReady(ais)
   const remoteOnline = useStore((s) => s.machines.some((m) => !m.isLocal && m.status === 'online'))
   const spaceMachines = useStore((s) => s.spaces.map((space) => space.machineId).join('\n'))
