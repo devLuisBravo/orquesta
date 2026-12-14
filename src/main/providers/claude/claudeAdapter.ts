@@ -61,12 +61,14 @@ function fileArgs(files: ProviderLaunchFiles): {
   settingsPath: string | null
   mcpConfigPath: string | null
   addDir: string | null
+  extraDirs: readonly string[]
   appendSystemPromptFile: string | null
 } {
   return {
     settingsPath: files.settingsPath,
     mcpConfigPath: files.mcpConfigPath,
     addDir: files.addDir,
+    extraDirs: files.docsDirs ?? [],
     appendSystemPromptFile: files.instructionsPath
   }
 }

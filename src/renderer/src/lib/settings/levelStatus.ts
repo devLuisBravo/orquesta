@@ -32,6 +32,7 @@ export function levelSectionStatus(
   backupStatus: SectionStatus | null = null
 ): SectionStatus | null {
   if (section === 'backup') return backupStatus
+  if (section === 'docs') return null
   if (section === 'newAgents') return cascade ? { text: levelDefaultsStatus(cascade.agentDefaults), tone: 'ok' } : null
   if (section === 'account') return accountText ? { text: accountText, tone: 'ok' } : null
   // Los de Grok van en `orquesta.json`, no en la cascada: el índice no dice nada de ellos.

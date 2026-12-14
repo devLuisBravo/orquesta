@@ -226,6 +226,8 @@ export interface AgentCascadeLaunch {
   mcpConfigPath: string | null
   /** `--add-dir` con las copias de solo lectura de los agentes y las skills heredados; null = ninguno. */
   addDir: string | null
+  /** Más `--add-dir`: las carpetas de docs con «y darles acceso» (space y equipo). Omitido = ninguna. */
+  docsDirs?: string[]
   /** `--append-system-prompt-file` (nombre por contenido); null = no se pasa. */
   promptPath: string | null
   /** Límites de subagentes para el entorno del PTY, sin los que fija el repo (solo con el modo orquestador). */
@@ -361,6 +363,7 @@ interface LaunchExtras {
   settingsPath: string | null
   mcpConfigPath: string | null
   addDir: string | null
+  docsDirs?: string[]
   promptPath: string | null
   env: Env | undefined
   runDir: string | null
@@ -372,6 +375,7 @@ function launchFiles(extras: LaunchExtras): ProviderLaunchFiles {
     settingsPath: extras.settingsPath,
     mcpConfigPath: extras.mcpConfigPath,
     addDir: extras.addDir,
+    docsDirs: extras.docsDirs ?? [],
     instructionsPath: extras.promptPath
   }
 }
@@ -667,6 +671,7 @@ export class AgentManager {
         settingsPath: cascade.settingsPath ?? session?.settingsPath ?? null,
         mcpConfigPath: cascade.mcpConfigPath,
         addDir: cascade.addDir,
+        docsDirs: cascade.docsDirs ?? [],
         promptPath: cascade.promptPath,
         env: cascade.env,
         runDir: cascade.runDir

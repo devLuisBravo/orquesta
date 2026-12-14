@@ -22,6 +22,8 @@ export interface ClaudeArgsInput {
   mcpConfigPath?: string | null
   /** Carpeta con las copias de los agentes y las skills heredados para `--add-dir`. */
   addDir?: string | null
+  /** Más carpetas para el mismo `--add-dir` (las de docs con «y darles acceso»). */
+  extraDirs?: readonly string[]
   /** Instrucciones de orquestador (y lo heredado) para `--append-system-prompt-file`. */
   appendSystemPromptFile?: string | null
 }
@@ -29,12 +31,13 @@ export interface ClaudeArgsInput {
 /** Archivos de la cascada: `[--settings] [--mcp-config] [--add-dir] [--append-system-prompt-file]`, en ese orden. */
 function pushFileArgs(
   args: string[],
-  input: Pick<ClaudeArgsInput, 'settingsPath' | 'mcpConfigPath' | 'addDir' | 'appendSystemPromptFile'>
+  input: Pick<ClaudeArgsInput, 'settingsPath' | 'mcpConfigPath' | 'addDir' | 'extraDirs' | 'appendSystemPromptFile'>
 ): void {
   if (input.settingsPath) args.push('--settings', input.settingsPath)
   // `--mcp-config` y `--add-dir` admiten varios valores: siempre van seguidos de otra opción o al final.
   if (input.mcpConfigPath) args.push('--mcp-config', input.mcpConfigPath)
-  if (input.addDir) args.push('--add-dir', input.addDir)
+  const dirs = [...(input.addDir ? [input.addDir] : []), ...(input.extraDirs ?? [])]
+  if (dirs.length > 0) args.push('--add-dir', ...dirs)
   if (input.appendSystemPromptFile) args.push('--append-system-prompt-file', input.appendSystemPromptFile)
 }
 
@@ -66,6 +69,7 @@ export interface ClaudeResumeArgsInput {
   settingsPath?: string | null
   mcpConfigPath?: string | null
   addDir?: string | null
+  extraDirs?: readonly string[]
   /** Se vuelve a pasar: con `--resume` se aplica a partir de la siguiente compactación. */
   appendSystemPromptFile?: string | null
 }

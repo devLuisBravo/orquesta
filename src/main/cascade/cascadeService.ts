@@ -35,6 +35,8 @@ import type { ConfigFileRef } from '@shared/config'
 import type { AgentDefaults, AgentDefaultsPatch, AgentKind, AgentRecord, HostSettings } from '@shared/types'
 import type { AgentCascadeLaunch, AgentLaunchPlan, AgentSessionHooks } from '../agents/agentManager'
 import { appendedSystemPrompt, composeSystemPrompt, orchestratorEnv } from '../agents/orchestrator'
+import { withDocsLine } from '../docs/agentLine'
+import type { DocsAgentInfo } from '../docs/agentLine'
 import { AGENTS_MD_SETTINGS } from '../hooks/sessionSettings'
 import { grokAgentDefaults } from '../providers/grok/grokInstructions'
 import type { ConfigLevels } from '../config/levels'
@@ -101,6 +103,8 @@ export interface CascadeServiceDeps {
   dirsInUse?(): Iterable<string>
   /** Tras cambiar «Nuevos agentes» del equipo, como `host-settings:set` (para avisar a los visores). */
   onHostSettingsChanged?(patch: Partial<HostSettings>, settings: HostSettings): void
+  /** Docs para los agentes del repo (`docs/agentLine.ts`): la línea del prompt y las carpetas de `--add-dir`. */
+  docsAgent?(projectPath: string): Promise<DocsAgentInfo>
   now?: () => number
 }
 
@@ -254,9 +258,16 @@ export class CascadeService {
     const on = kind === 'orchestrator' || (orchestrate ?? defaults.orchestrate)
     const own = appendedSystemPrompt('claude', on, grokAgentDefaults(defaults))
     const upper = (await this.resolve(await this.repoChain(projectPath), null)).launch.upperInstructions
-    const text = composeSystemPrompt(upper, own)
+    const docs = await this.docsAgent(projectPath)
+    const text = withDocsLine(composeSystemPrompt(upper, own), docs.line)
     if (text.length > INSTRUCTIONS_TEXT_MAX) throw new Error(instructionsTooLongMessage(text.length))
     return { orchestrate: on, text }
+  }
+
+  /** Docs del repo para sus agentes; sin el servicio (o si falla), nada. */
+  private async docsAgent(projectPath: string): Promise<DocsAgentInfo> {
+    if (!this.deps.docsAgent) return { line: null, dirs: [] }
+    return this.deps.docsAgent(projectPath).catch(() => ({ line: null, dirs: [] }))
   }
 
   /** La cadena de un repo; si ya no es de ningún space, el equipo y el propio repo. */
@@ -370,7 +381,12 @@ export class CascadeService {
     const resolved = await this.resolve(roots, dialog)
     const { launch } = resolved
     const flags = launchFlags(resolved.agentDefaults, launch.settings)
-    const prompt = composeSystemPrompt(launch.instructions, appendedSystemPrompt(kind, flags.orchestrate, flags.defaults))
+    const repoRoot = [...roots].reverse().find((r) => r.level.kind === 'repo')
+    const docs = repoRoot ? await this.docsAgent(repoRoot.dir) : { line: null, dirs: [] }
+    const prompt = withDocsLine(
+      composeSystemPrompt(launch.instructions, appendedSystemPrompt(kind, flags.orchestrate, flags.defaults)),
+      docs.line
+    )
     // Un solo `--settings`: lo heredado debajo y lo de Orquesta (hooks http, status line, dictado y leer siempre
     // `AGENTS.md`) encima. Sin nada heredado vale el settings de sesión tal cual, que ya lo lleva; sin él (el servidor
     // de hooks no arrancó), se escribe uno solo con lo heredado y `AGENTS_MD_SETTINGS`.
@@ -393,6 +409,7 @@ export class CascadeService {
         settingsPath: paths.settingsPath,
         mcpConfigPath: paths.mcpConfigPath,
         addDir: paths.addDir,
+        docsDirs: docs.dirs,
         promptPath: paths.promptPath,
         env: flags.orchestrate ? orchestratorEnv(flags.defaults) : {},
         runDir: paths.dir

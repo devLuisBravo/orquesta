@@ -54,6 +54,7 @@ import { CascadeService } from '../cascade/cascadeService'
 import { cascadePaths, LaunchFiles } from '../cascade/launchFiles'
 import { ConfigService } from '../config/configService'
 import { ConfigWatcher } from '../config/configWatcher'
+import { docsAgentInfo } from '../docs/agentLine'
 import { DocsHost } from '../docs/docsHost'
 import { DocsService } from '../docs/docsService'
 import { DocsWatcher } from '../docs/docsWatcher'
@@ -666,6 +667,12 @@ export function createHost(options: HostOptions): Host {
     config,
     launchFiles,
     dirsInUse: () => manager.cascadeDirsInUse(),
+    // Docs: la línea del prompt y `--add-dir`, solo con las casillas de cada nivel (apagadas por defecto).
+    docsAgent: (projectPath) =>
+      docsAgentInfo(
+        { roots: docsRoots, getSpaces: () => store.getSpaces(), getDocsLevel: (level) => store.getDocsLevel(level) },
+        projectPath
+      ),
     // «Nuevos agentes» del equipo son `HostSettings.agentDefaults`: lo mismo que tras `host-settings:set`.
     onHostSettingsChanged
   })
