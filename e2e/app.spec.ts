@@ -247,7 +247,9 @@ test('10. ajustes de la app: el engranaje abre el modal y los límites van abajo
   await machineMenu.click()
   await page.getByRole('menuitem', { name: 'Ajustes de la máquina' }).click()
   const sections = page.getByRole('navigation', { name: 'Secciones de ajustes' })
-  await sections.getByRole('button', { name: /^Nuevos agentes/ }).click()
+  // Cada IA tiene sus «Nuevos agentes» (aquí, con el `grok` falso, también Grok): los de Claude, en su grupo.
+  await expect(sections.getByRole('list', { name: 'Grok' }).getByRole('button', { name: /^Nuevos agentes/ })).toBeVisible()
+  await sections.getByRole('list', { name: 'Claude Code' }).getByRole('button', { name: /^Nuevos agentes/ }).click()
   await expect(page.getByRole('heading', { name: 'Nuevos agentes', exact: true })).toBeVisible()
   await expect(page.getByRole('combobox', { name: 'Modelo', exact: true })).toBeVisible()
 

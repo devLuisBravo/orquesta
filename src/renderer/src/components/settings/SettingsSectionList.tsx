@@ -3,7 +3,13 @@
 import { useEffect } from 'react'
 import { levelSectionStatus } from '@renderer/lib/settings/levelStatus'
 import { isRepoTarget, machineLevels, repoTarget } from '@renderer/lib/settings/levels'
-import { levelSectionGroups, sectionLabel, sectionOrDefault, sectionReaders } from '@renderer/lib/settings/sections'
+import {
+  levelSectionGroups,
+  sectionGroupTitle,
+  sectionLabel,
+  sectionOrDefault,
+  sectionReaders
+} from '@renderer/lib/settings/sections'
 import type { ProjectRef } from '@renderer/lib/machines'
 import { levelEntry, useSettingsStore } from '@renderer/state/settingsStore'
 import { useStore } from '@renderer/state/store'
@@ -50,7 +56,7 @@ export function SettingsSectionList({ project }: SettingsSectionListProps): Reac
       {groups.map((group) => (
         <div key={group.id ?? 'all'} className="flex flex-col">
           <SectionGroupTitle id={group.id} />
-          <ul className="flex flex-col gap-1">
+          <ul aria-label={sectionGroupTitle(group.id) ?? undefined} className="flex flex-col gap-1">
             {group.sections.map((id) => {
               const status = levelSectionStatus(id, overview, cascade, accountText)
               const active = id === activeSection

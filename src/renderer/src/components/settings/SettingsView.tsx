@@ -18,6 +18,7 @@ import {
 import {
   claudeMdIsBridge,
   levelSectionGroups,
+  sectionGroupTitle,
   sectionLabel,
   sectionOrDefault,
   sectionReaders,
@@ -188,7 +189,7 @@ export function SettingsView({ target, onClose }: SettingsViewProps): React.JSX.
             {groups.map((group) => (
               <div key={group.id ?? 'all'} className="flex flex-col">
                 <SectionGroupTitle id={group.id} />
-                <ul className="flex flex-col gap-1">
+                <ul aria-label={sectionGroupTitle(group.id) ?? undefined} className="flex flex-col gap-1">
                   {group.sections.map((id) => {
                     const active = id === section
                     const status = levelSectionStatus(id, overview, cascade, accountText)
