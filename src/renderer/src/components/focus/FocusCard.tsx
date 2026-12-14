@@ -34,6 +34,7 @@ import { StateShape } from './StateShape'
 import { DotsH, LaterIcon, TermIcon } from './FocusIcons'
 import { useAgentTurn } from './useAgentTurn'
 import { TurnTimelineList } from './TurnTimelineList'
+import { turnTimelineOn } from './useTurnWatch'
 import { advance, noteInfo, noteOk, openTerminal, resumeSubject, sleepSubject } from './focusActions'
 import type { FocusModel } from './useFocusModel'
 
@@ -61,6 +62,7 @@ export function FocusCard({ subject, model }: { subject: FocusSubject; model: Fo
     (turn.asked?.length ?? 0) > 190 || (turn.asked?.split('\n').length ?? 0) > 3 || turn.followUps.length > 0
   const moreDidAvailable = turn.facts.length > 0 || turn.didFull !== null
   const showLater = model.inQueue && model.queue.length > 1
+  const timelineOn = subject.runtime !== null && turnTimelineOn(subject.machineId)
 
   return (
     <article aria-label={`Ficha de ${record.title}`} data-agent={subject.key}>
@@ -145,8 +147,10 @@ export function FocusCard({ subject, model }: { subject: FocusSubject; model: Fo
               </ul>
             )}
             {moreDid && turn.didFull && <div className="fx-full">{turn.didFull}</div>}
-            {moreDid && <TurnTimelineList subject={subject} />}
-            {moreDidAvailable && (
+            {moreDid && (
+              <TurnTimelineList subject={subject} rev={turn.digest ? `${turn.digest.turn}.${turn.digest.rev}` : ''} />
+            )}
+            {(moreDidAvailable || (turn.digest !== null && timelineOn)) && (
               <button type="button" className="fx-more" onClick={() => setMoreDid((v) => !v)}>
                 {moreDid ? 'Menos' : 'Más'}
               </button>
@@ -171,7 +175,7 @@ export function FocusCard({ subject, model }: { subject: FocusSubject; model: Fo
       {showLater && (
         <footer className="fx-card-foot">
           <span className="fx-grow" />
-          <button type="button" className="fx-btn fx-quiet" title="Alt+↓" onClick={() => deferCurrent(subject, model)}>
+          <button type="button" className="fx-btn fx-quiet" onClick={() => deferCurrent(subject, model)}>
             <LaterIcon /> Más tarde
           </button>
         </footer>

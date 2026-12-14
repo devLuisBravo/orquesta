@@ -114,7 +114,7 @@ function CardComposer({ model }: { model: FocusModel }): React.JSX.Element {
         Para
       </button>
       {targetKind === 'assist' ? (
-        <button type="button" className="fx-para-btn fx-as" title="Cambiar destinatario (Ctrl+K)" onClick={() => setPickerOpen(!pickerOpen)}>
+        <button type="button" className="fx-para-btn fx-as" onClick={() => setPickerOpen(!pickerOpen)}>
           <AssistIcon /> Assist
           <span className="fx-chev">
             <Chevron dir="down" />
@@ -124,7 +124,6 @@ function CardComposer({ model }: { model: FocusModel }): React.JSX.Element {
         <button
           type="button"
           className="fx-para-btn"
-          title="Cambiar destinatario (Ctrl+K)"
           aria-label={`Para: ${current.record.title}. Cambiar destinatario`}
           onClick={() => setPickerOpen(!pickerOpen)}
         >
@@ -135,7 +134,7 @@ function CardComposer({ model }: { model: FocusModel }): React.JSX.Element {
           </span>
         </button>
       ) : (
-        <button type="button" className="fx-para-btn fx-as" title="Cambiar destinatario (Ctrl+K)" onClick={() => setPickerOpen(!pickerOpen)}>
+        <button type="button" className="fx-para-btn fx-as" onClick={() => setPickerOpen(!pickerOpen)}>
           Elige agente o repo
           <span className="fx-chev">
             <Chevron dir="down" />
@@ -597,7 +596,7 @@ function ComposerShell({
             )}
             <span className="fx-grow" />
             {mic}
-            <button type="button" className="fx-btn fx-primary" title="Ctrl+Enter" disabled={!sendable} onClick={onSend}>
+            <button type="button" className="fx-btn fx-primary" disabled={!sendable} onClick={onSend}>
               {label}
             </button>
           </div>

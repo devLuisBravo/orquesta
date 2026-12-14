@@ -97,6 +97,9 @@ test('Foco: inicio, lanzar, permiso y siguiente, Para con Ctrl+K, borrador bloqu
   await expect(focus.locator('.fx-name')).toHaveText('docs-sync')
   await expect(focus.getByText('¿Apruebas este plan?')).toBeVisible()
   await expect(focus.locator('.fx-latest')).toContainText('Permitido a login-github')
+  // «Más» de «Hizo»: la línea de tiempo del turno, pedida al anfitrión.
+  await focus.locator('.fx-sec').nth(1).getByRole('button', { name: 'Más' }).click()
+  await expect(focus.getByLabel('Línea de tiempo del turno')).toBeVisible()
 
   // 5. «Para» con Ctrl+K: buscar y elegir otro agente lo pone en la ficha.
   await composer.click()

@@ -5,6 +5,7 @@ import { FocusComposer } from './FocusComposer'
 import { FocusSheet } from './FocusSheets'
 import { deferCurrent } from './FocusCard'
 import { useFocusModel } from './useFocusModel'
+import { useTurnWatch } from './useTurnWatch'
 import './focus.css'
 
 /**
@@ -16,6 +17,9 @@ export function FocusView(): React.JSX.Element {
   const model = useFocusModel()
   const currentKey = useFocusStore((s) => s.currentKey)
   const { queue, pending, current } = model
+
+  // Resumen fresco del turno de lo que se ve: la ficha y la cola.
+  useTurnWatch(current ? [current.key, ...queue.filter((k) => k !== current.key)] : queue)
 
   // «Más tarde» solo cuenta mientras sigue pendiente.
   useEffect(() => {
