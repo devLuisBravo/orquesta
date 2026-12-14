@@ -7,7 +7,7 @@ import { CodeTextarea } from './CodeTextarea'
 import { useConfigFile } from './useConfigFile'
 import { ExternalChangeBanner, Loading, Notice, SaveBar } from './ui'
 
-/** Vista «JSON / texto crudo»: edita el archivo completo y lo guarda con `{kind:'text'}`. */
+/** Vista «Archivo»: edita el archivo completo y lo guarda con `{kind:'text'}`. */
 export function RawFileEditor({
   level,
   fileRef,

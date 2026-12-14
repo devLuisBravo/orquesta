@@ -1,16 +1,15 @@
 // Piezas comunes de las secciones de «Ajustes de la app» (también las usan «Este equipo» y los asistentes).
-import { cardClass, headerGradient, SectionHeader } from '../settings/ui'
+import { cardClass, inputBase, SectionHeader } from '../settings/ui'
 import { HelpTip } from '../ui/Tooltip'
 
 /** Selector compacto de una fila. */
-export const rowSelect =
-  'w-56 min-w-0 rounded-md border border-line bg-bg px-2 py-1 text-fg hover:border-[color-mix(in_srgb,var(--color-accent)_25%,var(--color-line))] focus:border-accent/70 focus:outline-none'
+export const rowSelect = `${inputBase} w-56 min-w-0`
 
 /** Línea de ayuda visible (como mucho una por bloque; el resto va en un «?»). */
-export const helpLine = 'text-[11px] leading-snug text-dim'
+export const helpLine = 'text-[12px] leading-4 text-dim'
 
 /** Columnas de una fila de ajuste: etiqueta de ancho fijo y, a continuación, el control. */
-export const ROW_COLUMNS = 'grid grid-cols-[148px_minmax(0,1fr)] gap-x-4'
+export const ROW_COLUMNS = 'grid grid-cols-[180px_minmax(0,1fr)] gap-x-5'
 
 /** Cabecera de la sección (con acciones a la derecha, si las hay), contenido con scroll y, si lo hay, un pie fijo (Guardar). */
 export function SectionFrame({
@@ -29,11 +28,13 @@ export function SectionFrame({
 }): React.JSX.Element {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <SectionHeader title={title} subtitle={subtitle}>
-        {actions}
-      </SectionHeader>
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-        <div className="flex flex-col gap-4">{children}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-[880px] px-2 pb-12">
+          <SectionHeader title={title} subtitle={subtitle}>
+            {actions}
+          </SectionHeader>
+          <div className="flex flex-col gap-4 px-8">{children}</div>
+        </div>
       </div>
       {footer}
     </div>
@@ -63,7 +64,7 @@ export function Block({
   className?: string
 }): React.JSX.Element {
   const heading = (
-    <h3 className="min-w-0 text-[12.5px] font-medium text-fg">
+    <h3 className="min-w-0 text-[14px] leading-5 font-semibold text-fg">
       {toggle ? (
         <Switch label={title} checked={toggle.checked} disabled={toggle.disabled} onChange={toggle.onChange}>
           {title}
@@ -75,11 +76,7 @@ export function Block({
   )
   return (
     <section className={`${cardClass} ${className}`}>
-      <div
-        className={`flex min-h-10 items-center gap-2 px-4 py-2 ${headerGradient} ${
-          children ? 'rounded-t-lg border-b border-line/70' : 'rounded-lg'
-        }`}
-      >
+      <div className={`flex min-h-12 items-center gap-2 px-5 ${children ? 'pt-4 pb-1' : 'py-3'}`}>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-2">
             {heading}
@@ -89,7 +86,7 @@ export function Block({
         </div>
         {actions}
       </div>
-      {children && <div className="flex flex-col gap-3.5 p-4">{children}</div>}
+      {children && <div className="flex flex-col gap-3.5 px-5 pt-2 pb-5">{children}</div>}
     </section>
   )
 }
@@ -121,12 +118,12 @@ export function SettingRow({
   const helpTip = tip ? <HelpTip label={label}>{tip}</HelpTip> : null
   return (
     <div className={`${ROW_COLUMNS} items-start ${disabled ? 'opacity-50' : ''}`}>
-      <span className="flex min-w-0 items-center gap-1.5 pt-[5px] leading-snug text-muted">
+      <span className="flex min-w-0 items-center gap-1.5 pt-[6px] leading-[18px] text-muted">
         {title}
         {tipBesideTitle && helpTip}
       </span>
       <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex min-h-[26px] min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+        <div className="flex min-h-[30px] min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
           {children}
           {!tipBesideTitle && helpTip}
         </div>
@@ -161,11 +158,11 @@ export function Switch({
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`flex h-[18px] w-[30px] shrink-0 items-center rounded-full border p-[2px] disabled:cursor-not-allowed disabled:opacity-50 ${
-        checked ? 'justify-end border-accent bg-accent' : 'justify-start border-line bg-raised hover:border-dim'
+      className={`flex h-[22px] w-[38px] shrink-0 items-center rounded-pill p-[3px] disabled:cursor-not-allowed disabled:opacity-45 ${
+        checked ? 'justify-end bg-cta' : 'justify-start bg-fill-hover hover:bg-hairline-strong'
       }`}
     >
-      <span aria-hidden="true" className={`size-3 rounded-full ${checked ? 'bg-bg' : 'bg-muted'}`} />
+      <span aria-hidden="true" className={`size-4 rounded-pill ${checked ? 'bg-cta-fg' : 'bg-muted'}`} />
     </button>
   )
   if (!children) return button

@@ -96,7 +96,7 @@ export function McpSection({
         <div className="flex max-w-4xl flex-col gap-5">
           {mcp.error && (
             <Notice tone="error">
-              <code>.mcp.json</code>: {mcp.error} Corrígelo en la vista «JSON / texto crudo».
+              <code>.mcp.json</code>: {mcp.error} Corrígelo en la vista «Archivo».
             </Notice>
           )}
           <GroupTitle title="Servidores">
@@ -162,7 +162,7 @@ export function McpSection({
                         </button>
                       </Tooltip>
                     ) : (
-                      <Tooltip content="Se edita en «JSON / texto crudo»">
+                      <Tooltip content="Se edita en «Archivo»">
                         <span className="shrink-0 text-[11px] text-dim">vista cruda</span>
                       </Tooltip>
                     )}

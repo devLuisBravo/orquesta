@@ -92,7 +92,7 @@ export function HooksSection({
         <div className="flex max-w-4xl flex-col gap-5">
           {settingsError && (
             <Notice tone="error">
-              <code>{file}</code>: {settingsError} Corrígelo en la vista «JSON / texto crudo».
+              <code>{file}</code>: {settingsError} Corrígelo en la vista «Archivo».
             </Notice>
           )}
           <GroupTitle
@@ -185,7 +185,7 @@ export function HooksSection({
                           </Tooltip>
                         </span>
                       ) : (
-                        <Tooltip content="Se edita en «JSON / texto crudo»">
+                        <Tooltip content="Se edita en «Archivo»">
                           <span className="shrink-0 text-[11px] text-dim">solo lectura</span>
                         </Tooltip>
                       )}

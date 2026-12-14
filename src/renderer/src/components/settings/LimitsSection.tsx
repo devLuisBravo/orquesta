@@ -135,7 +135,7 @@ function LimitsForm({
     return (
       <div className="px-6 py-5">
         <Notice tone="error">
-          <code>{snap.relPath}</code>: {parsed.error} Corrígelo en la vista «JSON / texto crudo».
+          <code>{snap.relPath}</code>: {parsed.error} Corrígelo en la vista «Archivo».
         </Notice>
       </div>
     )

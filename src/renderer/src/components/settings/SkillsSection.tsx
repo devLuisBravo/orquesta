@@ -198,7 +198,7 @@ function ParsedSkillForm(
   if (!doc.ok) {
     return (
       <div className="px-6 py-5">
-        <Notice tone="error">{doc.error} Corrígelo en la vista «JSON / texto crudo» para usar el formulario.</Notice>
+        <Notice tone="error">{doc.error} Corrígelo en la vista «Archivo» para usar el formulario.</Notice>
       </div>
     )
   }
