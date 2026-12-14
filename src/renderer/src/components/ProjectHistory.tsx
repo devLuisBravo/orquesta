@@ -49,7 +49,7 @@ function HistoryCard({
         </div>
         {notice && (
           <div className={`mt-1 pl-[30px] text-[12px] ${notice.tone === 'gone' ? 'text-error' : 'text-needs'}`}>
-            {notice.text}. <span className="text-muted">{notice.title}</span>
+            <span>{notice.text}</span> <span className="text-muted">· {notice.title}</span>
           </div>
         )}
         <div className="mt-2 flex justify-end gap-1.5">{children}</div>
