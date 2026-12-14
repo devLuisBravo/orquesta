@@ -7,6 +7,8 @@ export const HOOK_EVENTS = [
   'UserPromptSubmit',
   'PreToolUse',
   'PostToolUse',
+  // La herramienta falló (en `Bash`, «Exit code N» en `error`). Comprobado que llega por `http` (CLI 2.1.346).
+  'PostToolUseFailure',
   'PermissionRequest',
   'SubagentStart',
   'SubagentStop',
@@ -36,6 +38,7 @@ const WORKING_EVENTS = new Set<HookEventName>([
   'UserPromptSubmit',
   'PreToolUse',
   'PostToolUse',
+  'PostToolUseFailure',
   'SubagentStart',
   'SubagentStop'
 ])

@@ -26,7 +26,7 @@ const SUBAGENT_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
 const AGENT_TOOLS = new Set(['Agent', 'Task'])
 
 /** Eventos de herramienta que, con un `agent_id` desconocido, dan de alta un subagente. */
-const TOOL_EVENTS = new Set<HookEventName>(['PreToolUse', 'PostToolUse', 'PermissionRequest'])
+const TOOL_EVENTS = new Set<HookEventName>(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest'])
 
 export interface SubagentMeta {
   agentType: string | null

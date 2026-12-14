@@ -81,7 +81,8 @@ describe('createHookRouter', () => {
           prompt: null,
           backgroundTasks: null,
           sessionCrons: null,
-          toolInput: null
+          toolInput: null,
+          turn: null
         }
       ]
     ])

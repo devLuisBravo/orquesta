@@ -51,6 +51,7 @@ import type { PermissionHookOutput, RequestInput } from './requests'
 import { SubagentTracker } from './subagents'
 import { batchDelay, OUTPUT_BATCH_MS, OUTPUT_QUIET_BATCH_MS } from '../pty/outputBatch'
 import type { SubagentFiles, SubagentHookInput } from './subagents'
+import type { TurnEvent } from './turnDigest'
 
 // Se movió a `./ptyEnv` (lo usan también las tareas, los servidores y los adaptadores); se reexporta para no romper.
 export { buildPtyEnv } from './ptyEnv'
@@ -250,6 +251,8 @@ export interface AgentHookEvent extends Partial<Omit<SubagentHookInput, 'event' 
   sessionCrons?: number | null
   /** `tool_input` (objeto) para casar un `PostToolUse` con una petición aprobada en la terminal. */
   toolInput?: Record<string, unknown> | null
+  /** Lo que aporta al resumen del turno (prompt o herramienta), ya normalizado por el adaptador; null si nada. */
+  turn?: TurnEvent | null
 }
 
 /** Datos de la status line. `undefined` = no vino y no se toca. */
@@ -324,9 +327,21 @@ function launchFiles(extras: LaunchExtras): ProviderLaunchFiles {
 /** Eventos tras los que no queda nada que responder en ese agente: 204 a todo lo retenido. */
 const RELEASE_ALL_EVENTS = new Set<HookEventName>(['UserPromptSubmit', 'Stop', 'StopFailure', 'SessionEnd'])
 /** Trabajo de un origen: sus peticiones vencidas ya se respondieron en la terminal. */
-const DROP_EXPIRED_EVENTS = new Set<HookEventName>(['PreToolUse', 'PostToolUse', 'SubagentStart', 'SubagentStop'])
+const DROP_EXPIRED_EVENTS = new Set<HookEventName>([
+  'PreToolUse',
+  'PostToolUse',
+  'PostToolUseFailure',
+  'SubagentStart',
+  'SubagentStop'
+])
 /** Hooks del principal tras los que una interrupción ya escrita no cuenta: siguió trabajando (p. ej. prompt nuevo). */
-const MAIN_WORK_EVENTS = new Set<HookEventName>(['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionRequest'])
+const MAIN_WORK_EVENTS = new Set<HookEventName>([
+  'UserPromptSubmit',
+  'PreToolUse',
+  'PostToolUse',
+  'PostToolUseFailure',
+  'PermissionRequest'
+])
 
 /** Datos del lanzamiento del PTY (comunes a `launch` y `resume`). */
 interface SpawnSpec {

@@ -8,6 +8,7 @@ import { defaultProviderRegistry } from '../providers/registry'
 import type { ProviderRegistry } from '../providers/registry'
 import type { AccountLimits } from '../stats/accountLimits'
 import type { HeldHookReply, HookRequest, HookServerHandlers } from './hookServer'
+import { claudeTurnEvent } from './claudeTurn'
 import { parseHookPayload, parseStatusPayload } from './payload'
 import type { HookPayload } from './payload'
 
@@ -72,7 +73,7 @@ export interface HookRouterDeps {
 export const STATUS_THROTTLE_MS = 1000
 
 /** Eventos tras los que puede haber tokens nuevos en el transcript. */
-const USAGE_EVENTS = new Set<HookEventName>(['Stop', 'SubagentStop', 'PostToolUse', 'StopFailure'])
+const USAGE_EVENTS = new Set<HookEventName>(['Stop', 'SubagentStop', 'PostToolUse', 'PostToolUseFailure', 'StopFailure'])
 
 export function createHookRouter(deps: HookRouterDeps): HookServerHandlers {
   const agentFor = (request: HookRequest, sessionId: string | null): string | null =>
@@ -101,7 +102,8 @@ export function createHookRouter(deps: HookRouterDeps): HookServerHandlers {
       prompt: payload.prompt,
       backgroundTasks: payload.backgroundTasks,
       sessionCrons: payload.sessionCrons,
-      toolInput: payload.toolInput
+      toolInput: payload.toolInput,
+      turn: claudeTurnEvent(event, request.body)
     })
     if (payload.transcriptPath) deps.usage.track(id, payload.transcriptPath)
     if (USAGE_EVENTS.has(event)) deps.usage.refresh(id)

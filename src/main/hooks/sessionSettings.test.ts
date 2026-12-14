@@ -54,9 +54,10 @@ describe('buildSessionSettings', () => {
     expect('language' in buildSessionSettings({ port: 1, statusLineCommand: 'c', voiceLanguage: null })).toBe(false)
   })
 
-  it('los 10 eventos del plan, sin SessionStart', () => {
+  it('los 11 eventos del plan (con PostToolUseFailure), sin SessionStart', () => {
     expect(Object.keys(settings.hooks).sort()).toEqual([...HOOK_EVENTS].sort())
-    expect(Object.keys(settings.hooks)).toHaveLength(10)
+    expect(Object.keys(settings.hooks)).toHaveLength(11)
+    expect(settings.hooks['PostToolUseFailure']).toBeDefined()
     expect(settings.hooks['SessionStart']).toBeUndefined()
   })
 

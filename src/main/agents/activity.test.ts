@@ -31,7 +31,7 @@ function run(inputs: ActivityInput[], start: ActivityState = INITIAL_ACTIVITY) {
 }
 
 describe('nextActivity: tabla de estados', () => {
-  it.each<HookEventName>(['UserPromptSubmit', 'PreToolUse', 'PostToolUse'])(
+  it.each<HookEventName>(['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure'])(
     '%s del principal → working, sin aviso (también desde reposo)',
     (event) => {
       expect(nextActivity(at('idle'), hook(event))).toEqual({ state: at('working'), alert: null })
