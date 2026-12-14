@@ -5,10 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DisabledHook } from '@shared/config'
 import { recordProvider } from '@shared/providers'
 import type { AccountRecord, AgentRecord, DevServerConfig, RateLimits, Space } from '@shared/types'
-import { DEFAULT_AGENT_DEFAULTS, DEFAULT_CLIENT_PREFS, DEFAULT_HOST_SETTINGS } from '@shared/types'
+import {
+  DEFAULT_AGENT_DEFAULTS,
+  DEFAULT_CLIENT_PREFS,
+  DEFAULT_HOST_SETTINGS,
+  DEFAULT_ORCHESTRATOR_INSTRUCTIONS
+} from '@shared/types'
 import {
   AppStore,
   normalizeAccounts,
+  normalizeAgentDefaultsPatch,
   normalizeClientPrefs,
   normalizeHostSettings,
   normalizeResumeOnStart,
@@ -17,11 +23,14 @@ import {
   writeFileAtomic,
   type StoredSettings
 } from './appStore'
+import { LEGACY_AGENT_DEFAULTS, LEGACY_ORCHESTRATOR_INSTRUCTIONS } from './legacyDefaults'
 
 let dir = ''
 
 /** Los dos lados juntos, como se guardan en `settings` de `orquesta.json`. */
 const DEFAULT_SETTINGS: StoredSettings = { ...DEFAULT_CLIENT_PREFS, ...DEFAULT_HOST_SETTINGS }
+/** Los de un `orquesta.json` que ya existía y no fija «Nuevos agentes»: los de antes de 1.4.3. */
+const LEGACY_SETTINGS: StoredSettings = { ...DEFAULT_SETTINGS, agentDefaults: LEGACY_AGENT_DEFAULTS }
 
 function settingsOf(s: AppStore): StoredSettings {
   return { ...s.getClientPrefs(), ...s.getHostSettings() }
@@ -237,7 +246,7 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
     await s.load()
     expect(s.getSpacesState().spaces).toEqual([space])
     expect(s.getAgents()[0]?.currentSessionId).toBeUndefined()
-    expect(settingsOf(s)).toEqual(DEFAULT_SETTINGS)
+    expect(settingsOf(s)).toEqual(LEGACY_SETTINGS)
     expect((await fs.readdir(dir)).some((f) => f.includes('.corrupt-'))).toBe(false)
   })
 
@@ -262,7 +271,7 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
     const s = new AppStore(dir)
     await s.load()
     // `showCost` (Fase 2) y claves desconocidas se ignoran; el volumen inválido vuelve al valor por defecto.
-    expect(settingsOf(s)).toEqual({ ...DEFAULT_SETTINGS, soundEnabled: false })
+    expect(settingsOf(s)).toEqual({ ...LEGACY_SETTINGS, soundEnabled: false })
     expect((await fs.readdir(dir)).some((f) => f.includes('.corrupt-'))).toBe(false)
   })
 
@@ -397,12 +406,12 @@ describe('AppStore: ajustes y migración desde la Fase 1', () => {
 })
 
 describe('AppStore: predeterminados de agentes (1.0.3)', () => {
-  it('orquesta.json antiguo sin agentDefaults: los valores por defecto', async () => {
+  it('orquesta.json antiguo sin agentDefaults: los valores por defecto de entonces', async () => {
     const old = { version: 1, spaces: [], activeSpaceId: null, agents: [], settings: { soundEnabled: false, volume: 0.3, theme: 'light', checkUpdates: true } }
     await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(old), 'utf8')
     const s = new AppStore(dir)
     await s.load()
-    expect(settingsOf(s)).toEqual({ soundEnabled: false, volume: 0.3, theme: 'light', checkUpdates: true, agentDefaults: DEFAULT_AGENT_DEFAULTS, voiceLanguage: 'spanish' })
+    expect(settingsOf(s)).toEqual({ soundEnabled: false, volume: 0.3, theme: 'light', checkUpdates: true, agentDefaults: LEGACY_AGENT_DEFAULTS, voiceLanguage: 'spanish' })
     expect(s.getAllRateLimits()).toEqual({})
   })
 
@@ -413,12 +422,54 @@ describe('AppStore: predeterminados de agentes (1.0.3)', () => {
     })
     expect(settings.theme).toBe('dim')
     expect(settings.agentDefaults).toEqual({
-      ...DEFAULT_AGENT_DEFAULTS,
+      ...LEGACY_AGENT_DEFAULTS,
       model: 'sonnet',
       orchestrate: false,
       subagentModel: 'haiku'
     })
-    expect(normalizeSettings({ agentDefaults: 'raro' }).agentDefaults).toEqual(DEFAULT_AGENT_DEFAULTS)
+    expect(normalizeSettings({ agentDefaults: 'raro' }).agentDefaults).toEqual(LEGACY_AGENT_DEFAULTS)
+  })
+})
+
+describe('AppStore: migración de «Nuevos agentes» a 1.4.3', () => {
+  it('instalación nueva: modelo y esfuerzo sin fijar, también tras guardar y volver a cargar', async () => {
+    const a = new AppStore(dir)
+    await a.load()
+    expect(a.getHostSettings().agentDefaults).toMatchObject({ model: null, effort: null })
+    a.setClientPrefs({ volume: 0.5 })
+    await a.flush()
+    const b = new AppStore(dir)
+    await b.load()
+    expect(b.getHostSettings().agentDefaults).toEqual(DEFAULT_AGENT_DEFAULTS)
+  })
+
+  it('instalación de antes: conserva lo guardado (también null) y lo que falte vale opus y high', async () => {
+    const saved = { model: 'sonnet', effort: null, instructions: LEGACY_ORCHESTRATOR_INSTRUCTIONS }
+    const old = { version: 1, spaces: [], activeSpaceId: null, agents: [], settings: { agentDefaults: saved } }
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify(old), 'utf8')
+    const s = new AppStore(dir)
+    await s.load()
+    expect(s.getHostSettings().agentDefaults).toEqual({
+      ...DEFAULT_AGENT_DEFAULTS,
+      model: 'sonnet',
+      effort: null,
+      instructions: DEFAULT_ORCHESTRATOR_INSTRUCTIONS
+    })
+    expect(normalizeSettings({ agentDefaults: { summary: false } }).agentDefaults).toMatchObject({ model: 'opus', effort: 'high' })
+  })
+
+  it('las instrucciones viejas por defecto pasan a las nuevas, en el equipo y por nivel; las cambiadas se quedan', () => {
+    const crlf = LEGACY_ORCHESTRATOR_INSTRUCTIONS.replace(/\n/g, '\r\n')
+    expect(normalizeSettings({ agentDefaults: { instructions: crlf } }).agentDefaults.instructions).toBe(
+      DEFAULT_ORCHESTRATOR_INSTRUCTIONS
+    )
+    const custom = `${LEGACY_ORCHESTRATOR_INSTRUCTIONS}\n- Y tests siempre.`
+    expect(normalizeSettings({ agentDefaults: { instructions: custom } }).agentDefaults.instructions).toBe(custom)
+    expect(normalizeAgentDefaultsPatch({ instructions: LEGACY_ORCHESTRATOR_INSTRUCTIONS, model: 'opus' })).toEqual({
+      instructions: DEFAULT_ORCHESTRATOR_INSTRUCTIONS,
+      model: 'opus'
+    })
+    expect(normalizeAgentDefaultsPatch({ instructions: 'Reparte.' })).toEqual({ instructions: 'Reparte.' })
   })
 })
 
@@ -851,7 +902,7 @@ describe('AppStore: «Nuevos agentes» de los demás proveedores (Grok)', () => 
     const b = new AppStore(dir)
     await b.load()
     expect(b.getProviderDefaultsPatch('grok', repoLevel)).toEqual({ model: null })
-    expect(b.getHostSettings().agentDefaults).toEqual(DEFAULT_AGENT_DEFAULTS)
+    expect(b.getHostSettings().agentDefaults).toEqual(LEGACY_AGENT_DEFAULTS)
     // Vaciar un nivel quita su entrada; quitar el space, lo suyo.
     b.setProviderDefaultsPatch('grok', repoLevel, {})
     b.removeSpace(space.id)

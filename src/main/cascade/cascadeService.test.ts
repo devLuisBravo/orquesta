@@ -114,7 +114,8 @@ async function configureLevels(): Promise<void> {
 describe('CascadeService.prepareLaunch', () => {
   it('sin nada heredado: el settings de la sesión, sin --mcp-config ni --add-dir, y el prompt de siempre por contenido', async () => {
     const prepared = await service.prepareLaunch({ projectPath: repo, kind: 'claude', dialog: {}, session: SESSION() })
-    expect(prepared.plan).toMatchObject({ model: 'opus', effort: 'high', permissionMode: null, orchestrate: true })
+    // Instalación nueva: sin --model ni --effort, decide la CLI.
+    expect(prepared.plan).toMatchObject({ model: null, effort: null, permissionMode: null, orchestrate: true })
     const cascade = prepared.plan.cascade
     expect(cascade).toMatchObject({ settingsPath: null, mcpConfigPath: null, addDir: null })
     expect(cascade.env).toEqual({ CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '3' })
@@ -127,9 +128,10 @@ describe('CascadeService.prepareLaunch', () => {
 
   it('con equipo y space: un --settings con todo, MCP aprobados, copias para --add-dir y las instrucciones del equipo', async () => {
     await configureLevels()
+    store.setHostSettings({ agentDefaults: { ...DEFAULT_AGENT_DEFAULTS, model: 'opus', effort: 'high' } })
     const prepared = await service.prepareLaunch({ projectPath: repo, kind: 'claude', dialog: {}, session: SESSION() })
     const { plan } = prepared
-    // El model lo fija el settings del repo: no se pasa --model.
+    // El model lo fija el settings del repo: no se pasa --model aunque el equipo lo fije.
     expect(plan).toMatchObject({ model: null, effort: 'high', orchestrate: true })
 
     expect(await json(plan.cascade.settingsPath)).toEqual({
@@ -388,7 +390,11 @@ describe('«Nuevos agentes» de Grok', () => {
 
     // Los de Claude no cambian, y los de Grok no aparecen en ellos.
     const claude = await service.agentDefaults(repoLevel())
-    expect(claude.resolved).toMatchObject({ model: 'opus', effort: 'high', permissionMode: null })
+    expect(claude.resolved).toMatchObject({
+      model: DEFAULT_AGENT_DEFAULTS.model,
+      effort: DEFAULT_AGENT_DEFAULTS.effort,
+      permissionMode: null
+    })
     expect(store.getHostSettings().agentDefaults).toEqual(DEFAULT_AGENT_DEFAULTS)
 
     // Quitar del repo vuelve a heredar.

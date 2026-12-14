@@ -59,6 +59,7 @@ import {
   PRIMARY_ACCOUNT_NAME
 } from '@shared/types'
 import { samePath } from '../spaces/scanRepos'
+import { LEGACY_AGENT_DEFAULTS, migrateOrchestratorInstructions } from './legacyDefaults'
 
 export const STORE_FILE = 'orquesta.json'
 const SAVE_DEBOUNCE_MS = 300
@@ -351,15 +352,19 @@ export function normalizeServers(raw: unknown[] | undefined): { servers: DevServ
   return { servers, dropped }
 }
 
-/** Predeterminados de agentes guardados, campo a campo: lo que no valga se queda con el valor por defecto. */
-export function normalizeAgentDefaults(raw: unknown): AgentDefaults {
-  const defaults: AgentDefaults = { ...DEFAULT_AGENT_DEFAULTS }
+/**
+ * Predeterminados de agentes guardados, campo a campo: lo que no valga o falte se queda con `base` (en un archivo que
+ * ya existía, `LEGACY_AGENT_DEFAULTS`). Las instrucciones viejas por defecto pasan a las nuevas.
+ */
+export function normalizeAgentDefaults(raw: unknown, base: AgentDefaults = DEFAULT_AGENT_DEFAULTS): AgentDefaults {
+  const defaults: AgentDefaults = { ...base }
   if (typeof raw !== 'object' || raw === null) return defaults
   const src = raw as Record<string, unknown>
   for (const key of Object.keys(DEFAULT_AGENT_DEFAULTS) as (keyof AgentDefaults)[]) {
     const candidate = { ...defaults, [key]: src[key] }
     if (AgentDefaultsSchema.safeParse(candidate).success) Object.assign(defaults, { [key]: src[key] })
   }
+  defaults.instructions = migrateOrchestratorInstructions(defaults.instructions)
   return defaults
 }
 
@@ -390,11 +395,15 @@ export function normalizeClientPrefs(raw: unknown): ClientPrefs {
   return pickValid(asRecord(raw), DEFAULT_CLIENT_PREFS, ClientPrefsSchema, keys)
 }
 
-/** Ajustes del anfitrión guardados en `settings`; lo que no valga se queda con el valor por defecto. */
-export function normalizeHostSettings(raw: unknown): HostSettings {
+/**
+ * Ajustes del anfitrión guardados en `settings`; lo que no valga se queda con el valor por defecto. `agentDefaultsBase`:
+ * lo que vale un campo de «Nuevos agentes» que falte (ver `normalizeAgentDefaults`).
+ */
+export function normalizeHostSettings(raw: unknown, agentDefaultsBase: AgentDefaults = DEFAULT_AGENT_DEFAULTS): HostSettings {
   const src = asRecord(raw)
   // `agentDefaults` va campo a campo: uno raro no se lleva por delante los demás.
-  const base: HostSettings = { ...DEFAULT_HOST_SETTINGS, agentDefaults: normalizeAgentDefaults(src['agentDefaults']) }
+  const agentDefaults = normalizeAgentDefaults(src['agentDefaults'], agentDefaultsBase)
+  const base: HostSettings = { ...DEFAULT_HOST_SETTINGS, agentDefaults }
   const keys = (Object.keys(DEFAULT_HOST_SETTINGS) as (keyof HostSettings)[]).filter((k) => k !== 'agentDefaults')
   return pickValid(src, base, HostSettingsSchema, keys)
 }
@@ -421,6 +430,7 @@ export function normalizeAgentDefaultsPatch(raw: unknown): AgentDefaultsPatch {
     if (!Object.hasOwn(src, key) || src[key] === undefined) continue
     if (AgentDefaultsPatchSchema.safeParse({ [key]: src[key] }).success) Object.assign(patch, { [key]: src[key] })
   }
+  if (patch.instructions !== undefined) patch.instructions = migrateOrchestratorInstructions(patch.instructions)
   return patch
 }
 
@@ -527,10 +537,11 @@ export function normalizeProviderAgentDefaults(
 
 /**
  * El `settings` de `orquesta.json` con los dos lados normalizados. Un archivo antiguo puede traer más claves
- * (p. ej. `showCost`): se ignoran al cargar.
+ * (p. ej. `showCost`): se ignoran al cargar. Siempre es un archivo que ya existía: lo que falte de «Nuevos agentes» vale
+ * lo de antes de 1.4.3 (`LEGACY_AGENT_DEFAULTS`); una instalación nueva no pasa por aquí (`emptyStoreData`).
  */
 export function normalizeSettings(raw: unknown): StoredSettings {
-  return { ...normalizeClientPrefs(raw), ...normalizeHostSettings(raw) }
+  return { ...normalizeClientPrefs(raw), ...normalizeHostSettings(raw, LEGACY_AGENT_DEFAULTS) }
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
