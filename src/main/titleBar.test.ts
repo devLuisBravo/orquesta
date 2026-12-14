@@ -23,7 +23,7 @@ function cssToken(css: string, selector: string, token: string): string | undefi
 }
 
 const THEME_BLOCKS: Record<WindowTheme, string> = {
-  dark: '@theme',
+  dark: '@theme static',
   dim: ":root[data-theme='dim']",
   light: ":root[data-theme='light']"
 }
@@ -40,9 +40,9 @@ describe('windowTheme', () => {
 
 describe('titleBarOverlay', () => {
   it('fondo de la cabecera, símbolos de su texto y su alto sin el borde', () => {
-    expect(titleBarOverlay('dark')).toEqual({ color: '#0f1218', symbolColor: '#d7dce5', height: 35 })
-    expect(titleBarOverlay('light')).toEqual({ color: '#f2f3f6', symbolColor: '#1f2430', height: 35 })
-    expect(titleBarOverlay('dim')).toEqual({ color: '#272d35', symbolColor: '#cdd5df', height: 35 })
+    expect(titleBarOverlay('dark')).toEqual({ color: '#111114', symbolColor: '#f3f3f6', height: 35 })
+    expect(titleBarOverlay('light')).toEqual({ color: '#f1f1f4', symbolColor: '#0d0d10', height: 35 })
+    expect(titleBarOverlay('dim')).toEqual({ color: '#252529', symbolColor: '#ededf1', height: 35 })
   })
 
   it('el alto es el de la cabecera menos su borde de abajo', () => {
@@ -56,14 +56,14 @@ describe('windowFrameOptions', () => {
     expect(windowFrameOptions('win32', 'light')).toEqual({
       backgroundColor: '#fbfbfc',
       titleBarStyle: 'hidden',
-      titleBarOverlay: { color: '#f2f3f6', symbolColor: '#1f2430', height: 35 }
+      titleBarOverlay: { color: '#f1f1f4', symbolColor: '#0d0d10', height: 35 }
     })
   })
 
   it('en macOS y Linux, la barra nativa de siempre: solo el fondo del tema', () => {
     for (const platform of ['darwin', 'linux'] as const) {
       expect(hasCustomTitleBar(platform)).toBe(false)
-      expect(windowFrameOptions(platform, 'dark')).toEqual({ backgroundColor: '#0b0d12' })
+      expect(windowFrameOptions(platform, 'dark')).toEqual({ backgroundColor: '#0c0c0f' })
     }
   })
 })

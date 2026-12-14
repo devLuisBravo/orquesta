@@ -31,9 +31,9 @@ export interface WindowFrameOptions {
 
 /** Los tokens de `renderer/src/styles.css` que usa la ventana: fondo (`--color-bg`), cabecera y su texto. */
 export const WINDOW_COLORS: Record<WindowTheme, { bg: string; panel: string; fg: string }> = {
-  dark: { bg: '#0b0d12', panel: '#0f1218', fg: '#d7dce5' },
-  dim: { bg: '#22272e', panel: '#272d35', fg: '#cdd5df' },
-  light: { bg: '#fbfbfc', panel: '#f2f3f6', fg: '#1f2430' }
+  dark: { bg: '#0c0c0f', panel: '#111114', fg: '#f3f3f6' },
+  dim: { bg: '#1e1e22', panel: '#252529', fg: '#ededf1' },
+  light: { bg: '#fbfbfc', panel: '#f1f1f4', fg: '#0d0d10' }
 }
 
 /** `system` sigue al sistema (`nativeTheme.shouldUseDarkColors`). */
