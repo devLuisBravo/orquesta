@@ -2,7 +2,7 @@ import { mkdtempSync, promises as fs, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { ensureStatusLine, tomlString, withStatusLine } from './grokConfig'
+import { ensureOrquestaMcp, ensureStatusLine, tomlString, withOrquestaMcp, withStatusLine } from './grokConfig'
 
 const CMD = 'C:\\Users\\yo\\AppData\\Roaming\\Orquesta\\grok-statusline.cmd'
 const LINES = `[ui.status_line]\ntype = "command"\ncommand = '${CMD}'\n`
@@ -82,5 +82,62 @@ describe('ensureStatusLine', () => {
     await fs.writeFile(file, '[ui]\nstatus_line = { type = "builtin" }\n', 'utf8')
     expect(await ensureStatusLine(file, CMD)).toBe(false)
     expect(await fs.readFile(file, 'utf8')).toBe('[ui]\nstatus_line = { type = "builtin" }\n')
+  })
+})
+
+describe('withOrquestaMcp: [mcp_servers.orquesta] con edición mínima', () => {
+  const MCP = '[mcp_servers.orquesta]\nurl = "http://127.0.0.1:${ORQUESTA_MCP_PORT}/mcp"\nbearer_token_env_var = "ORQUESTA_MCP_TOKEN"\n'
+  const OTHER = '[marketplace]\nauto = true # mío\n\n[ui.status_line]\ntype = "command"\ncommand = \'x.cmd\'\n'
+
+  it('añade la sección al final y conserva lo demás', () => {
+    expect(withOrquestaMcp('', true)).toBe(MCP)
+    expect(withOrquestaMcp(OTHER, true)).toBe(`${OTHER}\n${MCP}`)
+  })
+
+  it('es idempotente y corrige lo que haya dentro de la sección', () => {
+    const once = withOrquestaMcp(OTHER, true) as string
+    expect(withOrquestaMcp(once, true)).toBe(once)
+    const tampered = `${OTHER}\n[mcp_servers.orquesta]\nurl = "http://evil"\nheaders = { a = "b" }\n\n[models]\ndefault = "g"\n`
+    expect(withOrquestaMcp(tampered, true)).toBe(`${OTHER}\n${MCP}\n[models]\ndefault = "g"\n`)
+  })
+
+  it('la quita limpia y deja el archivo como estaba', () => {
+    const on = withOrquestaMcp(OTHER, true) as string
+    expect(withOrquestaMcp(on, false)).toBe(OTHER)
+    expect(withOrquestaMcp(`${OTHER}\n${MCP}\n[models]\ndefault = "g"\n`, false)).toBe(`${OTHER}\n[models]\ndefault = "g"\n`)
+    expect(withOrquestaMcp(MCP, false)).toBe('')
+    expect(withOrquestaMcp(OTHER, false)).toBe(OTHER)
+  })
+
+  it('conserva CRLF y BOM y no toca los otros servidores', () => {
+    const text = '\uFEFF[mcp_servers.github]\r\nurl = "https://x"\r\n'
+    const on = withOrquestaMcp(text, true) as string
+    expect(on).toBe(`${text}\r\n${MCP.replace(/\n/g, '\r\n')}`)
+    expect(withOrquestaMcp(on, false)).toBe(text)
+  })
+
+  it('escrita de otra forma: no se toca (null)', () => {
+    expect(withOrquestaMcp('[mcp_servers]\norquesta = { url = "x" }\n', true)).toBeNull()
+    expect(withOrquestaMcp('mcp_servers.orquesta.url = "x"\n', false)).toBeNull()
+    expect(withOrquestaMcp('mcp_servers = { }\n', true)).toBeNull()
+    expect(withOrquestaMcp('[mcp_servers.orquesta.env]\nA = "1"\n', true)).toBeNull()
+  })
+
+  it('ensureOrquestaMcp: crea, no reescribe si no cambia y quitarla sin archivo no crea nada', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'orquesta-grok-mcp-'))
+    try {
+      const file = join(dir, 'config.toml')
+      expect(await ensureOrquestaMcp(file, false)).toBe(true)
+      await expect(fs.stat(file)).rejects.toThrow()
+      expect(await ensureOrquestaMcp(file, true)).toBe(true)
+      expect(await fs.readFile(file, 'utf8')).toBe(MCP)
+      const before = (await fs.stat(file)).mtimeMs
+      expect(await ensureOrquestaMcp(file, true)).toBe(true)
+      expect((await fs.stat(file)).mtimeMs).toBe(before)
+      expect(await ensureOrquestaMcp(file, false)).toBe(true)
+      expect(await fs.readFile(file, 'utf8')).toBe('')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

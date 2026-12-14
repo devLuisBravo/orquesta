@@ -91,6 +91,19 @@ describe('grok: argv de lanzar y reanudar', () => {
     expect(args).toEqual(['-s', AGENT])
   })
 
+  it('con el MCP de Orquesta: --allow para sus herramientas, al lanzar y al reanudar', () => {
+    expect(launch({ mcp: true }).args).toEqual(['-s', AGENT, '--allow', 'MCPTool(orquesta__*)'])
+    const { args } = createGrokAdapter().buildResume({
+      sessionId: AGENT,
+      env: grokAccountEnv({ PATH: '/bin' }, HOME, 'linux'),
+      session: SESSION,
+      agentId: AGENT,
+      files: NO_FILES,
+      mcp: true
+    })
+    expect(args).toEqual(['-r', AGENT, '--allow', 'MCPTool(orquesta__*)'])
+  })
+
   it('sin servidor de hooks: sin token ni puerto', () => {
     const { env } = launch({ session: null })
     expect(env['ORQUESTA_TOKEN']).toBeUndefined()
@@ -266,5 +279,18 @@ describe('grok: archivos de sesión y de la cuenta', () => {
     await prepareGrokAccount(other, null)
     expect(await fs.readFile(join(other, 'hooks', 'orquesta.json'), 'utf8')).toContain('ORQUESTA_TOKEN')
     await expect(fs.stat(join(other, 'config.toml'))).rejects.toThrow()
+  })
+
+  it('prepareGrokAccount con mcp: pone y quita [mcp_servers.orquesta]; omitido, no lo toca', async () => {
+    const grokHome = join(dir, 'accounts', 'g3')
+    await fs.mkdir(grokHome, { recursive: true })
+    await fs.writeFile(join(grokHome, 'config.toml'), '[models]\ndefault = "grok-4.6"\n', 'utf8')
+    await prepareGrokAccount(grokHome, null, { mcp: true })
+    const on = await fs.readFile(join(grokHome, 'config.toml'), 'utf8')
+    expect(on).toContain('[mcp_servers.orquesta]\nurl = "http://127.0.0.1:${ORQUESTA_MCP_PORT}/mcp"')
+    await prepareGrokAccount(grokHome, null)
+    expect(await fs.readFile(join(grokHome, 'config.toml'), 'utf8')).toBe(on)
+    await prepareGrokAccount(grokHome, null, { mcp: false })
+    expect(await fs.readFile(join(grokHome, 'config.toml'), 'utf8')).toBe('[models]\ndefault = "grok-4.6"\n')
   })
 })
