@@ -281,8 +281,13 @@ export async function close(app: ElectronApplication): Promise<void> {
   await app.close().catch(() => {})
 }
 
-/** Selecciona el proyecto `repo-e2e` en la columna izquierda. */
+/**
+ * Selecciona el proyecto `repo-e2e` en la columna izquierda. La app arranca en Foco (sin esa columna): antes pasa a
+ * Terminales.
+ */
 export async function selectProject(page: Page): Promise<void> {
+  const terminals = page.getByRole('radio', { name: /Terminales/ })
+  if ((await terminals.count()) > 0 && (await terminals.getAttribute('aria-checked')) !== 'true') await terminals.click()
   await page.getByRole('button', { name: /repo-e2e/ }).click()
 }
 
