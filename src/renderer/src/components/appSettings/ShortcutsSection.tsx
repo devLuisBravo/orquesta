@@ -15,11 +15,11 @@ export function ShortcutsSection(): React.JSX.Element {
             : 'Con Ctrl o Ctrl+Mayús.'
         }
       >
-        <dl className="grid grid-cols-[148px_1fr] items-center gap-x-4 gap-y-2">
+        <dl className="grid grid-cols-[180px_1fr] items-center gap-x-5 gap-y-2.5">
           {shortcutList(mac).map((s) => (
             <div key={s.keys} className="contents">
               <dt>
-                <kbd className="inline-block rounded border border-b-2 border-line bg-raised px-1.5 font-mono text-[11px] leading-[18px] whitespace-nowrap text-fg tabular-nums">
+                <kbd className="inline-block rounded-control bg-chip px-2 font-mono text-[12px] leading-[22px] whitespace-nowrap text-fg shadow-[inset_0_-1px_0_var(--color-hairline-strong)] tabular-nums">
                   {s.keys}
                 </kbd>
               </dt>

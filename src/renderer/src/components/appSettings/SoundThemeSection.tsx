@@ -35,7 +35,7 @@ function SoundCard(): React.JSX.Element {
           disabled={!soundEnabled}
           onChange={(e) => updateClientPrefs({ volume: Number(e.target.value) / 100 })}
         />
-        <span className="w-9 text-right text-[11px] text-dim tabular-nums">{volumePercent}%</span>
+        <span className="w-10 text-right text-[12px] text-dim tabular-nums">{volumePercent}%</span>
         <button
           type="button"
           className={smallButton}
@@ -62,7 +62,7 @@ function ThemeCard(): React.JSX.Element {
           </>
         }
       >
-        <div role="radiogroup" aria-label="Tema" className="flex gap-0.5 rounded-md border border-line bg-bg p-0.5">
+        <div role="radiogroup" aria-label="Tema" className="flex gap-0.5 rounded-pill bg-track p-[3px]">
           {APP_THEMES.map((option) => (
             <button
               key={option}
@@ -70,10 +70,8 @@ function ThemeCard(): React.JSX.Element {
               role="radio"
               aria-checked={theme === option}
               onClick={() => updateClientPrefs({ theme: option })}
-              className={`rounded px-3 py-1 text-[11px] ${
-                theme === option
-                  ? 'bg-accent/15 text-accent shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-accent)_35%,transparent)]'
-                  : 'text-muted hover:bg-hover hover:text-fg'
+              className={`flex h-[26px] items-center rounded-pill px-3.5 text-[12px] ${
+                theme === option ? 'bg-track-on font-semibold text-fg' : 'text-muted hover:bg-fill-soft hover:text-fg'
               }`}
             >
               {THEME_LABELS[option]}

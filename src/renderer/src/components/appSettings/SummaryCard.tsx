@@ -16,13 +16,13 @@ const GITHUB_HELP =
 
 const WORD_CLASS: Record<SessionTone, string> = {
   on: 'text-status-done',
-  off: 'text-warn',
-  pending: 'text-status-working',
-  unknown: 'text-warn'
+  off: 'text-needs',
+  pending: 'text-muted',
+  unknown: 'text-needs'
 }
 
 /** Enlace a otra sección de los ajustes. */
-const sectionLink = 'text-[12px] text-accent hover:underline'
+const sectionLink = 'ui-link text-[12px]'
 
 /** «GitHub»: el de este equipo; con varias máquinas, una fila por máquina (las sin conexión, sin preguntar). */
 function GithubRow(): React.JSX.Element {
@@ -76,7 +76,7 @@ function AccountsRow(): React.JSX.Element {
                 <ProviderLogo provider={account.provider} />
                 <span className="truncate text-fg">{account.name}</span>
                 <Tooltip content={state.tip}>
-                  <span tabIndex={0} className={`shrink-0 text-[11px] ${WORD_CLASS[state.tone]}`}>
+                  <span tabIndex={0} className={`shrink-0 text-[12px] ${WORD_CLASS[state.tone]}`}>
                     {state.word}
                   </span>
                 </Tooltip>
@@ -129,7 +129,7 @@ function MachinesRow(): React.JSX.Element {
  */
 export function SummaryCard(): React.JSX.Element {
   return (
-    <section aria-label="Resumen" className={`${cardClass} flex flex-col gap-3.5 p-4`}>
+    <section aria-label="Resumen" className={`${cardClass} flex flex-col gap-3.5 px-5 py-4`}>
       <GithubRow />
       <AccountsRow />
       <MachinesRow />

@@ -9,12 +9,12 @@ import { versionRows, type VersionState } from '@renderer/lib/versions'
 import { VOICE_LANGUAGE_OPTIONS, voiceLanguageFromValue, voiceLanguageValue } from '@renderer/lib/voiceLanguage'
 import { UpdateActions } from '../UpdateBanner'
 import { smallButton } from '../settings/ui'
-import { Tooltip } from '../ui/Tooltip'
-import { Block, rowSelect, SectionFrame, SettingRow, Switch } from './parts'
+import { buttonClass } from '../ui/Button'
+import { Select } from '../ui/Select'
+import { Block, SectionFrame, SettingRow, Switch } from './parts'
 import { SummaryCard } from './SummaryCard'
 
-const updatePrimary =
-  'rounded border border-accent bg-accent px-2.5 py-1 font-medium text-bg hover:bg-accent/85 disabled:cursor-default disabled:opacity-80 tabular-nums'
+const updatePrimary = `${buttonClass('primary', { size: 'sm' })} tabular-nums`
 const updateSecondary = smallButton
 
 const VERSION_CLASS: Record<VersionState, string> = {
@@ -57,7 +57,7 @@ function VersionsCard(): React.JSX.Element {
   const { github, tailscale } = useToolStatus()
   return (
     <Block title="Versiones">
-      <dl className="grid grid-cols-[148px_1fr] gap-x-4 gap-y-1.5 select-text">
+      <dl className="grid grid-cols-[180px_1fr] gap-x-5 gap-y-2 select-text">
         {versionRows({ appInfo, github, tailscale }).map((row) => (
           <Fragment key={row.id}>
             <dt className="text-muted">{row.name}</dt>
@@ -77,7 +77,7 @@ function UpdatesCard(): React.JSX.Element {
   const check = useUpdateStore((s) => s.check)
   const install = useUpdateStore((s) => s.install)
   const status = checking ? 'Buscando…' : updateStatusText(result)
-  const tone = result?.error && !checking ? 'text-warn' : result?.update && !checking ? 'text-accent' : 'text-dim'
+  const tone = result?.error && !checking ? 'text-needs' : result?.update && !checking ? 'text-fg' : 'text-dim'
 
   return (
     <Block title="Actualizaciones">
@@ -89,25 +89,23 @@ function UpdatesCard(): React.JSX.Element {
         />
       </SettingRow>
       <SettingRow title="Comprobar">
-        <Tooltip content="Buscar versión nueva">
-          <button
-            type="button"
-            className={smallButton}
-            disabled={checking || isInstalling(install)}
-            onClick={() => void check()}
-          >
-            Buscar ahora
-          </button>
-        </Tooltip>
+        <button
+          type="button"
+          className={smallButton}
+          disabled={checking || isInstalling(install)}
+          onClick={() => void check()}
+        >
+          Buscar ahora
+        </button>
         {status && <span className={`min-w-0 break-words ${tone}`}>{status}</span>}
       </SettingRow>
       {result?.update && !checking && (
-        <div className="flex flex-wrap items-center gap-1.5 pl-[164px]">
+        <div className="flex flex-wrap items-center gap-2 pl-[200px]">
           <UpdateActions primaryClass={updatePrimary} secondaryClass={updateSecondary} />
         </div>
       )}
       {install.phase === 'error' && install.error && (
-        <span role="alert" className="text-[11px] text-danger select-text">
+        <span role="alert" className="text-[12px] text-error select-text">
           No se pudo actualizar: {install.error}
         </span>
       )}
@@ -127,19 +125,13 @@ function VoiceLanguageCard(): React.JSX.Element {
         title="Idioma del dictado"
         tip="El de la voz y el de las respuestas de los agentes."
       >
-        <select
-          aria-label="Idioma del dictado"
-          className={rowSelect}
+        <Select
+          label="Idioma del dictado"
+          showLabel={false}
           value={value}
-          onChange={(e) => updateHostSettings({ voiceLanguage: voiceLanguageFromValue(e.target.value) })}
-        >
-          {VOICE_LANGUAGE_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-          {!known && <option value={value}>{value}</option>}
-        </select>
+          options={known ? VOICE_LANGUAGE_OPTIONS : [...VOICE_LANGUAGE_OPTIONS, { value, label: value }]}
+          onChange={(next) => updateHostSettings({ voiceLanguage: voiceLanguageFromValue(next) })}
+        />
       </SettingRow>
     </Block>
   )

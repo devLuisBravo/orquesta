@@ -12,7 +12,8 @@ import { MAX_CONCURRENT_RANGE, MAX_DEPTH_RANGE } from '@renderer/lib/agentDefaul
 import { PERMISSION_LABELS } from '@renderer/lib/format'
 import { RestartIcon } from '../icons'
 import { CodeTextarea } from '../settings/CodeTextarea'
-import { buttonClass, EffortSelect, ErrorList, iconButton, inputBase, ModelPicker, Segmented, smallButton } from '../settings/ui'
+import { buttonClass, EffortSelect, ErrorList, iconButton, ModelPicker, Segmented, smallButton } from '../settings/ui'
+import { Select } from '../ui/Select'
 import { Tooltip } from '../ui/Tooltip'
 import { Block, SectionFrame, SettingRow } from './parts'
 import type { AgentDefaultsDraft } from './useAgentDefaultsDraft'
@@ -56,7 +57,7 @@ function FieldOrigin({ draft, field }: { draft: AgentDefaultsDraft; field: Agent
   if (state.locked) {
     return (
       <Tooltip content={state.lockedTip}>
-        <span className="text-[11px] text-dim">{state.origin}</span>
+        <span className="text-[12px] text-dim">{state.origin}</span>
       </Tooltip>
     )
   }
@@ -74,7 +75,7 @@ function FieldOrigin({ draft, field }: { draft: AgentDefaultsDraft; field: Agent
       </Tooltip>
     )
   }
-  return state.origin ? <span className="text-[11px] text-dim">{state.origin}</span> : null
+  return state.origin ? <span className="text-[12px] text-dim">{state.origin}</span> : null
 }
 
 /** Lo fija un settings.json que manda: el control no se cambia aquí. */
@@ -96,14 +97,14 @@ export function AgentDefaultsSection({
   // Con errores, el primero a la vista junto a «Guardar» (la lista completa queda al final del formulario).
   const [hint, hintTone] =
     draft.errors.length > 0
-      ? [`No se guardó: ${draft.errors[0]}`, 'text-danger']
+      ? [`No se guardó: ${draft.errors[0]}`, 'text-error']
       : draft.dirty
-        ? ['Cambios sin guardar', 'text-warn']
+        ? ['Cambios sin guardar', 'text-fg']
         : [draft.saved ? 'Guardado' : 'Sin cambios', 'text-dim']
 
   const footer = (
-    <div className="flex items-center gap-2 border-t border-line bg-panel px-6 py-3 shadow-[inset_0_1px_0_0_rgb(255_255_255/0.04)]">
-      <span className={`min-w-0 flex-1 truncate text-[11px] ${hintTone}`} aria-live="polite">
+    <div className="flex items-center gap-2 border-t border-hairline bg-page px-8 py-3">
+      <span className={`min-w-0 flex-1 truncate text-[12px] ${hintTone}`} aria-live="polite">
         {hint}
       </span>
       <button type="button" className={buttonClass.ghost} disabled={!draft.dirty} onClick={draft.discard}>
@@ -175,20 +176,17 @@ export function AgentDefaultsSection({
               </>
             }
           >
-            <select
-              aria-label="Permisos"
-              className={`${inputBase} ${FIELD}`}
+            <Select
+              label="Permisos"
+              showLabel={false}
               value={form.permissionMode}
               disabled={isLocked(draft, 'permissionMode')}
-              onChange={(e) => update({ permissionMode: e.target.value as PermissionMode | '' })}
-            >
-              <option value="">El de Claude Code (según los settings del repo)</option>
-              {PERMISSION_MODES.map((mode) => (
-                <option key={mode} value={mode}>
-                  {PERMISSION_LABELS[mode]}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: '', label: 'El de Claude Code (según el repo)' },
+                ...PERMISSION_MODES.map((mode) => ({ value: mode, label: PERMISSION_LABELS[mode] }))
+              ]}
+              onChange={(next) => update({ permissionMode: next as PermissionMode | '' })}
+            />
             <FieldOrigin draft={draft} field="permissionMode" />
           </SettingRow>
           <SettingRow title="Aislar en worktree" tip={ISOLATION_HELP}>
@@ -255,19 +253,16 @@ export function AgentDefaultsSection({
           </SettingRow>
           <SettingRow title="Subagentes a la vez" disabled={off} tip="Cuántos a la vez.">
             <Controls disabled={off}>
-              <select
-                aria-label="Subagentes a la vez"
-                className={`${inputBase} w-44`}
+              <Select
+                label="Subagentes a la vez"
+                showLabel={false}
                 value={form.maxConcurrentSubagents}
-                onChange={(e) => update({ maxConcurrentSubagents: e.target.value })}
-              >
-                <option value="">Sin límite propio</option>
-                {range(MAX_CONCURRENT_RANGE.min, MAX_CONCURRENT_RANGE.max).map((n) => (
-                  <option key={n} value={String(n)}>
-                    {n}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: '', label: 'Sin límite propio' },
+                  ...range(MAX_CONCURRENT_RANGE.min, MAX_CONCURRENT_RANGE.max).map((n) => ({ value: String(n), label: String(n) }))
+                ]}
+                onChange={(maxConcurrentSubagents) => update({ maxConcurrentSubagents })}
+              />
               <FieldOrigin draft={draft} field="maxConcurrentSubagents" />
             </Controls>
           </SettingRow>
@@ -277,19 +272,16 @@ export function AgentDefaultsSection({
             tip="Cuántos niveles de subagentes anidados."
           >
             <Controls disabled={off}>
-              <select
-                aria-label="Niveles de anidamiento"
-                className={`${inputBase} w-44`}
+              <Select
+                label="Niveles de anidamiento"
+                showLabel={false}
                 value={form.maxSpawnDepth}
-                onChange={(e) => update({ maxSpawnDepth: e.target.value })}
-              >
-                <option value="">El de Claude</option>
-                {range(MAX_DEPTH_RANGE.min, MAX_DEPTH_RANGE.max).map((n) => (
-                  <option key={n} value={String(n)}>
-                    {n}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: '', label: 'El de Claude' },
+                  ...range(MAX_DEPTH_RANGE.min, MAX_DEPTH_RANGE.max).map((n) => ({ value: String(n), label: String(n) }))
+                ]}
+                onChange={(maxSpawnDepth) => update({ maxSpawnDepth })}
+              />
               <FieldOrigin draft={draft} field="maxSpawnDepth" />
             </Controls>
           </SettingRow>
