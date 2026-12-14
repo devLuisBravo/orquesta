@@ -135,6 +135,31 @@ test('1. Claude: resumen del turno por hooks (con PostToolUseFailure) y línea d
   await checkClaudeTurn(page, machineId, agentId)
 })
 
+test('1b. Claude: autotítulo del ai-title del transcript; un nombre puesto a mano no cambia', async () => {
+  test.setTimeout(120_000)
+  const launched = await launch(env, { CLAUDE_CONFIG_DIR: claudeConfig(env) })
+  app = launched.app
+  const page = launched.page
+  const machineId = await machineOf(page, null)
+  const auto = await launchAgent(page, machineId, { projectPath: env.repoDir, title: 'Agente 1', kind: 'claude', worktree: false })
+  const mine = await launchAgent(page, machineId, { projectPath: env.repoDir, title: 'Mi agente', kind: 'claude', worktree: false })
+  await expect.poll(() => claudeLaunches(env).length, { timeout: 30_000 }).toBe(2)
+  // Automático: sin `--name` (así Claude Code escribe su `ai-title`); a mano, con él.
+  const [first, second] = claudeLaunches(env) as [string[], string[]]
+  expect(first).not.toContain('--name')
+  expect(second).toEqual(expect.arrayContaining(['--name', 'Mi agente']))
+  await write(page, machineId, auto, 'fake:title Cambios de UI en Foco y Terminales\r')
+  await write(page, machineId, mine, 'fake:title Cambios de UI en Foco y Terminales\r')
+  const titleOf = async (id: string): Promise<string | undefined> => {
+    const list = await page.evaluate((m) => (globalThis as unknown as Bridge).orquesta.machine(m).agents.list(), machineId)
+    return list.find((a) => a.record.id === id)?.record.title
+  }
+  await expect.poll(() => titleOf(auto), { timeout: 20_000 }).toBe('Cambios UI Foco')
+  // El de a mano: ya ha acabado su turno (`done`) y sigue igual.
+  await expect.poll(async () => (await turnOf(page, machineId, mine))?.phase, { timeout: 20_000 }).toBe('done')
+  expect(await titleOf(mine)).toBe('Mi agente')
+})
+
 test('2. Grok: resumen del turno por sus hooks y línea de tiempo de updates.jsonl', async () => {
   test.setTimeout(120_000)
   const launched = await launch(env)

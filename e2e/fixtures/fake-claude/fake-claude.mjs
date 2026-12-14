@@ -417,7 +417,26 @@ async function fakeCommand(name, rest) {
       return hook('StopFailure', { error: 'rate_limit' })
     case 'turn':
       return fakeTurn(rest || 'Arregla el login')
+    case 'title':
+      return fakeTitle(rest || 'Cambios de UI en Foco y Terminales')
   }
+}
+
+/**
+ * `fake:title [título]`: como Claude Code, escribe en su transcript un `ai-title` (solo si la sesión no tiene `--name`;
+ * con nombre, el de verdad no lo genera) y acaba un turno (`UserPromptSubmit` y `Stop` con `transcript_path`). Con
+ * `CLAUDE_CONFIG_DIR` (nunca en el `~/.claude` real). Contenido inventado.
+ */
+async function fakeTitle(title) {
+  const transcript = configDir ? join(configDir, 'projects', 'e2e', `${sessionId}.jsonl`) : null
+  if (!transcript) return
+  mkdirSync(dirname(transcript), { recursive: true })
+  const named = args.includes('--name')
+  const lines = [{ type: 'user', sessionId, isSidechain: false, message: { role: 'user', content: 'tema' } }]
+  if (!named) lines.push({ type: 'ai-title', aiTitle: title, sessionId })
+  appendFileSync(transcript, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+  await hook('UserPromptSubmit', { prompt: 'tema', transcript_path: transcript })
+  await hook('Stop', { transcript_path: transcript, last_assistant_message: 'Hecho.', background_tasks: [] })
 }
 
 /**
