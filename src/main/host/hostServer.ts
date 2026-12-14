@@ -34,6 +34,7 @@ import { HOST_EVENT, HOST_INVOKE } from '@shared/ipc'
 import type { HostEventChannel, IpcResult } from '@shared/ipc'
 import {
   CAP_BACKUP,
+  CAP_DOCS,
   CAP_CONFIG_LEVELS,
   CAP_INITIAL_PROMPT,
   CAP_INSTALL_GROK,
@@ -669,7 +670,7 @@ export class HostServer {
       // Ajustes por nivel y su cascada (`config:level-*`, `cascade:*` y `agent-defaults:*-level`) y ajustes por IA
       // (`AGENTS.md`, subagentes de Grok y `provider-defaults:*-level`).
       // Copia continua en GitHub (`backup:*`).
-      caps: [CAP_CONFIG_LEVELS, CAP_PROVIDER_SETTINGS, CAP_INSTALL_GROK, CAP_TURN_TIMELINE, CAP_INITIAL_PROMPT, CAP_BACKUP]
+      caps: [CAP_CONFIG_LEVELS, CAP_PROVIDER_SETTINGS, CAP_INSTALL_GROK, CAP_TURN_TIMELINE, CAP_INITIAL_PROMPT, CAP_BACKUP, CAP_DOCS]
     })
     this.countViewers()
   }

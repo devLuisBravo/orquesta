@@ -54,6 +54,10 @@ import { CascadeService } from '../cascade/cascadeService'
 import { cascadePaths, LaunchFiles } from '../cascade/launchFiles'
 import { ConfigService } from '../config/configService'
 import { ConfigWatcher } from '../config/configWatcher'
+import { DocsHost } from '../docs/docsHost'
+import { DocsService } from '../docs/docsService'
+import { DocsWatcher } from '../docs/docsWatcher'
+import { DocsRoots } from '../docs/roots'
 import { ConfigLevels } from '../config/levels'
 import { claudeAuthLogout, claudeAuthStatus } from '../env/claudeAuth'
 import { claudeVersion, findClaude } from '../env/claudeBin'
@@ -996,6 +1000,28 @@ export function createHost(options: HostOptions): Host {
     emit: (status) => emit(HOST_EVENT.backupChanged, status)
   })
 
+  // Docs por nivel (`docs/`): nunca la carpeta de datos, la de una cuenta, `~/.claude` ni `~/.grok`.
+  const docsExcluded = (): string[] => [
+    paths.userDataDir,
+    join(sys.homeDir, '.claude'),
+    join(sys.homeDir, '.grok'),
+    ...accounts.configDirs()
+  ]
+  const docsRoots = new DocsRoots({
+    userDataDir: paths.userDataDir,
+    getSpaces: () => store.getSpaces(),
+    getDocsLevel: (level) => store.getDocsLevel(level),
+    folderRules: () => ({ platform, homeDir: sys.homeDir, excluded: docsExcluded() })
+  })
+  const docs = new DocsHost({
+    roots: docsRoots,
+    // Assist vive dentro de `userData`: solo se prohíbe lo demás para no cerrarle su propia raíz.
+    service: new DocsService({ roots: docsRoots, forbidden: () => docsExcluded().filter((d) => d !== paths.userDataDir) }),
+    watcher: new DocsWatcher({ emit: (event) => emit(HOST_EVENT.docsChanged, event) }),
+    getDocsLevel: (level) => store.getDocsLevel(level),
+    setDocsLevel: (level, patch) => store.setDocsLevel(level, patch)
+  })
+
   const { dispatch, send } = createDispatcher(
     createHostHandlers({
       store,
@@ -1029,6 +1055,7 @@ export function createHost(options: HostOptions): Host {
       availability,
       dictation,
       backup,
+      docs,
       // Nunca la carpeta de datos (cuentas, tokens) ni la de ninguna cuenta de Claude.
       folders: new FolderBrowser({
         platform,
@@ -1071,7 +1098,7 @@ export function createHost(options: HostOptions): Host {
       availability.stop()
       // Una última pasada de la copia (20 s como mucho) antes de cerrar los agentes.
       await backup.stop({ finalPassMs: FINAL_PASS_MS }).catch((error) => console.error('[backup] Error al parar la copia:', error))
-      const stopping = Promise.allSettled([hookServer.stop(), configWatcher.close(), dictation.shutdown()])
+      const stopping = Promise.allSettled([hookServer.stop(), configWatcher.close(), docs.close(), dictation.shutdown()])
       // Si se sale sin pasar por la confirmación de la ventana, no pueden quedar agentes ni servidores vivos.
       await (hasLiveWork() ? closeAll() : setup.killAll()).catch((error) =>
         console.error('[app] Error al cerrar agentes y servidores:', error)

@@ -207,6 +207,20 @@ export function createMachineApi(machineId: string, transport: MachineTransport)
       delete: (projectPath, scope) => invoke(HOST_INVOKE.backupDelete, projectPath, scope),
       createRepo: (projectPath) => invoke(HOST_INVOKE.backupCreateRepo, projectPath),
       onChanged: (listener) => on(HOST_EVENT.backupChanged, listener)
+    },
+    docs: {
+      roots: () => invoke(HOST_INVOKE.docsRoots),
+      tree: (level) => invoke(HOST_INVOKE.docsTree, level),
+      read: (level, rel) => invoke(HOST_INVOKE.docsRead, level, rel),
+      write: (level, rel, content, baseHash) => invoke(HOST_INVOKE.docsWrite, level, rel, content, baseHash),
+      create: (level, dirRel, name, kind) => invoke(HOST_INVOKE.docsCreate, level, dirRel, name, kind),
+      createRoot: (level) => invoke(HOST_INVOKE.docsCreateRoot, level),
+      toggleTask: (level, rel, line, expected) => invoke(HOST_INVOKE.docsToggleTask, level, rel, line, expected),
+      readAsset: (level, rel) => invoke(HOST_INVOKE.docsReadAsset, level, rel),
+      watch: (levels) => invoke(HOST_INVOKE.docsWatch, levels),
+      setLevel: (level, patch) => invoke(HOST_INVOKE.docsSetLevel, level, patch),
+      setMachineDir: (handle) => invoke(HOST_INVOKE.docsSetMachineDir, handle),
+      onChanged: (listener) => on(HOST_EVENT.docsChanged, listener)
     }
   }
 }

@@ -99,6 +99,16 @@ export interface DocFile {
 /** Guardar con huella: guardado, o conflicto con lo que hay ahora en disco. */
 export type DocWriteResult = { kind: 'saved'; file: DocFile } | { kind: 'conflict'; disk: DocFile }
 
+/** Resultado de marcar una tarea: guardada, o la tarea ya no estaba (con el archivo de ahora para recargar). */
+export type DocToggleResult = { kind: 'saved'; file: DocFile } | { kind: 'changed'; file: DocFile; message: string }
+
+/** Lo que manda el renderer para exportar a PDF: el HTML ya saneado, con las imágenes como `data:`. */
+export interface DocPdfRequest {
+  title: string
+  html: string
+  font: DocsFont
+}
+
 export interface DocAsset {
   mime: string
   base64: string

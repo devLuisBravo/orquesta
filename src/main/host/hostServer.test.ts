@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
-import { CAP_CONFIG_LEVELS, CAP_INSTALL_GROK, CAP_PROVIDER_SETTINGS, CAP_TURN_TIMELINE, CAP_INITIAL_PROMPT, CAP_BACKUP, PROTOCOL } from '@shared/protocol'
+import { CAP_CONFIG_LEVELS, CAP_INSTALL_GROK, CAP_PROVIDER_SETTINGS, CAP_TURN_TIMELINE, CAP_INITIAL_PROMPT, CAP_BACKUP, CAP_DOCS, PROTOCOL } from '@shared/protocol'
 import type { BufferMessage } from '@shared/protocol'
 import type { AgentDataEvent, AgentInfo, HostInfo, SpacesState, TerminalSizeEvent } from '@shared/types'
 import { DEFAULT_AGENT_OPTIONS } from '../agents/agentManager'
@@ -113,7 +113,7 @@ describe('hostServer: saludo', () => {
         { id: 'grok', version: null }
       ],
       scope: 'local',
-      caps: [CAP_CONFIG_LEVELS, CAP_PROVIDER_SETTINGS, CAP_INSTALL_GROK, CAP_TURN_TIMELINE, CAP_INITIAL_PROMPT, CAP_BACKUP]
+      caps: [CAP_CONFIG_LEVELS, CAP_PROVIDER_SETTINGS, CAP_INSTALL_GROK, CAP_TURN_TIMELINE, CAP_INITIAL_PROMPT, CAP_BACKUP, CAP_DOCS]
     })
     expect(welcome.providers?.[0]).not.toHaveProperty('path')
     expect(welcome.now).toBeGreaterThanOrEqual(before - 1000)

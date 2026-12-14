@@ -49,6 +49,7 @@ import type { AppStore } from '../store/appStore'
 import type { DictationService } from '../voice/dictation'
 import type { HostAutostartApi } from './autostart/hostFlag'
 import type { HostHandlers, HostInvokeHandlers, HostSendHandlers } from './dispatch'
+import type { DocsHost } from '../docs/docsHost'
 import type { FolderBrowser } from './fsBrowse'
 import type { GithubService } from './githubService'
 import type { AvailabilityMonitor } from './availability/availabilityMonitor'
@@ -131,6 +132,8 @@ export interface HostHandlerDeps {
    * Solo en el anfitrión aparte; sin él, `machine:set-icon` responde con `MACHINE_ICON_UNAVAILABLE_MESSAGE`.
    */
   setMachineIcon?(icon: MachineIconId | null): Promise<MachineIconChoice>
+  /** Docs por nivel (`main/docs/`). Omitido: los canales `docs:*` fallan (anfitrión sin docs en los tests). */
+  docs?: DocsHost
   /** Explorador de carpetas con handles opacos (`fsBrowse.ts`), para elegir una carpeta desde otra máquina. */
   folders: Pick<FolderBrowser, 'browse' | 'resolve'>
   /** GitHub con el `gh` de esta máquina: estado, tareas de instalar e iniciar sesión (`githubService.ts`). */
@@ -198,6 +201,10 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
   const backup = (): NonNullable<HostHandlerDeps['backup']> => {
     if (!deps.backup) throw new Error(BACKUP_UNAVAILABLE_MESSAGE)
     return deps.backup
+  }
+  const docs = (): DocsHost => {
+    if (!deps.docs) throw new Error('Los docs no están disponibles en esta máquina.')
+    return deps.docs
   }
   const autostart = (): HostAutostartApi => {
     const flag = deps.autostart?.() ?? null
@@ -570,6 +577,20 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
       backup().deleteCopies(await requireRepo(store, projectPath), scope),
     [HOST_INVOKE.backupCreateRepo]: async (projectPath) => backup().createRepo(await requireRepo(store, projectPath)),
 
+    // Docs (ámbito `full`): nivel + ruta relativa; la carpeta la resuelve `main/docs/roots.ts`.
+    [HOST_INVOKE.docsRoots]: () => docs().roots(),
+    [HOST_INVOKE.docsTree]: (level) => docs().service.tree(level),
+    [HOST_INVOKE.docsRead]: (level, rel) => docs().service.read(level, rel),
+    [HOST_INVOKE.docsWrite]: (level, rel, content, baseHash) => docs().service.write(level, rel, content, baseHash),
+    [HOST_INVOKE.docsCreate]: (level, dirRel, name, kind) => docs().service.create(level, dirRel, name, kind),
+    [HOST_INVOKE.docsCreateRoot]: (level) => docs().service.createRoot(level),
+    [HOST_INVOKE.docsToggleTask]: (level, rel, line, expected) => docs().service.toggleTask(level, rel, line, expected),
+    [HOST_INVOKE.docsReadAsset]: (level, rel) => docs().service.readAsset(level, rel),
+    [HOST_INVOKE.docsWatch]: (levels) => docs().watch(levels),
+    [HOST_INVOKE.docsSetLevel]: (level, patch) => docs().setLevel(level, patch),
+    // La carpeta del equipo desde otra máquina: un handle de `fsBrowse`, nunca una ruta.
+    [HOST_INVOKE.docsSetMachineDir]: async (handle) => docs().setMachineDir(await deps.folders.resolve(handle)),
+
     // Ámbito `local`: solo el visor de esta máquina (la carpeta de su diálogo nativo y «Parar este equipo»).
     [HOST_LOCAL_INVOKE.spacesAddPath]: (path) => addSpacePath(requireAbsolute(path)),
     [HOST_LOCAL_INVOKE.projectAddPath]: (spaceId, path) => addProjectPath(spaceId, requireAbsolute(path)),
@@ -607,7 +628,9 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     [HOST_LOCAL_INVOKE.dictationStatus]: () => deps.dictation.status(),
     [HOST_LOCAL_INVOKE.dictationPrepare]: () => deps.dictation.prepare(),
     [HOST_LOCAL_INVOKE.dictationTap]: () => deps.dictation.tap(),
-    [HOST_LOCAL_INVOKE.dictationCancel]: () => deps.dictation.cancel()
+    [HOST_LOCAL_INVOKE.dictationCancel]: () => deps.dictation.cancel(),
+    [HOST_LOCAL_INVOKE.docsSetMachineDirPath]: (path) => docs().setMachineDir(requireAbsolute(path)),
+    [HOST_LOCAL_INVOKE.docsResolvePath]: (level, rel) => docs().service.absolutePath(level, rel)
   }
 
   const send: HostSendHandlers = {

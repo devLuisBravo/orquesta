@@ -25,7 +25,7 @@ import {
   validDocName,
   validDocRel
 } from '@shared/docs'
-import type { DocAsset, DocFile, DocsEntry, DocsLevel, DocsTree, DocWriteResult } from '@shared/docs'
+import type { DocAsset, DocFile, DocsEntry, DocsLevel, DocsTree, DocToggleResult, DocWriteResult } from '@shared/docs'
 import { assertInsideRoot, isInside, joinInside, OUTSIDE_ROOT_MESSAGE } from '../config/paths'
 import { writeTarget } from '../config/configService'
 import { writeFileAtomic } from '../store/appStore'
@@ -40,8 +40,6 @@ function isMissing(error: unknown): boolean {
   return code === 'ENOENT' || code === 'ENOTDIR'
 }
 
-/** Resultado de marcar una tarea: guardada, o la tarea ya no estaba (con el archivo de ahora para recargar). */
-export type DocToggleResult = { kind: 'saved'; file: DocFile } | { kind: 'changed'; file: DocFile; message: string }
 
 export interface DocsServiceDeps {
   roots: DocsRoots
