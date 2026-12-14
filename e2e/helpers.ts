@@ -256,8 +256,11 @@ export function appEnv(env: Env, extraEnv: Record<string, string> = {}): Record<
   return clean
 }
 
-/** Lanza Orquesta con `appEnv` y sin notificaciones ni diálogos reales. */
-export async function launch(env: Env, extraEnv: Record<string, string> = {}): Promise<Launched> {
+/**
+ * Lanza Orquesta con `appEnv` y sin notificaciones ni diálogos reales. La app arranca en Foco; salvo con `focus`, pasa a
+ * Terminales (la vista con la columna izquierda que esperan los tests de antes). Con la bienvenida no hay vistas.
+ */
+export async function launch(env: Env, extraEnv: Record<string, string> = {}, options: { focus?: boolean } = {}): Promise<Launched> {
   const app = await electron.launch({
     executablePath: electronPath,
     args: ['.', `--user-data-dir=${env.userData}`],
@@ -273,6 +276,12 @@ export async function launch(env: Env, extraEnv: Record<string, string> = {}): P
   })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
+  if (!options.focus) {
+    const terminals = page.getByRole('radio', { name: /Terminales/ })
+    const welcome = page.getByRole('list', { name: 'Pasos' })
+    await terminals.or(welcome).first().waitFor({ timeout: 20_000 }).catch(() => {})
+    if ((await terminals.count()) > 0) await terminals.click()
+  }
   return { app, page }
 }
 

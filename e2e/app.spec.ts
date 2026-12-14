@@ -428,7 +428,8 @@ test('13. vista Agentes: tarjeta con su estado, minimodal, responder con texto y
     page.evaluate(([id, d]) => (globalThis as unknown as Bridge).orquesta.agents.write(id, d), [agentId, data] as const)
   await write('fake:error\r')
   await expect(card).toContainText('Error')
-  await expect(agents).toContainText('1')
+  // El número de quienes te necesitan va en Foco (la primera vista).
+  await expect(header.getByRole('radio', { name: /Foco/ })).toContainText('1')
   await expect(field).toContainText('1 te necesita')
   // Ctrl+Mayús+J («siguiente que te necesita»), sin salir de la vista: abre su minimodal.
   await page.keyboard.press('Control+Shift+J')

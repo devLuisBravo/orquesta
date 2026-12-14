@@ -49,7 +49,7 @@ test('Foco: inicio, lanzar, permiso y siguiente, Para con Ctrl+K, borrador bloqu
   const configDir = join(env.base, 'claude-config')
   mkdirSync(configDir, { recursive: true })
   writeFileSync(join(configDir, '.fake-claude-session'), 'e2e')
-  const launched = await launch(env, { CLAUDE_CONFIG_DIR: configDir })
+  const launched = await launch(env, { CLAUDE_CONFIG_DIR: configDir }, { focus: true })
   app = launched.app
   const page: Page = launched.page
   const focus = page.locator('[data-view="focus"]')
