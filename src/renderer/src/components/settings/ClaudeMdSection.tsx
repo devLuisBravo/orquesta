@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { CascadeView, ConfigLevel } from '@shared/cascade'
-import type { ClaudeMdFile, ConfigFileSnapshot, ConfigOverview } from '@shared/config'
+import type { ClaudeMdFile, ConfigFileRef, ConfigFileSnapshot, ConfigOverview } from '@shared/config'
 import { levelHasClaudeMd, mainClaudeMdFile } from '@renderer/lib/settings/sections'
 import { fromEditorText, toEditorText } from '@renderer/lib/settings/text'
 import { useSettingsStore } from '@renderer/state/settingsStore'
@@ -11,7 +11,24 @@ import { useConfigFile } from './useConfigFile'
 import { cardClass, ExternalChangeBanner, Loading, SaveBar, SectionHeader, Segmented } from './ui'
 
 type Which = 'main' | 'local'
-type Layout = 'edit' | 'split' | 'preview'
+export type MarkdownLayout = 'edit' | 'split' | 'preview'
+type Layout = MarkdownLayout
+
+/** «Editar · Dividida · Vista previa». */
+export function LayoutSegmented({ value, onChange }: { value: Layout; onChange(value: Layout): void }): React.JSX.Element {
+  return (
+    <Segmented
+      label="Vista"
+      value={value}
+      onChange={onChange}
+      options={[
+        { value: 'edit', label: 'Editar' },
+        { value: 'split', label: 'Dividida' },
+        { value: 'preview', label: 'Vista previa' }
+      ]}
+    />
+  )
+}
 
 /** Qué es el CLAUDE.md de cada nivel (tooltip y subtítulo). */
 const MAIN_TIP: Record<ConfigLevel['kind'], { tip: string; subtitle: string }> = {
@@ -32,11 +49,14 @@ const MAIN_TIP: Record<ConfigLevel['kind'], { tip: string; subtitle: string }> =
 export function ClaudeMdSection({
   level,
   overview,
-  cascade
+  cascade,
+  bridge = false
 }: {
   level: ConfigLevel
   overview: ConfigOverview
   cascade: CascadeView | null
+  /** El CLAUDE.md principal solo remite a AGENTS.md (se dice en corto). */
+  bridge?: boolean
 }): React.JSX.Element {
   const [which, setWhich] = useState<Which>('main')
   const [layout, setLayout] = useState<Layout>('split')
@@ -69,33 +89,30 @@ export function ClaudeMdSection({
             ]}
           />
         )}
-        <Segmented
-          label="Vista"
-          value={layout}
-          onChange={setLayout}
-          options={[
-            { value: 'edit', label: 'Editar' },
-            { value: 'split', label: 'Dividida' },
-            { value: 'preview', label: 'Vista previa' }
-          ]}
-        />
+        <LayoutSegmented value={layout} onChange={setLayout} />
       </SectionHeader>
+      {current === 'main' && bridge && file === 'CLAUDE.md' && (
+        <p className="px-6 pt-3 text-[11px] text-dim">
+          Remite a <span className="font-mono">AGENTS.md</span> con <span className="font-mono">@AGENTS.md</span>.
+        </p>
+      )}
       {current === 'main' && <InheritedClaudeMd cascade={cascade} />}
-      <ClaudeMdEditor key={file} level={level} file={file} layout={layout} />
+      <MarkdownFileEditor key={file} level={level} fileRef={{ kind: 'claudeMd', file }} layout={layout} />
     </div>
   )
 }
 
-function ClaudeMdEditor({
+/** Editor de un archivo Markdown de un nivel (CLAUDE.md, AGENTS.md) con su vista previa y el guardado con diff. */
+export function MarkdownFileEditor({
   level,
-  file,
+  fileRef,
   layout
 }: {
   level: ConfigLevel
-  file: ClaudeMdFile
+  fileRef: ConfigFileRef
   layout: Layout
 }): React.JSX.Element {
-  const state = useConfigFile(level, { kind: 'claudeMd', file })
+  const state = useConfigFile(level, fileRef)
   if (!state.snap) return <Loading error={state.error} />
   return (
     <div className="flex min-h-0 flex-1 flex-col">

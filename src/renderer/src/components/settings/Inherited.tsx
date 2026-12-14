@@ -216,13 +216,28 @@ export function InheritedFilePanel({
   )
 }
 
-/** Un CLAUDE.md de un nivel de encima, desplegado: su texto en vista previa. */
-function InheritedClaudeMdPreview({ info }: { info: InheritedClaudeMdInfo }): React.JSX.Element {
-  const file = useLevelFile(info.from, { kind: 'claudeMd', file: 'CLAUDE.md' })
+/** Instrucciones heredadas: los `CLAUDE.md` o los `AGENTS.md` de encima. */
+type InstructionsFile = 'CLAUDE.md' | 'AGENTS.md'
+
+function instructionsRef(file: InstructionsFile): ConfigFileRef {
+  return file === 'AGENTS.md' ? { kind: 'agentsMd' } : { kind: 'claudeMd', file: 'CLAUDE.md' }
+}
+
+/** Un CLAUDE.md (o AGENTS.md) de un nivel de encima, desplegado: su texto en vista previa. */
+function InheritedClaudeMdPreview({
+  info,
+  fileName
+}: {
+  info: InheritedClaudeMdInfo
+  fileName: InstructionsFile
+}): React.JSX.Element {
+  const file = useLevelFile(info.from, instructionsRef(fileName))
   return (
-    <section aria-label={`CLAUDE.md ${fromText(info.from, info.fromName)}`} className={`overflow-hidden ${cardClass}`}>
+    <section aria-label={`${fileName} ${fromText(info.from, info.fromName)}`} className={`overflow-hidden ${cardClass}`}>
       <div className="flex items-center gap-2 border-b border-line/70 px-4 py-1.5 text-[11px] text-dim">
-        <span className="min-w-0 flex-1 truncate">CLAUDE.md {fromText(info.from, info.fromName)}</span>
+        <span className="min-w-0 flex-1 truncate">
+          {fileName} {fromText(info.from, info.fromName)}
+        </span>
         <button type="button" className="text-accent hover:underline" onClick={() => openLevel(info.from)}>
           Abrir
         </button>
@@ -251,12 +266,18 @@ function claudeMdPart(info: InheritedClaudeMdInfo, first: boolean): string {
 }
 
 /**
- * Encima del editor de CLAUDE.md, plegada: «Antes se lee: máquina (12 líneas) · space self (30)». Al desplegarla, cada
- * uno en vista previa. Nada si no hay ninguno.
+ * Encima del editor de CLAUDE.md (o de AGENTS.md, con `file`), plegada: «Antes se lee: máquina (12 líneas) · space self
+ * (30)». Al desplegarla, cada uno en vista previa. Nada si no hay ninguno.
  */
-export function InheritedClaudeMd({ cascade }: { cascade: CascadeView | null }): React.JSX.Element | null {
+export function InheritedClaudeMd({
+  cascade,
+  file = 'CLAUDE.md'
+}: {
+  cascade: CascadeView | null
+  file?: InstructionsFile
+}): React.JSX.Element | null {
   const [open, setOpen] = useState(false)
-  const items = cascade?.claudeMd ?? []
+  const items = (file === 'AGENTS.md' ? cascade?.agentsMd : cascade?.claudeMd) ?? []
   if (items.length === 0) return null
   return (
     <div className="flex flex-col gap-2 px-6 pt-3">
@@ -271,7 +292,8 @@ export function InheritedClaudeMd({ cascade }: { cascade: CascadeView | null }):
           Antes se lee: {items.map((info, i) => claudeMdPart(info, i === 0)).join(' · ')}
         </button>
       </Tooltip>
-      {open && items.map((info) => <InheritedClaudeMdPreview key={JSON.stringify(info.from)} info={info} />)}
+      {open &&
+        items.map((info) => <InheritedClaudeMdPreview key={JSON.stringify(info.from)} info={info} fileName={file} />)}
     </div>
   )
 }
