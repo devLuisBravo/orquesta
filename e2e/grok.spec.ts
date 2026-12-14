@@ -91,7 +91,8 @@ async function launchGrokAgent(page: Page): Promise<string> {
   await page.getByRole('button', { name: 'Nuevo agente con opciones…' }).last().click()
   const dialog = page.getByRole('dialog', { name: 'Nuevo agente' })
   const account = savedAccounts(env).find((a) => a.name === ACCOUNT_NAME)!
-  await dialog.getByRole('combobox', { name: 'Cuenta', exact: true }).selectOption(account.id)
+  await dialog.getByRole('combobox', { name: 'Cuenta', exact: true }).click()
+  await page.getByRole('listbox', { name: 'Cuenta' }).getByRole('option', { name: new RegExp(account.name) }).click()
   await dialog.getByRole('button', { name: 'Lanzar' }).click()
   await expect.poll(() => grokLaunches(env).length, { timeout: 30_000 }).toBeGreaterThan(0)
   return firstAgentId(page)
