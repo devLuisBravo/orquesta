@@ -27,8 +27,11 @@ export function levelSectionStatus(
   section: SettingsSection,
   overview: ConfigOverview | null,
   cascade: CascadeView | null,
-  accountText: string | null = null
+  accountText: string | null = null,
+  /** Estado de «Copia en GitHub» (lo da `useBackupStatus`). */
+  backupStatus: SectionStatus | null = null
 ): SectionStatus | null {
+  if (section === 'backup') return backupStatus
   if (section === 'newAgents') return cascade ? { text: levelDefaultsStatus(cascade.agentDefaults), tone: 'ok' } : null
   if (section === 'account') return accountText ? { text: accountText, tone: 'ok' } : null
   // Los de Grok van en `orquesta.json`, no en la cascada: el índice no dice nada de ellos.

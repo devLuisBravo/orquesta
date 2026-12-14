@@ -3,6 +3,7 @@
 
 import { z } from 'zod'
 import { POWER_SETTING_IDS, POWER_VALUE_MAX } from './availability'
+import { isBackupRef, type BackupSettingsPatch } from './backup'
 import {
   CASCADE_SECTIONS,
   FINGERPRINT_PATTERN,
@@ -716,6 +717,15 @@ export const AgentRequestResponseSchema: z.ZodType<AgentRequestResponse> = z.dis
     .strict()
 ])
 
+/** `backup:set`: activar o desactivar y, opcionalmente, confirmar un repo de otra cuenta. */
+export const BackupSettingsPatchSchema: z.ZodType<BackupSettingsPatch> = z.strictObject({
+  enabled: z.boolean(),
+  confirmShared: z.boolean().optional()
+})
+
+/** Solo refs de las copias (`refs/orquesta/backup/<máquina>/<fecha>/<rama>`). */
+export const BackupRefSchema = z.string().max(400).refine(isBackupRef, 'Esa no es una copia de Orquesta')
+
 /** Validación de los argumentos de cada canal invoke del anfitrión (como tupla). */
 export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.hostInfo]: z.tuple([]),
@@ -813,7 +823,15 @@ export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.healthWatch]: z.tuple([]),
   [HOST_INVOKE.availabilityGet]: z.tuple([]),
   [HOST_INVOKE.powerApply]: z.tuple([PowerPlanSchema]),
-  [HOST_INVOKE.powerRestore]: z.tuple([PowerPlanSchema])
+  [HOST_INVOKE.powerRestore]: z.tuple([PowerPlanSchema]),
+  // La ruta se comprueba en main contra los repos de los spaces (`findRegisteredRepo`), como en el resto.
+  [HOST_INVOKE.backupStatus]: z.tuple([PathSchema]),
+  [HOST_INVOKE.backupSet]: z.tuple([PathSchema, BackupSettingsPatchSchema]),
+  [HOST_INVOKE.backupRunNow]: z.tuple([PathSchema]),
+  [HOST_INVOKE.backupList]: z.tuple([PathSchema]),
+  [HOST_INVOKE.backupRestore]: z.tuple([PathSchema, BackupRefSchema]),
+  [HOST_INVOKE.backupDelete]: z.tuple([PathSchema, z.enum(['this-machine', 'all'])]),
+  [HOST_INVOKE.backupCreateRepo]: z.tuple([PathSchema])
 }
 
 /** Canales de ámbito `local` (visor de esta máquina): las rutas salen de su diálogo nativo (ya absolutas). */

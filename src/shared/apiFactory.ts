@@ -197,6 +197,16 @@ export function createMachineApi(machineId: string, transport: MachineTransport)
       applyOffice: (plan) => invoke(HOST_INVOKE.powerApply, plan),
       restore: (plan) => invoke(HOST_INVOKE.powerRestore, plan),
       onChange: (listener) => on(HOST_EVENT.machineAvailability, listener)
+    },
+    backup: {
+      status: (projectPath) => invoke(HOST_INVOKE.backupStatus, projectPath),
+      set: (projectPath, patch) => invoke(HOST_INVOKE.backupSet, projectPath, patch),
+      runNow: (projectPath) => invoke(HOST_INVOKE.backupRunNow, projectPath),
+      list: (projectPath) => invoke(HOST_INVOKE.backupList, projectPath),
+      restore: (projectPath, ref) => invoke(HOST_INVOKE.backupRestore, projectPath, ref),
+      delete: (projectPath, scope) => invoke(HOST_INVOKE.backupDelete, projectPath, scope),
+      createRepo: (projectPath) => invoke(HOST_INVOKE.backupCreateRepo, projectPath),
+      onChanged: (listener) => on(HOST_EVENT.backupChanged, listener)
     }
   }
 }

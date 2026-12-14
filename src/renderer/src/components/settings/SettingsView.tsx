@@ -45,6 +45,8 @@ import { ProviderChips, SectionGroupTitle } from './ProviderChips'
 import { ProviderDefaultsSection } from './ProviderDefaultsSection'
 import { SavePreviewDialog } from './SavePreviewDialog'
 import { SkillsSection } from './SkillsSection'
+import { BackupSection } from './BackupSection'
+import { useBackupSectionStatus, useHasBackup } from '../backup/useBackupStatus'
 import { headerGradient, iconButton, Loading, navItemClass, Segmented } from './ui'
 
 const LEVEL_TIP =
@@ -81,7 +83,8 @@ export function useSectionOptions(machineId: string, levels: boolean): LevelSect
   const info = useStore((s) => (s.localMachineId === machineId ? s.appInfo : (s.remoteHostInfo[machineId] ?? null)))
   const accounts = useStore((s) => (s.localMachineId === machineId ? s.accounts : (s.remoteAccounts[machineId] ?? null)))
   const providers = settingsProviders(info, accounts)
-  return { levels, local, providerSettings, providers }
+  const backup = useHasBackup(machineId)
+  return { levels, local, providerSettings, providers, backup }
 }
 
 export function SettingsView({ target, onClose }: SettingsViewProps): React.JSX.Element {
@@ -103,6 +106,7 @@ export function SettingsView({ target, onClose }: SettingsViewProps): React.JSX.
   const overview = overviewEntry?.value ?? null
   const cascade = cascadeEntry?.value ?? null
   const accountText = useLevelAccountText(machineId, level)
+  const backupStatus = useBackupSectionStatus(machineId, level.kind === 'repo' ? level.projectPath : null)
   // La pestaña «Ajustes» de la derecha ya enseña las secciones del repo: entonces no se repiten aquí (y el editor gana
   // su ancho). En otro nivel, o con otra pestaña a la derecha (p. ej. abierta con el atajo), la lista va aquí.
   const listOnRight = useStore((s) => s.rightTab === 'settings') && level.kind === 'repo'
@@ -192,7 +196,7 @@ export function SettingsView({ target, onClose }: SettingsViewProps): React.JSX.
                 <ul aria-label={sectionGroupTitle(group.id) ?? undefined} className="flex flex-col gap-1">
                   {group.sections.map((id) => {
                     const active = id === section
-                    const status = levelSectionStatus(id, overview, cascade, accountText)
+                    const status = levelSectionStatus(id, overview, cascade, accountText, backupStatus)
                     return (
                       <li key={id}>
                         <button
@@ -233,6 +237,12 @@ export function SettingsView({ target, onClose }: SettingsViewProps): React.JSX.
             />
           ) : section === 'account' ? (
             <LevelAccountSection machineId={machineId} level={level} />
+          ) : section === 'backup' ? (
+            level.kind === 'repo' ? (
+              <BackupSection key={`${machineId}:${level.projectPath}`} machineId={machineId} projectPath={level.projectPath} />
+            ) : (
+              <Loading />
+            )
           ) : overview ? (
             <SectionBody
               key={`${machineId}:${levelKeyText}:${section}`}
@@ -261,7 +271,7 @@ function SectionBody({
   grouped,
   providers
 }: {
-  section: Exclude<SettingsSection, 'newAgents' | 'grokNewAgents' | 'account'>
+  section: Exclude<SettingsSection, 'newAgents' | 'grokNewAgents' | 'account' | 'backup'>
   level: ConfigLevel
   overview: ConfigOverview
   /** Lo heredado (null sin ajustes por nivel o mientras carga). */

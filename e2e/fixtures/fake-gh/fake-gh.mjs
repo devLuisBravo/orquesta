@@ -15,6 +15,9 @@
 //     "legacy": true,                    // como una versión sin `--json` (sale `unknown flag: --json`)
 //     "device": { "code": "FAKE-1234", "url": "https://github.com/login/device", "loginAs": "cuenta",
 //                 "exitCode": 0 },       // lo de `auth login`: código, página, la cuenta que queda y cómo sale
+//     "repos": { "dueño/repo": { "visibility": "PRIVATE" | "PUBLIC" | "INTERNAL", "viewerPermission": "ADMIN",
+//                "id": "R_1", "owner": "dueño" } },   // lo de `repo view`; `repo create` añade el suyo
+//     "created": [ { "name", "source", "private" } ],  // cada `repo create`
 //     "fail": true | "mensaje" }         // cualquier orden sale con 1 (y ese mensaje)
 // Sin variable: versión 2.106.1-fake con sesión de `fake-user`; `auth login` funciona pero no guarda nada.
 // Con `--fail` en los argumentos, sale con 1.
@@ -26,7 +29,7 @@
 // con `device.exitCode` distinto de 0 sale así; si no, apunta en el estado `login` (= `device.loginAs` o
 // `fake-user`), `loginArgs`, `loginCount` y `loginTelemetry` (el `GH_TELEMETRY` que recibió), y termina con
 // `✓ Logged in as CUENTA`.
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
@@ -92,7 +95,7 @@ const valueOf = (flag) => {
   const i = args.indexOf(flag)
   return i >= 0 ? args[i + 1] : undefined
 }
-const FLAGS_WITH_VALUE = ['--hostname', '-h', '--host', '--json', '--git-protocol', '-p']
+const FLAGS_WITH_VALUE = ['--hostname', '-h', '--host', '--json', '--git-protocol', '-p', '--source', '-s', '--remote', '-r']
 const positional = args.filter((a, i) => !a.startsWith('-') && !FLAGS_WITH_VALUE.includes(args[i - 1]))
 const [cmd, sub] = positional
 
@@ -227,6 +230,38 @@ if (cmd === 'auth' && sub === 'status') {
   const ok = tty ? '\x1b[32m✓\x1b[0m' : '✓'
   process.stderr.write(`${ok} Authentication complete.\n- gh config set -h ${HOST} git_protocol https\n`)
   process.stderr.write(`${ok} Configured git protocol\n${ok} Logged in as ${bold(account)}\n`)
+  process.exit(0)
+} else if (cmd === 'repo' && sub === 'view') {
+  // ---------- gh repo view <dueño/repo> --json … ----------
+  if (!login) fail('To get started with GitHub CLI, please run:  gh auth login')
+  const name = positional[2]
+  const repo = state.repos?.[name]
+  if (!repo) fail(`GraphQL: Could not resolve to a Repository with the name '${name}'. (repository)`)
+  const fields = (valueOf('--json') ?? '').split(',').filter(Boolean)
+  const full = {
+    id: repo.id ?? `R_${name}`,
+    visibility: repo.visibility ?? 'PRIVATE',
+    viewerPermission: repo.viewerPermission ?? 'ADMIN',
+    owner: { id: 'U_1', login: repo.owner ?? name.split('/')[0] },
+    nameWithOwner: name
+  }
+  const out = Object.fromEntries(fields.map((f) => [f, full[f]]))
+  process.stdout.write(`${JSON.stringify(out)}\n`)
+  process.exit(0)
+} else if (cmd === 'repo' && sub === 'create') {
+  // ---------- gh repo create <nombre> --private --source <carpeta> --remote origin ----------
+  if (!login) fail('To get started with GitHub CLI, please run:  gh auth login')
+  const name = positional[2]
+  const source = valueOf('--source') ?? valueOf('-s')
+  const remote = valueOf('--remote') ?? valueOf('-r') ?? 'origin'
+  if (!name || !source) fail('fake-gh: falta el nombre o --source')
+  if (has('--push')) fail('fake-gh: --push no está permitido en los tests')
+  const full = `${login}/${name}`
+  state.repos = { ...(state.repos ?? {}), [full]: { visibility: has('--private') ? 'PRIVATE' : 'PUBLIC', viewerPermission: 'ADMIN', id: `R_${name}`, owner: login } }
+  state.created = [...(state.created ?? []), { name, source, private: has('--private') }]
+  save()
+  execFileSync('git', ['-C', source, 'remote', 'add', remote, `https://github.com/${full}.git`], { stdio: 'ignore' })
+  process.stdout.write(`✓ Created repository ${full} on GitHub\n  https://github.com/${full}\n✓ Added remote https://github.com/${full}.git\n`)
   process.exit(0)
 } else {
   fail(`fake-gh: comando no soportado: ${args.join(' ')}`)

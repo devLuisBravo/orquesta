@@ -44,6 +44,13 @@ import type {
   ConfigPreview,
   ProjectConfigOverview
 } from './config'
+import type {
+  BackupCopy,
+  BackupDeleteScope,
+  BackupRepoStatus,
+  BackupRestoreResult,
+  BackupSettingsPatch
+} from './backup'
 import type { GithubDeviceEvent, GithubStatus, GithubStatusOptions, GithubTasks } from './github'
 import type { AccountDeviceEvent, ProviderId, ProviderModelsResult } from './providers'
 import type { MachineAvailability, PowerChange } from './availability'
@@ -334,7 +341,23 @@ export const HOST_INVOKE = {
   /** Aplica el perfil de energía «oficina» (solo con corriente) con el plan que se enseñó (antes → después). */
   powerApply: 'power:apply',
   /** Vuelve a los valores de energía de antes del perfil «oficina», con el plan que se enseñó. */
-  powerRestore: 'power:restore'
+  powerRestore: 'power:restore',
+  // Copia continua en GitHub (`@shared/backup`). Solo con `CAP_BACKUP` en el `welcome`. El renderer manda la ruta de un
+  // repo registrado (main la comprueba con `findRegisteredRepo`), nunca URLs ni otras rutas.
+  /** Estado de la copia de ese repo en esta máquina. */
+  backupStatus: 'backup:status',
+  /** Activa o desactiva la copia del repo (y confirma un repo de otra cuenta u organización). */
+  backupSet: 'backup:set',
+  /** «Copiar ahora»: resuelve al terminar la pasada. */
+  backupRunNow: 'backup:run-now',
+  /** Copias del repo en GitHub (de todas las máquinas), con `git ls-remote`. */
+  backupList: 'backup:list',
+  /** «Recuperar» como rama nueva (`recuperado/…`): no toca la carpeta ni la rama actual. */
+  backupRestore: 'backup:restore',
+  /** Borra de GitHub las copias de esta máquina (o todas) de ese repo. */
+  backupDelete: 'backup:delete',
+  /** «Crear repo privado» con `gh` para un repo sin remoto de GitHub (sin subir ramas). */
+  backupCreateRepo: 'backup:create-repo'
 } as const
 
 /**
@@ -587,7 +610,9 @@ export const HOST_EVENT = {
   /** El estado del dictado local cambió (`DictationStatus`). Solo al visor local. */
   dictationState: 'dictation:state',
   /** Una transcripción del dictado local, para teclearla en el agente que dictaba. Solo al visor local. */
-  dictationTranscript: 'dictation:transcript'
+  dictationTranscript: 'dictation:transcript',
+  /** Cambió el estado de la copia en GitHub de un repo (`BackupRepoStatus`). Solo con `CAP_BACKUP`. */
+  backupChanged: 'backup:changed'
 } as const
 
 /** Eventos del visor: los emite el main de la ventana. */
@@ -749,6 +774,13 @@ export interface HostInvokeContract {
   [HOST_INVOKE.availabilityGet]: { args: []; result: MachineAvailability | null }
   [HOST_INVOKE.powerApply]: { args: [plan: PowerChange[]]; result: MachineAvailability | null }
   [HOST_INVOKE.powerRestore]: { args: [plan: PowerChange[]]; result: MachineAvailability | null }
+  [HOST_INVOKE.backupStatus]: { args: [projectPath: string]; result: BackupRepoStatus }
+  [HOST_INVOKE.backupSet]: { args: [projectPath: string, patch: BackupSettingsPatch]; result: BackupRepoStatus }
+  [HOST_INVOKE.backupRunNow]: { args: [projectPath: string]; result: BackupRepoStatus }
+  [HOST_INVOKE.backupList]: { args: [projectPath: string]; result: BackupCopy[] }
+  [HOST_INVOKE.backupRestore]: { args: [projectPath: string, ref: string]; result: BackupRestoreResult }
+  [HOST_INVOKE.backupDelete]: { args: [projectPath: string, scope: BackupDeleteScope]; result: BackupRepoStatus }
+  [HOST_INVOKE.backupCreateRepo]: { args: [projectPath: string]; result: BackupRepoStatus }
 }
 
 /** Argumentos y resultado de cada canal del anfitrión de ámbito `local`. */
@@ -862,6 +894,7 @@ export interface HostEventContract {
   [HOST_EVENT.machineAvailability]: MachineAvailability
   [HOST_EVENT.dictationState]: DictationStatus
   [HOST_EVENT.dictationTranscript]: DictationTranscript
+  [HOST_EVENT.backupChanged]: BackupRepoStatus
 }
 
 export interface ClientEventContract {
@@ -1247,5 +1280,19 @@ export interface MachineApi {
     applyOffice(plan: PowerChange[]): Promise<MachineAvailability | null>
     restore(plan: PowerChange[]): Promise<MachineAvailability | null>
     onChange(listener: (availability: MachineAvailability) => void): () => void
+  }
+  /**
+   * Copia continua en GitHub de los repos de esa máquina. Solo si su anfitrión anuncia `CAP_BACKUP` (`hasBackup`); si
+   * no, cada llamada falla con «Canal desconocido».
+   */
+  backup: {
+    status(projectPath: string): Promise<BackupRepoStatus>
+    set(projectPath: string, patch: BackupSettingsPatch): Promise<BackupRepoStatus>
+    runNow(projectPath: string): Promise<BackupRepoStatus>
+    list(projectPath: string): Promise<BackupCopy[]>
+    restore(projectPath: string, ref: string): Promise<BackupRestoreResult>
+    delete(projectPath: string, scope: BackupDeleteScope): Promise<BackupRepoStatus>
+    createRepo(projectPath: string): Promise<BackupRepoStatus>
+    onChanged(listener: (status: BackupRepoStatus) => void): () => void
   }
 }

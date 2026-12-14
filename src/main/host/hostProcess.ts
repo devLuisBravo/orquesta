@@ -255,6 +255,8 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
         void stop(0, stopOptions.forUpdate ? 'host:stop para actualizar' : 'host:stop', stopOptions),
       network: () => network,
       autostart: () => autostart,
+      // La identidad de `host.json` (la lee el servidor local al escuchar): para las copias en GitHub.
+      identity: () => (localServer ? { machineId: localServer.identity.machineId, name: localServer.identity.name } : null),
       renameMachine: (name) => {
         if (!localServer) return Promise.reject(new Error(MACHINE_RENAME_UNAVAILABLE_MESSAGE))
         return localServer.rename(name)

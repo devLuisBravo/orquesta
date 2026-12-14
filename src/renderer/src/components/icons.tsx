@@ -293,6 +293,15 @@ export function RestartIcon({ className }: IconProps): React.JSX.Element {
 
 /** Un dispositivo de escritorio emparejado (pantalla con pie). */
 /** Este equipo (el de esta ventana). */
+/** Copia en GitHub (una nube). */
+export function CloudIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <path d="M4.5 12.25h7a2.75 2.75 0 0 0 .4-5.47A4 4 0 0 0 4.2 7.6 2.33 2.33 0 0 0 4.5 12.25Z" />
+    </svg>
+  )
+}
+
 export function HomeIcon({ className }: IconProps): React.JSX.Element {
   return (
     <svg {...base} className={className}>

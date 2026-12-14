@@ -24,6 +24,7 @@ import { MachineIcon } from '../ui/MachineIcon'
 import { Tooltip } from '../ui/Tooltip'
 import { Where } from '../ui/Where'
 import './terminals.css'
+import { BackupCloudButton } from '../backup/BackupCloudButton'
 
 const TABS: { id: RightTab; label: string; Icon: typeof GearIcon; tip?: string }[] = [
   { id: 'agents', label: 'Agentes', Icon: RobotIcon },
@@ -180,6 +181,7 @@ export function RightPanel(): React.JSX.Element {
           )}
           {machine && <RepoMachine machine={machine} now={now} />}
         </div>
+        {selected && !offline && <BackupCloudButton key={projectKey} project={selected} levels={levels} />}
         <IconButton label="Plegar panel derecho" tip="Plegar panel" onClick={() => setCollapsed(true)}>
           <PanelRightIcon className="size-4" />
         </IconButton>

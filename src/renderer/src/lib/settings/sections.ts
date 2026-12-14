@@ -16,7 +16,8 @@ export const SETTINGS_SECTIONS = [
   'mcp',
   'instructions',
   'grokNewAgents',
-  'grokAgents'
+  'grokAgents',
+  'backup'
 ] as const
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
 
@@ -32,7 +33,8 @@ export const SECTION_LABELS: Record<SettingsSection, string> = {
   skills: 'Skills',
   mcp: 'MCP',
   grokNewAgents: 'Nuevos agentes',
-  grokAgents: 'Subagentes'
+  grokAgents: 'Subagentes',
+  backup: 'Copia en GitHub'
 }
 
 /** Nombre en el índice: en los grupos por IA, los agentes de `.claude/agents` son «Subagentes» (como los de Grok). */
@@ -53,6 +55,8 @@ export interface LevelSectionOptions {
   providerSettings?: boolean
   /** Las IAs que tienes en esa máquina (`settingsProviders`); vacío o sin él, Claude. */
   providers?: readonly ProviderId[]
+  /** El anfitrión tiene la copia en GitHub (`CAP_BACKUP`): «Copia en GitHub» al final del primer grupo, solo en un repo. */
+  backup?: boolean
 }
 
 /** Un grupo del índice: `common`, el de una IA o, sin ajustes por IA, `null` (una sola lista, sin título). */
@@ -95,6 +99,12 @@ function inLevel(id: SettingsSection, kind: ConfigLevelKind, local: boolean): bo
  * Cuenta, Skills, MCP y Hooks) y debajo un grupo por cada IA que tengas, en el orden de `PROVIDERS`.
  */
 export function levelSectionGroups(kind: ConfigLevelKind, opts: LevelSectionOptions): SectionGroup[] {
+  const groups = sectionGroupsWithoutBackup(kind, opts)
+  if (opts.backup && kind === 'repo' && groups[0]) groups[0] = { ...groups[0], sections: [...groups[0].sections, 'backup'] }
+  return groups
+}
+
+function sectionGroupsWithoutBackup(kind: ConfigLevelKind, opts: LevelSectionOptions): SectionGroup[] {
   if (!opts.levels) return [{ id: null, sections: [...LEGACY_SECTIONS] }]
   const keep = (ids: readonly SettingsSection[]): SettingsSection[] => ids.filter((id) => inLevel(id, kind, opts.local))
   if (!opts.providerSettings) return [{ id: null, sections: keep(LEVELS_SECTIONS) }]
@@ -240,6 +250,7 @@ export function sectionStatus(section: SettingsSection, o: ConfigOverview, extra
     case 'newAgents':
     case 'grokNewAgents':
     case 'account':
+    case 'backup':
       return { text: '…', tone: 'empty' }
     case 'limits': {
       const withError = o.settings.find((s) => s.error)

@@ -16,6 +16,7 @@ import { useStore } from '@renderer/state/store'
 import { ChevronIcon } from '../icons'
 import { ProviderChips, SectionGroupTitle } from './ProviderChips'
 import { useLevelAccountText, useSectionOptions } from './SettingsView'
+import { useBackupSectionStatus } from '../backup/useBackupStatus'
 import { navItemClass } from './ui'
 
 export interface SettingsSectionListProps {
@@ -35,6 +36,7 @@ export function SettingsSectionList({ project }: SettingsSectionListProps): Reac
   const overviewEntry = useSettingsStore((s) => levelEntry(s.overviews, machineId, level))
   const cascadeEntry = useSettingsStore((s) => levelEntry(s.cascades, machineId, level))
   const accountText = useLevelAccountText(machineId, level)
+  const backupStatus = useBackupSectionStatus(machineId, projectPath)
   const overview = overviewEntry?.value ?? null
   const cascade = cascadeEntry?.value ?? null
   const options = useSectionOptions(machineId, levels)
@@ -58,7 +60,7 @@ export function SettingsSectionList({ project }: SettingsSectionListProps): Reac
           <SectionGroupTitle id={group.id} />
           <ul aria-label={sectionGroupTitle(group.id) ?? undefined} className="flex flex-col gap-1">
             {group.sections.map((id) => {
-              const status = levelSectionStatus(id, overview, cascade, accountText)
+              const status = levelSectionStatus(id, overview, cascade, accountText, backupStatus)
               const active = id === activeSection
               // Sin estado: cargando, salvo en las que el índice no resume (los «Nuevos agentes» de Grok).
               const statusText = status ? status.text : overview ? null : '…'
