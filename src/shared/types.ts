@@ -1192,6 +1192,19 @@ export interface AgentBufferSnapshot {
   seq: number
   /** Tamaño del PTY en ese momento, visto desde este visor. Sin él (un anfitrión anterior), no se sabe. */
   size?: TerminalSize
+  /** `epoch` del buffer del que sale `seq` (para reengancharse con `BufferSince`); sin él, no se sabe. */
+  epoch?: string
+  /**
+   * Solo al pedirla con `BufferSince`: false, `data` es lo que faltaba desde `afterSeq` (se escribe a continuación);
+   * true, es el buffer entero (hay que limpiar la terminal antes). Sin él, el buffer entero.
+   */
+  reset?: boolean
+}
+
+/** Desde dónde pide la salida una terminal que ya pintó hasta `afterSeq` (del buffer `epoch`) y se soltó. */
+export interface BufferSince {
+  afterSeq: number
+  epoch: string
 }
 
 /**

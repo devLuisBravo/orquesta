@@ -107,7 +107,9 @@ export function createMachineApi(machineId: string, transport: MachineTransport)
       launch: (request) => invoke(HOST_INVOKE.agentLaunch, request),
       close: (agentId) => invoke(HOST_INVOKE.agentClose, agentId),
       dismiss: (agentId) => invoke(HOST_INVOKE.agentDismiss, agentId),
-      getBuffer: (agentId) => invoke(HOST_INVOKE.agentBuffer, agentId),
+      getBuffer: (agentId, since) =>
+        since ? invoke(HOST_INVOKE.agentBuffer, agentId, since) : invoke(HOST_INVOKE.agentBuffer, agentId),
+      release: (agentId) => send(HOST_SEND.agentRelease, agentId),
       write: (agentId, data) => send(HOST_SEND.agentWrite, agentId, data),
       resize: (agentId, cols, rows) => send(HOST_SEND.agentResize, agentId, cols, rows),
       onData: (listener) => on(HOST_EVENT.agentData, listener),
@@ -172,7 +174,9 @@ export function createMachineApi(machineId: string, transport: MachineTransport)
       onRemoved: (listener) => on(HOST_EVENT.serverRemoved, listener)
     },
     procs: {
-      getBuffer: (procId) => invoke(HOST_INVOKE.procBuffer, procId),
+      getBuffer: (procId, since) =>
+        since ? invoke(HOST_INVOKE.procBuffer, procId, since) : invoke(HOST_INVOKE.procBuffer, procId),
+      release: (procId) => send(HOST_SEND.procRelease, procId),
       write: (procId, data) => send(HOST_SEND.procWrite, procId, data),
       resize: (procId, cols, rows) => send(HOST_SEND.procResize, procId, cols, rows),
       onData: (listener) => on(HOST_EVENT.procData, listener),

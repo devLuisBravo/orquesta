@@ -40,6 +40,24 @@ describe('createLocalHost', () => {
     expect(send).toHaveBeenCalledWith(HOST_SEND.agentWrite, ['a1', 'hola\r'])
   })
 
+  it('agent:release y proc:release sueltan la terminal en este visor, sin llegar al anfitrión', () => {
+    const { host, send, release } = setup()
+    host.send(HOST_SEND.agentRelease, [A1])
+    host.send(HOST_SEND.procRelease, [SRV])
+    host.send(HOST_SEND.agentRelease, ['no es un id'])
+    expect(release.mock.calls).toEqual([
+      ['agent', A1],
+      ['proc', SRV]
+    ])
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('agent:buffer con desde dónde reengancharse se lo pasa al puente', async () => {
+    const { host, getBuffer } = setup()
+    await host.dispatch(HOST_INVOKE.agentBuffer, [A1, { afterSeq: 4, epoch: 'e1' }])
+    expect(getBuffer).toHaveBeenCalledWith('agent', A1, { afterSeq: 4, epoch: 'e1' })
+  })
+
   it('agent:buffer y proc:buffer se suscriben a la terminal en vez de pedirle el buffer al anfitrión', async () => {
     const { host, invoke, getBuffer } = setup()
     await expect(host.dispatch(HOST_INVOKE.agentBuffer, [A1])).resolves.toEqual({

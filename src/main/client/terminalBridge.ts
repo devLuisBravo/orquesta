@@ -24,9 +24,11 @@
 //   `proc:size`, que el router ya reenvía a la ventana) va con cada foto (`size` de `AgentBufferSnapshot`). Con un
 //   `buf` que nadie pidió, primero va a la ventana su tamaño (como evento de tamaño) y después su salida: así la
 //   terminal se pone en ese tamaño antes de pintarla.
-// - `release` deja de seguir un stream (agente quitado de la sesión o servidor borrado). Sin evento del anfitrión
-//   para «agente quitado», el resto se queda suscrito mientras viva la ventana: un stream de un agente terminado no
-//   manda nada, y hasta ahora la ventana ya recibía la salida de todos los agentes.
+// - `release` deja de seguir un stream: agente quitado de la sesión, servidor borrado o, sobre todo, una terminal que
+//   la ventana deja de pintar (oculta o desmontada, `agent:release` / `proc:release`). Al volver a verla, la ventana
+//   pide `getBuffer(kind, id, { afterSeq, epoch })`: se suscribe desde ese `seq` y el anfitrión manda solo lo que falta
+//   (`reset: false`) o, si ya no lo tiene o el `epoch` cambió, el buffer entero (`reset: true`).
+// - Cada foto lleva el `epoch` de su buffer (el del último `buf` de ese stream), para poder reengancharse después.
 //
 // No usa Electron.
 
@@ -34,7 +36,7 @@ import { HOST_EVENT, HOST_INVOKE } from '@shared/ipc'
 import type { HostEventContract, IpcResult } from '@shared/ipc'
 import { streamKey, terminalSizeOf } from '@shared/protocol'
 import type { BufferMessage, StreamKind, StreamRef } from '@shared/protocol'
-import type { AgentBufferSnapshot, TerminalSize } from '@shared/types'
+import type { AgentBufferSnapshot, BufferSince, TerminalSize } from '@shared/types'
 import type { MachineConnection, MachineStatus } from './machineConnection'
 
 export const TERMINAL_BUFFER_TIMEOUT_MS = 15_000
@@ -68,6 +70,8 @@ export interface TerminalBridgeOptions {
 interface Pending {
   waiters: { resolve(snapshot: AgentBufferSnapshot): void; reject(error: Error): void }[]
   timer: NodeJS.Timeout
+  /** Se pidió desde un `seq` (`afterSeq`): vale también un `buf` sin `reset` (lo que faltaba). */
+  delta: boolean
 }
 
 const DATA_CHANNEL: Record<StreamKind, TerminalChannel> = {
@@ -95,6 +99,8 @@ export class TerminalBridge {
   private readonly subscribed = new Map<string, StreamRef>()
   /** Último tamaño conocido del PTY de cada terminal seguida. */
   private readonly sizes = new Map<string, TerminalSize>()
+  /** `epoch` del último `buf` de cada terminal seguida (va en sus fotos). */
+  private readonly epochs = new Map<string, string>()
   private readonly timeoutMs: number
   private readonly disposers: (() => void)[]
   /** Peticiones de streams ya seguidos que esperan a que la remota conecte (se cancelan al soltar el puente). */
@@ -109,8 +115,11 @@ export class TerminalBridge {
     ]
   }
 
-  /** Buffer entero de esa terminal; desde ahí, su salida llega como eventos. */
-  getBuffer(kind: StreamKind, id: string): Promise<AgentBufferSnapshot> {
+  /**
+   * Buffer entero de esa terminal; desde ahí, su salida llega como eventos. Con `since` (una terminal que ya pintó
+   * hasta ese `seq` y se soltó), si no se sigue: solo lo que falta (`reset: false`) o, si no puede ser, el entero.
+   */
+  getBuffer(kind: StreamKind, id: string, since?: BufferSince): Promise<AgentBufferSnapshot> {
     const { connection, keepOnDisconnect = false } = this.options
     const stream: StreamRef = { kind, id }
     const key = streamKey(stream)
@@ -124,7 +133,7 @@ export class TerminalBridge {
       // Remota sin conexión: se sigue igual (al volver llega el buffer entero como salida) y, si se está
       // conectando, se espera a su `buf`.
       if (connection.status !== 'connecting') {
-        this.follow(key, stream)
+        this.follow(key, stream, since)
         return Promise.reject(new Error(TERMINAL_OFFLINE_MESSAGE))
       }
     }
@@ -134,9 +143,11 @@ export class TerminalBridge {
         existing.waiters.push({ resolve, reject })
         return
       }
+      // Desde un `seq` solo si nadie más lo sigue: si ya se sigue, la foto entera (arriba).
+      const delta = since !== undefined && !this.subscribed.has(key)
       const timer = setTimeout(() => this.fail(key, new Error(TERMINAL_TIMEOUT_MESSAGE)), this.timeoutMs)
-      this.pending.set(key, { waiters: [{ resolve, reject }], timer })
-      this.follow(key, stream)
+      this.pending.set(key, { waiters: [{ resolve, reject }], timer, delta })
+      this.follow(key, stream, delta ? since : undefined)
     })
   }
 
@@ -154,10 +165,11 @@ export class TerminalBridge {
     return this.withSize(streamKey({ kind, id }), { data: value.data, seq: value.seq })
   }
 
-  /** La foto con el último tamaño conocido de esa terminal, si se sabe. */
+  /** La foto con el último tamaño conocido de esa terminal y el `epoch` de su buffer, si se saben. */
   private withSize(key: string, snapshot: AgentBufferSnapshot): AgentBufferSnapshot {
     const size = this.sizes.get(key)
-    return size ? { ...snapshot, size: { ...size } } : snapshot
+    const epoch = this.epochs.get(key)
+    return { ...snapshot, ...(epoch ? { epoch } : {}), ...(size ? { size: { ...size } } : {}) }
   }
 
   /** Espera a que la conexión (conectando) quede en línea; falla si se cae, no llega a tiempo o se suelta el puente. */
@@ -180,18 +192,23 @@ export class TerminalBridge {
     })
   }
 
-  /** Suscripción entera (sin `afterSeq`): el anfitrión contesta con el buffer entero y `reset`. */
-  private follow(key: string, stream: StreamRef): void {
+  /**
+   * Suscripción entera (sin `afterSeq`): el anfitrión contesta con el buffer entero y `reset`. Con `since`, desde ese
+   * `seq`: contesta con lo que falta o, si no puede, con el entero.
+   */
+  private follow(key: string, stream: StreamRef, since?: BufferSince): void {
     this.subscribed.set(key, stream)
-    this.options.connection.subscribe(stream)
+    if (since) this.options.connection.subscribe(stream, since.afterSeq, since.epoch)
+    else this.options.connection.subscribe(stream)
   }
 
-  /** Deja de seguir esa terminal (agente quitado de la sesión, servidor borrado). */
+  /** Deja de seguir esa terminal (agente quitado de la sesión, servidor borrado, terminal que ya no se pinta). */
   release(kind: StreamKind, id: string): void {
     const stream: StreamRef = { kind, id }
     const key = streamKey(stream)
     this.fail(key, new Error(TERMINAL_OFFLINE_MESSAGE))
     this.sizes.delete(key)
+    this.epochs.delete(key)
     if (!this.subscribed.delete(key)) return
     this.options.connection.unsubscribe(stream)
   }
@@ -212,12 +229,15 @@ export class TerminalBridge {
     const size = buf.size ? terminalSizeOf(buf.size) : null
     if (size) this.sizes.set(key, size)
     const pending = this.pending.get(key)
-    // Lo que se pidió es siempre un buffer entero (`sub` sin `afterSeq`): un `buf` sin `reset` que llegue mientras
-    // es la respuesta a una suscripción anterior y se trata como salida normal.
-    if (pending && buf.reset) {
+    if ((pending || this.subscribed.has(key)) && buf.epoch !== '') this.epochs.set(key, buf.epoch)
+    // Lo que se pidió sin `afterSeq` es un buffer entero: un `buf` sin `reset` que llegue mientras es la respuesta a
+    // una suscripción anterior y se trata como salida normal. Desde un `seq`, vale también lo que falta.
+    if (pending && (buf.reset || pending.delta)) {
       clearTimeout(pending.timer)
       this.pending.delete(key)
       const snapshot = this.withSize(key, { data: buf.data, seq: buf.seq })
+      // Ese anfitrión ya no tiene el stream: nada que añadir, y la terminal se queda con lo que pintó.
+      if (pending.delta) snapshot.reset = buf.reset && !(buf.epoch === '' && buf.data === '')
       for (const waiter of pending.waiters) waiter.resolve(snapshot)
       return
     }
@@ -261,6 +281,7 @@ export class TerminalBridge {
     const streams = [...this.subscribed.values()]
     this.subscribed.clear()
     this.sizes.clear()
+    this.epochs.clear()
     for (const stream of streams) this.options.connection.unsubscribe(stream)
   }
 

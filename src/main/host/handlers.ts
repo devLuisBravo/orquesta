@@ -592,7 +592,10 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     [HOST_SEND.agentWrite]: (agentId, data) => manager.write(agentId, data),
     [HOST_SEND.agentResize]: (agentId, cols, rows) => manager.resize(agentId, cols, rows),
     [HOST_SEND.procWrite]: (procId, data) => procs.write(procId, data),
-    [HOST_SEND.procResize]: (procId, cols, rows) => procs.resize(procId, cols, rows)
+    [HOST_SEND.procResize]: (procId, cols, rows) => procs.resize(procId, cols, rows),
+    // Los atiende el main de cada visor (deja de seguir esa terminal): al anfitrión no le llegan.
+    [HOST_SEND.agentRelease]: () => undefined,
+    [HOST_SEND.procRelease]: () => undefined
   }
 
   return { invoke, send }

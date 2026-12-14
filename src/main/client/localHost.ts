@@ -8,14 +8,14 @@
 //
 // No usa Electron.
 
-import { HOST_INVOKE } from '@shared/ipc'
+import { HOST_INVOKE, HOST_SEND } from '@shared/ipc'
 import type {
   HostDispatchChannel,
   HostDispatchContract,
   HostSendChannel,
   IpcResult
 } from '@shared/ipc'
-import { hostInvokeArgSchemas } from '@shared/schemas'
+import { hostInvokeArgSchemas, hostSendArgSchemas } from '@shared/schemas'
 import type { StreamKind } from '@shared/protocol'
 import type { MachineConnection } from './machineConnection'
 import type { TerminalBridge } from './terminalBridge'
@@ -37,6 +37,11 @@ const BUFFER_CHANNELS: Partial<Record<string, StreamKind>> = {
   [HOST_INVOKE.procBuffer]: 'proc'
 }
 
+const RELEASE_CHANNELS: Partial<Record<string, StreamKind>> = {
+  [HOST_SEND.agentRelease]: 'agent',
+  [HOST_SEND.procRelease]: 'proc'
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error && error.message ? error.message : 'Error inesperado'
 }
@@ -50,9 +55,10 @@ export function createLocalHost(
     if (kind) {
       const parsed = hostInvokeArgSchemas[kind === 'agent' ? HOST_INVOKE.agentBuffer : HOST_INVOKE.procBuffer].safeParse(args)
       if (!parsed.success) return { ok: false, error: 'Datos no válidos' }
-      const [id] = parsed.data
+      const [id, since] = parsed.data
       try {
-        return { ok: true, value: await terminals.getBuffer(kind, id) }
+        const value = since ? await terminals.getBuffer(kind, id, since) : await terminals.getBuffer(kind, id)
+        return { ok: true, value }
       } catch (error) {
         return { ok: false, error: messageOf(error) }
       }
@@ -67,6 +73,13 @@ export function createLocalHost(
   return {
     dispatch: dispatch as LocalHost['dispatch'],
     send: (channel, args) => {
+      // Soltar una terminal es cosa de este visor: deja de seguirla, sin avisar al anfitrión.
+      const release = RELEASE_CHANNELS[channel]
+      if (release) {
+        const parsed = hostSendArgSchemas[channel].safeParse(args)
+        if (parsed.success && typeof parsed.data[0] === 'string') terminals.release(release, parsed.data[0])
+        return
+      }
       connection.send(channel, args)
     }
   }

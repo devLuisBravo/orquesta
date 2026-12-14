@@ -55,6 +55,7 @@ import type {
   AccountsState,
   AgentAlert,
   AgentBufferSnapshot,
+  BufferSince,
   AgentDataEvent,
   AgentColor,
   AgentInfo,
@@ -513,7 +514,10 @@ export const HOST_SEND = {
   agentWrite: 'agent:write',
   agentResize: 'agent:resize',
   procWrite: 'proc:write',
-  procResize: 'proc:resize'
+  procResize: 'proc:resize',
+  /** La ventana deja de pintar esa terminal: su main deja de seguirla (no llega al anfitrión). */
+  agentRelease: 'agent:release',
+  procRelease: 'proc:release'
 } as const
 
 /** Canales renderer → main sin respuesta: hoy, solo los del anfitrión. */
@@ -652,7 +656,7 @@ export interface HostInvokeContract {
   [HOST_INVOKE.agentLaunch]: { args: [request: LaunchRequest]; result: AgentInfo }
   [HOST_INVOKE.agentClose]: { args: [agentId: string]; result: AgentInfo }
   [HOST_INVOKE.agentDismiss]: { args: [agentId: string]; result: void }
-  [HOST_INVOKE.agentBuffer]: { args: [agentId: string]; result: AgentBufferSnapshot }
+  [HOST_INVOKE.agentBuffer]: { args: [agentId: string, since?: BufferSince]; result: AgentBufferSnapshot }
   [HOST_INVOKE.hostSettingsGet]: { args: []; result: HostSettings }
   [HOST_INVOKE.hostSettingsSet]: { args: [patch: Partial<HostSettings>]; result: HostSettings }
   [HOST_INVOKE.rateLimitsGet]: { args: []; result: RateLimits }
@@ -673,7 +677,7 @@ export interface HostInvokeContract {
   [HOST_INVOKE.serverStop]: { args: [serverId: string]; result: DevServerInfo }
   [HOST_INVOKE.serverRestart]: { args: [serverId: string, cols: number, rows: number]; result: DevServerInfo }
   [HOST_INVOKE.serverOpen]: { args: [serverId: string]; result: DevServerOpenTarget }
-  [HOST_INVOKE.procBuffer]: { args: [procId: string]; result: ProcBufferSnapshot }
+  [HOST_INVOKE.procBuffer]: { args: [procId: string, since?: BufferSince]; result: ProcBufferSnapshot }
   [HOST_INVOKE.agentSetColor]: { args: [agentId: string, color: AgentColor]; result: AgentInfo }
   [HOST_INVOKE.agentRename]: { args: [agentId: string, title: string]; result: AgentInfo }
   [HOST_INVOKE.agentRespondRequest]: {
@@ -826,6 +830,8 @@ export interface HostSendContract {
   [HOST_SEND.agentResize]: [agentId: string, cols: number, rows: number]
   [HOST_SEND.procWrite]: [procId: string, data: string]
   [HOST_SEND.procResize]: [procId: string, cols: number, rows: number]
+  [HOST_SEND.agentRelease]: [agentId: string]
+  [HOST_SEND.procRelease]: [procId: string]
 }
 
 export type SendContract = HostSendContract
@@ -1000,7 +1006,10 @@ export interface OrquestaApi {
     launch(request: LaunchRequest): Promise<AgentInfo>
     close(agentId: string): Promise<AgentInfo>
     dismiss(agentId: string): Promise<void>
-    getBuffer(agentId: string): Promise<AgentBufferSnapshot>
+    /** Con `since`, solo lo que falta desde ahí (si su main ya no la seguía). */
+    getBuffer(agentId: string, since?: BufferSince): Promise<AgentBufferSnapshot>
+    /** Ya no se pinta: su main deja de seguirla hasta el próximo `getBuffer`. */
+    release(agentId: string): void
     write(agentId: string, data: string): void
     resize(agentId: string, cols: number, rows: number): void
     /** Devuelve la función para darse de baja. */
@@ -1059,7 +1068,8 @@ export interface OrquestaApi {
   }
   /** Terminal de un proceso auxiliar (servidor o tarea de bienvenida). */
   procs: {
-    getBuffer(procId: string): Promise<ProcBufferSnapshot>
+    getBuffer(procId: string, since?: BufferSince): Promise<ProcBufferSnapshot>
+    release(procId: string): void
     write(procId: string, data: string): void
     resize(procId: string, cols: number, rows: number): void
     onData(listener: (event: ProcDataEvent) => void): () => void

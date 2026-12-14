@@ -24,8 +24,12 @@ class FakeConnection implements TerminalConnection {
     return Promise.resolve(this.answer(channel, args))
   }
 
-  subscribe(stream: StreamRef): void {
+  /** `afterSeq` y `epoch` de cada suscripción (undefined, entera). */
+  readonly since: ({ afterSeq: number; epoch: string | undefined } | undefined)[] = []
+
+  subscribe(stream: StreamRef, afterSeq?: number, epoch?: string): void {
     this.subscribed.push({ kind: stream.kind, id: stream.id })
+    this.since.push(afterSeq === undefined ? undefined : { afterSeq, epoch })
   }
 
   unsubscribe(stream: StreamRef): void {
@@ -131,7 +135,7 @@ describe('TerminalBridge', () => {
     const buffer = bridge.getBuffer('agent', 'a1')
     expect(connection.subscribed).toEqual([AGENT])
     connection.buf(AGENT, 'hola', 7, true)
-    await expect(buffer).resolves.toEqual({ data: 'hola', seq: 7 })
+    await expect(buffer).resolves.toEqual({ data: 'hola', seq: 7, epoch: 'e1' })
     expect(emit).not.toHaveBeenCalled()
     expect(bridge.streams).toEqual([AGENT])
   })
@@ -143,14 +147,14 @@ describe('TerminalBridge', () => {
     expect(connection.subscribed).toEqual([PROC])
     connection.buf(PROC, 'log', 3, true)
     await expect(Promise.all([a, b])).resolves.toEqual([
-      { data: 'log', seq: 3 },
-      { data: 'log', seq: 3 }
+      { data: 'log', seq: 3, epoch: 'e1' },
+      { data: 'log', seq: 3, epoch: 'e1' }
     ])
     // Otro más tarde pide la foto sin volver a suscribirse.
     connection.answer = () => ({ ok: true, value: { data: 'log y más', seq: 5 } })
     const c = bridge.getBuffer('proc', 'srv')
     expect(connection.subscribed).toEqual([PROC])
-    await expect(c).resolves.toEqual({ data: 'log y más', seq: 5 })
+    await expect(c).resolves.toEqual({ data: 'log y más', seq: 5, epoch: 'e1' })
     expect(connection.invoked).toEqual([{ channel: HOST_INVOKE.procBuffer, args: ['srv'] }])
   })
 
@@ -158,10 +162,10 @@ describe('TerminalBridge', () => {
     const { connection, emit, bridge } = setup()
     const host = new FakeHostStream(connection)
     host.pending = 'hola'
-    await expect(bridge.getBuffer('agent', 'a1')).resolves.toEqual({ data: 'hola', seq: 1 })
+    await expect(bridge.getBuffer('agent', 'a1')).resolves.toEqual({ data: 'hola', seq: 1, epoch: 'e1' })
     // Otra vista de la misma terminal, con salida aún sin vaciar en el PTY.
     host.pending = ' y lo pendiente'
-    await expect(bridge.getBuffer('agent', 'a1')).resolves.toEqual({ data: 'hola y lo pendiente', seq: 2 })
+    await expect(bridge.getBuffer('agent', 'a1')).resolves.toEqual({ data: 'hola y lo pendiente', seq: 2, epoch: 'e1' })
     // La vista que ya la pintaba también lo recibe (como evento de datos), no solo la segunda petición.
     const delivered = [...host.events, ...emit.mock.calls.map(([, payload]) => payload as { data: string; seq: number })]
     expect(delivered).toContainEqual(expect.objectContaining({ data: ' y lo pendiente', seq: 2 }))
@@ -178,13 +182,57 @@ describe('TerminalBridge', () => {
     expect(bridge.streams).toEqual([AGENT])
   })
 
+  describe('soltar y reengancharse desde un seq', () => {
+    it('suelta el stream y, al volver, se suscribe desde ese seq y recibe solo lo que faltaba', async () => {
+      const { connection, emit, bridge } = setup()
+      const first = bridge.getBuffer('agent', 'a1')
+      connection.buf(AGENT, 'hola', 3, true, 'e7')
+      await expect(first).resolves.toEqual({ data: 'hola', seq: 3, epoch: 'e7' })
+      bridge.release('agent', 'a1')
+      expect(connection.unsubscribed).toEqual([AGENT])
+      expect(bridge.streams).toEqual([])
+      const again = bridge.getBuffer('agent', 'a1', { afterSeq: 3, epoch: 'e7' })
+      expect(connection.since).toEqual([undefined, { afterSeq: 3, epoch: 'e7' }])
+      connection.buf(AGENT, ' y más', 5, false, 'e7')
+      await expect(again).resolves.toEqual({ data: ' y más', seq: 5, epoch: 'e7', reset: false })
+      expect(emit).not.toHaveBeenCalled()
+      expect(bridge.streams).toEqual([AGENT])
+    })
+
+    it('si el anfitrión ya no tiene lo que faltaba, llega el buffer entero con reset', async () => {
+      const { connection, bridge } = setup()
+      const again = bridge.getBuffer('agent', 'a1', { afterSeq: 3, epoch: 'viejo' })
+      connection.buf(AGENT, 'todo', 9, true, 'e8')
+      await expect(again).resolves.toEqual({ data: 'todo', seq: 9, epoch: 'e8', reset: true })
+    })
+
+    it('si el anfitrión ya no tiene el stream, nada que añadir (sin reset: se queda lo pintado)', async () => {
+      const { connection, bridge } = setup()
+      const again = bridge.getBuffer('agent', 'a1', { afterSeq: 3, epoch: 'e7' })
+      connection.buf(AGENT, '', 0, true, '')
+      await expect(again).resolves.toEqual({ data: '', seq: 0, reset: false })
+    })
+
+    it('un stream que ya se sigue (otra vista) da la foto entera, sin volver a suscribirse', async () => {
+      const { connection, bridge } = setup()
+      const first = bridge.getBuffer('agent', 'a1')
+      connection.buf(AGENT, 'hola', 1, true)
+      await first
+      connection.answer = () => ({ ok: true, value: { data: 'hola y más', seq: 2 } })
+      const again = await bridge.getBuffer('agent', 'a1', { afterSeq: 1, epoch: 'e1' })
+      expect(again).toEqual({ data: 'hola y más', seq: 2, epoch: 'e1' })
+      expect(again.reset).toBeUndefined()
+      expect(connection.subscribed).toEqual([AGENT])
+    })
+  })
+
   it('un buf sin reset mientras se espera es salida normal: no resuelve lo pedido', async () => {
     const { connection, emit, bridge } = setup()
     const buffer = bridge.getBuffer('agent', 'a1')
     connection.buf(AGENT, 'continuación', 4, false)
     expect(emit).toHaveBeenCalledWith(HOST_EVENT.agentData, { id: 'a1', data: 'continuación', seq: 4 })
     connection.buf(AGENT, 'todo', 4, true)
-    await expect(buffer).resolves.toEqual({ data: 'todo', seq: 4 })
+    await expect(buffer).resolves.toEqual({ data: 'todo', seq: 4, epoch: 'e1' })
   })
 
   it('un buf que nadie pidió va a la ventana: con reset, como datos con reset; sin datos ni reset, nada', async () => {
@@ -288,7 +336,7 @@ describe('TerminalBridge', () => {
       expect(connection.subscribed).toEqual([AGENT])
       connection.setStatus('online')
       connection.buf(AGENT, 'hola', 2, true)
-      await expect(buffer).resolves.toEqual({ data: 'hola', seq: 2 })
+      await expect(buffer).resolves.toEqual({ data: 'hola', seq: 2, epoch: 'e1' })
     })
 
     it('conectando, otra petición de un stream que ya sigue espera a conectar y pide la foto sin volver a suscribirse', async () => {
@@ -304,7 +352,7 @@ describe('TerminalBridge', () => {
       connection.setStatus('online')
       // Al volver, la conexión se suscribe sola desde el último `seq`: lo que faltó llega a la ventana.
       connection.buf(AGENT, ' y lo del corte', 2, false)
-      await expect(second).resolves.toEqual({ data: 'hola y lo del corte', seq: 2 })
+      await expect(second).resolves.toEqual({ data: 'hola y lo del corte', seq: 2, epoch: 'e1' })
       expect(emit).toHaveBeenCalledWith(HOST_EVENT.agentData, { id: 'a1', data: ' y lo del corte', seq: 2 })
       expect(connection.invoked).toEqual([{ channel: HOST_INVOKE.agentBuffer, args: ['a1'] }])
     })
@@ -351,10 +399,10 @@ describe('TerminalBridge', () => {
       const { connection, bridge } = setup()
       const first = bridge.getBuffer('agent', 'a1')
       connection.buf(AGENT, 'hola', 1, true, 'e1', { cols: 120, rows: 40, owner: 'other' })
-      await expect(first).resolves.toEqual({ data: 'hola', seq: 1, size: { cols: 120, rows: 40, owner: 'other' } })
+      await expect(first).resolves.toEqual({ data: 'hola', seq: 1, epoch: 'e1', size: { cols: 120, rows: 40, owner: 'other' } })
       const other = bridge.getBuffer('proc', 'srv')
       connection.buf(PROC, 'log', 1, true)
-      await expect(other).resolves.toEqual({ data: 'log', seq: 1 })
+      await expect(other).resolves.toEqual({ data: 'log', seq: 1, epoch: 'e1' })
     })
 
     it('la foto de un stream que ya se sigue lleva el último tamaño que llegó por evento', async () => {
@@ -370,6 +418,7 @@ describe('TerminalBridge', () => {
       await expect(bridge.getBuffer('agent', 'a1')).resolves.toEqual({
         data: 'hola y más',
         seq: 2,
+        epoch: 'e1',
         size: { cols: 90, rows: 30, owner: 'you' }
       })
     })
@@ -395,7 +444,7 @@ describe('TerminalBridge', () => {
       bridge.release('agent', 'a1')
       const again = bridge.getBuffer('agent', 'a1')
       connection.buf(AGENT, 'hola', 1, true)
-      await expect(again).resolves.toEqual({ data: 'hola', seq: 1 })
+      await expect(again).resolves.toEqual({ data: 'hola', seq: 1, epoch: 'e1' })
     })
   })
 })

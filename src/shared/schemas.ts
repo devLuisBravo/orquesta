@@ -155,6 +155,12 @@ export const ProviderLoginUrlSchema = z
 
 const TermSizeSchema = z.int().min(2).max(1000)
 
+/** `agent:buffer` / `proc:buffer`: el id y, para reengancharse, desde qué `seq` de qué buffer. */
+const BufferArgsSchema = z.union([
+  z.tuple([IdSchema]),
+  z.tuple([IdSchema, z.object({ afterSeq: z.int().min(-1), epoch: z.string().max(200) })])
+])
+
 /** `agent_id` de un subagente: no es un UUID ("a1142872bce5dad34", "agent-abc123"). */
 export const SubagentIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/, 'Id de subagente no válido')
 
@@ -731,7 +737,7 @@ export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.agentLaunch]: z.tuple([LaunchRequestSchema]),
   [HOST_INVOKE.agentClose]: z.tuple([IdSchema]),
   [HOST_INVOKE.agentDismiss]: z.tuple([IdSchema]),
-  [HOST_INVOKE.agentBuffer]: z.tuple([IdSchema]),
+  [HOST_INVOKE.agentBuffer]: BufferArgsSchema,
   [HOST_INVOKE.hostSettingsGet]: z.tuple([]),
   [HOST_INVOKE.hostSettingsSet]: z.tuple([HostSettingsPatchSchema]),
   [HOST_INVOKE.rateLimitsGet]: z.tuple([]),
@@ -750,7 +756,7 @@ export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.serverStop]: z.tuple([IdSchema]),
   [HOST_INVOKE.serverRestart]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
   [HOST_INVOKE.serverOpen]: z.tuple([IdSchema]),
-  [HOST_INVOKE.procBuffer]: z.tuple([IdSchema]),
+  [HOST_INVOKE.procBuffer]: BufferArgsSchema,
   [HOST_INVOKE.agentSetColor]: z.tuple([IdSchema, z.enum(AGENT_COLORS)]),
   [HOST_INVOKE.agentRename]: z.tuple([IdSchema, TitleSchema]),
   [HOST_INVOKE.agentRespondRequest]: z.tuple([IdSchema, IdSchema, AgentRequestResponseSchema]),
@@ -897,7 +903,9 @@ export const hostSendArgSchemas: SendArgSchemas<HostSendContract> = {
   [HOST_SEND.agentWrite]: z.tuple([IdSchema, z.string().max(1_000_000)]),
   [HOST_SEND.agentResize]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
   [HOST_SEND.procWrite]: z.tuple([IdSchema, z.string().max(1_000_000)]),
-  [HOST_SEND.procResize]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema])
+  [HOST_SEND.procResize]: z.tuple([IdSchema, TermSizeSchema, TermSizeSchema]),
+  [HOST_SEND.agentRelease]: z.tuple([IdSchema]),
+  [HOST_SEND.procRelease]: z.tuple([IdSchema])
 }
 
 /** Validación de los argumentos de cada canal send (hoy, todos del anfitrión). */
