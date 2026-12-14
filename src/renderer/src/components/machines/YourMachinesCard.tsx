@@ -23,7 +23,8 @@ import { removeMachine, setHiddenSpaces } from '@renderer/state/remoteMachines'
 import { useStore } from '@renderer/state/store'
 import { Block } from '../appSettings/parts'
 import { CheckIcon, DotsIcon } from '../icons'
-import { buttonClass, iconButton, smallButton } from '../settings/ui'
+import { Button } from '../ui/Button'
+import { Chip } from '../ui/Chip'
 import { MachineIcon } from '../ui/MachineIcon'
 import { Tooltip } from '../ui/Tooltip'
 import { MachineIconPicker } from './MachineIconPicker'
@@ -31,14 +32,12 @@ import { MachineMenu } from './MachineMenu'
 import { MachineNameInput } from './MachineNameField'
 
 /** Columnas de una fila: icono, nombre, dirección, resumen y «⋯». */
-const ROW_GRID = 'grid grid-cols-[28px_minmax(0,1.2fr)_minmax(0,1fr)_auto_24px] items-center gap-x-3'
+const ROW_GRID = 'grid grid-cols-[32px_minmax(0,1.2fr)_minmax(0,1fr)_auto_28px] items-center gap-x-3'
 
 /** Píldora gris «Este equipo» (la máquina de esta ventana). */
 export function ThisMachinePill(): React.JSX.Element {
   return (
-    <span className="shrink-0 rounded-full border border-line bg-raised px-1.5 py-px text-[10.5px] text-muted">
-      Este equipo
-    </span>
+    <Chip className="shrink-0">Este equipo</Chip>
   )
 }
 
@@ -112,7 +111,7 @@ function MachineRow({
   }
 
   return (
-    <li ref={rowRef} className="border-b border-line last:border-b-0" aria-label={machine.name}>
+    <li ref={rowRef} className="border-b border-hairline last:border-b-0" aria-label={machine.name}>
       <div className={`${ROW_GRID} px-2 py-2`}>
         <Tooltip content={statusTip}>
           <button
@@ -121,7 +120,7 @@ function MachineRow({
             aria-label={`Cambiar el icono de ${machine.name}`}
             aria-haspopup="dialog"
             aria-expanded={picker !== null}
-            className="flex size-7 items-center justify-center rounded-md hover:bg-hover aria-expanded:bg-hover"
+            className="flex size-8 items-center justify-center rounded-pill hover:bg-fill aria-expanded:bg-selected"
             onClick={() => setPicker((open) => (open ? null : { returnFocus: null }))}
           >
             <MachineIcon icon={machine.icon} tone={machineTone(machine)} size={16} />
@@ -152,14 +151,14 @@ function MachineRow({
 
         {address ? (
           <Tooltip content={ADDRESS_TITLE}>
-            <span className={`min-w-0 truncate font-mono text-[11px] text-muted select-text ${dim}`}>{address}</span>
+            <span className={`min-w-0 truncate font-mono text-[12px] text-muted select-text ${dim}`}>{address}</span>
           </Tooltip>
         ) : (
           <span />
         )}
 
         <Tooltip content={summaryTooltip(spaces, hidden, openAgentsText(openAgents, live))} maxWidth={420}>
-          <span tabIndex={0} className={`text-[11px] whitespace-nowrap text-muted ${dim}`} data-machine-summary>
+          <span tabIndex={0} className={`text-[12px] whitespace-nowrap text-muted ${dim}`} data-machine-summary>
             {machineSummaryText(spaces.length, openAgents, live)}
           </span>
         </Tooltip>
@@ -168,8 +167,8 @@ function MachineRow({
           <button
             ref={setMenuButtonEl}
             type="button"
-            className={`${iconButton} aria-expanded:bg-hover aria-expanded:text-fg`}
             aria-label={`Más acciones de ${machine.name}`}
+            className="ui-icon-btn size-7 shrink-0 aria-expanded:bg-selected aria-expanded:text-fg"
             aria-haspopup="menu"
             aria-expanded={menu}
             disabled={busy && !menu}
@@ -181,28 +180,27 @@ function MachineRow({
       </div>
 
       {(warnMessage || needsRepair(machine)) && (
-        <div className="mb-2 ml-[48px] mr-2 flex flex-wrap items-center gap-2.5 text-[11px]">
-          {warnMessage && <span className="min-w-0 flex-1 text-warn select-text">{warnMessage}</span>}
+        <div className="mb-2 ml-[52px] mr-2 flex flex-wrap items-center gap-2.5 text-[12px]">
+          {warnMessage && <span className="min-w-0 flex-1 text-needs select-text">{warnMessage}</span>}
           {needsRepair(machine) && (
-            <button type="button" className={smallButton} disabled={busy} onClick={() => onRepair(machine)}>
+            <Button size="sm" disabled={busy} onClick={() => onRepair(machine)}>
               Volver a emparejar
-            </button>
+            </Button>
           )}
         </div>
       )}
 
       {error && (
-        <p role="alert" className="mb-2 ml-[48px] mr-2 text-[11px] text-danger select-text">
+        <p role="alert" className="mb-2 ml-[52px] mr-2 text-[12px] text-error select-text">
           {error}
         </p>
       )}
 
       {confirming && (
-        <div role="alert" className="mx-2 mb-2.5 flex flex-wrap items-center gap-2.5 rounded-md bg-danger/7 px-3 py-2">
+        <div role="alert" className="mx-2 mb-2.5 flex flex-wrap items-center gap-2.5 rounded-row bg-error-soft px-3 py-2">
           <span className="min-w-0 flex-1 text-fg">{removeConfirmText(machine.name)}</span>
-          <button
-            type="button"
-            className={buttonClass.danger}
+          <Button
+            danger
             disabled={busy}
             onClick={() =>
               void run(async () => {
@@ -212,10 +210,10 @@ function MachineRow({
             }
           >
             Quitar
-          </button>
-          <button type="button" className={buttonClass.ghost} disabled={busy} onClick={() => setConfirming(false)}>
+          </Button>
+          <Button disabled={busy} onClick={() => setConfirming(false)}>
             Cancelar
-          </button>
+          </Button>
         </div>
       )}
 
@@ -276,7 +274,7 @@ export function YourMachinesCard({
     <Block title="Tus máquinas">
       {connected && (
         <p role="status" className="flex items-center gap-2 text-fg">
-          <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-status-done/20 text-status-done">
+          <span className="flex size-4 shrink-0 items-center justify-center rounded-pill bg-done-soft text-done">
             <CheckIcon className="size-3" />
           </span>
           {connected.text}

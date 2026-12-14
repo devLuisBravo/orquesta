@@ -8,10 +8,12 @@ import {
   pairCountdown,
   pairedText
 } from '@renderer/lib/thisMachine'
-import { CheckIcon, CloseIcon, CopyIcon, RestartIcon } from '../icons'
+import { CheckIcon, CopyIcon, RestartIcon } from '../icons'
 import { useDialogFocus } from '../dialogs/useDialogFocus'
-import { buttonClass, iconButton, Notice, smallButton } from '../settings/ui'
-import { Tooltip } from '../ui/Tooltip'
+import '../dialogs/dialogs.css'
+import { Notice } from '../settings/ui'
+import { Button, IconButton } from '../ui/Button'
+import { CloseSmall } from '../ui/UiIcons'
 
 type View =
   | { kind: 'loading' }
@@ -147,17 +149,15 @@ export function PairCodeDialog({ onClose }: { onClose(): void }): React.JSX.Elem
   let body: React.ReactNode
   let footer: React.ReactNode
   const help = (
-    <p className="text-[11px] leading-snug text-dim">En el otro ordenador: Ajustes → Máquinas → Conectar máquina.</p>
+    <p className="text-[12px] leading-snug text-dim">En el otro ordenador: Ajustes → Máquinas → Conectar máquina.</p>
   )
   const cancelButton = (
-    <button type="button" className={buttonClass.ghost} onClick={() => void cancel()}>
-      Cancelar
-    </button>
+    <Button onClick={() => void cancel()}>Cancelar</Button>
   )
   const anotherButton = (
-    <button type="button" className={buttonClass.primary} autoFocus onClick={create}>
+    <Button variant="primary" autoFocus onClick={create}>
       Generar otro código
-    </button>
+    </Button>
   )
 
   switch (view.kind) {
@@ -174,22 +174,17 @@ export function PairCodeDialog({ onClose }: { onClose(): void }): React.JSX.Elem
       const countdown = pairCountdown(view.expiresAt, now)
       body = (
         <>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 rounded-row bg-code-bg px-4 py-3">
             <output
               aria-label="Código de emparejamiento"
-              className="font-mono text-[26px] tracking-[.18em] text-fg tabular-nums select-text"
+              className="flex-1 font-mono text-[26px] tracking-[.18em] text-fg tabular-nums select-text"
             >
               {pairCodeGroups(view.display)}
             </output>
-            <button
-              type="button"
-              className={`${smallButton} flex items-center gap-1.5`}
-              autoFocus
-              onClick={() => void copy(view.display)}
-            >
-              <CopyIcon className="size-3" />
+            <Button size="sm" autoFocus onClick={() => void copy(view.display)}>
+              <CopyIcon className="size-3.5" />
               {copied ? 'Copiado' : 'Copiar'}
-            </button>
+            </Button>
           </div>
           <p className="text-muted tabular-nums">Caduca en {countdown.text} · vale una sola vez</p>
           {help}
@@ -197,10 +192,10 @@ export function PairCodeDialog({ onClose }: { onClose(): void }): React.JSX.Elem
       )
       footer = (
         <>
-          <button type="button" className={`${buttonClass.ghost} flex items-center gap-1.5`} onClick={create}>
-            <RestartIcon className="size-3" />
+          <Button variant="text" onClick={create}>
+            <RestartIcon className="size-3.5" />
             Otro código
-          </button>
+          </Button>
           <span className="flex-1" />
           {cancelButton}
         </>
@@ -210,18 +205,17 @@ export function PairCodeDialog({ onClose }: { onClose(): void }): React.JSX.Elem
     case 'expired':
       body = (
         <>
-          <span className="font-mono text-[26px] tracking-[.18em] text-dim line-through tabular-nums opacity-50">
+          <span className="rounded-row bg-code-bg px-4 py-3 font-mono text-[26px] tracking-[.18em] text-dim line-through tabular-nums">
             {pairCodeGroups(view.display)}
           </span>
-          <p className="text-warn">Caducó</p>
+          <p className="text-needs">Caducó</p>
           {help}
         </>
       )
       footer = (
         <>
-          {anotherButton}
-          <span className="flex-1" />
           {cancelButton}
+          {anotherButton}
         </>
       )
       break
@@ -230,16 +224,15 @@ export function PairCodeDialog({ onClose }: { onClose(): void }): React.JSX.Elem
       body = <Notice tone={view.kind === 'error' ? 'error' : 'warn'}>{view.message}</Notice>
       footer = (
         <>
-          {anotherButton}
-          <span className="flex-1" />
           {cancelButton}
+          {anotherButton}
         </>
       )
       break
     case 'paired':
       body = (
         <p role="status" className="flex items-center gap-2 text-fg">
-          <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-status-done/20 text-status-done">
+          <span className="flex size-5 shrink-0 items-center justify-center rounded-pill bg-done-soft text-done">
             <CheckIcon className="size-3" />
           </span>
           {pairedText(view.name)}
@@ -248,9 +241,9 @@ export function PairCodeDialog({ onClose }: { onClose(): void }): React.JSX.Elem
       footer = (
         <>
           <span className="flex-1" />
-          <button type="button" className={buttonClass.primary} autoFocus onClick={onClose}>
+          <Button variant="primary" autoFocus onClick={onClose}>
             Cerrar
-          </button>
+          </Button>
         </>
       )
       break
@@ -258,7 +251,7 @@ export function PairCodeDialog({ onClose }: { onClose(): void }): React.JSX.Elem
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex items-start justify-center bg-black/30 pt-[12vh]"
+      className="dlg-scrim fixed inset-0 z-[60] flex items-start justify-center pt-[12vh]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) void cancel()
       }}
@@ -274,25 +267,22 @@ export function PairCodeDialog({ onClose }: { onClose(): void }): React.JSX.Elem
           onKeyDown(e)
           e.stopPropagation()
         }}
-        className="floating flex max-h-[84vh] w-[420px] max-w-[92vw] flex-col rounded-lg border border-line bg-panel outline-none"
+        className="ui-glass dlg flex max-h-[84vh] w-[440px] max-w-[92vw] flex-col outline-none"
       >
-        <div className="accent-hairline flex items-center gap-3 border-b border-line py-3 pr-2.5 pl-4">
-          <h2 id={titleId} className="flex-1 truncate text-[13px] font-medium tracking-wide text-fg">
+        <div className="dlg-head">
+          <h2 id={titleId} className="dlg-title flex-1">
             Código para emparejar
           </h2>
-          <Tooltip content="Cerrar (Esc)">
-            <button
-              type="button"
-              className={iconButton}
-              aria-label={view.kind === 'paired' ? 'Cerrar' : 'Cancelar y cerrar'}
-              onClick={() => void cancel()}
-            >
-              <CloseIcon />
-            </button>
-          </Tooltip>
+          <IconButton
+            label={view.kind === 'paired' ? 'Cerrar' : 'Cancelar y cerrar'}
+            tip="Cerrar (Esc)"
+            onClick={() => void cancel()}
+          >
+            <CloseSmall />
+          </IconButton>
         </div>
-        <div className="flex min-h-[120px] flex-col gap-2.5 overflow-y-auto px-4 py-4">{body}</div>
-        <div className="flex items-center gap-2 border-t border-line px-4 py-2.5">{footer}</div>
+        <div className="flex min-h-[120px] flex-col gap-2.5 overflow-y-auto px-6 py-3">{body}</div>
+        <div className="dlg-foot">{footer}</div>
       </div>
     </div>,
     document.body

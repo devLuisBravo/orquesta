@@ -6,7 +6,7 @@ import type { MachineIconId, MachineInfo } from '@shared/types'
 import { errorMessage, getApi } from '@renderer/lib/api'
 import { MACHINE_ICON_LABELS } from '@renderer/lib/machineIcons'
 import { MACHINE_KIND_LABEL } from '@renderer/lib/machines'
-import { smallButton } from '../settings/ui'
+import { Button } from '../ui/Button'
 import { MachineIcon } from '../ui/MachineIcon'
 import { Tooltip } from '../ui/Tooltip'
 import { AnchoredLayer } from './AnchoredLayer'
@@ -17,13 +17,6 @@ const COLUMNS = 5
 /** «Restablecer» se puede usar: hay un icono elegido (en la máquina, o en este visor para una remota). */
 export function canResetMachineIcon(machine: Pick<MachineInfo, 'isLocal' | 'hostIcon' | 'remote'>): boolean {
   return machine.isLocal ? machine.hostIcon !== null : (machine.remote?.icon ?? null) !== null
-}
-
-/** Lo que dice el tooltip de «Restablecer»: a qué icono vuelve. */
-function resetHint(machine: Pick<MachineInfo, 'isLocal' | 'hostIcon'>): string {
-  return !machine.isLocal && machine.hostIcon !== null
-    ? 'Icono de esa máquina'
-    : 'Icono detectado'
 }
 
 /**
@@ -90,7 +83,7 @@ export function MachineIconPicker({
       className="w-[236px] p-3"
       onClose={onClose}
     >
-      <p className="mb-2 truncate text-[12px] font-medium text-fg">Icono de {machine.name}</p>
+      <p className="mb-2 truncate text-[13px] font-semibold text-fg">Icono de {machine.name}</p>
       <div role="group" aria-label="Iconos" className="grid grid-cols-5 gap-1" onKeyDown={move}>
         {MACHINE_ICONS.map((icon) => {
           const current = icon === machine.icon
@@ -105,10 +98,10 @@ export function MachineIconPicker({
                 disabled={busy}
                 onFocus={() => setFocused(icon)}
                 onClick={() => void save(icon)}
-                className={`flex size-10 items-center justify-center rounded-md border disabled:opacity-60 ${
+                className={`flex size-10 items-center justify-center rounded-control border disabled:opacity-60 ${
                   current
-                    ? 'border-accent/60 bg-accent/12 text-accent'
-                    : 'border-transparent text-muted hover:bg-hover hover:text-fg'
+                    ? 'border-accent bg-selected text-fg'
+                    : 'border-transparent text-muted hover:bg-fill hover:text-fg'
                 }`}
               >
                 <MachineIcon icon={icon} size={18} />
@@ -118,24 +111,15 @@ export function MachineIconPicker({
         })}
       </div>
       {error && (
-        <p role="alert" className="mt-2 text-[11px] text-danger select-text">
+        <p role="alert" className="mt-2 text-[12px] text-error select-text">
           {error}
         </p>
       )}
-      <div className="mt-3 flex items-center gap-2 border-t border-line pt-2.5 text-[11px]">
+      <div className="mt-3 flex items-center gap-2 border-t border-hairline pt-2.5 text-[12px]">
         <span className="min-w-0 flex-1 truncate text-dim">Detectado: {kind}</span>
-        <Tooltip content={resettable ? resetHint(machine) : null}>
-          <span className="flex">
-            <button
-              type="button"
-              className={`${smallButton} px-2 py-0.5`}
-              disabled={busy || !resettable}
-              onClick={() => void save(null)}
-            >
-              Restablecer
-            </button>
-          </span>
-        </Tooltip>
+        <Button size="sm" disabled={busy || !resettable} onClick={() => void save(null)}>
+          Restablecer
+        </Button>
       </div>
     </AnchoredLayer>
   )

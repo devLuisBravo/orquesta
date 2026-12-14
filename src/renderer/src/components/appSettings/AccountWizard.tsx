@@ -9,11 +9,14 @@ import { addableProviders, notInstalledText, providerInstallTask, providerName }
 import { findLoginUrl, LOGIN_OUTPUT_TAIL, loginTaskKey, setupStatusText } from '@renderer/lib/setup'
 import { machineKey } from '@renderer/lib/machines'
 import { terminalSource } from '@renderer/lib/terminalBus'
-import { CheckIcon, CloseIcon, LockIcon } from '../icons'
+import { CheckIcon, LockIcon } from '../icons'
 import { useDialogFocus } from '../dialogs/useDialogFocus'
+import '../dialogs/dialogs.css'
 import { TerminalView } from '../terminal/TerminalView'
 import { AccountChip } from '../accounts/AccountChip'
-import { buttonClass, iconButton, inputBase, Notice } from '../settings/ui'
+import { inputBase, Notice } from '../settings/ui'
+import { Button, IconButton } from '../ui/Button'
+import { CloseSmall } from '../ui/UiIcons'
 import { ProviderLogo } from '../ui/ProviderLogo'
 import { HelpTip, Tooltip } from '../ui/Tooltip'
 
@@ -51,16 +54,16 @@ function MissingProvider({ machineId, provider }: { machineId: string; provider:
         <span className="flex items-center gap-2.5">
           <span className="min-w-0 flex-1">{notInstalledText(provider)}</span>
           {installTask && (
-            <button type="button" className={buttonClass.ghost} disabled={busy || running} onClick={() => void run()}>
+            <Button size="sm" disabled={busy || running} onClick={() => void run()}>
               {running ? 'Instalando…' : 'Instalar'}
-            </button>
+            </Button>
           )}
         </span>
       </Notice>
       {error && <Notice tone="error">{error}</Notice>}
       {install && (
-        <div className="overflow-hidden rounded-md border border-line bg-bg">
-          <div className="flex items-center gap-1.5 border-b border-line px-2.5 py-1 text-[11px] text-muted">
+        <div className="overflow-hidden rounded-row border border-hairline bg-bg">
+          <div className="flex items-center gap-1.5 border-b border-hairline px-3 py-1.5 text-[12px] text-muted">
             <span>Instalar {providerName(provider)}</span>
             <span className="ml-auto text-dim">{setupStatusText(install)}</span>
           </div>
@@ -94,7 +97,7 @@ const LOGIN_SIZE = { cols: 100, rows: 14 }
 function Steps({ steps, current }: { steps: string[]; current: number }): React.JSX.Element {
   return (
     <ol
-      className="grid gap-1.5 border-b border-line px-4 pb-3"
+      className="grid gap-2 px-6 pt-2"
       style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}
     >
       {steps.map((label, i) => {
@@ -102,11 +105,11 @@ function Steps({ steps, current }: { steps: string[]; current: number }): React.
         return (
           <li key={label} className="flex flex-col gap-1.5" aria-current={state === 'current' ? 'step' : undefined}>
             <span
-              className={`h-[3px] rounded-full ${
-                state === 'current' ? 'bg-accent' : state === 'done' ? 'bg-accent/50' : 'bg-raised'
+              className={`h-[3px] rounded-pill ${
+                state === 'current' ? 'bg-fg' : state === 'done' ? 'bg-fg opacity-40' : 'bg-track'
               }`}
             />
-            <span className={`text-[10px] ${state === 'current' ? 'text-fg' : 'text-dim'}`}>{label}</span>
+            <span className={`text-[12px] ${state === 'current' ? 'font-semibold text-fg' : 'text-dim'}`}>{label}</span>
           </li>
         )
       })}
@@ -408,9 +411,9 @@ export function AccountWizard({
                   content={option.unavailable ?? (missing ? notInstalledText(option.id) : null)}
                 >
                   <label
-                    className={`flex min-w-[150px] items-center gap-2.5 rounded-md border px-3 py-2.5 ${
-                      checked ? 'border-accent/50 bg-accent/10' : 'border-line'
-                    } ${disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-hover'}`}
+                    className={`flex min-w-[150px] items-center gap-2.5 rounded-row border px-3 py-2.5 ${
+                      checked ? 'border-accent bg-selected' : 'border-hairline bg-fill-soft'
+                    } ${disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-fill'}`}
                   >
                     <input
                       type="radio"
@@ -423,9 +426,9 @@ export function AccountWizard({
                     <ProviderLogo provider={option.id} size={20} className="text-muted" />
                     <span className="text-[13px] text-fg">{option.name}</span>
                     {option.unavailable !== null ? (
-                      <span className="text-[11px] text-dim">no disponible</span>
+                      <span className="text-[12px] text-dim">no disponible</span>
                     ) : (
-                      missing && <span className="text-[11px] text-dim">no instalado</span>
+                      missing && <span className="text-[12px] text-dim">no instalado</span>
                     )}
                   </label>
                 </Tooltip>
@@ -433,7 +436,7 @@ export function AccountWizard({
             })}
           </div>
         ) : (
-          <div className="flex items-center gap-2.5 rounded-md border border-line px-3 py-2.5">
+          <div className="flex items-center gap-2.5 rounded-row bg-fill-soft px-3 py-2.5">
             <ProviderLogo provider={provider} size={22} className="text-muted" />
             <span className="text-[13px] text-fg">Cuenta de {shortName}</span>
             <HelpTip label={`Más información: cuenta de ${shortName}`}>
@@ -446,7 +449,7 @@ export function AccountWizard({
         {addable
           .filter((option) => option.unavailable !== null)
           .map((option) => (
-            <p key={option.id} className="text-[11px] text-dim" data-provider-unavailable={option.id}>
+            <p key={option.id} className="text-[12px] text-dim" data-provider-unavailable={option.id}>
               {option.unavailable}
             </p>
           ))}
@@ -465,7 +468,7 @@ export function AccountWizard({
               id={nameId}
               ref={nameRef}
               aria-required="true"
-              className={`${inputBase} min-w-0 flex-1 ${nameError ? 'border-danger/70' : ''}`}
+              className={`${inputBase} min-w-0 flex-1 ${nameError ? 'border-error' : ''}`}
               value={name}
               placeholder="p. ej. Personal o Trabajo"
               maxLength={60}
@@ -484,7 +487,7 @@ export function AccountWizard({
             <AccountChip name={displayName} provider={provider} />
           </span>
           {nameError && (
-            <span role="alert" className="text-[11px] text-danger">
+            <span role="alert" className="text-[12px] text-error">
               {nameError}
             </span>
           )}
@@ -493,15 +496,10 @@ export function AccountWizard({
     )
     footer = (
       <>
-        <span className="flex-1" />
-        <button type="button" className={buttonClass.ghost} onClick={onClose}>
-          Cancelar
-        </button>
-        <button type="button" className={buttonClass.primary} disabled={providerMissing || providerUnavailable !== null}
-          onClick={next}
-        >
+        <Button onClick={onClose}>Cancelar</Button>
+        <Button variant="primary" disabled={providerMissing || providerUnavailable !== null} onClick={next}>
           Siguiente
-        </button>
+        </Button>
       </>
     )
   } else if (step === 2) {
@@ -521,7 +519,7 @@ export function AccountWizard({
             Orquesta abre el inicio de sesión de <code>{PROVIDER_INFO[provider].cli}</code> en una terminal.
           </HelpTip>
         </p>
-        <dl className="grid grid-cols-[max-content_1fr] items-center gap-x-3.5 gap-y-1 rounded-md bg-raised px-3 py-2">
+        <dl className="grid grid-cols-[max-content_1fr] items-center gap-x-3.5 gap-y-1 rounded-row bg-fill-soft px-4 py-2.5">
           <dt className="text-dim">Cuenta</dt>
           <dd className="flex min-w-0 items-center gap-2">
             <AccountChip name={displayName} provider={provider} />
@@ -530,8 +528,8 @@ export function AccountWizard({
           <dt className="text-dim">Equipo</dt>
           <dd>{machineName}</dd>
         </dl>
-        <div className="overflow-hidden rounded-md border border-line bg-bg">
-          <div className="flex items-center gap-1.5 border-b border-line px-2.5 py-1 text-[11px] text-muted">
+        <div className="overflow-hidden rounded-row border border-hairline bg-bg">
+          <div className="flex items-center gap-1.5 border-b border-hairline px-3 py-1.5 text-[12px] text-muted">
             <span>Terminal · {machineName}</span>
             <span className="ml-auto text-dim">{shownPhase === 'checking' ? 'comprobando la sesión…' : terminalState}</span>
           </div>
@@ -555,37 +553,28 @@ export function AccountWizard({
           </div>
         </div>
         {deviceLogin && busy && shownPhase !== 'starting' && (
-          <div className="flex items-center gap-3 rounded-md border border-line px-3 py-2.5" data-device-login>
-            <span className="text-[11px] text-dim">Código</span>
-            <span className="min-w-0 truncate font-mono text-[15px] tracking-[0.18em] text-fg select-text">
+          <div className="flex items-center gap-3 rounded-row bg-code-bg px-4 py-3" data-device-login>
+            <span className="text-[12px] text-dim">Código</span>
+            <span className="min-w-0 truncate font-mono text-[18px] tracking-[0.18em] text-fg select-text">
               {device.code ?? '…'}
             </span>
             <span className="flex-1" />
-            <Tooltip content={device.url ?? 'Esperando la página…'}>
-              {/* En un span: deshabilitado, el botón no recibe el ratón y el tooltip no saldría. */}
-              <span className="inline-flex shrink-0">
-                <button type="button" className={buttonClass.primary} disabled={!device.url} onClick={openDevicePage}>
-                  Abrir página
-                </button>
-              </span>
-            </Tooltip>
+            <Button variant="primary" className="shrink-0" disabled={!device.url} onClick={openDevicePage}>
+              Abrir página
+            </Button>
           </div>
         )}
         {remote && !deviceLogin && busy && shownPhase !== 'starting' && (
-          <div className="flex flex-col gap-1.5 rounded-md border border-line px-3 py-2 text-[11px] leading-relaxed text-muted">
+          <div className="flex flex-col gap-1.5 rounded-row bg-fill-soft px-4 py-2.5 leading-relaxed text-muted">
             <span>
               El navegador se abre en este equipo, no en «{machineName}». Si al terminar te da un código, pégalo en la
               terminal de arriba y pulsa Enter.
             </span>
             {loginUrl ? (
               <span className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className={buttonClass.ghost}
-                  onClick={() => void getApi().shell.openExternal(loginUrl).catch(() => undefined)}
-                >
+                <Button size="sm" onClick={() => void getApi().shell.openExternal(loginUrl).catch(() => undefined)}>
                   Abrir en el navegador
-                </button>
+                </Button>
                 <Tooltip content={loginUrl}>
                   <span className="min-w-0 truncate text-dim select-text">{new URL(loginUrl).host}</span>
                 </Tooltip>
@@ -596,7 +585,7 @@ export function AccountWizard({
           </div>
         )}
         {shownPhase === 'ok' && account?.auth && (
-          <p className="flex items-center gap-1.5 text-status-done">
+          <p className="flex items-center gap-1.5 text-done">
             <CheckIcon className="size-3.5" />
             Sesión iniciada{account.auth.email ? ` como ${account.auth.email}` : ''}
             {planLabel(account.auth.plan) ? ` · plan ${planLabel(account.auth.plan)}` : ''}
@@ -628,7 +617,7 @@ export function AccountWizard({
             : 'Iniciar sesión'
     footer = (
       <>
-        <span className="flex-1 text-[11px] text-dim">
+        <span className="flex-1 text-[12px] text-dim">
           {busy && shownPhase !== 'starting'
             ? deviceLogin
               ? 'Esperando la aprobación…'
@@ -636,18 +625,13 @@ export function AccountWizard({
             : ''}
         </span>
         {adding && accountId === null && (
-          <button type="button" className={buttonClass.ghost} disabled={busy} onClick={() => setStep(1)}>
+          <Button variant="text" disabled={busy} onClick={() => setStep(1)}>
             Atrás
-          </button>
+          </Button>
         )}
-        <button
-          type="button"
-          className={buttonClass.primary}
-          disabled={busy}
-          onClick={() => (shownPhase === 'ok' ? setStep(3) : void startLogin())}
-        >
+        <Button variant="primary" disabled={busy} onClick={() => (shownPhase === 'ok' ? setStep(3) : void startLogin())}>
           {mainLabel}
-        </button>
+        </Button>
       </>
     )
   } else {
@@ -656,14 +640,14 @@ export function AccountWizard({
     body = (
       <>
         <div className="flex items-center gap-4">
-          <span className="relative flex size-[46px] items-center justify-center rounded-full bg-raised">
+          <span className="relative flex size-[46px] items-center justify-center rounded-pill bg-fill-soft">
             <ProviderLogo provider={provider} size={26} className="text-muted" />
-            <span className="absolute -right-1 -bottom-1 flex size-[18px] items-center justify-center rounded-full border-2 border-panel bg-status-done text-bg">
+            <span className="absolute -right-1 -bottom-1 flex size-[18px] items-center justify-center rounded-pill bg-done text-bg">
               <CheckIcon className="size-2.5" />
             </span>
           </span>
           <span className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className="flex items-center gap-1.5 text-[11px] text-dim">
+            <span className="flex items-center gap-1.5 text-[12px] text-dim">
               {adding ? 'Cuenta añadida' : 'Sesión iniciada de nuevo'}
               <HelpTip label="Más información: dónde usarla">
                 Elígela en «Nuevo agente con opciones…» o ponla por defecto en un repo o un space.
@@ -671,9 +655,9 @@ export function AccountWizard({
             </span>
             <span className="flex items-center gap-2 text-[13px]">
               <AccountChip name={displayName} provider={provider} />
-              <span className="text-[11px] text-dim">cuenta de {shortName}</span>
+              <span className="text-[12px] text-dim">cuenta de {shortName}</span>
             </span>
-            <span className="text-[11px] text-muted select-text" data-account-result>
+            <span className="text-[12px] text-muted select-text" data-account-result>
               {[
                 account?.auth?.email,
                 plan ? `plan ${plan}` : null,
@@ -700,17 +684,16 @@ export function AccountWizard({
     )
     footer = (
       <>
-        <span className="flex-1" />
-        <button type="button" className={buttonClass.primary} onClick={() => void finish()}>
+        <Button variant="primary" onClick={() => void finish()}>
           Listo
-        </button>
+        </Button>
       </>
     )
   }
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex items-start justify-center bg-black/30 pt-[9vh]"
+      className="dlg-scrim fixed inset-0 z-[60] flex items-start justify-center pt-[9vh]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
@@ -726,26 +709,24 @@ export function AccountWizard({
           onKeyDown(e)
           e.stopPropagation()
         }}
-        className="floating flex max-h-[84vh] w-[620px] max-w-[92vw] flex-col rounded-lg border border-line bg-panel outline-none"
+        className="ui-glass dlg flex max-h-[84vh] w-[620px] max-w-[92vw] flex-col outline-none"
       >
-        <div className="flex items-start gap-3 px-4 pt-3 pb-2.5">
+        <div className="dlg-head">
           <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="truncate text-[13px] font-medium tracking-wide text-fg">
+            <h2 id={titleId} className="dlg-title">
               {title}
             </h2>
-            <p className="text-[11px] text-dim">
+            <p className="dlg-sub">
               Paso {stepIndex + 1} de {steps.length} · {steps[stepIndex]}
             </p>
           </div>
-          <Tooltip content="Cerrar (Esc)">
-            <button type="button" className={iconButton} aria-label="Cerrar" onClick={onClose}>
-              <CloseIcon />
-            </button>
-          </Tooltip>
+          <IconButton label="Cerrar" tip="Cerrar (Esc)" onClick={onClose}>
+            <CloseSmall />
+          </IconButton>
         </div>
         <Steps steps={steps} current={stepIndex} />
-        <div className="flex min-h-[200px] flex-col gap-3.5 overflow-y-auto px-4 py-4">{body}</div>
-        <div className="flex items-center gap-2 border-t border-line px-4 py-2.5">{footer}</div>
+        <div className="flex min-h-[200px] flex-col gap-3.5 overflow-y-auto px-6 py-4">{body}</div>
+        <div className="dlg-foot">{footer}</div>
       </div>
     </div>,
     document.body

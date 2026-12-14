@@ -1,13 +1,14 @@
 // «Cuenta» en los ajustes de la máquina, de un space o de un repo: con qué cuenta nacen sus agentes nuevos. Es un
 // ajuste de Orquesta (en `orquesta.json`): no se escribe nada en el repo. Las cuentas son de esta máquina.
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { ConfigLevel } from '@shared/cascade'
 import { errorMessage } from '@renderer/lib/api'
 import { accountOptionLabel, hasSession, levelAccount, spaceExceptions } from '@renderer/lib/account'
 import { useStore } from '@renderer/state/store'
 import { Block, SectionFrame, SettingRow } from '../appSettings/parts'
-import { inputBase } from '../settings/ui'
+import { Button } from '../ui/Button'
+import { Select } from '../ui/Select'
 import { Tooltip } from '../ui/Tooltip'
 import { NEW_AGENTS_ONLY } from './SpaceMenu'
 
@@ -27,7 +28,6 @@ export function LevelAccountSection({ machineId, level }: { machineId: string; l
   const setRepoAccount = useStore((s) => s.setRepoAccount)
   const openAppSettings = useStore((s) => s.openAppSettings)
   const [error, setError] = useState<string | null>(null)
-  const id = useId()
 
   function pick(accountId: string | null): void {
     setError(null)
@@ -44,7 +44,7 @@ export function LevelAccountSection({ machineId, level }: { machineId: string; l
 
   let body: React.ReactNode
   if (!local) {
-    body = <p className="text-[11px] text-dim">Las cuentas de otra máquina se eligen en esa máquina.</p>
+    body = <p className="text-[12px] text-dim">Las cuentas de otra máquina se eligen en esa máquina.</p>
   } else if (!accounts) {
     body = <p className="text-dim">Cargando las cuentas…</p>
   } else {
@@ -52,40 +52,39 @@ export function LevelAccountSection({ machineId, level }: { machineId: string; l
     const exceptions = level.kind === 'space' ? spaceExceptions(accounts, level.spaceId, spaces, windows) : []
     const single = accounts.accounts.length < 2 && (state.current === null || level.kind === 'machine')
     body = single ? (
-      <p className="text-[11px] leading-snug text-dim">
+      <p className="text-[12px] leading-snug text-dim">
         Una sola cuenta: la usan todos.{' '}
-        <button type="button" className="text-accent hover:underline" onClick={() => openAppSettings('accounts')}>
+        <Button variant="link" onClick={() => openAppSettings('accounts')}>
           Añadir otra
-        </button>
+        </Button>
       </p>
     ) : (
       <>
-        <SettingRow title={<label htmlFor={id}>Para nuevos agentes</label>} tip={ACCOUNT_TIP[level.kind]} tipLabel="Más información: Cuenta">
-          <select
-            id={id}
-            aria-label="Cuenta para nuevos agentes"
-            className={`${inputBase} w-80 max-w-full`}
+        <SettingRow title="Para nuevos agentes" tip={ACCOUNT_TIP[level.kind]} tipLabel="Más información: Cuenta">
+          <Select
+            label="Cuenta para nuevos agentes"
+            showLabel={false}
+            className="max-w-full"
             value={state.current ?? ''}
-            onChange={(e) => pick(e.target.value || null)}
-          >
-            {state.inheritLabel !== null && <option value="">{state.inheritLabel}</option>}
-            {state.inheritLabel === null && state.current === null && <option value="">Ninguna</option>}
-            {accounts.accounts.map((account) => (
-              <option
-                key={account.id}
-                value={account.id}
+            onChange={(value) => pick(value || null)}
+            options={[
+              ...(state.inheritLabel !== null
+                ? [{ value: '', label: state.inheritLabel }]
+                : state.current === null
+                  ? [{ value: '', label: 'Ninguna' }]
+                  : []),
+              ...accounts.accounts.map((account) => ({
+                value: account.id,
+                label: `${accountOptionLabel(account)}${hasSession(account) ? '' : ' — sin sesión'}`,
                 // Como antes en el ⋯ del space y en la global: sin sesión no se elige (en el repo, sí).
-                disabled={level.kind !== 'repo' && !hasSession(account) && account.id !== state.current}
-              >
-                {accountOptionLabel(account)}
-                {hasSession(account) ? '' : ' — sin sesión'}
-              </option>
-            ))}
-          </select>
+                disabled: level.kind !== 'repo' && !hasSession(account) && account.id !== state.current
+              }))
+            ]}
+          />
         </SettingRow>
         {exceptions.length > 0 && (
           <Tooltip content="Se cambia en los ajustes de cada repo">
-            <p className="self-start text-[11px] leading-snug text-dim">Con cuenta propia: {exceptions.join(', ')}.</p>
+            <p className="self-start text-[12px] leading-snug text-dim">Con cuenta propia: {exceptions.join(', ')}.</p>
           </Tooltip>
         )}
       </>
@@ -97,7 +96,7 @@ export function LevelAccountSection({ machineId, level }: { machineId: string; l
       <Block title="Cuenta de IA">
         {body}
         {error && (
-          <p role="alert" className="text-[11px] text-danger">
+          <p role="alert" className="text-[12px] text-error">
             {error}
           </p>
         )}

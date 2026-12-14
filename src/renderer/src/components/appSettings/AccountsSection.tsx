@@ -22,7 +22,8 @@ import { limitLoad, limitTooltip, limitView, noLimitsTooltip, type LimitLoad } f
 import { machineTone } from '@renderer/lib/machineIcons'
 import { LockIcon, PencilIcon, PlusIcon, TrashIcon } from '../icons'
 import { AccountChip } from '../accounts/AccountChip'
-import { buttonClass, iconButton, inputBase, Notice, smallButton } from '../settings/ui'
+import { iconButton, inputBase, Notice } from '../settings/ui'
+import { Button } from '../ui/Button'
 import { TerminalView } from '../terminal/TerminalView'
 import { MachineIcon } from '../ui/MachineIcon'
 import { providerCliFound } from '@renderer/lib/providers'
@@ -31,19 +32,19 @@ import { HelpTip, Tooltip } from '../ui/Tooltip'
 import { Block, SectionFrame } from './parts'
 import { AccountWizard, accountsOn, setupTasksOn, type WizardTarget } from './AccountWizard'
 
-const BAR_COLOR: Record<LimitLoad, string> = { ok: 'bg-accent/60', warm: 'bg-warn', hot: 'bg-danger' }
-const TEXT_COLOR: Record<LimitLoad, string> = { ok: 'text-muted', warm: 'text-warn', hot: 'text-danger' }
+const BAR_COLOR: Record<LimitLoad, string> = { ok: 'bg-muted', warm: 'bg-needs', hot: 'bg-error' }
+const TEXT_COLOR: Record<LimitLoad, string> = { ok: 'text-muted', warm: 'text-needs', hot: 'text-error' }
 const SESSION_DOT: Record<SessionTone, string> = {
-  on: 'bg-status-done/85',
+  on: 'bg-done',
   off: 'shadow-[inset_0_0_0_1px_var(--color-muted)]',
-  pending: 'bg-status-working/85',
-  unknown: 'shadow-[inset_0_0_0_1px_var(--color-warn)]'
+  pending: 'bg-muted',
+  unknown: 'shadow-[inset_0_0_0_1px_var(--color-needs)]'
 }
 const SESSION_TEXT: Record<SessionTone, string> = {
-  on: 'text-status-done',
-  off: 'text-warn',
-  pending: 'text-status-working',
-  unknown: 'text-warn'
+  on: 'text-done',
+  off: 'text-needs',
+  pending: 'text-muted',
+  unknown: 'text-needs'
 }
 
 /** Columnas de la lista: logo, cuenta, límites y acciones. */
@@ -74,12 +75,12 @@ function LimitLine({
       <div
         role="img"
         aria-label={title}
-        className={`grid grid-cols-[18px_minmax(32px,1fr)_36px_max-content] items-center gap-2 text-[11px] ${view.stale ? 'opacity-50' : ''}`}
+        className={`grid grid-cols-[18px_minmax(32px,1fr)_36px_max-content] items-center gap-2 text-[12px] ${view.stale ? 'opacity-50' : ''}`}
       >
         <span className="text-dim">{label}</span>
-        <span className="h-[5px] overflow-hidden rounded-full bg-hover">
+        <span className="h-[5px] overflow-hidden rounded-pill bg-track">
           {view.percent !== null && (
-            <span className={`block h-full rounded-full ${BAR_COLOR[load]}`} style={{ width: `${view.percent}%` }} />
+            <span className={`block h-full rounded-pill ${BAR_COLOR[load]}`} style={{ width: `${view.percent}%` }} />
           )}
         </span>
         <span className={`text-right tabular-nums ${TEXT_COLOR[load]}`}>
@@ -164,7 +165,7 @@ function NameEditor({
         autoFocus
         onFocus={(e) => e.currentTarget.select()}
         aria-label={`Nuevo nombre de la cuenta «${account.name}»`}
-        className={`${inputBase} w-full max-w-[220px] px-2 py-1 text-[12px] ${error ? 'border-danger/70' : ''}`}
+        className={`${inputBase} w-full max-w-[220px] ${error ? 'border-error' : ''}`}
         value={value}
         disabled={saving}
         maxLength={60}
@@ -194,7 +195,7 @@ function NameEditor({
         }}
       />
       {error && (
-        <span role="alert" className="text-[11px] text-danger">
+        <span role="alert" className="text-[12px] text-error">
           {error}
         </span>
       )}
@@ -228,7 +229,7 @@ function RowAction({
           if (!disabled) onClick()
         }}
         className={`${iconButton} ${
-          disabled ? 'cursor-not-allowed opacity-35 hover:bg-transparent hover:text-dim' : danger ? 'hover:text-danger' : ''
+          disabled ? 'cursor-not-allowed opacity-35 hover:bg-transparent hover:text-dim' : danger ? 'hover:text-error' : ''
         }`}
       >
         {children}
@@ -310,8 +311,8 @@ function AccountRow({
   return (
     <li ref={rowRef} data-account-row={account.id} aria-label={account.name}>
       <div
-        className={`${ROW_GRID} items-start px-2 py-3 ${
-          highlighted ? 'bg-accent/7 shadow-[inset_2px_0_0_var(--color-accent)]' : 'hover:bg-hover/45'
+        className={`${ROW_GRID} items-start rounded-row px-3 py-3 ${
+          highlighted ? 'bg-selected' : ''
         }`}
       >
         <ProviderLogo provider={account.provider} size={20} className="mt-px text-muted" label={providerInfo.name} />
@@ -326,27 +327,22 @@ function AccountRow({
             onDone={() => setEditing(false)}
           />
           <Tooltip content={account.auth?.loggedIn ? accountTooltip(account.auth) : null}>
-            <span className="truncate text-[11px] text-muted">{accountSubtitle(account)}</span>
+            <span className="truncate text-[12px] text-muted">{accountSubtitle(account)}</span>
           </Tooltip>
-          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px]">
-            <span aria-hidden className={`inline-block size-1.5 shrink-0 rounded-full ${SESSION_DOT[session.tone]}`} />
+          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px]">
+            <span aria-hidden className={`inline-block size-1.5 shrink-0 rounded-pill ${SESSION_DOT[session.tone]}`} />
             <Tooltip content={session.tone === 'off' ? 'No lanza agentes nuevos' : null}>
               <span className={`whitespace-nowrap ${SESSION_TEXT[session.tone]}`}>{session.text}</span>
             </Tooltip>
             {loggingIn ? (
-              <button type="button" className={`${smallButton} px-1.5 py-0`} onClick={() => onLogin(account.id)}>
+              <Button size="sm" onClick={() => onLogin(account.id)}>
                 Ver terminal
-              </button>
+              </Button>
             ) : (
               (session.tone === 'off' || session.tone === 'unknown') && (
-                <button
-                  type="button"
-                  className={`${smallButton} border-accent/40 px-1.5 py-0 text-accent`}
-                  disabled={cliFound === false}
-                  onClick={() => onLogin(account.id)}
-                >
+                <Button size="sm" disabled={cliFound === false} onClick={() => onLogin(account.id)}>
                   Iniciar sesión
-                </button>
+                </Button>
               )
             )}
           </span>
@@ -374,7 +370,7 @@ function AccountRow({
             </>
           ) : (
             <Tooltip content={noData}>
-              <span className="self-start text-[11px] text-dim">
+              <span className="self-start text-[12px] text-dim">
                 {account.auth === null ? 'Comprobando…' : 'Sin datos hasta que inicies sesión.'}
               </span>
             </Tooltip>
@@ -412,18 +408,18 @@ function AccountRow({
       {confirming && (
         <div
           role="alert"
-          className="flex flex-wrap items-center gap-2.5 bg-danger/7 py-2.5 pr-3 pl-[46px] leading-relaxed text-muted"
+          className="mb-1 flex flex-wrap items-center gap-2.5 rounded-row bg-error-soft py-2.5 pr-3 pl-[50px] leading-relaxed text-muted"
         >
           <span className="min-w-0 flex-1">
             ¿Quitar «<span className="text-fg">{account.name}</span>»? Se cierra su sesión y se borra su carpeta de
             configuración.
           </span>
-          <button type="button" className={buttonClass.danger} disabled={busy} onClick={() => void remove()}>
+          <Button danger disabled={busy} onClick={() => void remove()}>
             {busy ? 'Quitando…' : 'Quitar'}
-          </button>
-          <button type="button" className={buttonClass.ghost} disabled={busy} onClick={() => setConfirming(false)}>
+          </Button>
+          <Button disabled={busy} onClick={() => setConfirming(false)}>
             Cancelar
-          </button>
+          </Button>
         </div>
       )}
     </li>
@@ -456,8 +452,8 @@ function GlobalAccountCard({
           return (
             <Tooltip key={account.id} content={hasSession(account) ? null : NO_SESSION_PICK}>
               <label
-                className={`flex items-center gap-2.5 self-start rounded-md px-2 py-1.5 ${
-                  off ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-hover'
+                className={`flex items-center gap-2.5 self-start rounded-row px-2 py-1.5 ${
+                  off ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-fill'
                 }`}
               >
                 <input
@@ -476,8 +472,8 @@ function GlobalAccountCard({
                 />
                 <span className="flex min-w-0 items-center gap-2">
                   <AccountChip name={account.name} provider={account.provider} />
-                  {plan && <span className="text-[11px] text-dim">plan {plan}</span>}
-                  {!hasSession(account) && <span className="text-[11px] text-dim">sin sesión</span>}
+                  {plan && <span className="text-[12px] text-dim">plan {plan}</span>}
+                  {!hasSession(account) && <span className="text-[12px] text-dim">sin sesión</span>}
                 </span>
               </label>
             </Tooltip>
@@ -502,7 +498,7 @@ function MachinePicker({
     <div
       role="radiogroup"
       aria-label="Máquina de las cuentas"
-      className="flex flex-wrap gap-0.5 self-start rounded-md border border-line bg-bg p-0.5"
+      className="flex flex-wrap gap-0.5 self-start rounded-pill bg-track p-[3px]"
     >
       {machines.map((m) => {
         const checked = m.machineId === selectedId
@@ -516,8 +512,8 @@ function MachinePicker({
                 aria-checked={checked}
                 disabled={offline}
                 onClick={() => onSelect(m.machineId)}
-                className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-50 ${
-                  checked ? 'bg-accent/15 text-accent' : 'text-muted hover:bg-hover hover:text-fg'
+                className={`flex h-[26px] items-center gap-1.5 rounded-pill px-3 text-[12px] disabled:cursor-not-allowed disabled:opacity-50 ${
+                  checked ? 'bg-track-on font-semibold text-fg' : 'text-muted hover:bg-fill-soft hover:text-fg'
                 }`}
               >
                 <MachineIcon icon={m.icon} tone={machineTone(m)} size={12} />
@@ -561,14 +557,14 @@ function RemoteInstallCard({ machineId, machineName }: { machineId: string; mach
     >
       <div className="flex flex-col gap-2.5">
         <span className="flex items-center gap-2.5">
-          <button type="button" className={buttonClass.primary} disabled={busy || running} onClick={() => void run()}>
+          <Button variant="primary" disabled={busy || running} onClick={() => void run()}>
             {running ? 'Instalando…' : `Instalar Claude Code en «${machineName}»`}
-          </button>
-          {install && <span className="text-[11px] text-dim">{setupStatusText(install)}</span>}
+          </Button>
+          {install && <span className="text-[12px] text-dim">{setupStatusText(install)}</span>}
         </span>
         {error && <Notice tone="error">{error}</Notice>}
         {install && (
-          <div className="h-40 overflow-hidden rounded-md border border-line bg-bg">
+          <div className="h-40 overflow-hidden rounded-row border border-hairline bg-bg">
             <TerminalView kind="proc" id={machineKey(machineId, install.id)} visible alive={running} inline />
           </div>
         )}
@@ -607,15 +603,10 @@ export function AccountsSection(): React.JSX.Element {
       title="Cuentas de IA"
       subtitle="Cada agente usa una, fija desde que se crea."
       actions={
-        <button
-          type="button"
-          className={`${buttonClass.primary} flex items-center gap-1.5`}
-          disabled={state === null}
-          onClick={() => setWizard({ kind: 'add' })}
-        >
-          <PlusIcon className="size-3" />
+        <Button variant="primary" disabled={state === null} onClick={() => setWizard({ kind: 'add' })}>
+          <PlusIcon className="size-3.5" />
           Añadir cuenta
-        </button>
+        </Button>
       }
     >
       {machines.length > 1 && (
@@ -642,8 +633,8 @@ export function AccountsSection(): React.JSX.Element {
             title="Tus cuentas"
             tip="Los límites de 5 h y 7 días son de cada cuenta."
           >
-            <div className="-mx-2 -my-2">
-              <ul aria-label="Tus cuentas" className="divide-y divide-line">
+            <div className="-mx-3 -my-2">
+              <ul aria-label="Tus cuentas" className="flex flex-col">
                 {state.accounts.map((account) => (
                   <AccountRow
                     key={account.id}

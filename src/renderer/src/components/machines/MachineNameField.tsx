@@ -30,7 +30,7 @@ export function MachineNameInput({
   return (
     <span className="flex min-w-0 flex-col gap-0.5">
       <input
-        className={`${inputBase} w-full py-0.5 text-[13px] ${empty ? 'border-danger' : ''} ${className}`}
+        className={`${inputBase} w-full py-0.5 text-[13px] ${empty ? 'border-error' : ''} ${className}`}
         aria-label={`Nuevo nombre de ${name}`}
         aria-invalid={empty}
         autoFocus
@@ -54,7 +54,7 @@ export function MachineNameInput({
         }}
       />
       {empty && (
-        <span role="alert" className="text-[11px] text-danger">
+        <span role="alert" className="text-[12px] text-error">
           {MACHINE_NAME_EMPTY_MESSAGE}
         </span>
       )}

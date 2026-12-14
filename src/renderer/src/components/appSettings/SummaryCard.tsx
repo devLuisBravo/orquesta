@@ -15,7 +15,7 @@ const GITHUB_HELP =
   'Usa GitHub CLI (gh). Orquesta no guarda tus credenciales.'
 
 const WORD_CLASS: Record<SessionTone, string> = {
-  on: 'text-status-done',
+  on: 'text-done',
   off: 'text-needs',
   pending: 'text-muted',
   unknown: 'text-needs'

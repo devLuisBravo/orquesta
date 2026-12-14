@@ -1,8 +1,8 @@
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { useStore } from '@renderer/state/store'
 import { errorMessage } from '@renderer/lib/api'
 import { accountOptionLabel, hasSession, inheritRepoLabel, repoAccountId, repoSpace } from '@renderer/lib/account'
-import { inputClass } from '../settings/ui'
+import { Select } from '../ui/Select'
 import { HelpTip } from '../ui/Tooltip'
 import { NEW_AGENTS_ONLY } from './SpaceMenu'
 
@@ -18,7 +18,6 @@ export function RepoAccountPicker({ projectPath }: { projectPath: string }): Rea
   const windows = useStore((s) => s.isWindows())
   const setRepoAccount = useStore((s) => s.setRepoAccount)
   const [error, setError] = useState<string | null>(null)
-  const id = useId()
 
   if (!accounts) return null
   const current = repoAccountId(accounts, projectPath, windows)
@@ -26,34 +25,32 @@ export function RepoAccountPicker({ projectPath }: { projectPath: string }): Rea
   const space = repoSpace(spaces, projectPath, windows)
 
   return (
-    <div className="mx-2 mt-3 flex flex-col gap-1.5 border-b border-line px-2 pb-3">
+    <div className="mx-2 mt-3 flex flex-col gap-1.5 border-b border-hairline px-2 pb-3">
       <span className="flex items-center gap-1.5">
-        <label htmlFor={id} className="text-[12px] text-muted">
-          Cuenta para nuevos agentes
-        </label>
+        <span className="text-[12px] text-muted">Cuenta para nuevos agentes</span>
         <HelpTip label="Más información: Cuenta para nuevos agentes" side="left">
           {`Cuenta de los agentes nuevos de este repo.\n${NEW_AGENTS_ONLY}`}
         </HelpTip>
       </span>
-      <select
-        id={id}
-        className={`${inputClass} py-1`}
+      <Select
+        label="Cuenta para nuevos agentes"
+        showLabel={false}
+        className="w-full max-w-none"
         value={current ?? ''}
-        onChange={(e) => {
+        onChange={(value) => {
           setError(null)
-          setRepoAccount(projectPath, e.target.value || null).catch((err: unknown) => setError(errorMessage(err)))
+          setRepoAccount(projectPath, value || null).catch((err: unknown) => setError(errorMessage(err)))
         }}
-      >
-        <option value="">{inheritRepoLabel(accounts, space)}</option>
-        {accounts.accounts.map((account) => (
-          <option key={account.id} value={account.id}>
-            {accountOptionLabel(account)}
-            {hasSession(account) ? '' : ' — sin sesión'}
-          </option>
-        ))}
-      </select>
+        options={[
+          { value: '', label: inheritRepoLabel(accounts, space) },
+          ...accounts.accounts.map((account) => ({
+            value: account.id,
+            label: `${accountOptionLabel(account)}${hasSession(account) ? '' : ' — sin sesión'}`
+          }))
+        ]}
+      />
       {error && (
-        <p role="alert" className="text-[12px] text-danger">
+        <p role="alert" className="text-[12px] text-error">
           {error}
         </p>
       )}

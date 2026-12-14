@@ -1,7 +1,7 @@
 import { getApi } from '@renderer/lib/api'
 import { TAILSCALE_DOWNLOAD_URL, tailscaleLine } from '@renderer/lib/thisMachine'
 import { CheckIcon } from '../icons'
-import { smallButton } from '../settings/ui'
+import { Button } from '../ui/Button'
 import { HelpTip } from '../ui/Tooltip'
 import type { TailscaleState } from './useTailscale'
 
@@ -25,52 +25,43 @@ export function TailscaleStatusLine({
         {line.tone === 'ok' ? (
           <span
             aria-hidden="true"
-            className="flex size-4 shrink-0 items-center justify-center rounded-full bg-status-done/20 text-status-done"
+            className="flex size-4 shrink-0 items-center justify-center rounded-pill bg-done-soft text-done"
           >
             <CheckIcon className="size-3" />
           </span>
         ) : (
           <span
             aria-hidden="true"
-            className={`inline-block size-2 shrink-0 rounded-full ${line.tone === 'warn' ? 'bg-warn' : 'bg-dim'}`}
+            className={`inline-block size-2 shrink-0 rounded-pill ${line.tone === 'warn' ? 'bg-needs' : 'bg-dim'}`}
           />
         )}
         <span
           role="status"
-          className={`min-w-0 break-words select-text ${line.tone === 'warn' ? 'text-warn' : line.tone === 'ok' ? 'text-fg' : 'text-dim'}`}
+          className={`min-w-0 break-words select-text ${line.tone === 'warn' ? 'text-needs' : line.tone === 'ok' ? 'text-fg' : 'text-dim'}`}
         >
           {line.text}
         </span>
         {tip && <HelpTip label="Más información: Tailscale">{tip}</HelpTip>}
         {line.action === 'download' && (
-          <button
-            type="button"
-            className="text-accent hover:underline"
-            onClick={() => void getApi().shell.openExternal(TAILSCALE_DOWNLOAD_URL)}
-          >
+          <Button variant="link" onClick={() => void getApi().shell.openExternal(TAILSCALE_DOWNLOAD_URL)}>
             Descargar Tailscale ↗
-          </button>
+          </Button>
         )}
         {line.action === 'login' && (
-          <button
-            type="button"
-            className={smallButton}
-            disabled={tailscale.loggingIn}
-            onClick={() => void tailscale.login()}
-          >
+          <Button size="sm" disabled={tailscale.loggingIn} onClick={() => void tailscale.login()}>
             {tailscale.loggingIn ? 'Iniciando…' : 'Iniciar sesión'}
-          </button>
+          </Button>
         )}
         {line.action === 'retry' && (
-          <button type="button" className={smallButton} onClick={() => void tailscale.refresh()}>
+          <Button size="sm" onClick={() => void tailscale.refresh()}>
             Comprobar de nuevo
-          </button>
+          </Button>
         )}
       </div>
       {note && (
         <span
           role={note.tone === 'error' ? 'alert' : undefined}
-          className={`text-[11px] select-text ${note.tone === 'error' ? 'text-danger' : 'text-dim'}`}
+          className={`text-[12px] select-text ${note.tone === 'error' ? 'text-error' : 'text-dim'}`}
         >
           {note.text}
         </span>

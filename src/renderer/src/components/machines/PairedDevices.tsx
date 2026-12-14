@@ -15,7 +15,9 @@ import {
 import { deviceDetailText, sortDevices } from '@renderer/lib/thisMachine'
 import { useStore } from '@renderer/state/store'
 import { GlobeIcon, MonitorIcon } from '../icons'
-import { buttonClass, Notice } from '../settings/ui'
+import { Notice } from '../settings/ui'
+import { Button } from '../ui/Button'
+import { Chip } from '../ui/Chip'
 import { MachineIcon } from '../ui/MachineIcon'
 import { Tooltip } from '../ui/Tooltip'
 
@@ -134,46 +136,44 @@ function DeviceRow({
   }
 
   return (
-    <li className="border-b border-line last:border-b-0">
+    <li className="border-b border-hairline last:border-b-0">
       <div className="grid grid-cols-[16px_minmax(0,1fr)_auto_auto] items-center gap-x-3 py-1.5">
         <Icon className="size-3.5 text-muted" />
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="shrink-0 text-fg">{device.name}</span>
           {self && (
-            <span className="shrink-0 rounded-full border border-line bg-raised px-1.5 py-px text-[10.5px] text-muted">
-              este equipo
-            </span>
+            <Chip className="shrink-0">este equipo</Chip>
           )}
-          <span className="min-w-0 truncate text-[11px] text-dim select-text">{deviceDetailText(device, now)}</span>
+          <span className="min-w-0 truncate text-[12px] text-dim select-text">{deviceDetailText(device, now)}</span>
         </span>
         <Tooltip content={SCOPE_FULL_HELP}>
-          <span tabIndex={0} className="rounded-md border border-line px-1.5 py-px text-[10.5px] text-muted">
+          <span tabIndex={0} className="rounded-pill bg-chip px-2 py-px text-[12px] text-muted">
             Todo
           </span>
         </Tooltip>
         <Tooltip content={self ? revokeSelfTitle(machine.name) : REVOKE_TITLE}>
           <span className="flex">
-            <button
-              type="button"
-              className={`${buttonClass.danger} px-2.5 py-1`}
+            <Button
+              size="sm"
+              danger
               aria-label={`Revocar ${device.name}`}
               disabled={confirming || revoking || self || down}
               onClick={() => setConfirming(true)}
             >
               Revocar
-            </button>
+            </Button>
           </span>
         </Tooltip>
       </div>
       {confirming && (
-        <div role="alert" className="mb-2 flex flex-wrap items-center gap-2.5 rounded-md bg-danger/7 px-3 py-2">
+        <div role="alert" className="mb-2 flex flex-wrap items-center gap-2.5 rounded-row bg-error-soft px-3 py-2">
           <span className="flex-1 text-fg">{revokeConfirmText(device.name, machine)}</span>
-          <button type="button" className={buttonClass.danger} disabled={revoking} onClick={() => void revoke()}>
+          <Button danger disabled={revoking} onClick={() => void revoke()}>
             {revoking ? 'Revocando…' : 'Revocar'}
-          </button>
-          <button type="button" className={buttonClass.ghost} disabled={revoking} onClick={() => setConfirming(false)}>
+          </Button>
+          <Button disabled={revoking} onClick={() => setConfirming(false)}>
             Cancelar
-          </button>
+          </Button>
         </div>
       )}
     </li>
@@ -193,7 +193,7 @@ function MachinePicker({
   onSelect(machineId: string): void
 }): React.JSX.Element {
   return (
-    <div role="radiogroup" aria-label="Máquina" className="flex flex-wrap gap-0.5 self-start rounded-md border border-line bg-bg p-0.5">
+    <div role="radiogroup" aria-label="Máquina" className="flex flex-wrap gap-0.5 self-start rounded-pill bg-track p-[3px]">
       {machines.map((m) => {
         const checked = m.machineId === selectedId
         const count = counts[m.machineId]?.length
@@ -204,8 +204,8 @@ function MachinePicker({
             role="radio"
             aria-checked={checked}
             onClick={() => onSelect(m.machineId)}
-            className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] ${
-              checked ? 'bg-accent/15 text-accent' : 'text-muted hover:bg-hover hover:text-fg'
+            className={`flex h-[26px] items-center gap-1.5 rounded-pill px-3 text-[12px] ${
+              checked ? 'bg-track-on font-semibold text-fg' : 'text-muted hover:bg-fill-soft hover:text-fg'
             } ${isMachineDown(m) ? 'opacity-60' : ''}`}
           >
             <MachineIcon icon={m.icon} tone={machineTone(m)} size={12} />
@@ -258,7 +258,7 @@ export function PairedDevices(): React.JSX.Element {
       )}
       {machine && down && <Notice tone="warn">{devicesOfflineText(machine.name)}</Notice>}
       {error && (
-        <span role="alert" className="text-[11px] text-danger select-text">
+        <span role="alert" className="text-[12px] text-error select-text">
           {error}
         </span>
       )}

@@ -24,9 +24,12 @@ import { machineTone } from '@renderer/lib/machineIcons'
 import { TAILSCALE_DOWNLOAD_URL, TAILSCALE_REQUIRED, tailscaleReady } from '@renderer/lib/thisMachine'
 import { setHiddenSpaces } from '@renderer/state/remoteMachines'
 import { useStore } from '@renderer/state/store'
-import { CheckIcon, CloseIcon, FolderIcon, MonitorIcon } from '../icons'
+import { CheckIcon, FolderIcon, MonitorIcon } from '../icons'
 import { useDialogFocus } from '../dialogs/useDialogFocus'
-import { buttonClass, iconButton, inputBase } from '../settings/ui'
+import '../dialogs/dialogs.css'
+import { inputBase } from '../settings/ui'
+import { Button, IconButton } from '../ui/Button'
+import { CloseSmall } from '../ui/UiIcons'
 import { MachineIcon } from '../ui/MachineIcon'
 import { HelpTip, Tooltip } from '../ui/Tooltip'
 import { TailscaleRequired } from '../thisMachine/TailscaleRequired'
@@ -58,11 +61,11 @@ function usePeers(enabled: boolean): { peers: MachinePeer[] | null; error: strin
 
 function StepBar({ step }: { step: WizardStep }): React.JSX.Element {
   return (
-    <ol aria-label="Pasos" className="grid grid-cols-3 gap-2 px-4 pt-3">
+    <ol aria-label="Pasos" className="grid grid-cols-3 gap-2 px-6 pt-2">
       {STEPS.map((n) => (
         <li key={n} aria-current={n === step ? 'step' : undefined} className="flex flex-col gap-1">
-          <span className={`h-[3px] rounded-full ${n < step ? 'bg-accent/50' : n === step ? 'bg-accent' : 'bg-line'}`} />
-          <span className={`text-[10px] ${n === step ? 'text-fg' : 'text-dim'}`}>{WIZARD_STEP_NAMES[n]}</span>
+          <span className={`h-[3px] rounded-pill ${n <= step ? 'bg-fg' : 'bg-track'} ${n < step ? 'opacity-40' : ''}`} />
+          <span className={`text-[12px] ${n === step ? 'font-semibold text-fg' : 'text-dim'}`}>{WIZARD_STEP_NAMES[n]}</span>
         </li>
       ))}
     </ol>
@@ -107,22 +110,22 @@ function ChooseStep({
           Orquesta abierto, «Permitir conexiones» activado y en tu red de Tailscale.{'\n'}Código: Ajustes → Máquinas →
           Este equipo → «Mostrar código».
         </HelpTip>
-        <button
-          type="button"
-          className="ml-auto text-[12px] text-accent hover:underline"
+        <Button
+          variant="link"
+          className="ml-auto text-[12px]"
           onClick={() => void getApi().shell.openExternal(TAILSCALE_DOWNLOAD_URL)}
         >
           ↗ Instalar Tailscale
-        </button>
+        </Button>
       </p>
       <div className="flex flex-col gap-1.5">
         <span className="text-muted">En tu red de Tailscale:</span>
         {peersError ? (
-          <span className="text-[11px] text-danger select-text">{peersError}</span>
+          <span className="text-[12px] text-error select-text">{peersError}</span>
         ) : peers === null ? (
-          <span className="text-[11px] text-dim">Buscando equipos…</span>
+          <span className="text-[12px] text-dim">Buscando equipos…</span>
         ) : peers.length === 0 ? (
-          <span className="text-[11px] text-dim">No hay otros equipos en línea en tu red de Tailscale.</span>
+          <span className="text-[12px] text-dim">No hay otros equipos en línea en tu red de Tailscale.</span>
         ) : (
           <ul aria-label="Equipos de tu red de Tailscale" className="flex flex-wrap gap-1.5">
             {peers.map((peer) => {
@@ -137,13 +140,13 @@ function ChooseStep({
                         aria-pressed={selected}
                         disabled={taken}
                         onClick={() => onAddress(peer.address)}
-                        className={`flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] disabled:cursor-default disabled:opacity-50 ${
+                        className={`flex h-7 items-center gap-1.5 rounded-pill px-3 text-[13px] disabled:cursor-default disabled:opacity-50 ${
                           selected
-                            ? 'border-accent bg-accent/15 text-accent'
-                            : 'border-line text-muted hover:bg-hover hover:text-fg'
+                            ? 'bg-selected text-fg shadow-[inset_0_0_0_1px_var(--color-accent)]'
+                            : 'bg-chip text-muted hover:bg-chip-hover hover:text-fg'
                         }`}
                       >
-                        <MonitorIcon className="size-3" />
+                        <MonitorIcon className="size-3.5" />
                         {peer.hostName || peer.dnsName}
                         {taken && <span className="text-dim">· ya conectada</span>}
                       </button>
@@ -159,7 +162,7 @@ function ChooseStep({
         <span className="text-muted">Dirección</span>
         <input
           id={fieldId}
-          className={`${inputBase} w-full font-mono text-[12px] ${error ? 'border-danger' : ''}`}
+          className={`${inputBase} w-full font-mono ${error ? 'border-error' : ''}`}
           placeholder="nombre.tail1234.ts.net o 100.x.y.z"
           autoFocus
           spellCheck={false}
@@ -172,7 +175,7 @@ function ChooseStep({
           }}
         />
         {error && (
-          <span id={errorId} role="alert" className="text-[11px] text-danger">
+          <span id={errorId} role="alert" className="text-[12px] text-error">
             {error}
           </span>
         )}
@@ -217,7 +220,7 @@ function CodeStep({
         <input
           id={fieldId}
           className={`${inputBase} w-[200px] text-center font-mono text-[22px] tracking-[.35em] uppercase ${
-            error ? 'border-danger' : ''
+            error ? 'border-error' : ''
           }`}
           placeholder="······"
           autoFocus
@@ -234,13 +237,13 @@ function CodeStep({
           }}
         />
         {busy && (
-          <span role="status" className="flex items-center gap-2 text-[11px] text-muted">
-            <span aria-hidden="true" className="inline-block size-2 rounded-full bg-status-working" />
+          <span role="status" className="flex items-center gap-2 text-[12px] text-muted">
+            <span aria-hidden="true" className="inline-block size-2 rounded-pill bg-muted" />
             {connectingText(address)}
           </span>
         )}
         {error && (
-          <span id={errorId} role="alert" className="max-w-[460px] text-center text-[11px] text-danger select-text">
+          <span id={errorId} role="alert" className="max-w-[460px] text-center text-[12px] text-error select-text">
             {error}
           </span>
         )}
@@ -278,14 +281,14 @@ function DoneStep({
   return (
     <>
       <div className="flex items-center gap-4">
-        <span className="relative flex size-14 shrink-0 items-center justify-center rounded-md bg-raised">
+        <span className="relative flex size-14 shrink-0 items-center justify-center rounded-row bg-fill-soft">
           <MachineIcon icon={machine.icon} tone={machineTone(machine)} size={28} />
-          <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-full bg-status-done text-bg">
+          <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-pill bg-done text-bg">
             <CheckIcon className="size-3" />
           </span>
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="text-[11px] text-dim">{status.text}</span>
+          <span className="text-[12px] text-dim">{status.text}</span>
           <input
             id={nameId}
             aria-label="Nombre de la máquina"
@@ -299,24 +302,24 @@ function DoneStep({
               if (e.key === 'Enter') onDone()
             }}
           />
-          <span className="truncate text-[11px] text-muted">
+          <span className="truncate text-[12px] text-muted">
             {system && `${system} · `}
             <span className="font-mono select-text">{machine.remote?.address}</span>
           </span>
-          {versions && <span className="text-[11px] text-dim">{versions}</span>}
+          {versions && <span className="text-[12px] text-dim">{versions}</span>}
         </div>
       </div>
       <div role="group" aria-label="Spaces encontrados" className="flex flex-col gap-1.5">
         <span className="text-muted">Spaces encontrados</span>
         {spaces.length === 0 ? (
-          <span className="text-[11px] text-dim">
+          <span className="text-[12px] text-dim">
             {machine.status === 'online' ? 'Esta máquina aún no tiene spaces.' : 'Buscando spaces…'}
           </span>
         ) : (
           <ul className="flex flex-col gap-1">
             {spaces.map((space) => (
               <li key={space.id}>
-                <label className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 hover:bg-hover">
+                <label className="flex min-w-0 items-center gap-2 rounded-control px-1.5 py-1 hover:bg-fill">
                   <input
                     type="checkbox"
                     className="accent-accent"
@@ -326,17 +329,17 @@ function DoneStep({
                   <FolderIcon className="size-3.5 shrink-0 text-muted" />
                   <span className="shrink-0 text-fg">{space.name}</span>
                   <Tooltip content={space.path}>
-                    <span className="min-w-0 truncate font-mono text-[11px] text-dim">{space.path}</span>
+                    <span className="min-w-0 truncate font-mono text-[12px] text-dim">{space.path}</span>
                   </Tooltip>
                 </label>
               </li>
             ))}
           </ul>
         )}
-        <span className="text-[11px] text-dim">{spacesFoundHelp(shownName)}</span>
+        <span className="text-[12px] text-dim">{spacesFoundHelp(shownName)}</span>
       </div>
       {error && (
-        <span role="alert" className="text-[11px] text-danger select-text">
+        <span role="alert" className="text-[12px] text-error select-text">
           {error}
         </span>
       )}
@@ -455,9 +458,9 @@ export function ConnectMachineWizard({
   let body: React.ReactNode
   let footer: React.ReactNode
   const back = (to: WizardStep): React.ReactNode => (
-    <button type="button" className={buttonClass.ghost} disabled={busy} onClick={() => setStep(to)}>
+    <Button variant="text" disabled={busy} onClick={() => setStep(to)}>
       Atrás
-    </button>
+    </Button>
   )
 
   if (step === 1) {
@@ -475,19 +478,12 @@ export function ConnectMachineWizard({
     )
     footer = (
       <>
-        <span className="flex-1" />
-        <Tooltip content={tailscaleReady(tailscale.result) ? null : TAILSCALE_REQUIRED}>
-          <span className="flex">
-            <button
-              type="button"
-              className={buttonClass.primary}
-              disabled={!tailscaleReady(tailscale.result)}
-              onClick={next}
-            >
-              Siguiente
-            </button>
-          </span>
-        </Tooltip>
+        {!tailscaleReady(tailscale.result) && (
+          <span className="min-w-0 flex-1 truncate text-[12px] text-dim">{TAILSCALE_REQUIRED}</span>
+        )}
+        <Button variant="primary" disabled={!tailscaleReady(tailscale.result)} onClick={next}>
+          Siguiente
+        </Button>
       </>
     )
   } else if (step === 2 || !machine) {
@@ -507,11 +503,11 @@ export function ConnectMachineWizard({
     )
     footer = (
       <>
-        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-dim">{address.trim()}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-dim">{address.trim()}</span>
         {!repair && back(1)}
-        <button type="button" className={buttonClass.primary} disabled={busy} onClick={() => void connect()}>
+        <Button variant="primary" disabled={busy} onClick={() => void connect()}>
           {busy ? 'Conectando…' : 'Conectar'}
-        </button>
+        </Button>
       </>
     )
   } else {
@@ -529,16 +525,16 @@ export function ConnectMachineWizard({
     footer = (
       <>
         <span className="flex-1" />
-        <button type="button" className={buttonClass.primary} disabled={busy} onClick={() => void finish()}>
+        <Button variant="primary" disabled={busy} onClick={() => void finish()}>
           Listo
-        </button>
+        </Button>
       </>
     )
   }
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex items-start justify-center bg-black/30 pt-[9vh]"
+      className="dlg-scrim fixed inset-0 z-[60] flex items-start justify-center pt-[9vh]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
@@ -554,22 +550,22 @@ export function ConnectMachineWizard({
           onKeyDown(e)
           e.stopPropagation()
         }}
-        className="floating flex max-h-[82vh] w-[620px] max-w-[92vw] flex-col rounded-lg border border-line bg-panel outline-none"
+        className="ui-glass dlg flex max-h-[82vh] w-[620px] max-w-[92vw] flex-col outline-none"
       >
-        <div className="accent-hairline flex items-center gap-3 border-b border-line py-3 pr-2.5 pl-4">
-          <h2 id={titleId} className="truncate text-[13px] font-medium tracking-wide text-fg">
-            {repair ? 'Volver a emparejar' : 'Conectar una máquina'}
-          </h2>
-          <span className="min-w-0 flex-1 truncate text-[11px] text-dim">{wizardStepText(step)}</span>
-          <Tooltip content="Cerrar (Esc)">
-            <button type="button" className={iconButton} aria-label="Cerrar" onClick={onClose}>
-              <CloseIcon />
-            </button>
-          </Tooltip>
+        <div className="dlg-head">
+          <div className="min-w-0 flex-1">
+            <h2 id={titleId} className="dlg-title">
+              {repair ? 'Volver a emparejar' : 'Conectar una máquina'}
+            </h2>
+            <p className="dlg-sub truncate">{wizardStepText(step)}</p>
+          </div>
+          <IconButton label="Cerrar" tip="Cerrar (Esc)" onClick={onClose}>
+            <CloseSmall />
+          </IconButton>
         </div>
         <StepBar step={step} />
-        <div className="flex min-h-[220px] flex-col gap-3.5 overflow-y-auto p-4">{body}</div>
-        <div className="flex items-center gap-2 border-t border-line px-4 py-2.5">{footer}</div>
+        <div className="flex min-h-[220px] flex-col gap-3.5 overflow-y-auto px-6 py-4">{body}</div>
+        <div className="dlg-foot">{footer}</div>
       </div>
     </div>,
     document.body

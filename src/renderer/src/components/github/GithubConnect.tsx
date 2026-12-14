@@ -10,15 +10,16 @@ import { GITHUB_BUTTON_LABEL, showTaskTerminal, taskFailed, type GithubView } fr
 import { machineKey } from '@renderer/lib/machineKey'
 import { setupStatusText, setupTaskLabel } from '@renderer/lib/setup'
 import { CheckIcon, CopyIcon } from '../icons'
-import { buttonClass, smallButton } from '../settings/ui'
+import { smallButton } from '../settings/ui'
+import { Button } from '../ui/Button'
 import { TerminalView } from '../terminal/TerminalView'
 import { Tooltip } from '../ui/Tooltip'
 import { useGithub, type GithubController } from './useGithub'
 
 const TONE_TEXT: Record<GithubView['tone'], string> = {
   ok: 'text-fg',
-  warn: 'text-warn',
-  error: 'text-danger',
+  warn: 'text-needs',
+  error: 'text-error',
   muted: 'text-muted',
   pending: 'text-dim'
 }
@@ -42,7 +43,7 @@ export function GithubStatusText({
       {icon && view.connected && (
         <span
           aria-hidden="true"
-          className="flex size-4 shrink-0 items-center justify-center rounded-full bg-status-done/20 text-status-done"
+          className="flex size-4 shrink-0 items-center justify-center rounded-pill bg-done-soft text-done"
         >
           <CheckIcon className="size-3" />
         </span>
@@ -54,7 +55,7 @@ export function GithubStatusText({
         <Tooltip content={view.note.tip} maxWidth={320}>
           <span
             tabIndex={0}
-            className="shrink-0 cursor-help text-[11px] text-dim underline decoration-dotted underline-offset-2"
+            className="shrink-0 cursor-help text-[12px] text-dim underline decoration-dotted underline-offset-2"
           >
             {view.note.label}
           </span>
@@ -100,10 +101,10 @@ function TaskTerminal({
 }): React.JSX.Element {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-[11px] text-dim">
+      <span className="text-[12px] text-dim">
         {setupTaskLabel(task)} · {setupStatusText(task)}
       </span>
-      <div className={`edge-lit ${heightClass} overflow-hidden rounded-md border border-line bg-bg`}>
+      <div className={`${heightClass} overflow-hidden rounded-row border border-hairline bg-bg`}>
         <TerminalView
           kind="proc"
           id={machineKey(machineId, task.id)}
@@ -142,7 +143,7 @@ function DeviceCode({ github }: { github: GithubController }): React.JSX.Element
   }
 
   return (
-    <div className="flex flex-col gap-1.5 rounded-md border border-line bg-raised/50 px-3 py-2.5">
+    <div className="flex flex-col gap-1.5 rounded-row bg-code-bg px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="text-muted">Código</span>
         <output
@@ -151,21 +152,17 @@ function DeviceCode({ github }: { github: GithubController }): React.JSX.Element
         >
           {device.code}
         </output>
-        <button
-          type="button"
-          className={`${smallButton} flex items-center gap-1.5`}
-          onClick={() => void copy(device.code)}
-        >
-          <CopyIcon className="size-3" />
+        <Button size="sm" onClick={() => void copy(device.code)}>
+          <CopyIcon className="size-3.5" />
           {copied === device.code ? 'Copiado' : 'Copiar'}
-        </button>
-        <button type="button" className={buttonClass.primary} onClick={() => void open()}>
+        </Button>
+        <Button variant="primary" onClick={() => void open()}>
           Abrir GitHub ↗
-        </button>
+        </Button>
       </div>
-      <span className="text-[11px] text-dim">Escribe el código en la página de GitHub y autoriza el acceso.</span>
+      <span className="text-[12px] text-dim">Escribe el código en la página de GitHub y autoriza el acceso.</span>
       {error && (
-        <span role="alert" className="text-[11px] text-danger select-text">
+        <span role="alert" className="text-[12px] text-error select-text">
           {error}
         </span>
       )}
@@ -197,26 +194,22 @@ export function GithubTaskPanel({
     <div className="flex min-w-0 flex-col gap-2">
       <DeviceCode github={github} />
       {waitingCode && (
-        <span className="text-[11px] text-dim">
+        <span className="text-[12px] text-dim">
           Contesta en la terminal lo que pregunte GitHub CLI; después saldrá aquí el código.
         </span>
       )}
       {showInstall && install && <TaskTerminal machineId={machineId} task={install} heightClass={heightClass} />}
       {showLogin && login && <TaskTerminal machineId={machineId} task={login} heightClass={heightClass} />}
       {installFailed && (
-        <span role="alert" className="flex flex-wrap items-center gap-x-2 text-[11px] text-warn">
+        <span role="alert" className="flex flex-wrap items-center gap-x-2 text-[12px] text-needs">
           No se pudo instalar GitHub CLI desde Orquesta.
-          <button
-            type="button"
-            className="text-accent hover:underline"
-            onClick={() => void getApi().shell.openExternal(GITHUB_CLI_URL)}
-          >
+          <Button variant="link" onClick={() => void getApi().shell.openExternal(GITHUB_CLI_URL)}>
             Descargar GitHub CLI ↗
-          </button>
+          </Button>
         </span>
       )}
       {loginError && (
-        <span role="alert" className="text-[11px] text-danger select-text">
+        <span role="alert" className="text-[12px] text-error select-text">
           {loginError}
         </span>
       )}

@@ -344,10 +344,10 @@ test('12. cuentas: añadir «Trabajo» en Ajustes, verla abajo y al crear un age
   const spaceSections = page.getByRole('navigation', { name: 'Secciones de ajustes' })
   await spaceSections.getByRole('button', { name: /^Cuenta\b/ }).click()
   const spaceSelect = page.getByRole('combobox', { name: 'Cuenta para nuevos agentes' })
-  await expect(spaceSelect.locator('option').first()).toHaveText('Heredar la global (Principal)')
-  await expect(spaceSelect).toHaveValue('')
-  await spaceSelect.selectOption(trabajo!.id)
-  await expect(spaceSelect).toHaveValue(trabajo!.id)
+  await expect(spaceSelect).toContainText('Heredar la global (Principal)')
+  await spaceSelect.click()
+  await page.getByRole('option', { name: /Trabajo/ }).click()
+  await expect(spaceSelect).toContainText('Trabajo')
   await expect.poll(() => savedSpaceAccounts(env), { timeout: 10_000 }).toContain(trabajo!.id)
   await page.getByRole('button', { name: 'Volver a las terminales' }).click()
 
@@ -360,7 +360,7 @@ test('12. cuentas: añadir «Trabajo» en Ajustes, verla abajo y al crear un age
   await page.getByRole('tab', { name: 'Ajustes' }).click()
   await page.getByRole('button', { name: /^Cuenta\b/ }).click()
   const repoSelect = page.getByRole('combobox', { name: 'Cuenta para nuevos agentes' })
-  await expect(repoSelect.locator('option').first()).toHaveText('Heredar del space «space-e2e» (Trabajo)')
+  await expect(repoSelect).toContainText('Heredar del space «space-e2e» (Trabajo)')
   await page.getByRole('button', { name: 'Volver a las terminales' }).click()
 
   // El agente nuevo queda en «Trabajo» y su tarjeta lo dice.

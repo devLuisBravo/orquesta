@@ -20,7 +20,8 @@ import { MachineIconPicker } from '../machines/MachineIconPicker'
 import { MachineNameInput } from '../machines/MachineNameField'
 import { PairedDevices } from '../machines/PairedDevices'
 import { YourMachinesCard } from '../machines/YourMachinesCard'
-import { buttonClass, iconButton, inputBase, smallButton } from '../settings/ui'
+import { inputBase } from '../settings/ui'
+import { Button, IconButton } from '../ui/Button'
 import { PairCodeDialog } from '../thisMachine/PairCodeDialog'
 import { TailscaleStatusLine } from '../thisMachine/TailscaleStatusLine'
 import { useTailscale, type TailscaleState } from '../thisMachine/useTailscale'
@@ -59,7 +60,7 @@ function useLocalMachine(): MachineInfo | null {
 /** Error de una fila, siempre visible. */
 function RowError({ children }: { children: React.ReactNode }): React.JSX.Element {
   return (
-    <span role="alert" className="pl-[164px] text-[11px] text-danger select-text">
+    <span role="alert" className="pl-[200px] text-[12px] text-error select-text">
       {children}
     </span>
   )
@@ -97,21 +98,19 @@ function NameRow({ machine }: { machine: MachineInfo | null }): React.JSX.Elemen
       <SettingRow title="Nombre">
         {machine ? (
           <span className="flex min-w-0 items-center gap-2" data-this-machine-name>
-            <Tooltip content="Cambiar icono">
-              <button
-                type="button"
-                aria-label="Cambiar el icono de este equipo"
-                aria-haspopup="dialog"
-                aria-expanded={pickerAnchor !== null}
-                className="flex size-7 shrink-0 items-center justify-center rounded-md border border-line hover:bg-hover aria-expanded:bg-hover"
-                onClick={(e) => {
-                  const target = e.currentTarget
-                  setPickerAnchor((open) => (open ? null : target))
-                }}
-              >
-                <MachineIcon icon={machine.icon} tone="online" size={16} />
-              </button>
-            </Tooltip>
+            <IconButton
+              label="Cambiar el icono de este equipo"
+              tip="Cambiar icono"
+              aria-haspopup="dialog"
+              aria-expanded={pickerAnchor !== null}
+              className="size-8 shrink-0 aria-expanded:bg-selected"
+              onClick={(e) => {
+                const target = e.currentTarget
+                setPickerAnchor((open) => (open ? null : target))
+              }}
+            >
+              <MachineIcon icon={machine.icon} tone="online" size={16} />
+            </IconButton>
             {editing ? (
               <span className="w-56 max-w-full">
                 <MachineNameInput name={machine.name} onDone={(draft) => void rename(draft, machine.name)} />
@@ -123,17 +122,14 @@ function NameRow({ machine }: { machine: MachineInfo | null }): React.JSX.Elemen
                 </span>
               </Tooltip>
             )}
-            <Tooltip content={renameTitle(machine.name)}>
-              <button
-                type="button"
-                className={iconButton}
-                aria-label={renameTitle(machine.name)}
-                disabled={busy || editing}
-                onClick={() => setEditing(true)}
-              >
-                <PencilIcon className="size-3" />
-              </button>
-            </Tooltip>
+            <IconButton
+              label={renameTitle(machine.name)}
+              className="size-7 shrink-0"
+              disabled={busy || editing}
+              onClick={() => setEditing(true)}
+            >
+              <PencilIcon className="size-3.5" />
+            </IconButton>
             {machine.platform && <span className="shrink-0 text-dim">{PLATFORM_LABEL[machine.platform]}</span>}
           </span>
         ) : (
@@ -171,7 +167,7 @@ function PortField({ listen, onSave }: { listen: ListenInfo; onSave(port: number
     <SettingRow
       title="Puerto"
       tip={PORT_HELP}
-      help={invalid ? <span className="text-danger">{PORT_INVALID_MESSAGE}</span> : undefined}
+      help={invalid ? <span className="text-error">{PORT_INVALID_MESSAGE}</span> : undefined}
     >
       <input
         aria-label="Puerto"
@@ -239,14 +235,14 @@ function ListenRows({ tailscale }: { tailscale: TailscaleState }): React.JSX.Ele
   const state = listen ? listenStateText(listen.state) : null
   const help =
     blocked && !enabled ? (
-      <span className="text-warn">{blocked}</span>
+      <span className="text-needs">{blocked}</span>
     ) : enabled && state ? (
-      <span className={`select-text ${state.tone === 'warn' ? 'text-warn' : 'text-muted'}`}>{state.text}</span>
+      <span className={`select-text ${state.tone === 'warn' ? 'text-needs' : 'text-muted'}`}>{state.text}</span>
     ) : undefined
 
   return (
     <>
-      <SettingRow title="Permitir conexiones" tip={LISTEN_HELP} help={help}>
+      <SettingRow title="Permitir conexiones" tip={`${LISTEN_HELP}\n${PAIR_HELP}`} help={help}>
         <Switch
           label="Permitir conexiones por Tailscale"
           checked={enabled}
@@ -254,11 +250,9 @@ function ListenRows({ tailscale }: { tailscale: TailscaleState }): React.JSX.Ele
           onChange={(checked) => void update({ enabled: checked })}
         />
         {enabled && (
-          <Tooltip content={PAIR_HELP}>
-            <button type="button" className={smallButton} onClick={() => setPairing(true)}>
-              Mostrar código
-            </button>
-          </Tooltip>
+          <Button size="sm" onClick={() => setPairing(true)}>
+            Mostrar código
+          </Button>
         )}
       </SettingRow>
       {error && <RowError>{error}</RowError>}
@@ -306,7 +300,7 @@ function AutostartRow(): React.JSX.Element {
       <SettingRow
         title={title}
         tip={help.tone === 'warn' ? AUTOSTART_HELP : help.text}
-        help={help.tone === 'warn' ? <span className="text-warn">{help.text}</span> : undefined}
+        help={help.tone === 'warn' ? <span className="text-needs">{help.text}</span> : undefined}
       >
         <Switch
           label={title}
@@ -315,9 +309,9 @@ function AutostartRow(): React.JSX.Element {
           onChange={(checked) => void set(checked)}
         />
         {info?.disabledBySystem && (
-          <button type="button" className={smallButton} disabled={busy} onClick={() => void set(true)}>
+          <Button size="sm" disabled={busy} onClick={() => void set(true)}>
             Reactivar
-          </button>
+          </Button>
         )}
       </SettingRow>
       {error && <RowError>{error}</RowError>}
@@ -345,15 +339,15 @@ function StopRow(): React.JSX.Element {
   }
 
   return (
-    <div className="flex flex-col gap-1.5 border-t border-line pt-3.5">
+    <div className="flex flex-col gap-1.5 border-t border-hairline pt-3.5">
       <span className="flex items-center gap-2.5">
-        <button type="button" className={buttonClass.danger} disabled={stopping} onClick={() => void stop()}>
+        <Button danger disabled={stopping} onClick={() => void stop()}>
           {stopping ? 'Parando…' : 'Parar este equipo'}
-        </button>
+        </Button>
         <HelpTip label="Más información: Parar este equipo">{STOP_HELP}</HelpTip>
       </span>
       {error && (
-        <span role="alert" className="text-[11px] text-danger select-text">
+        <span role="alert" className="text-[12px] text-error select-text">
           No se pudo parar: {error}
         </span>
       )}
@@ -399,14 +393,10 @@ export function MachinesSection(): React.JSX.Element {
     <SectionFrame
       title="Máquinas"
       actions={
-        <button
-          type="button"
-          className={`${buttonClass.primary} flex items-center gap-1.5`}
-          onClick={() => setWizard({ repair: null })}
-        >
-          <PlusIcon className="size-3" />
+        <Button variant="primary" onClick={() => setWizard({ repair: null })}>
+          <PlusIcon className="size-3.5" />
           Conectar máquina
-        </button>
+        </Button>
       }
     >
       <YourMachinesCard
