@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { AGENT_COLORS } from '@shared/types'
+import type { TurnTimeline, TurnTimelineRequest } from '@shared/turn'
 import type {
   AgentAlert,
   AgentBackgroundTask,
@@ -1049,6 +1050,20 @@ export class AgentManager {
     const data = await e.subagents.peek(subagentId)
     if (!data) throw new Error('Ese subagente no existe.')
     return { agentId: id, ...data }
+  }
+
+  // ── Foco: resumen y línea de tiempo del turno ──
+
+  /** `agent:turn-watch`: manda `agent:turn` de esos agentes durante la concesión. */
+  watchTurns(ids: readonly string[]): void {
+    void ids
+  }
+
+  /** `agent:turn-timeline`: la línea de tiempo del turno, leída bajo demanda. */
+  async turnTimeline(id: string, request: TurnTimelineRequest): Promise<TurnTimeline> {
+    this.require(id)
+    void request
+    return { agentId: id, promptId: null, source: 'hooks', entries: [], truncated: false, lastSeq: 0, epoch: 'hooks', tokens: null }
   }
 
   /** Parte estimada del límite de 5 h (ver `stats/limitShare.ts`). */

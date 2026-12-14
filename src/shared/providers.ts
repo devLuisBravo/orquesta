@@ -3,6 +3,9 @@
 // Añadir un proveedor = una línea en `PROVIDERS`, su entrada en `PROVIDER_INFO` y su adaptador.
 
 /** Proveedores conocidos por esta versión. Un registro sin `provider` es de Claude (ver `agentProvider`). */
+import { TURN_FIELDS } from './turn'
+import type { TurnField } from './turn'
+
 export const PROVIDERS = ['claude', 'grok'] as const
 export type ProviderId = (typeof PROVIDERS)[number]
 
@@ -100,6 +103,11 @@ export interface ProviderCapabilities {
    * CLI y texto libre. Sin esto, los alias de `models` y un id completo.
    */
   dynamicModels: boolean
+  /**
+   * Lo que da para la ficha de Foco (`@shared/turn`): resumen del turno y línea de tiempo. Lo que falte se marca «no
+   * disponible».
+   */
+  turn: readonly TurnField[]
 }
 
 // ── Qué archivos del repo lee cada proveedor (`docs/plan-multi-proveedor.md` §1) ──
@@ -173,7 +181,8 @@ export const PROVIDER_INFO: Readonly<Record<ProviderId, ProviderInfo>> = {
       inheritedAccount: true,
       login: 'browser',
       mouseCapture: false,
-      dynamicModels: false
+      dynamicModels: false,
+      turn: TURN_FIELDS
     },
     models: MODEL_ALIASES,
     efforts: EFFORT_LEVELS,
@@ -213,7 +222,10 @@ export const PROVIDER_INFO: Readonly<Record<ProviderId, ProviderInfo>> = {
       inheritedAccount: false,
       login: 'device-code',
       mouseCapture: true,
-      dynamicModels: true
+      dynamicModels: true,
+      // Los permisos se responden en su terminal. Las líneas +/− solo salen de su sesión: en el resumen en vivo, el
+      // digest las marca no disponibles (`TurnDigest.unavailable`).
+      turn: TURN_FIELDS.filter((f) => f !== 'answerInApp')
     },
     models: [],
     efforts: GROK_EFFORT_LEVELS,

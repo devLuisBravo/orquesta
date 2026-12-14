@@ -473,6 +473,9 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     [HOST_INVOKE.accountSetRepo]: async (projectPath, accountId) =>
       accounts.setRepo(await requireRepo(store, projectPath), accountId),
     [HOST_INVOKE.agentSubagentPeek]: (agentId, subagentId) => manager.peekSubagent(agentId, subagentId),
+    // Foco: concesión por agente (vence sola) y línea de tiempo bajo demanda.
+    [HOST_INVOKE.agentTurnWatch]: (agentIds) => manager.watchTurns(agentIds),
+    [HOST_INVOKE.agentTurnTimeline]: (agentId, request) => manager.turnTimeline(agentId, request),
     [HOST_INVOKE.agentSetColor]: (agentId, color) => manager.setColor(agentId, color),
     [HOST_INVOKE.agentRename]: (agentId, title) => manager.rename(agentId, title),
     [HOST_INVOKE.agentRespondRequest]: (agentId, requestId, response) =>

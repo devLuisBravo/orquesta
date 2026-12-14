@@ -115,6 +115,9 @@ export function createMachineApi(machineId: string, transport: MachineTransport)
       onUpdate: (listener) => on(HOST_EVENT.agentUpdate, listener),
       onAlert: (listener) => on(HOST_EVENT.agentAlert, listener),
       peekSubagent: (agentId, subagentId) => invoke(HOST_INVOKE.agentSubagentPeek, agentId, subagentId),
+      watchTurn: (agentIds) => invoke(HOST_INVOKE.agentTurnWatch, agentIds),
+      onTurn: (listener) => on(HOST_EVENT.agentTurn, listener),
+      turnTimeline: (agentId, request) => invoke(HOST_INVOKE.agentTurnTimeline, agentId, request),
       setColor: (agentId, color) => invoke(HOST_INVOKE.agentSetColor, agentId, color),
       rename: (agentId, title) => invoke(HOST_INVOKE.agentRename, agentId, title),
       respondRequest: (agentId, requestId, response) =>

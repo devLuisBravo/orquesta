@@ -88,6 +88,20 @@ import {
   type Space
 } from './types'
 
+import { TurnTimelineRequestSchema, TurnWatchIdsSchema } from './turnSchemas'
+
+// Resumen y línea de tiempo de los turnos (`./turnSchemas`).
+export {
+  AgentTurnEventSchema,
+  parseAgentTurnEvent,
+  parseTurnDigest,
+  parseTurnTimeline,
+  TurnDigestSchema,
+  TurnTimelineRequestSchema,
+  TurnTimelineSchema,
+  TurnWatchIdsSchema
+} from './turnSchemas'
+
 // GitHub (`./githubSchemas`): estado y código del inicio de sesión, y las páginas que se abren.
 export { GithubDeviceLoginSchema, GithubLoginSchema, GithubStatusSchema, GithubUrlSchema } from './githubSchemas'
 
@@ -719,6 +733,8 @@ export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.setupRun]: z.tuple([z.enum(SETUP_TASKS), TermSizeSchema, TermSizeSchema]),
   // El `agent_id` de un subagente no es un UUID ("a1142872bce5dad34"): solo [A-Za-z0-9_-].
   [HOST_INVOKE.agentSubagentPeek]: z.tuple([IdSchema, SubagentIdSchema]),
+  [HOST_INVOKE.agentTurnWatch]: z.tuple([TurnWatchIdsSchema]),
+  [HOST_INVOKE.agentTurnTimeline]: z.tuple([IdSchema, TurnTimelineRequestSchema]),
   [HOST_INVOKE.serversList]: z.tuple([]),
   [HOST_INVOKE.serverSave]: z.tuple([DevServerConfigInputSchema]),
   [HOST_INVOKE.serverDelete]: z.tuple([IdSchema]),

@@ -55,6 +55,18 @@ export const CAP_PROVIDER_SETTINGS = 'provider-settings'
 export const CAP_INSTALL_GROK = 'install-grok'
 
 /**
+ * Capacidad `turn-timeline` (`welcome.caps`): resumen del turno de cada agente (`runtime.turn`, `agent:turn` con
+ * `agent:turn-watch`) y su línea de tiempo (`agent:turn-timeline`), `@shared/turn`. Sin ella, el visor no pide nada
+ * nuevo y la ficha usa lo de siempre (`summary`, `lastMessage`, `subagents`, `request`).
+ */
+export const CAP_TURN_TIMELINE = 'turn-timeline'
+
+/** ¿Tiene ese anfitrión el resumen y la línea de tiempo de los turnos? */
+export function hasTurnTimeline(caps: readonly string[] | null | undefined): boolean {
+  return caps?.includes(CAP_TURN_TIMELINE) ?? false
+}
+
+/**
  * ¿Puede instalar ese anfitrión la CLI de ese proveedor desde Orquesta? Claude, siempre; Grok, con `CAP_INSTALL_GROK`.
  * `caps` undefined: aún no se sabe (o un anfitrión antiguo): solo Claude.
  */

@@ -58,6 +58,8 @@ export const EVENT_SCOPES: Record<HostEventChannel, HostScope> = {
   // Como su salida: solo a quien sigue esa terminal.
   [HOST_EVENT.agentSize]: 'full',
   [HOST_EVENT.agentUpdate]: 'view',
+  // El resumen del turno: estado, lo que pediste y lo que hizo (rutas y comandos, como `runtime.request`).
+  [HOST_EVENT.agentTurn]: 'view',
   [HOST_EVENT.agentAlert]: 'view',
   [HOST_EVENT.rateLimits]: 'view',
   [HOST_EVENT.procData]: 'full',

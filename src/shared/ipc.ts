@@ -49,6 +49,7 @@ import type { AccountDeviceEvent, ProviderId, ProviderModelsResult } from './pro
 import type { MachineAvailability, PowerChange } from './availability'
 import type { DictationStatus, DictationTranscript } from './dictation'
 import type { HealthSnapshot, MachineHealth } from './health'
+import type { AgentTurnEvent, TurnTimeline, TurnTimelineRequest } from './turn'
 import type {
   AccountCreateResult,
   AccountsState,
@@ -161,6 +162,17 @@ export const HOST_INVOKE = {
   setupRun: 'setup:run',
   /** Últimas acciones y último mensaje de un subagente. */
   agentSubagentPeek: 'agent:subagent-peek',
+  /**
+   * Foco (`@shared/turn`): concesión de `TURN_WATCH_LEASE_MS` para que el anfitrión mande `agent:turn` de esos agentes
+   * (cada llamada la alarga para los que nombra; vence sola). La interfaz la renueva cada `TURN_WATCH_RENEW_MS`
+   * mientras Foco está visible. Solo con `CAP_TURN_TIMELINE`.
+   */
+  agentTurnWatch: 'agent:turn-watch',
+  /**
+   * Línea de tiempo («Más») del turno actual o del anterior de un agente, leída bajo demanda del transcript de Claude o
+   * de la sesión de Grok. Paginada por `afterSeq` + `epoch`. Solo con `CAP_TURN_TIMELINE`.
+   */
+  agentTurnTimeline: 'agent:turn-timeline',
   /** Todos los servidores configurados (de todos los proyectos) con su estado. */
   serversList: 'servers:list',
   /** Alta o edición de un servidor. Si está en marcha, los cambios se aplican al reiniciarlo. */
@@ -519,6 +531,8 @@ export const HOST_EVENT = {
   agentSize: 'agent:size',
   /** Cualquier cambio de estado, actividad, pid, rama, tokens, contexto o registro de un agente. */
   agentUpdate: 'agent:update',
+  /** Digest fresco de un agente con concesión viva (`agent:turn-watch`): ≤ 1 por segundo y agente. */
+  agentTurn: 'agent:turn',
   /**
    * Un agente entra en "te necesita", "terminado" o "error": cada visor suena (si está activado) y
    * notifica con sus preferencias.
@@ -646,6 +660,8 @@ export interface HostInvokeContract {
   [HOST_INVOKE.claudeAuthStatus]: { args: []; result: ClaudeAuthStatus }
   [HOST_INVOKE.setupRun]: { args: [task: SetupTask, cols: number, rows: number]; result: SetupTaskInfo }
   [HOST_INVOKE.agentSubagentPeek]: { args: [agentId: string, subagentId: string]; result: SubagentPeek }
+  [HOST_INVOKE.agentTurnWatch]: { args: [agentIds: string[]]; result: void }
+  [HOST_INVOKE.agentTurnTimeline]: { args: [agentId: string, request: TurnTimelineRequest]; result: TurnTimeline }
   [HOST_INVOKE.serversList]: { args: []; result: DevServerInfo[] }
   [HOST_INVOKE.serverSave]: { args: [input: DevServerConfigInput]; result: DevServerInfo }
   [HOST_INVOKE.serverDelete]: { args: [serverId: string]; result: void }
@@ -818,6 +834,7 @@ export interface HostEventContract {
   [HOST_EVENT.agentData]: AgentDataEvent
   [HOST_EVENT.agentSize]: TerminalSizeEvent
   [HOST_EVENT.agentUpdate]: AgentInfo
+  [HOST_EVENT.agentTurn]: AgentTurnEvent
   [HOST_EVENT.agentAlert]: AgentAlert
   [HOST_EVENT.rateLimits]: RateLimits
   [HOST_EVENT.procData]: ProcDataEvent
@@ -995,6 +1012,15 @@ export interface OrquestaApi {
     /** Petición de main (clic en una notificación) para activar un agente, de cualquier máquina. */
     onFocusRequest(listener: (target: AgentRef) => void): () => void
     peekSubagent(agentId: string, subagentId: string): Promise<SubagentPeek>
+    /**
+     * Foco: pide `agent:turn` de estos agentes durante `TURN_WATCH_LEASE_MS` (renovar cada `TURN_WATCH_RENEW_MS`
+     * mientras se mira; dejar de llamar lo suelta). Solo si el anfitrión anuncia `CAP_TURN_TIMELINE`.
+     */
+    watchTurn(agentIds: string[]): Promise<void>
+    /** Digest fresco de un agente mirado (descartar el que no sea `isNewerDigest`). */
+    onTurn(listener: (event: AgentTurnEvent) => void): () => void
+    /** Línea de tiempo del turno («Más»). Solo si el anfitrión anuncia `CAP_TURN_TIMELINE`. */
+    turnTimeline(agentId: string, request: TurnTimelineRequest): Promise<TurnTimeline>
     setColor(agentId: string, color: AgentColor): Promise<AgentInfo>
     rename(agentId: string, title: string): Promise<AgentInfo>
     /** Responde a `runtime.request`. false = ya no se puede desde aquí (queda la terminal). */

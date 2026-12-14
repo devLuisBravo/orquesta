@@ -32,7 +32,15 @@ import { createServer } from 'node:net'
 import type { Server, Socket } from 'node:net'
 import { HOST_EVENT, HOST_INVOKE } from '@shared/ipc'
 import type { HostEventChannel, IpcResult } from '@shared/ipc'
-import { CAP_CONFIG_LEVELS, CAP_INSTALL_GROK, CAP_PROVIDER_SETTINGS, MIN_PROTOCOL, PROTOCOL, streamKey } from '@shared/protocol'
+import {
+  CAP_CONFIG_LEVELS,
+  CAP_INSTALL_GROK,
+  CAP_PROVIDER_SETTINGS,
+  CAP_TURN_TIMELINE,
+  MIN_PROTOCOL,
+  PROTOCOL,
+  streamKey
+} from '@shared/protocol'
 import type {
   FailCode,
   HelloMessage,
@@ -658,7 +666,7 @@ export class HostServer {
       scope,
       // Ajustes por nivel y su cascada (`config:level-*`, `cascade:*` y `agent-defaults:*-level`) y ajustes por IA
       // (`AGENTS.md`, subagentes de Grok y `provider-defaults:*-level`).
-      caps: [CAP_CONFIG_LEVELS, CAP_PROVIDER_SETTINGS, CAP_INSTALL_GROK]
+      caps: [CAP_CONFIG_LEVELS, CAP_PROVIDER_SETTINGS, CAP_INSTALL_GROK, CAP_TURN_TIMELINE]
     })
     this.countViewers()
   }

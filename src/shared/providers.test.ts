@@ -1,3 +1,4 @@
+import { TURN_FIELDS } from './turn'
 import { describe, expect, it } from 'vitest'
 import { CAP_INSTALL_GROK, hostCanInstall } from './protocol'
 import {
@@ -78,7 +79,8 @@ describe('providers', () => {
       inheritedAccount: true,
       login: 'browser',
       mouseCapture: false,
-      dynamicModels: false
+      dynamicModels: false,
+      turn: TURN_FIELDS
     })
     expect(claude.models).toBe(MODEL_ALIASES)
     expect(claude.efforts).toBe(EFFORT_LEVELS)
@@ -105,7 +107,8 @@ describe('providers', () => {
       inheritedAccount: false,
       login: 'device-code',
       mouseCapture: true,
-      dynamicModels: true
+      dynamicModels: true,
+      turn: TURN_FIELDS.filter((f) => f !== 'answerInApp')
     })
     expect(grok.models).toEqual([])
     expect(grok.efforts).toEqual(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])

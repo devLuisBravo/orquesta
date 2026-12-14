@@ -12,6 +12,7 @@ import type {
   ProviderId,
   StoredProviderId
 } from './providers'
+import type { TurnDigest } from './turn'
 
 // Catálogos de Claude Code: viven en `./providers` (sin dependencias de vuelta) y se reexportan con sus nombres.
 export { EFFORT_LEVELS, MODEL_ALIASES, PERMISSION_MODES } from './providers'
@@ -1091,6 +1092,12 @@ export interface AgentRuntimeState {
   summary: string | null
   /** Lo que pide ahora mismo y se puede responder desde la app (permiso, pregunta o plan); null si nada. */
   request: AgentRequest | null
+  /**
+   * Resumen del turno en curso o del último («Pediste / Hizo / Ahora / Falló», `@shared/turn`). Se copia solo en los
+   * cambios que ya emiten `agent:update`; con Foco abierto, lo fresco llega por `agent:turn`. Aditivo: un anfitrión
+   * anterior no lo manda (undefined); null antes del primer prompt.
+   */
+  turn?: TurnDigest | null
 }
 
 // ── Peticiones: permisos, preguntas y planes que se responden desde la app ──────────────────────
