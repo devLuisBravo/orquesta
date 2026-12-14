@@ -2,7 +2,8 @@ import { useState } from 'react'
 import type { WorktreeStatus } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { apiFor, errorMessage } from '@renderer/lib/api'
-import { findAgent, recordKey } from '@renderer/lib/machines'
+import { agentKey, findAgent, recordKey } from '@renderer/lib/machines'
+import { cascadeCloseLabel, liveChildren } from '@renderer/lib/agentLinks'
 import { isAlive } from '@renderer/lib/format'
 import { agentProviderOf, providerName } from '@renderer/lib/providers'
 import { Button } from '../ui/Button'
@@ -48,6 +49,11 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
   const alive = agentStatus !== null && isAlive(agentStatus)
   const closeDelete = useStore((s) => s.closeDelete)
   const deleteAgent = useStore((s) => s.deleteAgent)
+  const closeAgentsNow = useStore((s) => s.closeAgentsNow)
+  // Hijos vivos (los agentes que creó, en su máquina): se cierran también solo si se marca la casilla.
+  const childrenText = useStore((s) => liveChildren(s.agents, agentId).map(agentKey).join('\n'))
+  const children = childrenText ? childrenText.split('\n') : []
+  const [closeChildren, setCloseChildren] = useState(false)
   const [removeToo, setRemoveToo] = useState(false)
   const [status, setStatus] = useState<StatusState>({ phase: 'idle' })
   const [busy, setBusy] = useState(false)
@@ -76,6 +82,7 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
 
   async function confirm(): Promise<void> {
     setBusy(true)
+    if (closeChildren && children.length > 0) await closeAgentsNow(children)
     await deleteAgent(agentId, { remove: willRemove, force: dirty })
     setBusy(false)
     closeDelete()
@@ -95,6 +102,17 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
             {agentStatus === 'closing' ? 'Se está cerrando' : 'Está abierto'}: primero se cerrará. Si no responde, se
             termina el proceso.
           </p>
+        )}
+        {children.length > 0 && (
+          <label className="dlg-check">
+            <input
+              type="checkbox"
+              checked={closeChildren}
+              disabled={busy}
+              onChange={(e) => setCloseChildren(e.target.checked)}
+            />
+            <span>{cascadeCloseLabel(children.length)}</span>
+          </label>
         )}
         {worktreePath !== null && (
           <label className="dlg-check">

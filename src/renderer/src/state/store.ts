@@ -27,6 +27,7 @@ import {
 import type { MachineApi } from '@shared/ipc'
 import { apiFor, errorMessage, getApi, localMachineId as readLocalMachineId, machineApi } from '@renderer/lib/api'
 import { baseName, isAlive } from '@renderer/lib/format'
+import { cascadeCloseLabel, liveChildren } from '@renderer/lib/agentLinks'
 import { markSeen, seenAfterChange, type SeenDone } from '@renderer/lib/agentState'
 import { needsYouCount } from '@renderer/lib/agentsView'
 import { nextPendingAgent, pendingQueue } from '@renderer/lib/pending'
@@ -117,10 +118,12 @@ export interface ConfirmOptions {
   message: string
   confirmLabel: string
   danger?: boolean
+  /** Una casilla (desmarcada) bajo el mensaje; su valor vuelve con `askConfirmCheck`. */
+  checkbox?: string
 }
 
 interface ConfirmRequest extends ConfirmOptions {
-  resolve: (ok: boolean) => void
+  resolve: (ok: boolean, checked: boolean) => void
 }
 
 /** Terminal de una tarea de bienvenida que se ve en el centro en lugar de la rejilla. */
@@ -350,8 +353,13 @@ interface OrquestaState {
   quickLaunchAgent(project: ProjectRef): Promise<void>
   /** Cambia el título en Orquesta. Vacío o igual: no hace nada. Los errores van a `notice`. */
   renameAgent(agentKey: string, title: string): Promise<void>
-  /** Confirma y cierra si está vivo; si ya está cerrado, lo descarta. */
+  /**
+   * Confirma y cierra si está vivo; si ya está cerrado, lo descarta. Con hijos vivos (agentes que creó), la
+   * confirmación lleva la casilla «Cerrar también los N agentes que creó» (desmarcada).
+   */
   closeOrDismissAgent(agentKey: string): Promise<void>
+  /** Cierra estos agentes vivos sin preguntar (los hijos, al cerrar o eliminar a su padre). */
+  closeAgentsNow(agentKeys: readonly string[]): Promise<void>
   /** Cambia el color propio del agente (lo guarda main). */
   setAgentColor(agentKey: string, color: AgentColor): Promise<void>
 
@@ -409,7 +417,9 @@ interface OrquestaState {
   applyRestoredPanes(paneLayouts: Record<string, PaneLayout>, paneMemory: Record<string, Pane[]>): void
   runShortcut(action: ShortcutAction): void
   askConfirm(options: ConfirmOptions): Promise<boolean>
-  resolveConfirm(ok: boolean): void
+  /** Como `askConfirm`, con el valor de su casilla (`checkbox`). */
+  askConfirmCheck(options: ConfirmOptions): Promise<{ ok: boolean; checked: boolean }>
+  resolveConfirm(ok: boolean, checked?: boolean): void
   /** Micrófono de un agente vivo: empieza, para y envía, o cambia de agente. */
   toggleVoice(agentKey: string): Promise<void>
   /**
@@ -1372,11 +1382,13 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       if (agent.runtime.status === 'closing') return
 
       if (agent.runtime.status === 'running') {
-        const ok = await get().askConfirm({
+        const children = liveChildren(get().agents, key).map(agentKey)
+        const { ok, checked } = await get().askConfirmCheck({
           title: 'Cerrar agente',
           message: `Se cerrará "${agent.record.title}" (${baseName(agent.record.projectPath)}). Primero se intenta una salida limpia; si no responde, se termina el proceso. Si usa worktree, se conserva.`,
           confirmLabel: 'Cerrar agente',
-          danger: true
+          danger: true,
+          ...(children.length > 0 ? { checkbox: cascadeCloseLabel(children.length) } : {})
         })
         if (!ok) return
         try {
@@ -1385,6 +1397,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         } catch (err) {
           set({ notice: errorMessage(err) })
         }
+        if (checked) await get().closeAgentsNow(children)
         return
       }
 
@@ -1393,6 +1406,21 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       } catch (err) {
         set({ notice: errorMessage(err) })
       }
+    },
+
+    async closeAgentsNow(keys) {
+      await Promise.all(
+        keys.map(async (key) => {
+          const agent = get().agents.find((a) => agentKey(a) === key)
+          if (agent?.runtime.status !== 'running') return
+          try {
+            const { api, id, machineId } = apiFor(key)
+            get().upsertAgent(onMachine(machineId, await api.agents.close(id)))
+          } catch (err) {
+            set({ notice: `No se pudo cerrar "${agent.record.title}": ${errorMessage(err)}` })
+          }
+        })
+      )
     },
 
     showProc(proc) {
@@ -1772,18 +1800,24 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     },
 
     askConfirm(options) {
+      return get()
+        .askConfirmCheck(options)
+        .then((result) => result.ok)
+    },
+
+    askConfirmCheck(options) {
       // Si había otra confirmación pendiente, se da por cancelada.
-      get().confirm?.resolve(false)
-      return new Promise<boolean>((resolve) => {
-        set({ confirm: { ...options, resolve } })
+      get().confirm?.resolve(false, false)
+      return new Promise<{ ok: boolean; checked: boolean }>((resolve) => {
+        set({ confirm: { ...options, resolve: (ok, checked) => resolve({ ok, checked }) } })
       })
     },
 
-    resolveConfirm(ok) {
+    resolveConfirm(ok, checked = false) {
       const pending = get().confirm
       if (!pending) return
       set({ confirm: null })
-      pending.resolve(ok)
+      pending.resolve(ok, ok && checked)
     },
 
     async toggleVoice(key) {
