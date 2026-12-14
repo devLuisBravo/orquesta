@@ -148,7 +148,7 @@ export async function pairCodeOf(env: Env): Promise<string> {
  */
 export async function connectMachine(page: Page, machine: { address: string; code: string; name: string }): Promise<void> {
   await page.getByRole('banner').getByRole('button', { name: 'Ajustes de la app' }).click()
-  const settings = page.getByRole('dialog', { name: 'Ajustes de la app' })
+  const settings = page.getByRole('region', { name: 'Ajustes de la app' })
   await settings.getByRole('button', { name: /^Máquinas/ }).click()
   await settings.getByRole('button', { name: 'Conectar máquina', exact: true }).click()
   const wizard = page.getByRole('dialog', { name: 'Conectar una máquina' })

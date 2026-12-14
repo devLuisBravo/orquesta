@@ -82,7 +82,7 @@ export function AppSettingsView(): React.JSX.Element {
     >
       <aside className="flex w-[252px] shrink-0 flex-col gap-5 overflow-y-auto border-r border-hairline bg-panel px-3 pt-3 pb-4">
         <div className="flex items-center gap-1.5">
-          <IconButton label="Volver" tip="Volver (Esc)" onClick={() => void requestClose()}>
+          <IconButton label="Cerrar ajustes" tip="Volver (Esc)" onClick={() => void requestClose()}>
             <ArrowLeftIcon className="size-4" />
           </IconButton>
           <h1 className="font-display text-[18px] leading-6 font-semibold tracking-[-0.01em]">Ajustes</h1>

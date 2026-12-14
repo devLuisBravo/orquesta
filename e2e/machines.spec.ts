@@ -69,7 +69,7 @@ test('Este equipo: permitir conexiones, mostrar un código, emparejar por TCP y 
   const page = launched.page
 
   await page.getByRole('banner').getByRole('button', { name: 'Ajustes de la app' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Ajustes de la app' })
+  const dialog = page.getByRole('region', { name: 'Ajustes de la app' })
   await dialog.getByRole('button', { name: /^Máquinas/ }).click()
   await expect(dialog.getByRole('heading', { name: 'Máquinas', exact: true })).toBeVisible()
 

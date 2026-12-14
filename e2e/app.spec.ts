@@ -229,7 +229,7 @@ test('10. ajustes de la app: el engranaje abre el modal y los límites van abajo
 
   const gear = header.getByRole('button', { name: 'Ajustes de la app' })
   await gear.click()
-  const dialog = page.getByRole('dialog', { name: 'Ajustes de la app' })
+  const dialog = page.getByRole('region', { name: 'Ajustes de la app' })
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
   await expect(dialog.getByRole('combobox', { name: 'Idioma del dictado' })).toBeVisible()
@@ -294,7 +294,7 @@ test('12. cuentas: añadir «Trabajo» en Ajustes, verla abajo y al crear un age
 
   // El título del bloque abre Ajustes de la app → Cuentas de IA.
   await block.getByRole('button', { name: 'Cuentas', exact: true }).click()
-  const settings = page.getByRole('dialog', { name: 'Ajustes de la app' })
+  const settings = page.getByRole('region', { name: 'Ajustes de la app' })
   await expect(settings.getByRole('heading', { name: 'Cuentas de IA', exact: true })).toBeVisible()
   await expect(settings.getByRole('listitem', { name: 'Principal' }).getByText('Sesión iniciada')).toBeVisible()
 
@@ -559,7 +559,7 @@ test('16. «Parar este equipo» en Ajustes → Máquinas: se cierran la app y el
   expect(hostPid).toBeTruthy()
 
   await page.getByRole('banner').getByRole('button', { name: 'Ajustes de la app' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Ajustes de la app' })
+  const dialog = page.getByRole('region', { name: 'Ajustes de la app' })
   await dialog.getByRole('button', { name: /^Máquinas/ }).click()
   await expect(dialog.getByRole('heading', { name: 'Máquinas', exact: true })).toBeVisible()
   // La explicación está en el «?» de la fila: tooltip con el ratón y con el teclado; Esc lo cierra sin cerrar los ajustes.

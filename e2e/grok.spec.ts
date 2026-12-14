@@ -62,7 +62,7 @@ function savedAccounts(e: Env): { id: string; name: string; provider: string; co
 /** Ajustes → Cuentas de IA → «Añadir cuenta» → Grok, hasta «Listo». Devuelve el diálogo de ajustes ya cerrado. */
 async function addGrokAccount(page: Page): Promise<void> {
   await page.getByRole('region', { name: 'Cuentas' }).getByRole('button', { name: 'Cuentas', exact: true }).click()
-  const settings = page.getByRole('dialog', { name: 'Ajustes de la app' })
+  const settings = page.getByRole('region', { name: 'Ajustes de la app' })
   await settings.getByRole('button', { name: 'Añadir cuenta' }).click()
   const wizard = page.getByRole('dialog', { name: 'Añadir cuenta' })
   // Paso 1: el asistente pide la IA.

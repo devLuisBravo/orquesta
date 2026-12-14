@@ -138,7 +138,7 @@ test('otra máquina: iniciar sesión en una cuenta de allí, su explorador sin c
 
   // ── Cuentas de B: añadir «Trabajo B»; el inicio de sesión es de B y su URL se abre aquí una vez ──────────────────
   await page.getByRole('banner').getByRole('button', { name: 'Ajustes de la app' }).click()
-  const settings = page.getByRole('dialog', { name: 'Ajustes de la app' })
+  const settings = page.getByRole('region', { name: 'Ajustes de la app' })
   await settings.getByRole('button', { name: /^Cuentas/ }).click()
   await settings.getByRole('radiogroup', { name: 'Máquina de las cuentas' }).getByRole('radio', { name: B_NAME }).click()
   await expect(settings.getByRole('list', { name: 'Tus cuentas' }).getByRole('listitem', { name: 'Principal' })).toBeVisible()
@@ -226,7 +226,7 @@ test('otra máquina: avisos «en Torre B» (ninguno desconectada) y su servidor 
   localB.send(HOST_SEND.agentWrite, [agentId, 'fake:working\r'])
   await expect.poll(activity, { timeout: 15_000 }).toBe('working')
   await page.getByRole('banner').getByRole('button', { name: 'Ajustes de la app' }).click()
-  const settings = page.getByRole('dialog', { name: 'Ajustes de la app' })
+  const settings = page.getByRole('region', { name: 'Ajustes de la app' })
   await settings.getByRole('button', { name: /^Máquinas/ }).click()
   const rowB = settings.getByRole('list', { name: 'Tus máquinas' }).getByRole('listitem', { name: B_NAME })
   const menuB = page.getByRole('menu', { name: `Acciones de ${B_NAME}` })

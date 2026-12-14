@@ -118,7 +118,7 @@ test('otra máquina: emparejar con el asistente, agente allí, perder la conexi�
 
   // ── El asistente: Elige → Código → Listo ───────────────────────────────────────────────────────────────────
   await page.getByRole('button', { name: 'Conectar máquina' }).click()
-  const settings = page.getByRole('dialog', { name: 'Ajustes de la app' })
+  const settings = page.getByRole('region', { name: 'Ajustes de la app' })
   await expect(settings.getByRole('heading', { name: 'Máquinas', exact: true })).toBeVisible()
   const yours = settings.getByRole('list', { name: 'Tus máquinas' })
   await expect(yours.locator(':scope > li')).toHaveCount(1)
