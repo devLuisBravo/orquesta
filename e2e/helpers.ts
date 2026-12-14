@@ -137,6 +137,8 @@ export interface FakeGhState {
   check?: 'ok' | 'invalid' | 'offline' | 'timeout' | 'refresh-expired' | 'hang'
   legacy?: boolean
   device?: { code?: string; url?: string; loginAs?: string; exitCode?: number }
+  /** Lo que responde `repo view` (`dueño/repo` → visibilidad, permiso, id y dueño). */
+  repos?: Record<string, { visibility?: 'PRIVATE' | 'PUBLIC' | 'INTERNAL'; viewerPermission?: string; id?: string; owner?: string }>
   fail?: boolean | string
 }
 
