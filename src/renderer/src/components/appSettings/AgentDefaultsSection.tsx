@@ -8,7 +8,15 @@ import {
   type PermissionMode
 } from '@shared/types'
 import { SUBAGENT_MODELS } from '@shared/config'
+import { LINKS_MAX_AGENTS_RANGE, LINKS_MAX_DEPTH_RANGE, type LinksSee } from '@shared/agentLinks'
 import { MAX_CONCURRENT_RANGE, MAX_DEPTH_RANGE } from '@renderer/lib/agentDefaults'
+import {
+  LINKS_SEND_OPTIONS,
+  LINKS_SPAWN_OPTIONS,
+  LINKS_SPAWN_WHERE_OPTIONS,
+  linksSeeOptions,
+  type LinksLevel
+} from '@renderer/lib/agentLinks'
 import { PERMISSION_LABELS } from '@renderer/lib/format'
 import { RestartIcon } from '../icons'
 import { CodeTextarea } from '../settings/CodeTextarea'
@@ -87,13 +95,18 @@ const isLocked = (draft: AgentDefaultsDraft, field: AgentDefaultsKey): boolean =
  */
 export function AgentDefaultsSection({
   draft,
+  level = 'machine',
   subtitle = 'Se aplica a los agentes que abras desde ahora, en cualquier repositorio.'
 }: {
   draft: AgentDefaultsDraft
+  /** Nivel de los ajustes (Ajustes de la app: el equipo). «Todos los equipos» solo se elige en el equipo. */
+  level?: LinksLevel
   subtitle?: React.ReactNode
 }): React.JSX.Element {
   const { form, update } = draft
   const off = !form.orchestrate
+  const linksOff = !form.linksEnabled
+  const spawnOff = linksOff || form.linksSpawn === 'off'
   // Con errores, el primero a la vista junto a «Guardar» (la lista completa queda al final del formulario).
   const [hint, hintTone] =
     draft.errors.length > 0
@@ -303,6 +316,103 @@ export function AgentDefaultsSection({
               <FieldOrigin draft={draft} field="subagentModel" />
             </Controls>
           </SettingRow>
+        </Block>
+
+        <Block
+          title="Agentes que se coordinan"
+          tip={
+            'Pueden ver a otros agentes, escribirles y crear agentes nuevos, dentro de estos límites.\nNunca más de 20 creados por agentes en el equipo ni más de 10 creaciones por hora por agente.'
+          }
+          help="Se aplica a los agentes que se lancen o reanuden después."
+          toggle={{ checked: form.linksEnabled, onChange: (linksEnabled) => update({ linksEnabled }) }}
+          actions={<FieldOrigin draft={draft} field="linksEnabled" />}
+        >
+          {form.linksEnabled && (
+            <>
+              <SettingRow title="Qué ven">
+                <Select
+                  label="Qué ven"
+                  showLabel={false}
+                  value={form.linksSee}
+                  options={linksSeeOptions(level, form.linksSee)}
+                  onChange={(linksSee) => update({ linksSee: linksSee as LinksSee })}
+                />
+                <FieldOrigin draft={draft} field="linksSee" />
+              </SettingRow>
+              <SettingRow title="A quién escriben">
+                <Select
+                  label="A quién escriben"
+                  showLabel={false}
+                  value={form.linksSend}
+                  options={LINKS_SEND_OPTIONS}
+                  onChange={(linksSend) => update({ linksSend: linksSend as typeof form.linksSend })}
+                />
+                <FieldOrigin draft={draft} field="linksSend" />
+              </SettingRow>
+              <SettingRow title="Crear agentes" tip="Preguntándote: te lo piden en Foco antes de crearlo.">
+                <Segmented
+                  label="Crear agentes"
+                  options={LINKS_SPAWN_OPTIONS}
+                  value={form.linksSpawn}
+                  onChange={(linksSpawn) => update({ linksSpawn })}
+                />
+                <FieldOrigin draft={draft} field="linksSpawn" />
+              </SettingRow>
+              <SettingRow title="Dónde" disabled={spawnOff}>
+                <Controls disabled={spawnOff}>
+                  <Select
+                    label="Dónde crean agentes"
+                    showLabel={false}
+                    value={form.linksSpawnWhere}
+                    disabled={spawnOff}
+                    options={LINKS_SPAWN_WHERE_OPTIONS}
+                    onChange={(linksSpawnWhere) => update({ linksSpawnWhere: linksSpawnWhere as typeof form.linksSpawnWhere })}
+                  />
+                  <FieldOrigin draft={draft} field="linksSpawnWhere" />
+                </Controls>
+              </SettingRow>
+              <SettingRow
+                title="Máximo por repo"
+                disabled={spawnOff}
+                tip="Agentes vivos creados por agentes en cada repo."
+              >
+                <Controls disabled={spawnOff}>
+                  <Select
+                    label="Máximo de agentes creados por agentes por repo"
+                    showLabel={false}
+                    value={form.linksMaxAgents}
+                    disabled={spawnOff}
+                    options={range(LINKS_MAX_AGENTS_RANGE.min, LINKS_MAX_AGENTS_RANGE.max).map((n) => ({
+                      value: String(n),
+                      label: String(n)
+                    }))}
+                    onChange={(linksMaxAgents) => update({ linksMaxAgents })}
+                  />
+                  <FieldOrigin draft={draft} field="linksMaxAgents" />
+                </Controls>
+              </SettingRow>
+              <SettingRow
+                title="Generaciones"
+                disabled={spawnOff}
+                tip="Cuántas veces seguidas un agente creado puede crear otro."
+              >
+                <Controls disabled={spawnOff}>
+                  <Select
+                    label="Generaciones de agentes"
+                    showLabel={false}
+                    value={form.linksMaxDepth}
+                    disabled={spawnOff}
+                    options={range(LINKS_MAX_DEPTH_RANGE.min, LINKS_MAX_DEPTH_RANGE.max).map((n) => ({
+                      value: String(n),
+                      label: String(n)
+                    }))}
+                    onChange={(linksMaxDepth) => update({ linksMaxDepth })}
+                  />
+                  <FieldOrigin draft={draft} field="linksMaxDepth" />
+                </Controls>
+              </SettingRow>
+            </>
+          )}
         </Block>
 
         <ErrorList errors={draft.errors} />

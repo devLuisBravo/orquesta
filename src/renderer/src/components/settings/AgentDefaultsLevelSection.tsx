@@ -20,5 +20,5 @@ export function AgentDefaultsLevelSection({
 }): React.JSX.Element {
   const { draft, loadError } = useLevelDefaultsDraft(machineId, level)
   if (!draft) return <Loading error={loadError} />
-  return <AgentDefaultsSection draft={draft} subtitle={SUBTITLE[level.kind]} />
+  return <AgentDefaultsSection draft={draft} level={level.kind} subtitle={SUBTITLE[level.kind]} />
 }

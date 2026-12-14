@@ -11,6 +11,7 @@ import {
 } from '@shared/types'
 import { defaultsFromForm, formFromDefaults, type AgentDefaultsForm } from './agentDefaults'
 import { EFFORT_LABELS, PERMISSION_LABELS } from './format'
+import { linksValueText } from './agentLinks'
 
 /** Borrador de un nivel: los valores que se ven y qué campos fija este nivel. */
 export interface LevelDefaultsDraft {
@@ -203,7 +204,7 @@ export function defaultsValueText<K extends AgentDefaultsKey>(key: K, value: Age
     case 'subagentModel':
       return typeof v === 'string' ? v : 'el del agente'
     default:
-      return String(v)
+      return linksValueText(key, v) ?? String(v)
   }
 }
 

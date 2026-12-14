@@ -4,12 +4,13 @@
 import {
   AGENT_NEW_NAME_MAX,
   AGENT_NEW_TASK_MAX,
+  type AgentCreatedBy,
   type LinksSee,
   type LinksSend,
   type LinksSpawn,
   type LinksSpawnWhere
 } from '@shared/agentLinks'
-import type { AgentCreatedBy, AgentSpawnDetail, AgentSpawnEdit, AgentRequestResponse } from '@shared/types'
+import type { AgentSpawnDetail, AgentSpawnEdit, AgentRequestResponse } from '@shared/types'
 import { machineKey } from './machineKey'
 
 // ── Ajustes ───────────────────────────────────────────────────────────────────────────────────────
@@ -35,7 +36,7 @@ const SEE_LABEL: Record<LinksSee, string> = {
  */
 export function linksSeeOptions(level: LinksLevel, current: LinksSee): LinksOption<LinksSee>[] {
   const base: LinksSee[] = ['repo', 'space', 'machine']
-  if (level === 'machine') return [...base, 'all'].map((value) => ({ value, label: SEE_LABEL[value] }))
+  if (level === 'machine') return [...base, 'all' as const].map((value) => ({ value, label: SEE_LABEL[value] }))
   const options: LinksOption<LinksSee>[] = base.map((value) => ({ value, label: SEE_LABEL[value] }))
   if (current === 'all') options.push({ value: 'all', label: SEE_LABEL.all, disabled: true })
   return options
