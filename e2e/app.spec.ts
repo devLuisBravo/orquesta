@@ -213,7 +213,7 @@ test('9. micrófono: clic graba y Esc en la terminal lo devuelve a reposo', asyn
   await expect(page.getByRole('button', { name: /^Dictar: Agente 1/ }).first()).toBeVisible()
 })
 
-test('10. ajustes de la app: el engranaje abre el modal y los límites van abajo a la izquierda', async () => {
+test('10. ajustes de la app: el engranaje abre la vista y los límites van abajo a la izquierda', async () => {
   const page = await start()
   const header = page.getByRole('banner')
   await expect(header.getByText('Orquesta', { exact: true })).toBeVisible()
