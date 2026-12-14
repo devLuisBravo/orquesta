@@ -127,6 +127,7 @@ export const HOST_STOP_UNAVAILABLE_MESSAGE = 'Este equipo no se puede parar desd
 export const AUTOSTART_UNAVAILABLE_MESSAGE = 'El arranque con el sistema no está disponible en este anfitrión.'
 export const MACHINE_RENAME_UNAVAILABLE_MESSAGE = 'El nombre de este equipo no se puede cambiar ahora.'
 export const MACHINE_ICON_UNAVAILABLE_MESSAGE = 'El icono de este equipo no se puede cambiar ahora.'
+export const PROVIDER_SETTINGS_UNAVAILABLE_MESSAGE = 'Los ajustes por IA aún no están disponibles en este equipo.'
 export const NO_ORCHESTRATOR_MESSAGE =
   'Este repo no tiene .claude/agents/orquestador.md, y tampoco lo hereda de su space ni del equipo.'
 
@@ -466,6 +467,12 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     [HOST_INVOKE.cascadeApproveMcp]: (level, name, fingerprint) => cascade.approveMcp(level, name, fingerprint),
     [HOST_INVOKE.agentDefaultsGetLevel]: (level) => cascade.agentDefaults(level),
     [HOST_INVOKE.agentDefaultsSetLevel]: (level, change) => cascade.setAgentDefaults(level, change),
+    [HOST_INVOKE.providerDefaultsGetLevel]: () => {
+      throw new Error(PROVIDER_SETTINGS_UNAVAILABLE_MESSAGE)
+    },
+    [HOST_INVOKE.providerDefaultsSetLevel]: () => {
+      throw new Error(PROVIDER_SETTINGS_UNAVAILABLE_MESSAGE)
+    },
 
     [HOST_INVOKE.serversList]: () => servers.list(),
     [HOST_INVOKE.serverSave]: (input) => servers.save(input),

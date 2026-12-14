@@ -5,6 +5,7 @@
 import { promises as fs } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import type { ConfigLevel } from '@shared/cascade'
+import { AGENTS_MD_FILE, GROK_AGENTS_DIR } from '@shared/config'
 import type { ConfigFileRef } from '@shared/config'
 
 export const OUTSIDE_ROOT_MESSAGE = 'Esa ruta sale de su carpeta (¿un enlace simbólico o una junction?). Orquesta no la toca.'
@@ -53,6 +54,11 @@ export function configRelPath(ref: ConfigFileRef): string {
       return `.claude/skills/${ref.dir}/SKILL.md`
     case 'mcp':
       return '.mcp.json'
+    case 'agentsMd':
+      return AGENTS_MD_FILE
+    case 'grokAgent':
+      assertName(ref.file)
+      return `${GROK_AGENTS_DIR}/${ref.file}.md`
   }
 }
 

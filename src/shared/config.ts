@@ -14,9 +14,35 @@ export type ClaudeMdFile = (typeof CLAUDE_MD_FILES)[number]
 export const SETTINGS_SCOPES = ['shared', 'local'] as const
 export type SettingsScope = (typeof SETTINGS_SCOPES)[number]
 
+/** Instrucciones comunes a todas las IAs (Claude Code, Grok y Codex leen `AGENTS.md`). */
+export const AGENTS_MD_FILE = 'AGENTS.md'
+/** Lo que deja «Pasar a AGENTS.md» en `CLAUDE.md`: Claude Code importa `AGENTS.md` también si lo lanzas a mano. */
+export const AGENTS_MD_BRIDGE = '@AGENTS.md'
+/** Subagentes de Grok (`.grok/agents/<file>.md`). Solo en un repo: Grok no los busca en el space ni en el equipo. */
+export const GROK_AGENTS_DIR = '.grok/agents'
+
+/** ¿Es una línea que solo importa `AGENTS.md` (`@AGENTS.md` o `@./AGENTS.md`)? */
+export function isAgentsMdImportLine(line: string): boolean {
+  return /^@(\.\/)?AGENTS\.md$/.test(line.trim())
+}
+
+/**
+ * ¿Es un `CLAUDE.md` puente, que solo importa `AGENTS.md` (líneas en blanco aparte)? Uno vacío no lo es. Entonces no
+ * tiene nada propio: no hay nada que pasar y no se repite en las instrucciones que se añaden al lanzar.
+ */
+export function isAgentsMdBridge(text: string): boolean {
+  const lines = text
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .filter((l) => l.trim() !== '')
+  return lines.length > 0 && lines.every(isAgentsMdImportLine)
+}
+
 /**
  * Archivo de configuración de un proyecto. El renderer nunca manda rutas: main resuelve la ruta
- * dentro del repo a partir de esto. `agent` = `.claude/agents/<file>.md`; `skill` = `.claude/skills/<dir>/SKILL.md`.
+ * dentro del repo a partir de esto. `agent` = `.claude/agents/<file>.md`; `skill` = `.claude/skills/<dir>/SKILL.md`;
+ * `agentsMd` = `AGENTS.md` (en cualquier nivel); `grokAgent` = `.grok/agents/<file>.md` (solo en un repo).
+ * `agentsMd` y `grokAgent` solo con `CAP_PROVIDER_SETTINGS` en el anfitrión (uno anterior los rechaza).
  */
 export type ConfigFileRef =
   | { kind: 'claudeMd'; file: ClaudeMdFile }
@@ -24,6 +50,8 @@ export type ConfigFileRef =
   | { kind: 'agent'; file: string }
   | { kind: 'skill'; dir: string }
   | { kind: 'mcp' }
+  | { kind: 'agentsMd' }
+  | { kind: 'grokAgent'; file: string }
 
 export interface ConfigFileSnapshot {
   ref: ConfigFileRef
@@ -114,6 +142,23 @@ export interface ConfigOverview {
   hooks: HookEntry[]
   /** Los desactivados de este nivel. */
   disabledHooks: DisabledHook[]
+  /** `AGENTS.md` y si hay algo que «Pasar a AGENTS.md». Aditivo: un anfitrión anterior no lo manda. */
+  instructions?: InstructionsState
+  /** `.grok/agents/*.md` (solo en un repo; fuera, vacío). Aditivo: un anfitrión anterior no lo manda. */
+  grokAgents?: AgentFileSummary[]
+}
+
+/** Las instrucciones de una raíz: `AGENTS.md` (común a las IAs) frente a `CLAUDE.md` (solo Claude). */
+export interface InstructionsState {
+  /** Existe `AGENTS.md`. */
+  agentsMd: boolean
+  /** Existe `CLAUDE.md` y es solo `@AGENTS.md` (`isAgentsMdBridge`): ya está pasado. */
+  claudeMdIsBridge: boolean
+  /**
+   * «Pasar a AGENTS.md» tiene algo que hacer: hay un `CLAUDE.md` que no es el puente, no es un enlace simbólico y, si
+   * está vacío, hay un `AGENTS.md` al que apuntar.
+   */
+  canMigrate: boolean
 }
 
 /** Resumen de un repo (`config:overview`). El de cualquier nivel es `LevelConfigOverview` (`cascade.ts`). */
@@ -165,8 +210,27 @@ export type ConfigEdit =
       frontmatter: { [key: string]: JsonValue }
       body: string
     }
-  /** Borrar un agente o una skill (esta, solo si su carpeta no tiene más que SKILL.md). */
-  | { kind: 'delete'; ref: Extract<ConfigFileRef, { kind: 'agent' | 'skill' }> }
+  /** Borrar un agente (de Claude o de Grok) o una skill (esta, solo si su carpeta no tiene más que SKILL.md). */
+  | { kind: 'delete'; ref: Extract<ConfigFileRef, { kind: 'agent' | 'skill' | 'grokAgent' }> }
+  /** Crear o editar `.grok/agents/<file>.md`, como `agentSave` (solo en un repo). */
+  | {
+      kind: 'grokAgentSave'
+      file: string
+      previousFile?: string
+      frontmatter: { [key: string]: JsonValue }
+      body: string
+    }
+  /**
+   * «Copiar a Grok»: `.claude/agents/<file>.md` → `.grok/agents/<target ?? file>.md`, con el mismo cuerpo y solo el
+   * frontmatter que entiende Grok (`name` y `description`). Si el destino existe, error salvo con `overwrite`
+   * (después de confirmarlo a la vista del diff). Solo en un repo.
+   */
+  | { kind: 'agentCopyToGrok'; file: string; target?: string; overwrite?: boolean }
+  /**
+   * «Pasar a AGENTS.md»: el contenido de `CLAUDE.md` pasa a `AGENTS.md` (al final y separado, si ya existe) y
+   * `CLAUDE.md` queda solo con `@AGENTS.md`. `CLAUDE.local.md` no se toca. Ya pasado (`isAgentsMdBridge`): sin cambios.
+   */
+  | { kind: 'migrateToAgentsMd' }
   /** Alta, edición (con `previousName` para renombrar) o borrado (`server: null`) en `.mcp.json`. */
   | { kind: 'mcpSet'; name: string; previousName?: string; server: McpServerConfig | null }
   | { kind: 'hookAdd'; scope: SettingsScope; event: string; matcher: string; hook: CommandHook }

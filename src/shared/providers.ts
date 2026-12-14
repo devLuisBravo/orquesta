@@ -102,6 +102,39 @@ export interface ProviderCapabilities {
   dynamicModels: boolean
 }
 
+// ── Qué archivos del repo lee cada proveedor (`docs/plan-multi-proveedor.md` §1) ──
+
+/**
+ * Secciones de Ajustes según qué IAs las leen. Las comunes (`COMMON_SETTINGS_SURFACES`) van en el bloque «Común» con
+ * chips de qué IAs las leen; las demás, en la pestaña de cada IA que las tenga.
+ */
+export const SETTINGS_SURFACES = [
+  'instructions',
+  'skills',
+  'mcp',
+  'hooks',
+  'permissions',
+  'subagents',
+  'orchestrator',
+  'limits'
+] as const
+export type SettingsSurface = (typeof SETTINGS_SURFACES)[number]
+
+/** Las que comparten los proveedores (el mismo archivo); el resto son por proveedor. */
+export const COMMON_SETTINGS_SURFACES = ['instructions', 'skills', 'mcp', 'hooks', 'permissions'] as const satisfies readonly SettingsSurface[]
+export type CommonSettingsSurface = (typeof COMMON_SETTINGS_SURFACES)[number]
+
+/** Cómo lee un proveedor una sección: qué archivos (relativos al repo, con `/`) y, si los lee distinto, en qué. */
+export interface ProviderSurface {
+  files: readonly string[]
+  /** Diferencias con Claude Code, para un tooltip (en español); null si lo lee igual. */
+  note: string | null
+}
+
+export function isCommonSurface(surface: SettingsSurface): surface is CommonSettingsSurface {
+  return (COMMON_SETTINGS_SURFACES as readonly SettingsSurface[]).includes(surface)
+}
+
 export interface ProviderInfo {
   id: ProviderId
   /** Nombre de la herramienta para la interfaz. */
@@ -115,6 +148,8 @@ export interface ProviderInfo {
   efforts: readonly AgentEffort[]
   /** Modos de permisos que ofrece (un subconjunto de `AGENT_PERMISSION_MODES`). */
   permissionModes: readonly AgentPermissionMode[]
+  /** Las secciones de Ajustes que lee del repo y de qué archivos. Las que faltan no las tiene. */
+  settingsSurfaces: Readonly<Partial<Record<SettingsSurface, ProviderSurface>>>
 }
 
 export const PROVIDER_INFO: Readonly<Record<ProviderId, ProviderInfo>> = {
@@ -142,7 +177,18 @@ export const PROVIDER_INFO: Readonly<Record<ProviderId, ProviderInfo>> = {
     },
     models: MODEL_ALIASES,
     efforts: EFFORT_LEVELS,
-    permissionModes: PERMISSION_MODES
+    permissionModes: PERMISSION_MODES,
+    settingsSurfaces: {
+      // Los agentes de Orquesta leen los dos (`instructionFiles = claude-md-and-agents-md` en su `--settings`).
+      instructions: { files: ['AGENTS.md', 'CLAUDE.md', 'CLAUDE.local.md'], note: null },
+      skills: { files: ['.claude/skills'], note: null },
+      mcp: { files: ['.mcp.json'], note: null },
+      hooks: { files: ['.claude/settings.json', '.claude/settings.local.json'], note: null },
+      permissions: { files: ['.claude/settings.json', '.claude/settings.local.json'], note: null },
+      subagents: { files: ['.claude/agents'], note: null },
+      orchestrator: { files: ['.claude/agents/orquestador.md'], note: null },
+      limits: { files: ['.claude/settings.json'], note: null }
+    }
   },
   grok: {
     id: 'grok',
@@ -170,8 +216,31 @@ export const PROVIDER_INFO: Readonly<Record<ProviderId, ProviderInfo>> = {
     },
     models: [],
     efforts: GROK_EFFORT_LEVELS,
-    permissionModes: GROK_PERMISSION_MODES
+    permissionModes: GROK_PERMISSION_MODES,
+    // `docs/research/grok-build-capacidades.md` §13. Todo lo del repo, solo con la carpeta en confianza.
+    settingsSurfaces: {
+      instructions: {
+        files: ['AGENTS.md', 'CLAUDE.md'],
+        note: 'Lee AGENTS.md y CLAUDE.md a la vez, pero no los @imports: un CLAUDE.md que solo diga @AGENTS.md le llega como texto. No sube por encima de la raíz del repo: lo del equipo y del space le llega por --rules.'
+      },
+      skills: { files: ['.claude/skills'], note: 'También lee .grok/skills y .agents/skills.' },
+      mcp: { files: ['.mcp.json'], note: 'Deja de leer .mcp.json si en Grok usas /import-claude.' },
+      hooks: {
+        files: ['.claude/settings.json', '.claude/settings.local.json'],
+        note: 'Con diferencias: sin cabeceras en los hooks http, sin async ni statusMessage, y SessionStart con matcher new|load.'
+      },
+      permissions: {
+        files: ['.claude/settings.json', '.claude/settings.local.json'],
+        note: 'Lee allow, ask, deny y defaultMode; un defaultMode bypassPermissions del repo no lo activa.'
+      },
+      subagents: { files: ['.grok/agents'], note: null }
+    }
   }
+}
+
+/** Los proveedores que leen esa sección (para los chips «Claude · Grok»), en el orden de `PROVIDERS`. */
+export function providersReading(surface: SettingsSurface): ProviderId[] {
+  return PROVIDERS.filter((p) => PROVIDER_INFO[p].settingsSurfaces[surface] !== undefined)
 }
 
 export function isProviderId(value: unknown): value is ProviderId {

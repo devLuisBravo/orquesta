@@ -29,8 +29,11 @@ import type {
   CascadeSection,
   CascadeView,
   ConfigLevel,
+  DefaultsProviderId,
   InheritingLevel,
   LevelConfigOverview,
+  ProviderDefaultsChange,
+  ProviderDefaultsView,
   UpperLevel
 } from './cascade'
 import type {
@@ -240,6 +243,13 @@ export const HOST_INVOKE = {
    * ajustes del anfitrión, y quitar un campo lo devuelve al de fábrica.
    */
   agentDefaultsSetLevel: 'agent-defaults:set-level',
+  /**
+   * «Nuevos agentes» de un proveedor que no es Claude (`[provider, level]`): modelo, esfuerzo y modo de permisos, en
+   * `orquesta.json`. Solo con `CAP_PROVIDER_SETTINGS` en el `welcome`; Claude, con `agent-defaults:*`.
+   */
+  providerDefaultsGetLevel: 'provider-defaults:get-level',
+  /** Fija o quita campos de «Nuevos agentes» de ese proveedor en ese nivel (`[provider, level, change]`). */
+  providerDefaultsSetLevel: 'provider-defaults:set-level',
   /** Cuentas de Claude (sin rutas), la global, las fijadas por space y repo, y avisos. */
   accountsList: 'accounts:list',
   /** Vuelve a comprobar la sesión de todas las cuentas (`claude auth status` con la carpeta de cada una). */
@@ -666,6 +676,14 @@ export interface HostInvokeContract {
   [HOST_INVOKE.cascadeApproveMcp]: { args: [level: UpperLevel, name: string, fingerprint: string]; result: CascadeView }
   [HOST_INVOKE.agentDefaultsGetLevel]: { args: [level: ConfigLevel]; result: AgentDefaultsView }
   [HOST_INVOKE.agentDefaultsSetLevel]: { args: [level: ConfigLevel, change: AgentDefaultsChange]; result: AgentDefaultsView }
+  [HOST_INVOKE.providerDefaultsGetLevel]: {
+    args: [provider: DefaultsProviderId, level: ConfigLevel]
+    result: ProviderDefaultsView
+  }
+  [HOST_INVOKE.providerDefaultsSetLevel]: {
+    args: [provider: DefaultsProviderId, level: ConfigLevel, change: ProviderDefaultsChange]
+    result: ProviderDefaultsView
+  }
   [HOST_INVOKE.accountsList]: { args: []; result: AccountsState }
   [HOST_INVOKE.accountsRefresh]: { args: []; result: AccountsState }
   [HOST_INVOKE.accountCreate]: { args: [name: string, cols: number, rows: number]; result: AccountCreateResult }
@@ -1116,6 +1134,14 @@ export interface MachineApi {
   agentDefaults: {
     get(level: ConfigLevel): Promise<AgentDefaultsView>
     set(level: ConfigLevel, change: AgentDefaultsChange): Promise<AgentDefaultsView>
+  }
+  /**
+   * «Nuevos agentes» por nivel de los proveedores que no son Claude (hoy, Grok). Solo si su anfitrión anuncia
+   * `CAP_PROVIDER_SETTINGS` (`hasProviderSettings(machine.hostCaps)`); si no, cada llamada falla con «Canal desconocido».
+   */
+  providerDefaults: {
+    get(provider: DefaultsProviderId, level: ConfigLevel): Promise<ProviderDefaultsView>
+    set(provider: DefaultsProviderId, level: ConfigLevel, change: ProviderDefaultsChange): Promise<ProviderDefaultsView>
   }
   servers: OrquestaApi['servers']
   procs: OrquestaApi['procs']

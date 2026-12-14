@@ -23,7 +23,9 @@ import type {
   SettingsScope,
   SkillSummary
 } from './config'
-import { CAP_CONFIG_LEVELS } from './protocol'
+import { CAP_CONFIG_LEVELS, CAP_PROVIDER_SETTINGS } from './protocol'
+import { PROVIDER_INFO, providerAcceptsEffort, providerAcceptsPermissionMode } from './providers'
+import type { AgentEffort, AgentPermissionMode, ProviderId } from './providers'
 import { AGENT_DEFAULTS_KEYS, DEFAULT_AGENT_DEFAULTS, EFFORT_LEVELS, PERMISSION_MODES } from './types'
 import type { AgentDefaults, AgentDefaultsKey, AgentDefaultsPatch, PermissionMode } from './types'
 
@@ -95,6 +97,14 @@ export function hasConfigLevels(caps: readonly string[] | null | undefined): boo
   return caps?.includes(CAP_CONFIG_LEVELS) ?? false
 }
 
+/**
+ * ¿El anfitrión tiene ajustes por IA (`AGENTS.md`, «Pasar a AGENTS.md», subagentes de Grok y «Nuevos agentes» por
+ * proveedor)? Sin ellos, la interfaz no los ofrece en esa máquina.
+ */
+export function hasProviderSettings(caps: readonly string[] | null | undefined): boolean {
+  return caps?.includes(CAP_PROVIDER_SETTINGS) ?? false
+}
+
 // ── Qué hay en cada nivel ──
 
 /** CLAUDE.md de cada nivel. En el space y el equipo, solo `CLAUDE.md`: lo personal de un repo no se cascadea. */
@@ -113,12 +123,15 @@ export const LEVEL_SETTINGS_SCOPES: Readonly<Record<ConfigLevelKind, readonly Se
 
 export const LEVEL_SETTINGS_LOCAL_MESSAGE = 'Los ajustes «Solo yo» (settings.local.json) solo existen en un repo.'
 
-/** Motivo (en español) por el que ese archivo no existe en ese nivel; null si existe. */
+export const LEVEL_GROK_AGENTS_MESSAGE = 'Los subagentes de Grok solo existen en un repo: Grok no los busca más arriba.'
+
+/** Motivo (en español) por el que ese archivo no existe en ese nivel; null si existe. `AGENTS.md`, en todos. */
 export function levelRefError(kind: ConfigLevelKind, ref: ConfigFileRef): string | null {
   if (ref.kind === 'claudeMd' && !LEVEL_CLAUDE_MD_FILES[kind].includes(ref.file)) {
     return `${ref.file} solo existe en un repo; aquí, CLAUDE.md.`
   }
   if (ref.kind === 'settings' && !LEVEL_SETTINGS_SCOPES[kind].includes(ref.scope)) return LEVEL_SETTINGS_LOCAL_MESSAGE
+  if (ref.kind === 'grokAgent' && kind !== 'repo') return LEVEL_GROK_AGENTS_MESSAGE
   return null
 }
 
@@ -133,11 +146,16 @@ export function levelEditError(kind: ConfigLevelKind, edit: ConfigEdit): string 
     case 'hookDelete':
     case 'hookDisable':
       return LEVEL_SETTINGS_SCOPES[kind].includes(edit.scope) ? null : LEVEL_SETTINGS_LOCAL_MESSAGE
+    case 'delete':
+      return levelRefError(kind, edit.ref)
+    case 'grokAgentSave':
+    case 'agentCopyToGrok':
+      return kind === 'repo' ? null : LEVEL_GROK_AGENTS_MESSAGE
     case 'agentSave':
     case 'skillSave':
-    case 'delete':
     case 'mcpSet':
     case 'hookEnable':
+    case 'migrateToAgentsMd':
       return null
   }
 }
@@ -251,6 +269,11 @@ export interface CascadeView {
   level: ConfigLevel
   /** De arriba abajo. En el equipo, vacío. */
   claudeMd: InheritedClaudeMd[]
+  /**
+   * Los `AGENTS.md` de encima, de arriba abajo, con el mismo formato (el texto, con `config:level-read` y
+   * `{ kind: 'agentsMd' }` en `from`). Aditivo: un anfitrión anterior no lo manda.
+   */
+  agentsMd?: InheritedClaudeMd[]
   /** De arriba abajo. En el equipo, vacío. */
   settings: InheritedSettings[]
   /** Todo lo heredado, también lo sustituido y lo quitado («No usar aquí»), para pintarlo atenuado o tachado. */
@@ -497,4 +520,150 @@ export function repoFileDefaults(settings: readonly unknown[]): AgentDefaultsPat
     }
   }
   return patch
+}
+
+// ── «Nuevos agentes» de los demás proveedores ──
+//
+// Claude sigue con `AgentDefaults` (equipo en `HostSettings`, parches por space y repo y los settings de cada nivel).
+// Los demás proveedores (hoy, Grok) no tienen un archivo de proyecto para esto: modelo, esfuerzo y modo de permisos se
+// guardan en `orquesta.json` en los tres niveles, cada uno un parche, y nunca se mezclan con los de Claude. Manda el
+// nivel más bajo y, por encima de todo, lo elegido en el diálogo. Lo que ningún nivel fija es lo de su CLI (null).
+
+/** Proveedores con «Nuevos agentes» propios en `orquesta.json` (todos menos Claude). */
+export type DefaultsProviderId = Exclude<ProviderId, 'claude'>
+
+export function isDefaultsProvider(provider: ProviderId): provider is DefaultsProviderId {
+  return provider !== 'claude'
+}
+
+export const CLAUDE_DEFAULTS_MESSAGE = 'Los «Nuevos agentes» de Claude van en agent-defaults:*.'
+
+export interface ProviderAgentDefaults {
+  /** `-m` en Grok; null = el de su CLI. */
+  model: string | null
+  /** Uno de los `efforts` del proveedor; null = el de su CLI. */
+  effort: AgentEffort | null
+  /** Uno de los `permissionModes` del proveedor; null = el de su CLI. */
+  permissionMode: AgentPermissionMode | null
+}
+
+export const PROVIDER_DEFAULTS_KEYS = ['model', 'effort', 'permissionMode'] as const satisfies readonly (keyof ProviderAgentDefaults)[]
+export type ProviderDefaultsKey = (typeof PROVIDER_DEFAULTS_KEYS)[number]
+
+/** Lo que fija un nivel; `null` es un valor (= lo de su CLI), no «heredar»: para heredar, el campo se quita. */
+export type ProviderAgentDefaultsPatch = Partial<ProviderAgentDefaults>
+
+/** Sin nada fijado: lo de su CLI. */
+export const CLI_PROVIDER_DEFAULTS: ProviderAgentDefaults = { model: null, effort: null, permissionMode: null }
+
+/** De dónde sale un campo, de más a menos prioridad; `cli` = ningún nivel lo fija (null). */
+export const PROVIDER_DEFAULTS_ORIGINS = ['dialog', 'repo', 'space', 'machine', 'cli'] as const
+export type ProviderDefaultsOrigin = (typeof PROVIDER_DEFAULTS_ORIGINS)[number]
+
+export interface ProviderDefaultsLayers {
+  machine?: ProviderAgentDefaultsPatch | null
+  space?: ProviderAgentDefaultsPatch | null
+  repo?: ProviderAgentDefaultsPatch | null
+  dialog?: ProviderAgentDefaultsPatch | null
+}
+
+const PROVIDER_LAYER_ORDER = ['machine', 'space', 'repo', 'dialog'] as const satisfies readonly (keyof ProviderDefaultsLayers)[]
+
+export interface ResolvedProviderDefaults {
+  value: ProviderAgentDefaults
+  origin: Record<ProviderDefaultsKey, ProviderDefaultsOrigin>
+}
+
+const definedIn = (patch: ProviderAgentDefaultsPatch, key: ProviderDefaultsKey): boolean =>
+  Object.hasOwn(patch, key) && patch[key] !== undefined
+
+/** Fusión por campo: el de la capa de más prioridad que lo fija; si ninguna, lo de su CLI (null). */
+export function resolveProviderDefaults(layers: ProviderDefaultsLayers): ResolvedProviderDefaults {
+  const value: ProviderAgentDefaults = { ...CLI_PROVIDER_DEFAULTS }
+  const origin = Object.fromEntries(PROVIDER_DEFAULTS_KEYS.map((key) => [key, 'cli'])) as Record<
+    ProviderDefaultsKey,
+    ProviderDefaultsOrigin
+  >
+  for (const layer of PROVIDER_LAYER_ORDER) {
+    const patch = layers[layer]
+    if (!patch) continue
+    for (const key of PROVIDER_DEFAULTS_KEYS) {
+      if (!definedIn(patch, key)) continue
+      Object.assign(value, { [key]: patch[key] })
+      origin[key] = layer
+    }
+  }
+  return { value, origin }
+}
+
+/** `provider-defaults:set-level`: campos que se fijan y campos que vuelven a heredarse (nunca el mismo en los dos). */
+export interface ProviderDefaultsChange {
+  set: ProviderAgentDefaultsPatch
+  unset: ProviderDefaultsKey[]
+}
+
+/** Lo propio de un nivel tras un cambio (solo campos conocidos). */
+export function applyProviderDefaultsChange(
+  own: ProviderAgentDefaultsPatch,
+  change: ProviderDefaultsChange
+): ProviderAgentDefaultsPatch {
+  const next: ProviderAgentDefaultsPatch = {}
+  for (const key of PROVIDER_DEFAULTS_KEYS) {
+    if (change.unset.includes(key)) continue
+    const source = definedIn(change.set, key) ? change.set : own
+    if (definedIn(source, key)) Object.assign(next, { [key]: source[key] })
+  }
+  return next
+}
+
+/** Motivo (en español) por el que un parche no vale para ese proveedor (sus catálogos); null si vale. */
+export function providerDefaultsError(provider: DefaultsProviderId, patch: ProviderAgentDefaultsPatch): string | null {
+  if (!providerAcceptsEffort(provider, patch.effort)) return `Ese esfuerzo no vale para ${PROVIDER_INFO[provider].name}.`
+  if (!providerAcceptsPermissionMode(provider, patch.permissionMode)) {
+    return `Ese modo de permisos no vale para ${PROVIDER_INFO[provider].name}.`
+  }
+  return null
+}
+
+/** «Nuevos agentes» de un proveedor vistos desde un nivel (`provider-defaults:get-level`). */
+export interface ProviderDefaultsView {
+  provider: DefaultsProviderId
+  level: ConfigLevel
+  /** Lo que fija este nivel. */
+  own: ProviderAgentDefaultsPatch
+  /** Lo que tendría un agente nuevo lanzado aquí sin tocar el diálogo (lo que rellena el diálogo de nuevo agente). */
+  resolved: ProviderAgentDefaults
+  origin: Record<ProviderDefaultsKey, ProviderDefaultsOrigin>
+  /** Lo que quedaría sin lo propio de este nivel («↺ Usar el heredado»); en el equipo, lo de su CLI. */
+  inherited: ProviderAgentDefaults
+  inheritedOrigin: Record<ProviderDefaultsKey, ProviderDefaultsOrigin>
+  /** Nombre del space de este nivel o del de encima; null en el equipo o sin space. */
+  spaceName: string | null
+}
+
+/** La vista de un nivel a partir de las capas (se ignoran las de debajo y el diálogo). */
+export function providerDefaultsView(
+  provider: DefaultsProviderId,
+  level: ConfigLevel,
+  layers: ProviderDefaultsLayers,
+  spaceName: string | null = null
+): ProviderDefaultsView {
+  const upTo: ProviderDefaultsLayers = {
+    machine: layers.machine ?? null,
+    space: level.kind === 'machine' ? null : (layers.space ?? null),
+    repo: level.kind === 'repo' ? (layers.repo ?? null) : null
+  }
+  const own = applyProviderDefaultsChange(upTo[level.kind] ?? {}, { set: {}, unset: [] })
+  const resolved = resolveProviderDefaults(upTo)
+  const inherited = resolveProviderDefaults({ ...upTo, [level.kind]: null })
+  return {
+    provider,
+    level,
+    own,
+    resolved: resolved.value,
+    origin: resolved.origin,
+    inherited: inherited.value,
+    inheritedOrigin: inherited.origin,
+    spaceName: level.kind === 'machine' ? null : spaceName
+  }
 }

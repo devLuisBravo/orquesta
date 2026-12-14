@@ -217,10 +217,12 @@ export function validateContent(ref: ConfigFileRef, content: string): string[] {
     case 'mcp':
       return validateMcpText(content)
     case 'agent':
+    case 'grokAgent':
       return validateAgentText(content)
     case 'skill':
       return validateSkillText(content)
     case 'claudeMd':
+    case 'agentsMd':
       return []
   }
 }
@@ -415,6 +417,10 @@ export class ConfigService {
         b.finish(f, loaded.render())
         return
       }
+      case 'grokAgentSave':
+      case 'agentCopyToGrok':
+      case 'migrateToAgentsMd':
+        return void b.errors.push('Este cambio aún no está disponible en este equipo.')
       case 'hookEnable': {
         const disabled = this.deps
           .getDisabledHooks()
@@ -479,10 +485,13 @@ export class ConfigService {
     if (result.value !== prev.content) b.ops.push({ op: 'write', abs: target.abs, content: result.value })
   }
 
-  private async planDelete(b: PlanBuilder, ref: Extract<ConfigFileRef, { kind: 'agent' | 'skill' }>): Promise<void> {
+  private async planDelete(
+    b: PlanBuilder,
+    ref: Extract<ConfigFileRef, { kind: 'agent' | 'skill' | 'grokAgent' }>
+  ): Promise<void> {
     const f = await b.read(ref)
     if (!f.exists) return void b.errors.push(`${f.relPath} ya no existe: recarga.`)
-    if (ref.kind === 'agent') {
+    if (ref.kind !== 'skill') {
       b.remove(f)
       return
     }

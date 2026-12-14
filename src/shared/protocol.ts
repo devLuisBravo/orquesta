@@ -40,6 +40,14 @@ export const MIN_PROTOCOL = 1
  */
 export const CAP_CONFIG_LEVELS = 'config-levels'
 
+/**
+ * Capacidad `provider-settings` (`welcome.caps`): ajustes por IA. `AGENTS.md` (`{ kind: 'agentsMd' }`), «Pasar a
+ * AGENTS.md» (`migrateToAgentsMd`), los subagentes de Grok (`grokAgent`, `grokAgentSave`, `agentCopyToGrok`), el
+ * resumen con `instructions` y `grokAgents`, y «Nuevos agentes» por proveedor (`provider-defaults:*-level`). Sin ella,
+ * el visor no los pide: un anfitrión anterior rechaza esas referencias y esos cambios, y no conoce esos canales.
+ */
+export const CAP_PROVIDER_SETTINGS = 'provider-settings'
+
 /** Quién se conecta: la ventana de escritorio o (más adelante) la web móvil. */
 export type ClientKind = 'desktop' | 'web'
 

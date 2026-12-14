@@ -6,9 +6,14 @@ import { POWER_SETTING_IDS, POWER_VALUE_MAX } from './availability'
 import {
   CASCADE_SECTIONS,
   FINGERPRINT_PATTERN,
+  isDefaultsProvider,
+  PROVIDER_DEFAULTS_KEYS,
   type AgentDefaultsChange,
   type ConfigLevel,
+  type DefaultsProviderId,
   type InheritingLevel,
+  type ProviderAgentDefaultsPatch,
+  type ProviderDefaultsChange,
   type UpperLevel
 } from './cascade'
 import {
@@ -455,7 +460,9 @@ export const ConfigFileRefSchema: z.ZodType<ConfigFileRef> = z.discriminatedUnio
   z.object({ kind: z.literal('settings'), scope: SettingsScopeSchema }),
   z.object({ kind: z.literal('agent'), file: ConfigNameSchema }),
   z.object({ kind: z.literal('skill'), dir: ConfigNameSchema }),
-  z.object({ kind: z.literal('mcp') })
+  z.object({ kind: z.literal('mcp') }),
+  z.object({ kind: z.literal('agentsMd') }),
+  z.object({ kind: z.literal('grokAgent'), file: ConfigNameSchema })
 ])
 
 const singleLine = (max: number) =>
@@ -536,9 +543,24 @@ export const ConfigEditSchema: z.ZodType<ConfigEdit> = z.discriminatedUnion('kin
     kind: z.literal('delete'),
     ref: z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('agent'), file: ConfigNameSchema }),
-      z.object({ kind: z.literal('skill'), dir: ConfigNameSchema })
+      z.object({ kind: z.literal('skill'), dir: ConfigNameSchema }),
+      z.object({ kind: z.literal('grokAgent'), file: ConfigNameSchema })
     ])
   }),
+  z.object({
+    kind: z.literal('grokAgentSave'),
+    file: ConfigNameSchema,
+    previousFile: ConfigNameSchema.optional(),
+    frontmatter: JsonObjectSchema,
+    body: z.string().max(MAX_TEXT)
+  }),
+  z.object({
+    kind: z.literal('agentCopyToGrok'),
+    file: ConfigNameSchema,
+    target: ConfigNameSchema.optional(),
+    overwrite: z.boolean().optional()
+  }),
+  z.object({ kind: z.literal('migrateToAgentsMd') }),
   z.object({
     kind: z.literal('mcpSet'),
     name: McpNameSchema,
@@ -609,6 +631,35 @@ export const CascadeSectionSchema = z.enum(CASCADE_SECTIONS)
 export const FingerprintSchema = z.string().regex(FINGERPRINT_PATTERN, 'Huella no válida')
 /** Nombre de un elemento heredado (`cascadeItemName`, servidor MCP o huella de hook). */
 export const CascadeItemNameSchema = singleLine(500).refine((s) => s.trim().length > 0, 'Nombre no válido')
+
+// ── «Nuevos agentes» de los demás proveedores (`./cascade`) ──
+
+/** Un proveedor con «Nuevos agentes» propios (nunca Claude: los suyos van por `agent-defaults:*`). */
+export const DefaultsProviderIdSchema: z.ZodType<DefaultsProviderId> = z.custom<DefaultsProviderId>(
+  (value) => ProviderIdSchema.safeParse(value).success && isDefaultsProvider(value as DefaultsProviderId),
+  'Proveedor no válido (los «Nuevos agentes» de Claude van aparte).'
+)
+
+/**
+ * Lo que fija un nivel para un proveedor (una clave desconocida se rechaza). Catálogos de cualquier proveedor: los de
+ * ese proveedor los comprueba main con `providerDefaultsError`.
+ */
+export const ProviderAgentDefaultsPatchSchema: z.ZodType<ProviderAgentDefaultsPatch> = z
+  .object({
+    model: ModelSchema.nullable(),
+    effort: AgentEffortSchema.nullable(),
+    permissionMode: AgentPermissionModeSchema.nullable()
+  })
+  .partial()
+  .strict()
+
+export const ProviderDefaultsChangeSchema: z.ZodType<ProviderDefaultsChange> = z
+  .object({
+    set: ProviderAgentDefaultsPatchSchema,
+    unset: z.array(z.enum(PROVIDER_DEFAULTS_KEYS)).max(PROVIDER_DEFAULTS_KEYS.length)
+  })
+  .strict()
+  .refine((c) => !c.unset.some((key) => Object.hasOwn(c.set, key)), 'Un campo no puede fijarse y quitarse a la vez.')
 
 type ArgSchemas<K extends keyof InvokeContract> = {
   [C in K]: z.ZodType<InvokeContract[C]['args']>
@@ -708,6 +759,8 @@ export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.cascadeApproveMcp]: z.tuple([UpperLevelSchema, McpNameSchema, FingerprintSchema]),
   [HOST_INVOKE.agentDefaultsGetLevel]: z.tuple([ConfigLevelSchema]),
   [HOST_INVOKE.agentDefaultsSetLevel]: z.tuple([ConfigLevelSchema, AgentDefaultsChangeSchema]),
+  [HOST_INVOKE.providerDefaultsGetLevel]: z.tuple([DefaultsProviderIdSchema, ConfigLevelSchema]),
+  [HOST_INVOKE.providerDefaultsSetLevel]: z.tuple([DefaultsProviderIdSchema, ConfigLevelSchema, ProviderDefaultsChangeSchema]),
   [HOST_INVOKE.accountsList]: z.tuple([]),
   [HOST_INVOKE.accountsRefresh]: z.tuple([]),
   [HOST_INVOKE.accountCreate]: z.tuple([AccountNameSchema, TermSizeSchema, TermSizeSchema]),

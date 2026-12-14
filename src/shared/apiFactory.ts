@@ -152,6 +152,10 @@ export function createMachineApi(machineId: string, transport: MachineTransport)
       get: (level) => invoke(HOST_INVOKE.agentDefaultsGetLevel, level),
       set: (level, change) => invoke(HOST_INVOKE.agentDefaultsSetLevel, level, change)
     },
+    providerDefaults: {
+      get: (provider, level) => invoke(HOST_INVOKE.providerDefaultsGetLevel, provider, level),
+      set: (provider, level, change) => invoke(HOST_INVOKE.providerDefaultsSetLevel, provider, level, change)
+    },
     servers: {
       list: () => invoke(HOST_INVOKE.serversList),
       save: (input) => invoke(HOST_INVOKE.serverSave, input),
