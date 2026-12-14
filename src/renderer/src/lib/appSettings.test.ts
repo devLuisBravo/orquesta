@@ -17,10 +17,10 @@ describe('secciones de los ajustes de la app', () => {
   it('en orden y con nombre', () => {
     expect(APP_SETTINGS_SECTIONS.map((s) => APP_SETTINGS_LABELS[s])).toEqual([
       'General',
-      'Máquinas',
-      'Nuevos agentes',
-      'Cuentas de IA',
       'Sonido y tema',
+      'Máquinas',
+      'Cuentas de IA',
+      'Nuevos agentes',
       'Atajos'
     ])
   })

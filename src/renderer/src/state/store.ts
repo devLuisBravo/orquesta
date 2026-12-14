@@ -233,10 +233,12 @@ interface OrquestaState {
   resuming: string[]
   /** Agente (clave) cuya eliminación de Orquesta se está confirmando (diálogo). */
   deleteFor: string | null
-  /** Modal «Ajustes de la app» (engranaje de la cabecera) abierto. */
+  /** Vista «Ajustes de la app» (engranaje de la cabecera) abierta, a pantalla completa encima de las demás. */
   appSettingsOpen: boolean
-  /** Sección del modal de ajustes de la app (se recuerda al cerrarlo). */
+  /** Sección de los ajustes de la app (se recuerda al cerrarlos). */
   appSettingsSection: AppSettingsSection
+  /** Hay cambios sin guardar en los ajustes de la app («Nuevos agentes» con un anfitrión anterior). */
+  appSettingsDirty: boolean
   /** Tema aplicado (con `system` ya resuelto). */
   resolvedTheme: ResolvedTheme
   /** Si no es null, el centro muestra esta terminal (tarea de bienvenida) encima de la rejilla. */
@@ -397,6 +399,9 @@ interface OrquestaState {
   /** Abre los ajustes de la app en `section` (sin ella, en la última que se vio). */
   openAppSettings(section?: AppSettingsSection): void
   closeAppSettings(): void
+  /** Cierra los ajustes de la app; con cambios sin guardar, pregunta antes. Devuelve si se cerraron. */
+  requestCloseAppSettings(): Promise<boolean>
+  setAppSettingsDirty(dirty: boolean): void
   /** Cierra y reanuda cada agente (conserva la conversación). */
   restartAgents(agentKeys: string[]): Promise<void>
   dismissLastSession(): void
@@ -846,6 +851,7 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     deleteFor: null,
     appSettingsOpen: false,
     appSettingsSection: 'general',
+    appSettingsDirty: false,
     resolvedTheme: 'dark',
     centerProc: null,
     servers: [],
@@ -1530,6 +1536,15 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     },
 
     setCenterMode(mode) {
+      // Una vista de la barra también cierra los ajustes de la app (que van encima de todas).
+      if (get().appSettingsOpen) {
+        void get()
+          .requestCloseAppSettings()
+          .then((closed) => {
+            if (closed && get().centerMode !== mode) set({ centerMode: mode })
+          })
+        return
+      }
       if (get().centerMode !== mode) set({ centerMode: mode })
     },
 
@@ -1645,7 +1660,26 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     },
 
     closeAppSettings() {
-      set({ appSettingsOpen: false })
+      set({ appSettingsOpen: false, appSettingsDirty: false })
+    },
+
+    async requestCloseAppSettings() {
+      if (!get().appSettingsOpen) return true
+      if (get().appSettingsDirty) {
+        const discard = await get().askConfirm({
+          title: 'Cambios sin guardar',
+          message: 'Los cambios de «Nuevos agentes» no se han guardado. ¿Descartarlos y cerrar los ajustes?',
+          confirmLabel: 'Descartar y cerrar',
+          danger: true
+        })
+        if (!discard) return false
+      }
+      get().closeAppSettings()
+      return true
+    },
+
+    setAppSettingsDirty(dirty) {
+      if (get().appSettingsDirty !== dirty) set({ appSettingsDirty: dirty })
     },
 
     async restartAgents(keys) {

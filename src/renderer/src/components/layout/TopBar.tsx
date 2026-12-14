@@ -19,6 +19,8 @@ const MODES: { mode: CenterMode; label: string }[] = [
  * «Foco», el número de agentes que te necesitan (piden algo o se pararon por un error); los listos no dejan marca.
  */
 function CenterSwitch(): React.JSX.Element {
+  // Con los ajustes de la app abiertos, ninguna vista está marcada: pulsar cualquiera vuelve a ella.
+  const settingsOpen = useStore((s) => s.appSettingsOpen)
   const centerMode = useStore((s) => s.centerMode)
   const setCenterMode = useStore((s) => s.setCenterMode)
   // Las máquinas sin conexión no cuentan.
@@ -42,7 +44,8 @@ function CenterSwitch(): React.JSX.Element {
       className="flex items-center gap-0.5 rounded-full bg-fg/[0.06] p-[3px]"
     >
       {MODES.map(({ mode, label }) => {
-        const checked = centerMode === mode
+        const checked = !settingsOpen && centerMode === mode
+        const tabbable = settingsOpen ? mode === VIEW_ORDER[0] : checked
         const count = mode === 'focus' && needs > 0 ? needs : 0
         const keys = viewKeys(mode, mac)
         const needsText = `${count} ${count === 1 ? 'agente te necesita' : 'agentes te necesitan'}`
@@ -53,7 +56,7 @@ function CenterSwitch(): React.JSX.Element {
               type="button"
               role="radio"
               aria-checked={checked}
-              tabIndex={checked ? 0 : -1}
+              tabIndex={tabbable ? 0 : -1}
               data-center-mode={mode}
               onClick={() => setCenterMode(mode)}
               className={`flex h-[26px] items-center gap-1.5 rounded-full px-3.5 text-[12px] ${
@@ -82,6 +85,7 @@ function CenterSwitch(): React.JSX.Element {
 export function TopBar(): React.JSX.Element {
   const settingsOpen = useStore((s) => s.appSettingsOpen)
   const openAppSettings = useStore((s) => s.openAppSettings)
+  const requestCloseAppSettings = useStore((s) => s.requestCloseAppSettings)
   // En la bienvenida no hay nada que alternar.
   const welcome = useWelcomeVisible()
 
@@ -95,19 +99,19 @@ export function TopBar(): React.JSX.Element {
       {/* Control segmentado, centrado en la barra. */}
       {welcome ? <span /> : <CenterSwitch />}
 
-      <button
-        type="button"
-        aria-label="Ajustes de la app"
-        aria-haspopup="dialog"
-        aria-expanded={settingsOpen}
-        title="Ajustes de la app"
-        onClick={() => openAppSettings()}
-        className={`flex items-center justify-self-end rounded-md px-2 py-1 text-muted hover:bg-hover hover:text-fg ${
-          settingsOpen ? 'edge-lit bg-hover text-fg' : ''
-        }`}
-      >
-        <GearIcon />
-      </button>
+      <Tooltip content={settingsOpen ? 'Cerrar ajustes (Esc)' : 'Ajustes de la app'}>
+        <button
+          type="button"
+          aria-label="Ajustes de la app"
+          aria-pressed={settingsOpen}
+          onClick={() => (settingsOpen ? void requestCloseAppSettings() : openAppSettings())}
+          className={`flex size-7 items-center justify-center justify-self-end rounded-pill ${
+            settingsOpen ? 'bg-fg/[0.13] text-fg' : 'text-muted hover:bg-fg/[0.06] hover:text-fg'
+          }`}
+        >
+          <GearIcon />
+        </button>
+      </Tooltip>
     </header>
   )
 }

@@ -30,7 +30,7 @@ import { LastSessionBanner } from '@renderer/components/LastSessionBanner'
 import { UpdateBanner } from '@renderer/components/UpdateBanner'
 import { DeleteAgentDialog } from '@renderer/components/dialogs/DeleteAgentDialog'
 import { RemoteFolderDialog } from '@renderer/components/dialogs/RemoteFolderDialog'
-import { AppSettingsModal } from '@renderer/components/appSettings/AppSettingsModal'
+import { AppSettingsView } from '@renderer/components/appSettings/AppSettingsView'
 import { RestartAgentsDialog } from '@renderer/components/settings/RestartAgentsDialog'
 import { AutostartOfferBanner } from '@renderer/components/thisMachine/AutostartOfferBanner'
 
@@ -40,6 +40,7 @@ export default function App(): React.JSX.Element {
   const welcome = useWelcomeVisible()
   // Foco es global: sin la columna del «dónde» ni el panel derecho.
   const focus = useStore((s) => s.centerMode === 'focus')
+  const settings = useStore((s) => s.appSettingsOpen)
 
   useEffect(() => {
     const disconnects: (() => void)[] = []
@@ -81,15 +82,19 @@ export default function App(): React.JSX.Element {
       {initialized && !welcome && <LastSessionBanner />}
       {initialized && <UpdateBanner />}
       {initialized && !welcome && <AutostartOfferBanner />}
-      <div className="flex min-h-0 flex-1">
-        {/* La bienvenida va a pantalla completa, sin las columnas. */}
+      <div className="relative flex min-h-0 flex-1">
+        {/* La bienvenida va a pantalla completa, sin las columnas. Los ajustes de la app, encima de ellas: siguen
+            montadas (las terminales no se rehacen ni cambian de tamaño), pero inertes. */}
         {welcome ? (
           <WelcomeScreen />
         ) : (
           <>
-            {!focus && <LeftSidebar />}
-            <CenterView />
-            {!focus && <RightPanel />}
+            <div inert={settings} className="flex min-h-0 min-w-0 flex-1">
+              {!focus && <LeftSidebar />}
+              <CenterView />
+              {!focus && <RightPanel />}
+            </div>
+            {settings && <AppSettingsView />}
           </>
         )}
       </div>
@@ -98,7 +103,6 @@ export default function App(): React.JSX.Element {
       )}
       <DeleteAgentDialog />
       <RemoteFolderDialog />
-      <AppSettingsModal />
       <RestartAgentsDialog />
       <ConfirmDialog />
     </div>

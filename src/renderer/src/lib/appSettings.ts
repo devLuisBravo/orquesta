@@ -1,6 +1,6 @@
-// Ajustes de la app (modal del engranaje): secciones, en orden, y lo que pide atención en cada una (en el menú).
+// Ajustes de la app (vista del engranaje): secciones, en orden, y lo que pide atención en cada una (en el menú).
 
-export const APP_SETTINGS_SECTIONS = ['general', 'machines', 'agents', 'accounts', 'sound', 'shortcuts'] as const
+export const APP_SETTINGS_SECTIONS = ['general', 'sound', 'machines', 'accounts', 'agents', 'shortcuts'] as const
 export type AppSettingsSection = (typeof APP_SETTINGS_SECTIONS)[number]
 
 export const APP_SETTINGS_LABELS: Record<AppSettingsSection, string> = {
@@ -31,7 +31,7 @@ export interface AppSettingsSummary {
 }
 
 /**
- * Aviso de una sección en el menú (un punto ámbar con este texto en su tooltip), o null si no hay nada pendiente.
+ * Aviso de una sección en el índice (una línea bajo su nombre), o null si no hay nada pendiente.
  * El resto de datos (versión, tema…) está en la propia sección.
  */
 export function appSettingsAlert(section: AppSettingsSection, s: AppSettingsSummary): string | null {
