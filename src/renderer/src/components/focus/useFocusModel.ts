@@ -115,7 +115,7 @@ export function useFocusModel(): FocusModel {
         projectPath: s.record.projectPath,
         title: s.record.title,
         shape: shapeOf(s),
-        what: shortWhat(askKind(s, seenDone[s.key]), s.runtime?.request ?? null, s.runtime?.summary ?? null)
+        what: shortWhat(askKind(s, seenDone[s.key]), s.runtime?.request ?? null, s.runtime?.summary ?? s.runtime?.lastMessage ?? null)
       }))
 
     const providers = new Set([...subjects.values()].map((s) => s.record.provider ?? 'claude'))

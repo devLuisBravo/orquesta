@@ -73,18 +73,18 @@
   transition: none !important;
   animation: none !important;
 }
-.fx button,
-.fx textarea,
-.fx select,
-.fx input {
+:where(.fx) button,
+:where(.fx) textarea,
+:where(.fx) select,
+:where(.fx) input {
   font: inherit;
   color: inherit;
 }
-.fx button {
+:where(.fx) button {
   cursor: pointer;
 }
-.fx code,
-.fx pre,
+:where(.fx) code,
+:where(.fx) pre,
 .fx .fx-mono {
   font-family: var(--fx-mono);
 }
@@ -96,7 +96,7 @@
 .fx ::selection {
   background: var(--fx-accent-soft);
 }
-.fx * {
+:where(.fx) * {
   scrollbar-color: var(--fx-line-strong) transparent;
 }
 
@@ -595,7 +595,7 @@
   margin: 0 0 8px !important;
   font-weight: 600;
 }
-.fx-qhead .fx-chip-h {
+.fx-chip-h {
   display: inline-block;
   margin-right: 8px;
   padding: 0 8px;

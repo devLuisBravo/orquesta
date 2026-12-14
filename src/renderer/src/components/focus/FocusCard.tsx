@@ -250,9 +250,9 @@ function AskBlock({
       return (
         <>
           <p className="fx-q">{failure ? `${failure.text}.` : 'Su último paso falló y se detuvo.'}</p>
-          <pre className="fx-err">
-            {failure?.detail || runtime?.lastMessage?.trim() || runtime?.errorMessage || 'Sin detalle del error.'}
-          </pre>
+          {(failure?.detail || runtime?.lastMessage?.trim() || runtime?.errorMessage) && (
+            <pre className="fx-err">{failure?.detail || runtime?.lastMessage?.trim() || runtime?.errorMessage}</pre>
+          )}
           <div className="fx-actions">
             <button
               type="button"

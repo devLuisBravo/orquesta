@@ -21,6 +21,11 @@ describe('didSummary', () => {
     expect(didSummary(d)).toBe('4 archivos · 2 subagentes · tests en verde (157) · PR #212')
   })
 
+  it('comandos sin tests', () => {
+    const recent = [{ text: 'npm install', kind: 'install' as const, outcome: 'running' as const, exitCode: null, at: '' }]
+    expect(didSummary(digest({ commands: { total: 1, failed: 0, recent } }))).toBe('1 comando')
+  })
+
   it('solo lecturas', () => {
     expect(didSummary(digest({ reads: 12 }))).toBe('Leyó 12 archivos')
   })

@@ -10,6 +10,7 @@ export function didSummary(d: TurnDigest): string | null {
   if (d.subagents.total > 0) parts.push(plural(d.subagents.total, 'subagente', 'subagentes'))
   if (d.tests) parts.push(testsText(d.tests))
   else if (d.commands.failed > 0) parts.push(plural(d.commands.failed, 'comando falló', 'comandos fallaron'))
+  else if (d.commands.total > 0) parts.push(plural(d.commands.total, 'comando', 'comandos'))
   if (d.git?.pr) parts.push(`PR #${d.git.pr.number}`)
   else if (d.git && d.git.commits > 0) parts.push(plural(d.git.commits, 'commit', 'commits'))
   if (parts.length === 0 && d.reads > 0) parts.push(`leyó ${plural(d.reads, 'archivo', 'archivos')}`)

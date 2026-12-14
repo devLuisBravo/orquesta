@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import type { AgentDefaultsView } from '@shared/cascade'
 import type { ConfigFileSnapshot, ConfigPreview } from '@shared/config'
 import { AGENT_COLORS, type IsolationMode, type PermissionMode } from '@shared/types'
@@ -456,8 +457,12 @@ function NewAgentsSection({ project }: { project: ProjectRef }): React.JSX.Eleme
 
 /** Servidor de desarrollo del repo: arrancar, parar, abrir y ver su registro (en Terminales). */
 function ServerSection({ project }: { project: ProjectRef }): React.JSX.Element {
-  const servers = useStore((s) =>
-    s.servers.filter((sv) => sv.machineId === project.machineId && samePath(sv.config.projectPath, project.path, s.windowsOf(project.machineId)))
+  const servers = useStore(
+    useShallow((s) =>
+      s.servers.filter(
+        (sv) => sv.machineId === project.machineId && samePath(sv.config.projectPath, project.path, s.windowsOf(project.machineId))
+      )
+    )
   )
   const startServer = useStore((s) => s.startServer)
   const stopServer = useStore((s) => s.stopServer)

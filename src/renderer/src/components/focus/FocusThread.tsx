@@ -186,7 +186,7 @@ export function FocusThread({ model }: { model: FocusModel }): React.JSX.Element
               >
                 <AgentAvatar provider={agentProviderOf(subject.record) ?? 'claude'} color={agentColor(subject.record)} size="sm" />
                 <span className="fx-qname">{subject.record.title}</span>
-                <span className="fx-qwhat">{shortWhat(kind, subject.runtime?.request ?? null, subject.runtime?.summary ?? null)}</span>
+                <span className="fx-qwhat">{shortWhat(kind, subject.runtime?.request ?? null, subject.runtime?.summary ?? subject.runtime?.lastMessage ?? null)}</span>
                 <span className="fx-qaddr">{model.addressOf({ machineId: subject.machineId, path: subject.record.projectPath }).text}</span>
                 <span className="fx-qtime">{subject.runtime ? waitText(subject.runtime.activitySince, now) : ''}</span>
               </button>
