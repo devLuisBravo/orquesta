@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentRequest, AgentRequestQuestion, AgentRequestResponse } from '@shared/types'
 import { useStore } from '@renderer/state/store'
-import { apiFor, errorMessage, getApi } from '@renderer/lib/api'
+import { getApi } from '@renderer/lib/api'
 import { findAgent } from '@renderer/lib/machines'
 import { visibleState } from '@renderer/lib/agentState'
 import { agentFeatures, agentProviderOf } from '@renderer/lib/providers'
@@ -25,14 +25,7 @@ import {
 import { renderMarkdown } from '../settings/MarkdownPreview'
 import { openAgentTerminal } from './openTerminal'
 import { HelpTip, Tooltip } from '../ui/Tooltip'
-
-/** Envío de la respuesta: `stale` = main dijo que ya no se puede (respondida en la terminal o vencida). */
-type Phase =
-  | { kind: 'idle' }
-  | { kind: 'sending' }
-  | { kind: 'sent' }
-  | { kind: 'stale' }
-  | { kind: 'error'; message: string }
+import { useRequestResponder, type RequestPhase as Phase } from './useRequestResponder'
 
 type Respond = (response: AgentRequestResponse) => void
 
@@ -88,26 +81,14 @@ function TerminalAnswerPanel({ agentId }: { agentId: string }): React.JSX.Elemen
 }
 
 function RequestPanel({ agentId, request }: { agentId: string; request: AgentRequest }): React.JSX.Element {
-  const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
+  const responder = useRequestResponder(agentId, request)
+  const { phase, expired, busy } = responder
   const note = useStore((s) =>
     subagentNote(request.subagentId, findAgent(s.agents, agentId)?.runtime.subagents ?? [])
   )
-  const expired = request.state === 'expired' || phase.kind === 'stale'
-  const busy = phase.kind === 'sending' || phase.kind === 'sent'
   const heading = requestHeading(request)
   const status = <RequestStatus phase={phase} />
-
-  const respond: Respond = (response) => {
-    if (busy || expired) return
-    setPhase({ kind: 'sending' })
-    const { api, id } = apiFor(agentId)
-    api.agents
-      .respondRequest(id, request.id, response)
-      .then(
-        (ok) => setPhase(ok ? { kind: 'sent' } : { kind: 'stale' }),
-        (err: unknown) => setPhase({ kind: 'error', message: errorMessage(err) })
-      )
-  }
+  const respond: Respond = (response) => void responder.respond(response)
 
   return (
     <section
