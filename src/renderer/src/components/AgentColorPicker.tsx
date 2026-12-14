@@ -4,7 +4,7 @@ import { AGENT_COLORS, type AgentColor } from '@shared/types'
 import { AGENT_COLOR_LABEL, agentColorVar } from '@renderer/lib/agentColors'
 import { Tooltip } from './ui/Tooltip'
 
-const PANEL_WIDTH = 132
+const PANEL_WIDTH = 160
 const MARGIN = 8
 
 /** Rejilla con los 8 colores. Sirve en el selector desplegable y en el diálogo de nuevo agente. */
@@ -17,25 +17,27 @@ export function ColorSwatches({
   onChange(color: AgentColor): void
   size?: 'sm' | 'md'
 }): React.JSX.Element {
-  const box = size === 'sm' ? 'size-5' : 'size-6'
+  // Cuadrados del color (no se confunden con las formas de estado); el elegido, con un aro del color del texto alrededor (separado por un hueco).
+  const box = size === 'sm' ? 'size-6' : 'size-7'
   return (
     <div role="radiogroup" aria-label="Color del agente" className="flex flex-wrap gap-1.5">
       {AGENT_COLORS.map((color) => {
         const selected = color === value
         return (
-          <button
-            key={color}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            aria-label={AGENT_COLOR_LABEL[color]}
-            title={AGENT_COLOR_LABEL[color]}
-            onClick={() => onChange(color)}
-            className={`${box} shrink-0 rounded border-2 ${
-              selected ? 'border-fg' : 'border-transparent hover:border-muted'
-            }`}
-            style={{ backgroundColor: agentColorVar(color) }}
-          />
+          <Tooltip key={color} content={AGENT_COLOR_LABEL[color]}>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              aria-label={AGENT_COLOR_LABEL[color]}
+              onClick={() => onChange(color)}
+              className={`${box} grid shrink-0 place-items-center rounded-[9px] ${
+                selected ? 'shadow-[inset_0_0_0_2px_var(--color-fg)]' : 'hover:bg-fill'
+              }`}
+            >
+              <span className="size-4 rounded-[5px]" style={{ backgroundColor: agentColorVar(color) }} />
+            </button>
+          </Tooltip>
         )
       })}
     </div>
@@ -117,11 +119,9 @@ export function AgentColorPicker({
           aria-expanded={open}
           aria-label={`Color de ${agentTitle}: ${label}. Cambiar`}
           // Abierto, sigue a la vista aunque el ratón salga de la tarjeta.
-          className={`flex shrink-0 items-center justify-center rounded hover:bg-hover ${sizeClass} ${
-            open ? '' : className
-          }`}
+          className={`ui-icon-btn ${sizeClass} ${open ? 'bg-fill text-fg' : className}`}
         >
-          <span className="size-2.5 rounded-sm" style={{ backgroundColor: agentColorVar(color) }} />
+          <span className="size-3 rounded-[3px]" style={{ backgroundColor: agentColorVar(color) }} />
         </button>
       </Tooltip>
       {position &&
@@ -130,7 +130,7 @@ export function AgentColorPicker({
             ref={panelRef}
             role="dialog"
             aria-label={`Color de ${agentTitle}`}
-            className="fixed z-40 rounded-md border border-line bg-panel p-2 shadow-2xl shadow-black/60"
+            className="ui-glass fixed z-40 rounded-menu p-2"
             style={{ top: position.top, left: position.left, width: PANEL_WIDTH }}
           >
             <ColorSwatches

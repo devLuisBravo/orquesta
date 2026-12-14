@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import type { SubagentPeek, SubagentSummary } from '@shared/types'
 import { apiFor, errorMessage } from '@renderer/lib/api'
 import { activeSubagents, formatClock, longestRunningTime, SUBAGENT_STYLE, subagentTime } from '@renderer/lib/subagents'
-import { ChevronIcon } from './icons'
+import { Chevron } from './ui/UiIcons'
 import { SubagentStateIcon } from './AgentStateIcon'
 import { Popover } from './Popover'
+import { OneLine } from './ui/OneLine'
 
 const PEEK_REFRESH_MS = 2000
 const RUNNING_TICK_MS = 1000
@@ -51,47 +52,45 @@ function SubagentPeekPanel({
 
   return (
     <>
-      <div className="shrink-0 border-b border-line px-3 py-2">
+      <div className="shrink-0 border-b border-hairline px-4 pt-3.5 pb-2.5">
         <div className="flex items-center gap-2">
-          <SubagentStateIcon status={subagent.status} />
-          <span className="rounded-pill bg-chip px-1.5 text-[12px] text-muted">{summary.type}</span>
-          <span className="text-[12px] text-dim">
+          <SubagentStateIcon status={subagent.status} className="size-3.5" />
+          <span className="ui-where-b">{summary.type}</span>
+          <span className="text-[12px] text-muted">
             {SUBAGENT_STYLE[subagent.status].label}
             {time && ` · ${time}`}
             {summary.model && ` · ${summary.model}`}
           </span>
         </div>
-        {summary.description && <div className="mt-1 text-fg select-text">{summary.description}</div>}
+        {summary.description && <div className="mt-1.5 font-medium text-fg select-text">{summary.description}</div>}
       </div>
 
-      {error && <div className="shrink-0 px-3 py-2 text-danger">{error}</div>}
-      {!peek && !error && <div className="shrink-0 px-3 py-2 text-dim">Cargando…</div>}
+      {error && <div className="shrink-0 px-4 py-2 text-error select-text">{error}</div>}
+      {!peek && !error && <div className="shrink-0 px-4 py-2 text-dim">Cargando…</div>}
 
       {peek && (
         <>
-          <div className="section-label shrink-0 px-3 pt-2">Acciones · {summary.actionCount}</div>
+          <div className="shrink-0 px-4 pt-3 text-[12px] font-semibold text-muted">Acciones · {summary.actionCount}</div>
           {peek.actions.length === 0 ? (
-            <div className="shrink-0 px-3 py-1 text-dim">Aún ninguna.</div>
+            <div className="shrink-0 px-4 py-1 text-dim">Aún ninguna.</div>
           ) : (
-            <ol className="max-h-36 min-h-0 shrink overflow-y-auto px-3 py-1">
+            <ol className="max-h-36 min-h-0 shrink overflow-y-auto px-4 py-1">
               {peek.actions.map((action, i) => (
                 <li key={`${action.at}-${i}`} className="flex gap-2 text-[12px] leading-5">
-                  <span className="shrink-0 text-dim">{formatClock(action.at)}</span>
-                  <span className="min-w-0 truncate text-muted select-text" title={action.text}>
-                    {action.text}
-                  </span>
+                  <span className="shrink-0 text-dim tabular-nums">{formatClock(action.at)}</span>
+                  <OneLine className="text-muted select-text">{action.text}</OneLine>
                 </li>
               ))}
             </ol>
           )}
 
-          <div className="section-label shrink-0 px-3 pt-2">Último mensaje</div>
+          <div className="shrink-0 px-4 pt-3 text-[12px] font-semibold text-muted">Último mensaje</div>
           {peek.lastMessage ? (
-            <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-3 text-[12px] leading-relaxed break-words whitespace-pre-wrap text-muted select-text">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4 leading-relaxed break-words whitespace-pre-wrap text-fg select-text">
               {peek.lastMessage}
             </div>
           ) : (
-            <div className="shrink-0 px-3 pt-1 pb-3 text-dim">Aún no hay.</div>
+            <div className="shrink-0 px-4 pt-1 pb-4 text-dim">Aún no hay.</div>
           )}
         </>
       )}
@@ -115,14 +114,13 @@ function SubagentRow({
     <Popover
       side="left"
       label={`Subagente ${subagent.type}`}
-      triggerTitle={`${subagent.type} · ${description}`}
-      triggerClassName="block w-full rounded px-1.5 py-1 text-left hover:bg-hover"
+      triggerClassName="block w-full rounded-[10px] px-2 py-1.5 text-left hover:bg-fill"
       panelClassName="w-96"
       trigger={
         <>
           <span className="flex items-center gap-1.5">
-            <SubagentStateIcon status={subagent.status} />
-            <span className="max-w-[40%] shrink-0 truncate rounded-pill bg-chip px-1.5 text-[12px] text-muted">
+            <SubagentStateIcon status={subagent.status} className="size-3.5" />
+            <span className="ui-where-b max-w-[40%] shrink-0 truncate">
               {subagent.type}
             </span>
             <span className={`min-w-0 flex-1 truncate ${subagent.description ? 'text-fg' : 'text-dim'}`}>
@@ -133,7 +131,7 @@ function SubagentRow({
             )}
           </span>
           {subagent.currentAction && (
-            <span className="block truncate pl-3 text-[12px] text-dim">{subagent.currentAction}</span>
+            <span className="block truncate pt-0.5 pl-5.5 text-[12px] text-dim">{subagent.currentAction}</span>
           )}
         </>
       }
@@ -176,21 +174,17 @@ export function SubagentList({
   if (runningCount === 0) return null
 
   return (
-    <div className="border-t border-hairline px-1.5 pt-1 pb-1.5">
+    <div className="border-t border-hairline px-1.5 pt-1 pb-1.5 text-[12px]">
       <button
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpandedChoice(!expanded)}
-        className="flex w-full items-center gap-1 rounded px-1.5 py-0.5 text-left text-[12px] text-dim hover:bg-hover hover:text-fg"
+        className="flex h-7 w-full items-center gap-1.5 rounded-[10px] px-2 text-left text-muted hover:bg-fill hover:text-fg"
       >
-        <ChevronIcon className={`size-3 shrink-0 ${expanded ? 'rotate-90' : ''}`} />
-        <span>Subagentes</span>
-        <span className="text-muted">· {runningCount} en marcha</span>
-        {longest && (
-          <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums" title="El que más lleva en marcha">
-            {longest}
-          </span>
-        )}
+        <Chevron dir={expanded ? 'down' : 'right'} />
+        <span className="font-semibold">Subagentes</span>
+        <span>· {runningCount} en marcha</span>
+        {longest && <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums">el más largo, {longest}</span>}
       </button>
       {expanded && (
         <ul className="mt-0.5">

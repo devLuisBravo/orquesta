@@ -27,10 +27,10 @@ export function SummaryPopover({ agentId, summary }: SummaryPopoverProps): React
           if (open?.pinned) peek.hide()
           else peek.show(agentId, e.currentTarget, true)
         }}
-        className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left hover:text-fg"
+        className="flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-[10px] px-1 text-left text-muted hover:bg-fill hover:text-fg"
       >
-        <span className="shrink-0 rounded-pill bg-chip px-2 py-px text-[12px] font-semibold text-muted">Resumen</span>
-        <span className="truncate text-muted">{summary}</span>
+        <span className="ui-chip shrink-0 pl-2.5">Resumen</span>
+        <span className="truncate">{summary}</span>
       </button>
       {open && (
         <AgentPeekPanel

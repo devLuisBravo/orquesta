@@ -371,7 +371,6 @@ function AddProjectMenu(): React.JSX.Element {
     <>
       <Popover
         label="Añadir repositorio"
-        triggerTitle="Crear un repo o añadir una carpeta al space"
         triggerAriaLabel="Añadir repositorio"
         side="right"
         rootClassName="flex"

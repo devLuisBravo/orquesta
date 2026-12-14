@@ -5,6 +5,8 @@ import { seenState } from '@renderer/lib/agentState'
 import { findAgent } from '@renderer/lib/machines'
 import { peekBody, placePeek, type PeekSide } from '@renderer/lib/peek'
 import { VoiceButton } from './VoiceButton'
+import { AgentGlyph } from './ui/AgentGlyph'
+import { Button } from './ui/Button'
 
 interface AgentPeekPanelProps {
   /** Clave del agente (`agentKey`). */
@@ -67,7 +69,7 @@ export function AgentPeekPanel({
       aria-label={`Resumen: ${agent.record.title}`}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
-      className={`floating fixed z-40 flex flex-col gap-2 overflow-hidden rounded-md border border-line bg-panel p-3 text-fg ${
+      className={`ui-glass fixed z-40 flex flex-col gap-2.5 overflow-hidden rounded-menu p-4 text-[13px] leading-[18px] text-fg ${
         position ? '' : 'invisible'
       }`}
       style={{ top: position?.top ?? 0, left: position?.left ?? 0, width, maxHeight }}
@@ -91,27 +93,25 @@ function PeekContent({ agentId }: { agentId: string }): React.JSX.Element | null
 
   return (
     <>
-      <span className="section-label truncate">{record.title}</span>
+      <span className="flex min-w-0 items-center gap-2">
+        <AgentGlyph record={record} size="sm" />
+        <span className="truncate text-base font-semibold">{record.title}</span>
+      </span>
 
       {body.kind === 'summary' && !(expanded && full && body.includesSummary) && (
-        <p className="text-sm leading-snug text-fg select-text">{body.text}</p>
+        <p className="text-base text-fg select-text">{body.text}</p>
       )}
       {body.kind === 'message' && !expanded && (
         <div className="flex flex-col gap-1">
-          <span className="section-label">Último mensaje</span>
-          <p className="text-[12px] leading-relaxed text-muted select-text">{body.preview}</p>
+          <span className="text-[12px] font-semibold text-muted">Último mensaje</span>
+          <p className="leading-relaxed text-muted select-text">{body.preview}</p>
         </div>
       )}
-      {body.kind === 'status' && <p className="text-[12px] text-dim">{body.text}</p>}
+      {body.kind === 'status' && <p className="text-muted">{body.text}</p>}
 
       <div className="flex items-center gap-2">
         {full && (
-          <button
-            type="button"
-            aria-expanded={expanded}
-            onClick={() => setExpanded((v) => !v)}
-            className="rounded px-1 py-0.5 text-[11px] text-accent hover:bg-hover"
-          >
+          <Button variant="link" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
             {body.kind === 'summary'
               ? expanded
                 ? 'Ocultar mensaje completo'
@@ -119,7 +119,7 @@ function PeekContent({ agentId }: { agentId: string }): React.JSX.Element | null
               : expanded
                 ? 'Ver menos'
                 : 'Ver más'}
-          </button>
+          </Button>
         )}
         <span className="ml-auto flex items-center gap-1">
           <VoiceButton agentId={agentId} agentTitle={record.title} label="Contestar" />
@@ -127,7 +127,7 @@ function PeekContent({ agentId }: { agentId: string }): React.JSX.Element | null
       </div>
 
       {expanded && full && (
-        <div className="min-h-0 overflow-y-auto rounded border border-line bg-bg p-2 text-[12px] leading-relaxed whitespace-pre-wrap text-muted select-text">
+        <div className="min-h-0 overflow-y-auto rounded-[12px] bg-fill-soft px-3 py-2.5 leading-relaxed whitespace-pre-wrap text-muted select-text">
           {full}
         </div>
       )}

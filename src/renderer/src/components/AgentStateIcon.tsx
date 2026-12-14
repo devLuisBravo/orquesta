@@ -3,34 +3,31 @@ import { SUBAGENT_STYLE } from '@renderer/lib/subagents'
 import { RobotSmallIcon, RobotSolidIcon } from './icons'
 
 interface RobotLook {
-  /** Color (los tokens de estado de `styles.css`). */
+  /** Color: neutro mientras trabaja o si se interrumpió; verde solo al terminar (Listo). */
   text: string
   /** Macizo o hueco. */
   solid: boolean
 }
 
 const SUBAGENT_LOOK: Record<SubagentStatus, RobotLook> = {
-  running: { text: 'text-status-working', solid: true },
-  done: { text: 'text-status-done/70', solid: true },
-  interrupted: { text: 'text-status-idle', solid: false }
+  running: { text: 'text-muted', solid: true },
+  done: { text: 'text-done', solid: true },
+  interrupted: { text: 'text-dim', solid: false }
 }
 
 function Robot({
   look,
   label,
-  title,
   className
 }: {
   look: RobotLook
   label: string
-  title?: string
   className: string
 }): React.JSX.Element {
   const Icon = look.solid ? RobotSolidIcon : RobotSmallIcon
   return (
     <span
       className={`inline-flex shrink-0 items-center justify-center ${look.text}`}
-      title={title ?? label}
       aria-label={label}
       role="img"
     >

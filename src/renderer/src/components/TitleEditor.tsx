@@ -50,7 +50,7 @@ export function TitleEditor({ initial, onCommit, onCancel, className = '' }: Tit
       }}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
-      className={`min-w-0 rounded border border-accent/60 bg-bg px-1 text-fg outline-none ${className}`}
+      className={`min-w-0 rounded-[8px] border border-accent bg-fill-soft px-2 text-fg shadow-[0_0_0_3px_var(--color-accent-soft)] outline-none ${className}`}
     />
   )
 }

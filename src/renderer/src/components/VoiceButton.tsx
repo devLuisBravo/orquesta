@@ -3,12 +3,13 @@ import { VOICE_TOOLTIP, VOICE_TOOLTIP_REMOTE, voiceVia } from '@renderer/lib/voi
 import { findAgent } from '@renderer/lib/machines'
 import { agentFeatures, agentProviderOf } from '@renderer/lib/providers'
 import { MicIcon } from './icons'
+import { buttonClass } from './ui/Button'
 import { Tooltip } from './ui/Tooltip'
 
 interface VoiceButtonProps {
   agentId: string
   agentTitle: string
-  /** Tamaño del botón (clases de Tailwind). */
+  /** Tamaño del botón de icono (clases de Tailwind o de la vista). */
   sizeClass?: string
   /** Texto junto al icono (p. ej. en el popover del resumen). */
   label?: string
@@ -33,8 +34,11 @@ export function VoiceButton({ agentId, agentTitle, sizeClass = 'size-5', label }
 
   const action = recording ? 'Parar y enviar el dictado' : remote ? VOICE_TOOLTIP_REMOTE : 'Dictar'
   const prepare = remote ? () => prepareDictation(agentId) : undefined
-  return (
-    <Tooltip content={recording ? 'Parar y enviar' : remote ? VOICE_TOOLTIP_REMOTE : VOICE_TOOLTIP}>
+  // Con texto, un botón con verbo (sin tooltip); sin él, botón de icono con su tooltip.
+  const cls = label
+    ? buttonClass('secondary', { size: 'sm', danger: recording })
+    : `ui-icon-btn ${sizeClass} ${recording ? 'bg-error-soft text-error hover:bg-error-soft hover:text-error' : ''}`
+  const button = (
       <button
         type="button"
         onMouseEnter={prepare}
@@ -45,15 +49,12 @@ export function VoiceButton({ agentId, agentTitle, sizeClass = 'size-5', label }
         }}
         aria-pressed={recording}
         aria-label={`${action}: ${agentTitle}`}
-        className={`flex shrink-0 items-center justify-center gap-1 rounded ${label ? 'px-2 py-1' : sizeClass} ${
-          recording
-            ? 'bg-danger/20 text-danger ring-1 ring-danger/60 hover:bg-danger/30'
-            : 'text-dim hover:bg-hover hover:text-fg'
-        }`}
+        className={cls}
       >
-        <MicIcon className="size-3" />
+        <MicIcon className="size-3.5" />
         {label && <span>{recording ? 'Parar y enviar' : label}</span>}
       </button>
-    </Tooltip>
   )
+  if (label) return button
+  return <Tooltip content={recording ? 'Parar y enviar' : remote ? VOICE_TOOLTIP_REMOTE : VOICE_TOOLTIP}>{button}</Tooltip>
 }

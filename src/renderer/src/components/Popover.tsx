@@ -5,8 +5,8 @@ import { Tooltip } from './ui/Tooltip'
 interface PopoverProps {
   /** Contenido del botón que abre el popover. */
   trigger: React.ReactNode
-  /** Tooltip del botón (cerrado el panel). */
-  triggerTitle: React.ReactNode
+  /** Tooltip del botón (cerrado el panel): solo si el botón es un icono. */
+  triggerTitle?: React.ReactNode
   /** Nombre accesible del panel. */
   label: string
   /** Contenido; como función, recibe `close` para cerrar el panel desde dentro. */
@@ -26,7 +26,8 @@ interface PopoverProps {
   triggerAriaLabel?: string
 }
 
-const PANEL_BASE = 'floating rounded-lg border border-line bg-panel text-fg'
+/** Cristal (flota encima de todo): el de los menús de `Select`. */
+const PANEL_BASE = 'ui-glass rounded-menu text-[13px] leading-[18px] text-fg'
 const LEFT_PANEL_MAX_HEIGHT = 380
 const MARGIN = 8
 
@@ -123,7 +124,7 @@ export function Popover({
   return (
     <div ref={rootRef} className={rootClassName}>
       {/* El tooltip, solo con el panel cerrado: abierto, taparía el panel. A un lado, como el panel. */}
-      <Tooltip content={open ? null : triggerTitle} side={side === 'below' ? 'bottom' : side}>
+      <Tooltip content={open ? null : (triggerTitle ?? null)} side={side === 'below' ? 'bottom' : side}>
         <button
           ref={buttonRef}
           type="button"
@@ -131,10 +132,7 @@ export function Popover({
           aria-expanded={open}
           aria-label={triggerAriaLabel}
           onClick={toggle}
-          className={
-            triggerClassName ??
-            `flex items-center gap-1.5 rounded-md px-2 py-1 hover:bg-hover hover:text-fg ${open ? 'edge-lit bg-hover text-fg' : ''}`
-          }
+          className={triggerClassName ?? `ui-btn ui-btn--text ${open ? 'bg-fill text-fg' : ''}`}
         >
           {trigger}
         </button>
