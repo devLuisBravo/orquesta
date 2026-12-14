@@ -53,7 +53,7 @@ export function EffortBars({ level, size = 'md', showLabel = false }: EffortBars
         </span>
         {showLabel && level && (
           <span
-            className="text-[10px] leading-none"
+            className="text-[12px] leading-none"
             style={labelColor ? { color: labelColor } : rainbowText(theme)}
             aria-hidden
           >

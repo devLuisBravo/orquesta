@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { AccountProvider, AgentColor, AgentRecord } from '@shared/types'
-import { STATE_STYLE, seenState, stateLabel } from '@renderer/lib/agentState'
+import { seenState, stateLabel } from '@renderer/lib/agentState'
+import { focusShape, stateTone } from '@renderer/lib/focus'
 import { AGENT_PERMISSION_LABELS, formatTokens, isAlive, tokensTooltip, visibleTokens } from '@renderer/lib/format'
 import {
   clampPercent,
@@ -12,21 +13,24 @@ import {
   METER_TEXT_CLASS,
   meterLevel
 } from '@renderer/lib/metrics'
-import { agentColor, agentColorVar, stateOutlineColor } from '@renderer/lib/agentColors'
+import { agentColor } from '@renderer/lib/agentColors'
 import { requestTileStatus, requestTileTitle } from '@renderer/lib/agentRequest'
 import { agentKey, type MachineAgent } from '@renderer/lib/machines'
 import { doneSummary } from '@renderer/lib/summary'
 import { agentFeatures, agentProviderOf } from '@renderer/lib/providers'
 import { useStore } from '@renderer/state/store'
-import { BranchIcon, SplitIcon, TrashIcon } from './icons'
-import { StateDot } from './StateDot'
+import { SplitIcon, TrashIcon } from './icons'
 import { SubagentList } from './SubagentList'
 import { AgentColorPicker } from './AgentColorPicker'
 import { EffortBars } from './EffortBars'
 import { editAfterFocus, TitleEditor } from './TitleEditor'
 import { VoiceButton } from './VoiceButton'
 import { SummaryPopover } from './SummaryPopover'
+import { AgentGlyph } from './ui/AgentGlyph'
+import { Button, IconButton } from './ui/Button'
+import { Chip } from './ui/Chip'
 import { ProviderLogo } from './ui/ProviderLogo'
+import { StateTag } from './ui/StateTag'
 import { Tooltip } from './ui/Tooltip'
 
 /** Cuenta de un agente para su tarjeta: logo de la herramienta, nombre y explicación. */
@@ -75,8 +79,8 @@ function MetricRow({ label, percent, text, tooltip }: MetricRowProps): React.JSX
   return (
     <Tooltip content={tooltip} side="left">
       <span className="flex items-center gap-2">
-        <span className="w-[4.5rem] shrink-0 text-dim">{label}</span>
-        <span className="h-[3px] min-w-8 flex-1 overflow-hidden rounded-full bg-hover">
+        <span className="w-[4.75rem] shrink-0 text-dim">{label}</span>
+        <span className="h-[3px] min-w-8 flex-1 overflow-hidden rounded-full bg-track">
           {level && <span className={`block h-full rounded-full ${METER_BAR_CLASS[level]}`} style={{ width: `${width}%` }} />}
         </span>
         <span className={`w-10 shrink-0 text-right tabular-nums ${level && text ? METER_TEXT_CLASS[level] : 'text-dim'}`}>
@@ -101,12 +105,12 @@ function permissionText(record: AgentRecord): string | null {
 }
 
 /**
- * Tarjeta de un agente en el panel derecho, por filas: nombre y acciones; estado con su tiempo y la cuenta; rama o
- * worktree; modelo, esfuerzo, modo de permisos y tokens; contexto; parte del límite de 5 h; resumen o lo que pide; y
- * subagentes. Cada color, un canal: el del agente es el relleno (un tinte que sube con el ratón y en la activa) y el
- * contorno es del estado, de color (2 px) solo si te quiere decir algo (te necesita, error o listo). La parte de en
- * medio es el botón que muestra el agente; el color (aparece con el ratón encima), las acciones, el resumen y los
- * subagentes van aparte (sin botones anidados). Un clic en el nombre muestra el agente y entra a renombrarlo.
+ * Tarjeta de un agente en el inspector, por filas: su glifo, nombre y acciones; estado (forma y palabra) y la cuenta;
+ * rama o worktree; modelo, esfuerzo, modo de permisos y tokens; contexto; parte del límite de 5 h; resumen o lo que
+ * pide; y subagentes. Cada color, un canal: el del agente, solo en su glifo; el contorno es del estado, de color solo si
+ * te quiere decir algo (te necesita, error o listo). La parte de en medio es el botón que muestra el agente; las
+ * acciones (siempre visibles), el resumen y los subagentes van aparte (sin botones anidados). Un clic en el nombre
+ * muestra el agente y entra a renombrarlo.
  */
 export function AgentCard({
   agent,
@@ -125,7 +129,6 @@ export function AgentCard({
   const key = agentKey(agent)
   const seenSince = useStore((s) => s.seenDone[key])
   const state = seenState(runtime, seenSince)
-  const style = STATE_STYLE[state]
   const label = stateLabel(state, runtime, now)
   const alive = isAlive(runtime.status)
   const effort = runtime.effort ?? record.effort ?? null
@@ -145,22 +148,12 @@ export function AgentCard({
   const asks = request ? requestTileStatus(request) : null
   const where = whereText(record)
   const permission = permissionText(record)
-  // Hueco a la derecha de la primera fila para los botones (voz, «abrir al lado», color y papelera): 1.25rem cada uno
-  // con 0.125rem entre ellos, a 0.375rem del borde, y un margen para el texto.
-  const buttonsPad = onOpenBeside ? 'pr-[6.125rem]' : 'pr-[4.75rem]'
-  // Borde neutro (más claro si su terminal se ve o tiene el foco); de color, doble, solo si te quiere decir algo.
-  const outline = style.outline ? stateOutlineColor(style.outline) : null
-  const border = outline
-    ? undefined
-    : active
-      ? 'border-muted/45'
-      : shown
-        ? 'border-dim/60'
-        : 'border-line hover:border-dim'
-  const cardStyle = {
-    '--agent': agentColorVar(color),
-    ...(outline ? { borderColor: outline, boxShadow: `0 0 0 1px ${outline}` } : {})
-  } as React.CSSProperties
+  const tone = stateTone(focusShape(state))
+  // Hueco a la derecha de la primera fila para los botones (voz, «abrir al lado», color y papelera).
+  const buttonsPad = onOpenBeside ? 'pr-[7.75rem]' : 'pr-[6rem]'
+  const cls = ['in-card', tone ? `is-${tone}` : '', active ? 'is-active' : shown ? 'is-shown' : '', alive ? '' : 'is-closed']
+    .filter(Boolean)
+    .join(' ')
 
   const title = editing ? (
     <TitleEditor
@@ -176,45 +169,41 @@ export function AgentCard({
     <>
       {/* El clic sigue hasta el botón de la tarjeta, que muestra el agente. */}
       <Tooltip content={`${record.title}\nClic para renombrar`}>
-        <span
-          className="cursor-text truncate font-medium text-fg decoration-dim underline-offset-2 hover:underline"
-          onClick={() => editAfterFocus(() => setEditing(true))}
-        >
+        <span className="in-card-name" onClick={() => editAfterFocus(() => setEditing(true))}>
           {record.title}
         </span>
       </Tooltip>
-      {record.kind === 'orchestrator' && (
-        <span className="shrink-0 rounded bg-hover px-1 text-[10px] text-muted">orquestador</span>
-      )}
+      {record.kind === 'orchestrator' && <Chip>orquestador</Chip>}
     </>
   )
 
   return (
-    <div
-      data-agent-card
-      data-state={state}
-      className={`group agent-tint relative overflow-hidden rounded-md border ${border ?? ''} ${
-        active ? 'is-active bg-raised' : 'bg-panel'
-      } ${alive ? '' : 'opacity-60'}`}
-      style={cardStyle}
-    >
+    <div data-agent-card data-state={state} className={cls}>
       {/* Al renombrar, la fila del título sale del botón: un campo de texto no puede ir dentro. */}
-      {editing && <div className={`flex items-center gap-2 pt-2 pl-4 ${buttonsPad}`}>{title}</div>}
+      {editing && (
+        <div className={`flex items-center gap-2 pt-2.5 pl-3 ${buttonsPad}`}>
+          <AgentGlyph record={record} size="sm" />
+          {title}
+        </div>
+      )}
       <button
         type="button"
         onClick={onActivate}
         aria-current={active ? 'true' : undefined}
-        // Sin fondo propio al pasar el ratón: lo marca el tinte de la tarjeta, que sube.
-        className={`block w-full pr-2.5 pb-2 pl-1.5 text-left ${editing ? 'pt-1' : 'pt-2'}`}
+        className={`in-card-hit ${editing ? 'pt-1' : 'pt-2.5'}`}
       >
-        {/* 1. Nombre (a la derecha, fuera del botón: voz, «abrir al lado», color y papelera). */}
-        {!editing && <span className={`flex h-5 items-center gap-2 pl-2.5 ${buttonsPad}`}>{title}</span>}
+        {/* 1. Glifo y nombre (a la derecha, fuera del botón: voz, «abrir al lado», color y papelera). */}
+        {!editing && (
+          <span className={`flex h-[22px] items-center gap-2 ${buttonsPad}`}>
+            <AgentGlyph record={record} size="sm" />
+            {title}
+          </span>
+        )}
 
         {/* 2. Estado con su tiempo; a la derecha, la cuenta. */}
-        <span className={`${editing ? '' : 'mt-0.5'} flex items-center gap-1.5 pl-2.5 text-[11px]`}>
-          <StateDot state={state} />
-          <span className={`min-w-0 truncate ${style.text}`}>{label}</span>
-          {recording && <span className="shrink-0 text-danger">🎙 grabando…</span>}
+        <span className="mt-1.5 flex min-w-0 items-center gap-2">
+          <StateTag state={state} label={label} />
+          {recording && <Chip tone="error">Grabando</Chip>}
           {account && (
             <Tooltip content={account.title}>
               <span className="ml-auto flex max-w-[45%] shrink-0 items-center gap-1 pl-2 text-muted">
@@ -227,20 +216,17 @@ export function AgentCard({
 
         {/* 3. Rama o worktree, en su propia línea. */}
         {where && (
-          <span className="mt-1 flex items-center gap-1.5 pl-2.5 text-[11px] text-dim">
-            <Tooltip content={record.worktree ? `Worktree: ${where}\n${record.worktree.path}` : `Rama: ${where}`}>
-              <span className="flex min-w-0 items-center gap-1">
-                <BranchIcon className="size-3 shrink-0" />
-                <span className="truncate font-mono text-muted">{where}</span>
-              </span>
-            </Tooltip>
-            {record.worktree && <span className="ml-auto shrink-0">worktree</span>}
-          </span>
+          <Tooltip content={record.worktree ? `Worktree: ${where}\n${record.worktree.path}` : `Rama: ${where}`}>
+            <span className="ui-where ui-where--nowrap mt-1.5 flex min-w-0">
+              <code className="ui-where-b min-w-0 truncate">{where}</code>
+              {record.worktree && <span className="ui-where-wt">en worktree</span>}
+            </span>
+          </Tooltip>
         )}
 
         {/* 4. Modelo, esfuerzo, modo de permisos (si no es el normal) y tokens. */}
         {showModelRow && (
-          <span className="mt-1 flex items-center gap-1.5 pl-2.5 text-[11px] text-dim">
+          <span className="mt-1.5 flex items-center gap-1.5 text-dim">
             {runtime.model && (
               <Tooltip content={`Modelo: ${runtime.model}`}>
                 <span className="min-w-0 truncate text-muted">{runtime.model}</span>
@@ -268,7 +254,7 @@ export function AgentCard({
 
         {/* 5 y 6. Contexto y parte del límite de 5 h. */}
         {showMetricRows && (
-          <span className="mt-1.5 flex flex-col gap-1 pl-2.5 text-[11px]">
+          <span className="mt-2 flex flex-col gap-1">
             <MetricRow
               label="Contexto"
               percent={context}
@@ -289,7 +275,7 @@ export function AgentCard({
         {/* 7. Lo que pide ahora, en una línea. */}
         {asks && request && (
           <Tooltip content={requestTileTitle(request)} side="left">
-            <span className="mt-1.5 flex min-w-0 pl-2.5 text-[11px]">
+            <span className="mt-2 flex min-w-0">
               <span className="truncate text-fg">
                 {asks.label}
                 {asks.detail && <span className="text-muted">: {asks.detail}</span>}
@@ -299,58 +285,41 @@ export function AgentCard({
         )}
       </button>
 
-      {/* 7. O su resumen (al pasar el ratón, entero y con el 🎤 para contestar). */}
+      {/* 7. O su resumen (al pasar el ratón, entero y con el micrófono para contestar). */}
       {!asks && summary && (
-        <div className="flex items-center pr-2.5 pb-2 pl-4 text-[11px]">
+        <div className="flex items-center px-3 pb-2.5">
           <SummaryPopover agentId={key} summary={summary} />
         </div>
       )}
 
       {onDelete && (
-        <div className="flex items-center gap-2 pr-2.5 pb-2 pl-4 text-[11px]">
+        <div className="flex items-center gap-2 px-3 pb-2.5">
           <span className="flex-1 text-dim">No se puede reanudar.</span>
-          <button
-            type="button"
-            onClick={onDelete}
-            className="rounded border border-line px-1.5 py-0.5 text-muted hover:bg-hover hover:text-danger"
-          >
+          <Button size="sm" danger onClick={onDelete}>
             Eliminar
-          </button>
+          </Button>
         </div>
       )}
 
       {runtime.subagents.length > 0 && <SubagentList agentId={key} subagents={runtime.subagents} now={now} />}
 
-      <div className="absolute top-2 right-1.5 flex items-center gap-0.5">
-        <VoiceButton agentId={key} agentTitle={record.title} />
+      <div className="in-card-tools">
+        <VoiceButton agentId={key} agentTitle={record.title} sizeClass="tv-voice" />
         {onOpenBeside && (
-          <Tooltip content="Abrir al lado">
-            <button
-              type="button"
-              onClick={onOpenBeside}
-              className="flex size-5 items-center justify-center rounded text-dim hover:bg-hover hover:text-fg"
-              aria-label={`Abrir al lado: ${record.title}`}
-            >
-              <SplitIcon className="size-3" />
-            </button>
-          </Tooltip>
+          <IconButton label={`Abrir al lado: ${record.title}`} tip="Abrir al lado" onClick={onOpenBeside}>
+            <SplitIcon className="size-3.5" />
+          </IconButton>
         )}
-        {/* Su color: un cuadradito (no se confunde con el punto del estado). */}
-        <AgentColorPicker
-          color={color}
-          agentTitle={record.title}
-          onChange={onColorChange}
-        />
-        <Tooltip content={alive ? 'Eliminar (antes se cierra)' : 'Eliminar'}>
-          <button
-            type="button"
-            onClick={onRequestDelete}
-            className="flex size-5 items-center justify-center rounded text-dim hover:bg-hover hover:text-danger"
-            aria-label={`Eliminar: ${record.title}`}
-          >
-            <TrashIcon className="size-3" />
-          </button>
-        </Tooltip>
+        {/* Su color. */}
+        <AgentColorPicker color={color} agentTitle={record.title} onChange={onColorChange} sizeClass="size-7" />
+        <IconButton
+          label={`Eliminar: ${record.title}`}
+          tip={alive ? 'Eliminar (antes se cierra)' : 'Eliminar'}
+          onClick={onRequestDelete}
+          className="tv-power"
+        >
+          <TrashIcon className="size-3.5" />
+        </IconButton>
       </div>
     </div>
   )

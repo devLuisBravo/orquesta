@@ -34,7 +34,7 @@ export function NewAgentAccountLine({
     if (accounts.accounts.some((a) => a.auth === null)) return null
     return (
       <Tooltip content="Inicia sesión en Ajustes → Cuentas de IA">
-        <p className={`truncate text-center text-[11px] text-danger ${className}`}>Ninguna cuenta tiene la sesión iniciada</p>
+        <p className={`truncate text-center text-[12px] text-danger ${className}`}>Ninguna cuenta tiene la sesión iniciada</p>
       </Tooltip>
     )
   }
@@ -42,7 +42,7 @@ export function NewAgentAccountLine({
   return (
     <Tooltip content={resolved.title}>
       <p
-        className={`flex min-w-0 items-center justify-center gap-1.5 text-[11px] whitespace-nowrap text-dim ${className}`}
+        className={`flex min-w-0 items-center justify-center gap-1.5 text-[12px] whitespace-nowrap text-dim ${className}`}
         data-new-agent-account={resolved.account.id}
       >
         <span className="shrink-0">con</span>

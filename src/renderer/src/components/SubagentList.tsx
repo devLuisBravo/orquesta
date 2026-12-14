@@ -54,8 +54,8 @@ function SubagentPeekPanel({
       <div className="shrink-0 border-b border-line px-3 py-2">
         <div className="flex items-center gap-2">
           <SubagentStateIcon status={subagent.status} />
-          <span className="rounded bg-hover px-1 text-[10px] text-muted">{summary.type}</span>
-          <span className="text-[11px] text-dim">
+          <span className="rounded-pill bg-chip px-1.5 text-[12px] text-muted">{summary.type}</span>
+          <span className="text-[12px] text-dim">
             {SUBAGENT_STYLE[subagent.status].label}
             {time && ` · ${time}`}
             {summary.model && ` · ${summary.model}`}
@@ -75,7 +75,7 @@ function SubagentPeekPanel({
           ) : (
             <ol className="max-h-36 min-h-0 shrink overflow-y-auto px-3 py-1">
               {peek.actions.map((action, i) => (
-                <li key={`${action.at}-${i}`} className="flex gap-2 text-[11px] leading-5">
+                <li key={`${action.at}-${i}`} className="flex gap-2 text-[12px] leading-5">
                   <span className="shrink-0 text-dim">{formatClock(action.at)}</span>
                   <span className="min-w-0 truncate text-muted select-text" title={action.text}>
                     {action.text}
@@ -87,7 +87,7 @@ function SubagentPeekPanel({
 
           <div className="section-label shrink-0 px-3 pt-2">Último mensaje</div>
           {peek.lastMessage ? (
-            <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-3 text-[11px] leading-relaxed break-words whitespace-pre-wrap text-muted select-text">
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-3 text-[12px] leading-relaxed break-words whitespace-pre-wrap text-muted select-text">
               {peek.lastMessage}
             </div>
           ) : (
@@ -122,18 +122,18 @@ function SubagentRow({
         <>
           <span className="flex items-center gap-1.5">
             <SubagentStateIcon status={subagent.status} />
-            <span className="max-w-[40%] shrink-0 truncate rounded bg-hover px-1 text-[10px] text-muted">
+            <span className="max-w-[40%] shrink-0 truncate rounded-pill bg-chip px-1.5 text-[12px] text-muted">
               {subagent.type}
             </span>
             <span className={`min-w-0 flex-1 truncate ${subagent.description ? 'text-fg' : 'text-dim'}`}>
               {description}
             </span>
             {time && (
-              <span className="shrink-0 pl-1 text-[11px] whitespace-nowrap text-muted tabular-nums">{time}</span>
+              <span className="shrink-0 pl-1 text-[12px] whitespace-nowrap text-muted tabular-nums">{time}</span>
             )}
           </span>
           {subagent.currentAction && (
-            <span className="block truncate pl-3 text-[10px] text-dim">{subagent.currentAction}</span>
+            <span className="block truncate pl-3 text-[12px] text-dim">{subagent.currentAction}</span>
           )}
         </>
       }
@@ -176,16 +176,16 @@ export function SubagentList({
   if (runningCount === 0) return null
 
   return (
-    <div className="border-t border-line px-1 pt-0.5 pb-1">
+    <div className="border-t border-hairline px-1.5 pt-1 pb-1.5">
       <button
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpandedChoice(!expanded)}
-        className="flex w-full items-center gap-1 rounded px-1.5 py-0.5 text-left text-[11px] text-dim hover:bg-hover hover:text-fg"
+        className="flex w-full items-center gap-1 rounded px-1.5 py-0.5 text-left text-[12px] text-dim hover:bg-hover hover:text-fg"
       >
         <ChevronIcon className={`size-3 shrink-0 ${expanded ? 'rotate-90' : ''}`} />
         <span>Subagentes</span>
-        <span className="text-status-working">· {runningCount} en marcha</span>
+        <span className="text-muted">· {runningCount} en marcha</span>
         {longest && (
           <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums" title="El que más lleva en marcha">
             {longest}

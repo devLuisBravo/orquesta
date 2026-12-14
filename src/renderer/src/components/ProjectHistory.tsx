@@ -3,16 +3,15 @@ import type { AgentRecord } from '@shared/types'
 import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '@renderer/state/store'
 import { dormantOf, expiryNotice, isConversationGone, shortDate } from '@renderer/lib/history'
-import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { useNow } from '@renderer/lib/clock'
 import { agentKey, recordKey, type ProjectRef } from '@renderer/lib/machines'
 import { agentBlockedReason } from '@renderer/lib/providers'
-import { BranchIcon, ChevronIcon, TrashIcon } from './icons'
-import { DormantDot } from './StateDot'
+import { TrashIcon } from './icons'
+import { StateShape } from './focus/StateShape'
+import { AgentGlyph } from './ui/AgentGlyph'
+import { Button } from './ui/Button'
 import { Tooltip } from './ui/Tooltip'
-
-const smallButton =
-  'rounded border border-line px-1.5 py-0.5 text-[11px] text-muted hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-50'
+import { Chevron } from './ui/UiIcons'
 
 /** Rama o worktree del registro, para una línea. */
 function whereText(record: AgentRecord): string | null {
@@ -33,31 +32,23 @@ function HistoryCard({
   const date = shortDate(record.createdAt, now)
   const notice = expiryNotice(record.expiry, now)
   return (
-    <div className="relative flex overflow-hidden rounded border border-line opacity-70 hover:opacity-100 focus-within:opacity-100">
-      {/* Su color, en una barrita junto al nombre (como en las tarjetas vivas): no compite con el estado. */}
-      <span
-        className="absolute top-2 left-1 h-3.5 w-[3px] rounded-full"
-        style={{ backgroundColor: agentColorVar(agentColor(record)) }}
-        aria-hidden
-      />
-      <div className="min-w-0 flex-1 py-1.5 pr-2 pl-3">
-        <div className="flex items-center gap-1.5">
+    <div className="in-dormant">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <AgentGlyph record={record} size="sm" />
+          <Tooltip content={record.title}>
+            <span className="truncate font-medium text-fg">{record.title}</span>
+          </Tooltip>
           <Tooltip content="Dormido">
-            <span className="flex size-3 shrink-0 items-center justify-center">
-              <DormantDot />
+            <span role="img" aria-label="Estado: dormido" className="ml-auto flex shrink-0 items-center">
+              <StateShape shape="asleep" size={14} />
             </span>
           </Tooltip>
-          <Tooltip content={record.title}>
-            <span className="truncate text-fg">{record.title}</span>
-          </Tooltip>
         </div>
-        <div className="mt-0.5 flex items-center gap-2 pl-[18px] text-[11px] text-dim">
+        <div className="mt-1 flex items-center gap-2 pl-[30px] text-[12px] text-dim">
           {where && (
             <Tooltip content={record.worktree ? `${where}\n${record.worktree.path}` : where}>
-              <span className="flex min-w-0 items-center gap-1">
-                <BranchIcon className="size-3 shrink-0" />
-                <span className={`truncate ${record.branch ? 'font-mono' : ''}`}>{where}</span>
-              </span>
+              <code className="ui-where-b min-w-0 truncate">{where}</code>
             </Tooltip>
           )}
           <Tooltip content="Creado">
@@ -67,13 +58,13 @@ function HistoryCard({
         {notice && (
           <Tooltip content={notice.title}>
             <div
-              className={`mt-0.5 pl-[18px] text-[11px] ${notice.tone === 'gone' ? 'text-danger' : 'text-status-needs-input'}`}
+              className={`mt-1 pl-[30px] text-[12px] ${notice.tone === 'gone' ? 'text-danger' : 'text-status-needs-input'}`}
             >
               {notice.text}
             </div>
           </Tooltip>
         )}
-        <div className="mt-1 flex justify-end gap-1">{children}</div>
+        <div className="mt-2 flex justify-end gap-1.5">{children}</div>
       </div>
     </div>
   )
@@ -117,30 +108,24 @@ export function ProjectHistory({
   return (
     <section
       aria-label="Agentes dormidos"
-      className={`flex flex-col border-t border-line ${hasLive ? 'max-h-[45%] shrink-0' : 'min-h-0 flex-1'}`}
+      className={`flex flex-col border-t border-hairline ${hasLive ? 'max-h-[45%] shrink-0' : 'min-h-0 flex-1'}`}
     >
-      <div className="flex h-8 shrink-0 items-center justify-between gap-2 px-2.5">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          className="flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-[12px] text-muted hover:text-fg"
-        >
-          <ChevronIcon className={`size-3 shrink-0 text-dim ${open ? 'rotate-90' : ''}`} />
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 pr-3 pl-2">
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="in-fold">
+          <Chevron dir={open ? 'down' : 'right'} size={12} />
           <span>Dormidos</span>
-          <span className="text-[11px] tabular-nums text-dim">{dormant.length}</span>
+          <span className="tabular-nums text-dim">{dormant.length}</span>
         </button>
-        <button
-          type="button"
-          className={smallButton}
+        <Button
+          size="sm"
           disabled={disabled || resuming.length > 0 || resumable.length === 0}
           onClick={() => void resumeAgents(resumable.map(recordKey))}
         >
           Reanudar todos
-        </button>
+        </Button>
       </div>
       {open && (
-        <ul className="flex min-h-0 flex-col gap-1.5 overflow-y-auto px-2.5 pb-2.5">
+        <ul className="flex min-h-0 flex-col gap-2 overflow-y-auto px-3 pb-3">
           {dormant.map((record) => {
             const key = recordKey(record)
             const busy = disabled || resuming.includes(key)
@@ -157,27 +142,21 @@ export function ProjectHistory({
                   >
                     {/* En un span: deshabilitado, el botón no recibe el ratón y el tooltip no saldría. */}
                     <span className="inline-flex">
-                      <button
-                        type="button"
-                        className={smallButton}
+                      <Button
+                        size="sm"
                         disabled={busy || gone || blocked !== null}
                         onClick={() => void resumeAgent(key)}
                       >
                         {busy ? 'Reanudando…' : 'Reanudar'}
-                      </button>
+                      </Button>
                     </span>
                   </Tooltip>
                   <Tooltip content="Quitar de Orquesta">
                     <span className="inline-flex">
-                      <button
-                        type="button"
-                        className={`${smallButton} flex items-center gap-1 hover:text-danger`}
-                        disabled={busy}
-                        onClick={() => requestDelete(key)}
-                      >
-                        <TrashIcon className="size-3" />
+                      <Button size="sm" variant="text" danger disabled={busy} onClick={() => requestDelete(key)}>
+                        <TrashIcon className="size-3.5" />
                         Eliminar
-                      </button>
+                      </Button>
                     </span>
                   </Tooltip>
                 </HistoryCard>

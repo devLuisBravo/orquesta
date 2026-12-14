@@ -29,7 +29,7 @@ export function SummaryPopover({ agentId, summary }: SummaryPopoverProps): React
         }}
         className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left hover:text-fg"
       >
-        <span className="shrink-0 rounded bg-hover px-1.5 py-px text-[10px] font-medium text-muted">Resumen</span>
+        <span className="shrink-0 rounded-pill bg-chip px-2 py-px text-[12px] font-semibold text-muted">Resumen</span>
         <span className="truncate text-muted">{summary}</span>
       </button>
       {open && (

@@ -9,6 +9,7 @@ import { emptyServerForm, formFromConfig, formFromSuggestion, type ServerFormVal
 import { useServerLogTail } from '@renderer/lib/serverLogs'
 import { PlusIcon } from './icons'
 import { ServerFormDialog } from './dialogs/ServerFormDialog'
+import { buttonClass } from './ui/Button'
 import { OneLine } from './ui/OneLine'
 import { Tooltip } from './ui/Tooltip'
 
@@ -25,7 +26,7 @@ function MiniLog({ serverId, lines }: { /** Clave del servidor. */ serverId: str
   const showInFocused = useStore((s) => s.showInFocused)
   return (
     <div className="mt-1.5 ml-4">
-      <div className="overflow-hidden rounded bg-bg px-1.5 py-1 font-mono text-[10px] leading-snug text-dim select-text">
+      <div className="overflow-hidden rounded-[10px] bg-bg px-2 py-1.5 font-mono text-[12px] leading-snug text-dim select-text">
         {lines.length === 0 ? (
           <div className="italic">Sin salida todavía…</div>
         ) : (
@@ -39,7 +40,7 @@ function MiniLog({ serverId, lines }: { /** Clave del servidor. */ serverId: str
       <button
         type="button"
         onClick={() => showInFocused({ kind: 'server', id: serverId })}
-        className="mt-0.5 rounded px-1 text-[11px] text-muted hover:bg-hover hover:text-fg"
+        className="mt-0.5 rounded px-1 text-[12px] text-muted hover:bg-hover hover:text-fg"
       >
         Ver logs completos
       </button>
@@ -47,7 +48,9 @@ function MiniLog({ serverId, lines }: { /** Clave del servidor. */ serverId: str
   )
 }
 
-const actionClass = 'rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-hover hover:text-fg disabled:opacity-40'
+const actionClass = buttonClass('text', { size: 'sm' })
+/** Acción secundaria a lo ancho. */
+const wideClass = `${buttonClass('secondary')} justify-center`
 
 function ServerItem({
   server,
@@ -74,12 +77,12 @@ function ServerItem({
   const showMiniLog = liveLog || (failed && logLines.length > 0)
 
   return (
-    <div className={`rounded border px-2.5 py-2 ${viewing ? 'border-accent/40 bg-raised' : 'border-line'}`}>
+    <div className={`in-server${viewing ? ' is-viewing' : ''}`}>
       <div className="flex items-center gap-2">
         <span aria-hidden className={`inline-block size-2 shrink-0 rounded-full ${style.dot}`} />
         <span className="truncate text-fg">{config.name}</span>
         {runtime.port !== null && <span className="shrink-0 font-mono text-muted">:{runtime.port}</span>}
-        <span className={`ml-auto shrink-0 text-[11px] ${style.text}`}>{style.label}</span>
+        <span className={`ml-auto shrink-0 text-[12px] ${style.text}`}>{style.label}</span>
       </div>
       <Tooltip
         content={
@@ -90,16 +93,16 @@ function ServerItem({
         }
         maxWidth={420}
       >
-        <div className="mt-0.5 truncate pl-4 font-mono text-[11px] text-dim">
+        <div className="mt-0.5 truncate pl-4 font-mono text-[12px] text-dim">
           {config.cwd ? `${config.cwd} · ` : ''}
           {config.command}
         </div>
       </Tooltip>
       {runtime.errorMessage && (
-        <div className="mt-1 pl-4 text-[11px] break-words text-status-error select-text">{runtime.errorMessage}</div>
+        <div className="mt-1 pl-4 text-[12px] break-words text-status-error select-text">{runtime.errorMessage}</div>
       )}
       {showMiniLog && <MiniLog serverId={key} lines={logLines} />}
-      <div className="mt-1.5 flex flex-wrap gap-0.5 pl-3">
+      <div className="mt-2 -ml-2 flex flex-wrap gap-0.5 pl-3">
         {active ? (
           <>
             <button type="button" className={actionClass} disabled={stopping} onClick={() => void stopServer(key)}>
@@ -137,7 +140,7 @@ function ServerItem({
         </button>
         <button
           type="button"
-          className={`${actionClass} hover:text-danger`}
+          className={buttonClass('text', { size: 'sm', danger: true })}
           disabled={stopping}
           onClick={() => void deleteServer(key)}
         >
@@ -170,9 +173,9 @@ function QuickStart({
     <button
       type="button"
       onClick={onAddManually}
-      className="flex items-center justify-center gap-1 rounded border border-line py-1.5 text-muted hover:bg-hover hover:text-fg"
+      className={wideClass}
     >
-      <PlusIcon className="size-3" />
+      <PlusIcon className="size-3.5" />
       Añadir manualmente
     </button>
   )
@@ -184,7 +187,7 @@ function QuickStart({
     return (
       <div className="flex flex-col gap-2 px-1 py-1">
         <p className="text-muted">No se detectó cómo arrancar este repositorio.</p>
-        {detect.status === 'error' && <p className="text-[11px] text-danger select-text">{detect.message}</p>}
+        {detect.status === 'error' && <p className="text-[12px] text-danger select-text">{detect.message}</p>}
         {manual}
       </div>
     )
@@ -220,18 +223,18 @@ function QuickStart({
           type="button"
           disabled={busy}
           onClick={() => void launch()}
-          className="rounded border border-accent/40 bg-accent/10 py-2 text-accent hover:bg-accent/20 disabled:opacity-50"
+          className={`${buttonClass('primary')} justify-center`}
         >
           {busy ? 'Levantando…' : 'Levantar'}
         </button>
       </Tooltip>
-      <code className="block text-center text-[11px] break-all text-dim select-text">
+      <code className="block text-center text-[12px] break-all text-dim select-text">
         {picked.cwd ? `${picked.cwd} · ` : ''}
         {picked.command} · {picked.source}
         {picked.port !== null ? ` · :${picked.port}` : ''}
       </code>
       {suggestions.length > 1 && (
-        <label className="flex items-center justify-center gap-1.5 text-[11px] text-dim">
+        <label className="flex items-center justify-center gap-1.5 text-[12px] text-dim">
           Otra opción…
           <select
             className="max-w-40 rounded border border-line bg-bg px-1 py-0.5 text-muted outline-none focus:border-accent/60"
@@ -249,11 +252,11 @@ function QuickStart({
           </select>
         </label>
       )}
-      {error && <p className="text-[11px] text-danger select-text">{error}</p>}
+      {error && <p className="text-[12px] text-danger select-text">{error}</p>}
       <button
         type="button"
         onClick={onAddManually}
-        className="self-center rounded px-1.5 py-0.5 text-[11px] text-dim hover:bg-hover hover:text-fg"
+        className="self-center rounded px-1.5 py-0.5 text-[12px] text-dim hover:bg-hover hover:text-fg"
       >
         Añadir manualmente
       </button>
@@ -318,11 +321,11 @@ export function ServerPanel({
 
   const addManually = (): void => setForm({ values: emptyServerForm(), running: false })
 
-  if (disabled) return <p className="p-3 text-dim">Sin conexión con esta máquina.</p>
+  if (disabled) return <p className="in-note">Sin conexión con esta máquina.</p>
 
   if (empty) {
     return (
-      <div className="flex flex-col gap-1.5 p-2">
+      <div className="flex flex-col gap-2 p-3">
         <QuickStart project={project} detect={detect} onAddManually={addManually} />
         {form && (
           <ServerFormDialog
@@ -339,7 +342,7 @@ export function ServerPanel({
   }
 
   return (
-    <div className="flex flex-col gap-1.5 p-2">
+    <div className="flex flex-col gap-2 p-3">
       {servers.map((server) => (
           <ServerItem
             key={serverKey(server)}
@@ -355,9 +358,9 @@ export function ServerPanel({
         <button
           type="button"
           onClick={addManually}
-          className="flex flex-1 items-center justify-center gap-1 rounded border border-line py-1.5 text-muted hover:bg-hover hover:text-fg"
+          className={`${wideClass} flex-1`}
         >
-          <PlusIcon className="size-3" />
+          <PlusIcon className="size-3.5" />
           Añadir
         </button>
         <Tooltip content="Buscar comandos de desarrollo">
@@ -365,7 +368,7 @@ export function ServerPanel({
             type="button"
             disabled={detect.status === 'loading'}
             onClick={() => void runDetect()}
-            className="flex-1 rounded border border-line py-1.5 text-muted hover:bg-hover hover:text-fg disabled:opacity-50"
+            className={`${wideClass} flex-1`}
           >
             {detect.status === 'loading' ? 'Detectando…' : 'Detectar'}
           </button>
@@ -383,23 +386,23 @@ export function ServerPanel({
               // Las que ya están configuradas (misma subcarpeta y comando) no se vuelven a proponer.
               .filter((s) => !servers.some((c) => c.config.cwd === s.cwd && c.config.command === s.command))
               .map((s, i) => (
-              <div key={`${s.source}-${s.command}-${i}`} className="rounded border border-dashed border-line px-2.5 py-2">
+              <div key={`${s.source}-${s.command}-${i}`} className="in-server is-proposal">
                 <div className="flex items-center gap-2">
                   <span className="truncate text-fg">{s.name}</span>
                   {s.port !== null && <span className="font-mono text-muted">:{s.port}</span>}
                   <button
                     type="button"
                     onClick={() => setForm({ values: formFromSuggestion(s), running: false })}
-                    className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[11px] text-accent hover:bg-accent/10"
+                    className={`ml-auto ${buttonClass('secondary', { size: 'sm' })}`}
                   >
                     Añadir
                   </button>
                 </div>
-                <code className="mt-0.5 block text-[11px] break-all text-muted select-text">
+                <code className="mt-0.5 block text-[12px] break-all text-muted select-text">
                   {s.cwd ? `${s.cwd} · ` : ''}
                   {s.command}
                 </code>
-                <div className="mt-0.5 text-[10px] text-dim">{s.source}</div>
+                <div className="mt-0.5 text-[12px] text-dim">{s.source}</div>
               </div>
             ))
           )}

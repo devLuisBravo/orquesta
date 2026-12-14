@@ -28,7 +28,7 @@ export function RepoAccountPicker({ projectPath }: { projectPath: string }): Rea
   return (
     <div className="mx-2 mt-3 flex flex-col gap-1.5 border-b border-line px-2 pb-3">
       <span className="flex items-center gap-1.5">
-        <label htmlFor={id} className="text-[11px] text-muted">
+        <label htmlFor={id} className="text-[12px] text-muted">
           Cuenta para nuevos agentes
         </label>
         <HelpTip label="Más información: Cuenta para nuevos agentes" side="left">
@@ -53,7 +53,7 @@ export function RepoAccountPicker({ projectPath }: { projectPath: string }): Rea
         ))}
       </select>
       {error && (
-        <p role="alert" className="text-[11px] text-danger">
+        <p role="alert" className="text-[12px] text-danger">
           {error}
         </p>
       )}
