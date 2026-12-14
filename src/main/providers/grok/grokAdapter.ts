@@ -4,6 +4,7 @@
 
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
+import { GROK_MCP_ALLOW_RULE } from '@shared/agentLinks'
 import { PROVIDER_INFO, providerAcceptsEffort, providerAcceptsPermissionMode } from '@shared/providers'
 import type { TokenUsage } from '@shared/types'
 import { mergeEnv } from '../../agents/orchestrator'
@@ -12,7 +13,13 @@ import { buildPtyEnv } from '../../agents/ptyEnv'
 import type { Env } from '../../env/shellEnv'
 import { AGENT_ENV, PORT_ENV, STATUSLINE_FILE, STATUSLINE_SOURCE, TOKEN_ENV } from '../../hooks/sessionSettings'
 import { writeFileAtomic } from '../../store/appStore'
-import type { ProviderAdapter, ProviderEnvInput, ProviderSessionFiles, ProviderSessionInput } from '../types'
+import type {
+  ProviderAccountOptions,
+  ProviderAdapter,
+  ProviderEnvInput,
+  ProviderSessionFiles,
+  ProviderSessionInput
+} from '../types'
 import {
   createGrokLoginWatcher,
   findGrok,
@@ -24,7 +31,7 @@ import {
   grokWorktreeForget
 } from './grokCli'
 import type { GrokModelsOutput } from './grokCli'
-import { ensureStatusLine, GROK_CONFIG_FILE } from './grokConfig'
+import { ensureOrquestaMcp, ensureStatusLine, GROK_CONFIG_FILE } from './grokConfig'
 import { createGrokTurnReader, resolveGrokUpdates } from './grokTurnReader'
 import { GROK_HOOKS_FILE, hooksFileContent, mapGrokHook } from './grokHooks'
 import {
@@ -105,6 +112,7 @@ function flagArgs(input: {
   effort?: string | null
   permissionMode?: string | null
   instructions?: string | null
+  mcp?: boolean
 }): string[] {
   const args: string[] = []
   if (input.model) args.push('-m', input.model)
@@ -112,6 +120,9 @@ function flagArgs(input: {
   if (input.permissionMode && providerAcceptsPermissionMode('grok', input.permissionMode)) {
     args.push('--permission-mode', input.permissionMode)
   }
+  // Sin preguntar en la terminal por cada herramienta de Orquesta: ya aplica su propia aprobación (paso 0). Antes de
+  // `--rules`, que puede llevar saltos de línea (un `.cmd` corta la línea de comandos en el primero).
+  if (input.mcp) args.push('--allow', GROK_MCP_ALLOW_RULE)
   const rules = input.instructions?.trim()
   if (rules) args.push('--rules', rules)
   return args
@@ -166,10 +177,17 @@ export async function writeGrokSessionFiles(input: ProviderSessionInput): Promis
  * releído justo antes). Sin servidor de hooks (`session` null) solo se dejan los hooks: sin las variables, fallan
  * abiertos sin molestar.
  */
-export async function prepareGrokAccount(configDir: string, session: ProviderSessionFiles | null): Promise<void> {
+export async function prepareGrokAccount(
+  configDir: string,
+  session: ProviderSessionFiles | null,
+  options: ProviderAccountOptions = {}
+): Promise<void> {
   const hooksDir = join(configDir, 'hooks')
   await fs.mkdir(hooksDir, { recursive: true })
   await writeIfChanged(join(hooksDir, GROK_HOOKS_FILE), hooksFileContent())
+  if (options.mcp !== undefined && !(await ensureOrquestaMcp(join(configDir, GROK_CONFIG_FILE), options.mcp))) {
+    console.warn('[grok] El MCP de Orquesta del config.toml de la cuenta está escrito de otra forma: no se toca.')
+  }
   if (!session) return
   const ok = await ensureStatusLine(join(configDir, GROK_CONFIG_FILE), session.statusLineCommand)
   if (!ok) console.warn('[grok] La status line del config.toml de la cuenta está escrita de otra forma: no se toca.')
@@ -195,7 +213,7 @@ export function createGrokAdapter(system: Partial<GrokSystem> = {}): ProviderAda
 
     prepareSession: (input) => writeGrokSessionFiles(input),
 
-    prepareAccount: (configDir, session) => prepareGrokAccount(configDir, session),
+    prepareAccount: (configDir, session, options) => prepareGrokAccount(configDir, session, options),
 
     buildLaunch(input) {
       // `-s`: la sesión con el id del agente (así llegan los hooks y se reanuda). `-w <nombre>`: Grok crea el worktree

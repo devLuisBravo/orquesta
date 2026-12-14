@@ -1,6 +1,7 @@
 // Frases de la ficha de Foco a partir del resumen del turno (`TurnDigest`, `@shared/turn`): «Pediste», «Hizo» (en una
 // línea y en hechos), «Ahora» y «Falló», y cada paso de la línea de tiempo. El anfitrión manda datos; aquí, el español.
 import type { TimelineEntry, TurnDigest, TurnFailure } from '@shared/turn'
+import { parseAgentMessage } from '@shared/agentLinks'
 import { plural } from './focus'
 
 /** «4 archivos · 2 subagentes · tests en verde»; null si el turno aún no hizo nada que contar. */
@@ -111,6 +112,12 @@ const ACTION_TEXT: Record<TimelineEntry['action'], string> = {
 
 /** Un paso de la línea de tiempo: «Leyó 6 archivos», «Ejecutó npm test (falló)». */
 export function timelineText(e: TimelineEntry): string {
+  // Un mensaje de otro agente (llega con la cabecera de Orquesta): «De api-auth».
+  const fromAgent = e.action === 'prompt' && e.target ? parseAgentMessage(e.target) : null
+  if (fromAgent) {
+    const text = fromAgent.text.trim()
+    return text ? `De ${fromAgent.from}: ${text}` : `De ${fromAgent.from}`
+  }
   let text = ACTION_TEXT[e.action]
   if (e.count && e.count > 1 && (e.action === 'read' || e.action === 'search')) {
     text += e.action === 'read' ? ` ${e.count} archivos` : ` ${e.count} veces`

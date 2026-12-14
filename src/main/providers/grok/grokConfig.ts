@@ -3,6 +3,7 @@
 // cambian solo las líneas de esa sección, sin reserializar nunca el TOML. Sin dependencias.
 
 import { promises as fs } from 'node:fs'
+import { MCP_PATH, MCP_PORT_ENV, MCP_SERVER_NAME, MCP_TOKEN_ENV } from '@shared/agentLinks'
 import { writeFileAtomic } from '../../store/appStore'
 
 export const GROK_CONFIG_FILE = 'config.toml'
@@ -119,6 +120,108 @@ export async function ensureStatusLine(configPath: string, command: string): Pro
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
   const next = withStatusLine(text, command)
+  if (next === null) return false
+  if (next !== text) await writeFileAtomic(configPath, next)
+  return true
+}
+
+// ── `[mcp_servers.orquesta]`: el MCP de Orquesta en la cuenta ──
+
+const MCP_SECTION = `mcp_servers.${MCP_SERVER_NAME}`
+
+/**
+ * Las dos líneas de la entrada (paso 0: Grok expande `${VAR}` en `url` y lee el token de `bearer_token_env_var`). Sin
+ * secretos: el puerto y el token van en el entorno de cada agente.
+ */
+export const ORQUESTA_MCP_LINES = [
+  `url = "http://127.0.0.1:\${${MCP_PORT_ENV}}${MCP_PATH}"`,
+  `bearer_token_env_var = "${MCP_TOKEN_ENV}"`
+] as const
+
+/**
+ * El texto de `config.toml` con (`on`) o sin la sección `[mcp_servers.orquesta]`. Como `withStatusLine`: solo esas
+ * líneas, el resto del archivo igual (comentarios, orden, BOM y saltos). Al quitarla se va la sección entera (el nombre
+ * es reservado). null si está escrita de otra forma (`mcp_servers.orquesta.url = …`, `orquesta = { … }` dentro de
+ * `[mcp_servers]`, `mcp_servers = { … }`): no se toca.
+ */
+export function withOrquestaMcp(text: string, on: boolean): string | null {
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : ''
+  const body = bom ? text.slice(1) : text
+  const eol = body.includes('\r\n') ? '\r\n' : '\n'
+  const endsWithNewline = body === '' || /\r?\n$/.test(body)
+  const lines = body === '' ? [] : body.replace(/\r?\n$/, '').split(/\r?\n/)
+
+  let current = ''
+  let start = -1
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as string
+    const header = TABLE_HEADER.exec(line)
+    if (header) {
+      current = tableName(header[1] as string)
+      if (current === MCP_SECTION && start === -1) start = i
+      else if (current.startsWith(`${MCP_SECTION}.`)) return null
+      continue
+    }
+    if (ANY_HEADER.test(line)) {
+      current = '\u0000array'
+      continue
+    }
+    const key = keyOf(line)
+    if (key === null) continue
+    const full = current ? `${current}.${key}` : key
+    if (full === 'mcp_servers' || full === MCP_SECTION || (full.startsWith(`${MCP_SECTION}.`) && current !== MCP_SECTION)) {
+      return null
+    }
+  }
+
+  if (start === -1) {
+    if (!on) return text
+    const out = [...lines]
+    if (out.length > 0 && (out[out.length - 1] as string).trim() !== '') out.push('')
+    out.push(`[${MCP_SECTION}]`, ...ORQUESTA_MCP_LINES)
+    return `${bom}${out.join(eol)}${eol}`
+  }
+
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i++) {
+    if (ANY_HEADER.test(lines[i] as string)) {
+      end = i
+      break
+    }
+  }
+  const out = [...lines]
+  const blank = (i: number): boolean => (out[i] as string).trim() === ''
+  // Fin del contenido de la sección, sin las líneas en blanco que la separan de la siguiente.
+  let last = end
+  while (last > start + 1 && blank(last - 1)) last--
+  if (!on) {
+    // Fuera la sección y la línea en blanco que la separaba de lo anterior; la de después se queda si sigue algo.
+    let from = start
+    if (from > 0 && blank(from - 1)) from--
+    out.splice(from, (end < lines.length ? last : end) - from)
+    if (from === 0) while (out.length > 0 && blank(0)) out.shift()
+    while (out.length > 0 && blank(out.length - 1)) out.pop()
+    if (out.length === 0) return bom
+    return `${bom}${out.join(eol)}${endsWithNewline ? eol : ''}`
+  }
+  // Encendido: la sección con exactamente nuestras dos claves (lo demás que hubiera dentro se quita: es nuestra).
+  out.splice(start + 1, last - start - 1, ...ORQUESTA_MCP_LINES)
+  return `${bom}${out.join(eol)}${endsWithNewline ? eol : ''}`
+}
+
+/**
+ * Pone o quita `[mcp_servers.orquesta]` en `<GROK_HOME>/config.toml` (se relee justo antes; no escribe si no cambia).
+ * false si no se pudo tocar sin riesgo (ver `withOrquestaMcp`).
+ */
+export async function ensureOrquestaMcp(configPath: string, on: boolean): Promise<boolean> {
+  let text = ''
+  try {
+    text = await fs.readFile(configPath, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    if (!on) return true
+  }
+  const next = withOrquestaMcp(text, on)
   if (next === null) return false
   if (next !== text) await writeFileAtomic(configPath, next)
   return true

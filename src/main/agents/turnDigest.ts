@@ -3,6 +3,7 @@
 // (traducidos a `TurnEvent` por cada adaptador) sin leer archivos; el lector del transcript la reutiliza para
 // reconstruir un turno. Solo cuenta lo del agente principal: lo de un subagente llega como su resumen (`subagent`).
 
+import { parseAgentMessage } from '@shared/agentLinks'
 import {
   emptyTurnDigest,
   MAX_ASKED,
@@ -212,7 +213,9 @@ function publicCommand(c: CommandSlot): TurnCommand {
 
 /** Turno nuevo a partir de un prompt. */
 function startTurn(state: TurnState, promptId: string | null, text: string, ctx: TurnContext): TurnState {
-  const clean = cleanPrompt(text)
+  // Un mensaje de otro agente (`agent_send`): el encargo es suyo, sin la cabecera («Le pidió api-auth»).
+  const fromAgent = parseAgentMessage(cleanPrompt(text))
+  const clean = fromAgent ? fromAgent.text.trim() : cleanPrompt(text)
   const base = initialTurnState(ctx.provider)
   return {
     ...base,
@@ -225,7 +228,13 @@ function startTurn(state: TurnState, promptId: string | null, text: string, ctx:
       rev: state.digest.rev,
       phase: 'working',
       startedAt: ctx.now,
-      asked: { text: clip(clean, MAX_ASKED), truncated: clean.length > MAX_ASKED, at: ctx.now, followUps: [] },
+      asked: {
+        text: clip(clean, MAX_ASKED),
+        truncated: clean.length > MAX_ASKED,
+        at: ctx.now,
+        followUps: [],
+        ...(fromAgent ? { from: fromAgent.from } : {})
+      },
       tokens: state.tokensNow ? { input: 0, output: 0 } : null
     }
   }

@@ -178,6 +178,7 @@ describe('la caja', () => {
   it('el botón nombra al destinatario', () => {
     expect(sendLabel(agent())).toBe('Rechazar y enviar a api-auth')
     expect(sendLabel(agent({ ask: 'plan' }))).toBe('Pedir cambios a api-auth')
+    expect(sendLabel(agent({ ask: 'spawn' }))).toBe('Rechazar y enviar a api-auth')
     expect(sendLabel(agent({ ask: 'done' }))).toBe('Nuevo encargo a api-auth')
     expect(sendLabel(agent({ ask: 'working', inQueue: false }))).toBe('Enviar a api-auth')
     expect(sendLabel(agent({ ask: 'asleep', inQueue: false }))).toBe('Reanudar y enviar a api-auth')

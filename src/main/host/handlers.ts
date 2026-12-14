@@ -10,7 +10,9 @@ import { isGithubSetupTask } from '@shared/github'
 import { HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
 import { agentProvider, missingCliMessage, PROVIDER_INFO } from '@shared/providers'
 import { slugify, uniqueSlug } from '@shared/slug'
+import type { AgentCreatedBy } from '@shared/agentLinks'
 import type {
+  AgentInfo,
   ClaudeAuthStatus,
   HostInfo,
   HostSettings,
@@ -186,8 +188,23 @@ function requireAbsolute(path: string): string {
   return path
 }
 
+/** Quién lanza un agente que no pide el usuario: otro agente por el MCP de Orquesta (`agent_new`). */
+export interface LaunchOrigin {
+  createdBy?: AgentCreatedBy
+}
+
+/** ¿Algún nivel de esta máquina enciende «Agentes que se coordinan»? (equipo, spaces o repos). */
+export function anyLinksEnabled(store: Pick<AppStore, 'getHostSettings' | 'anyAgentDefaultsPatch'>): boolean {
+  return store.getHostSettings().agentDefaults.linksEnabled || store.anyAgentDefaultsPatch((p) => p.linksEnabled === true)
+}
+
+/** Los canales y, para el MCP de Orquesta, el mismo «Nuevo agente» con su origen. */
+export interface HostHandlersWithLaunch extends HostHandlers {
+  launchAgent(request: LaunchRequest, origin?: LaunchOrigin): Promise<AgentInfo>
+}
+
 /** Todos los canales del anfitrión: los del renderer y los de ámbito `local` del visor de esta máquina. */
-export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
+export function createHostHandlers(deps: HostHandlerDeps): HostHandlersWithLaunch {
   const { store, manager, accounts, history, config, configWatcher, configLevels, cascade, servers, procs } = deps
   const liveIn = (repo: string) => manager.liveAgents((r) => samePath(r.projectPath, repo))
   const network = (): HostNetworkApi => {
@@ -248,6 +265,144 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     }
     const token = pendingInit.put({ spaceId: space.id, path })
     return { kind: 'needs-init', token, name: basename(path), path, parentRepo: await findParentRepo(path) }
+  }
+
+  /**
+   * «Nuevo agente»: el canal `agent:launch` y `agent_new` del MCP de Orquesta (`origin.createdBy`), por el mismo camino:
+   * cuenta en cascada, «Nuevos agentes» del repo y sus archivos.
+   */
+  const launchAgent = async (request: LaunchRequest, origin: LaunchOrigin = {}): Promise<AgentInfo> => {
+    const { repo, spaceId } = await requireRepoSpace(store, request.projectPath)
+    // Cuenta en cascada (elegida > repo > space > global, solo con sesión). Con `provider`, entre las suyas (una elegida
+    // de otro proveedor es un error); sin él (el lanzamiento con un clic), entre todas, y la cuenta decide el
+    // proveedor. Un visor solo pide un proveedor que este anfitrión anuncie.
+    const { accountId } = await accounts.resolveForLaunch({
+      chosen: request.accountId ?? null,
+      repo,
+      spaceId,
+      ...(request.provider ? { provider: request.provider } : {})
+    })
+    const provider = accounts.providerOf(accountId) ?? agentProvider(request)
+    if (request.provider && request.provider !== provider) throw new Error('Esa cuenta es de otro proveedor.')
+    const capabilities = PROVIDER_INFO[provider].capabilities
+    const cliPath = cliPathOf(await deps.getHostInfo(), provider)
+    if (!cliPath) throw new Error(missingCliMessage(provider))
+    // Su entorno (`CLAUDE_CONFIG_DIR` o `GROK_HOME`).
+    const env = await accounts.envFor(accountId)
+    const userConfigDir = accounts.configDirOf(accountId)
+    if (userConfigDir === null) throw new Error('Esa cuenta no existe.')
+    if (request.worktree && !capabilities.worktree) {
+      throw new Error(`${PROVIDER_INFO[provider].name} aún no puede trabajar en un worktree desde Orquesta.`)
+    }
+    const inspection = await inspectProject(repo, {
+      userConfigDir,
+      env,
+      liveAgents: liveIn(repo).map((r) => ({ worktreeSlug: r.worktree?.slug ?? null }))
+    })
+    const session = await deps.getSessionHooks()
+
+    if (!capabilities.launchDefaults) {
+      // Sin la cascada de Claude: sus propios «Nuevos agentes» (lo de la petición manda; lo que falte, lo resuelto en
+      // repo > space > equipo; sin nada, lo de su CLI). Las instrucciones del equipo y del space, las de orquestador y
+      // la del resumen van como texto (`--rules` en Grok).
+      const chosen = isDefaultsProvider(provider)
+        ? await cascade.providerLaunchDefaults(provider, repo, providerDialogLayer(request))
+        : { model: request.model ?? null, effort: request.effort ?? null, permissionMode: request.permissionMode ?? null }
+      const extra = await cascade.providerInstructions(repo, request.kind, request.orchestrate)
+      // Su worktree lo crea su CLI fuera del repo (Grok: `-w` en su `GROK_HOME`); la ruta real se confirma al aparecer.
+      let worktree = null
+      if (request.worktree) {
+        if (!inspection.hasCommits) throw new Error(WORKTREE_NO_COMMITS_MESSAGE)
+        const external = (deps.providers ?? defaultProviderRegistry()).get(provider).worktrees
+        if (!external) throw new Error(`${PROVIDER_INFO[provider].name} aún no puede trabajar en un worktree desde Orquesta.`)
+        const taken = [...inspection.takenWorktreeSlugs, ...(await external.takenSlugs(env, repo))]
+        const slug = uniqueSlug(slugify(request.title), taken)
+        const path = external.expectedPath(env, repo, slug)
+        if (!path) throw new Error('No se sabe dónde guarda los worktrees esa cuenta.')
+        worktree = { slug, path, baseRef: inspection.worktreeBase.ref }
+      }
+      // Agentes que se coordinan: el MCP de Orquesta va en el `config.toml` de la cuenta si algún nivel lo enciende, y
+      // este agente lleva token (y `--allow`) solo si su repo lo tiene encendido.
+      const mcp = (await cascade.agentDefaults({ kind: 'repo', projectPath: repo })).resolved.linksEnabled
+      await accounts.prepareLaunch(accountId, session?.providers?.[provider] ?? null, { mcp: anyLinksEnabled(store) })
+      const info = manager.launch({
+        cliPath,
+        provider,
+        env,
+        accountId,
+        projectPath: repo,
+        title: request.title,
+        kind: request.kind,
+        agentName: null,
+        worktree,
+        branch: inspection.currentBranch,
+        color: request.color ?? null,
+        cols: request.cols,
+        rows: request.rows,
+        model: chosen.model,
+        effort: chosen.effort,
+        permissionMode: chosen.permissionMode,
+        orchestrate: extra.orchestrate,
+        instructions: extra.text || null,
+        cascade: null,
+        session,
+        initialPrompt: request.initialPrompt ?? null,
+        titleSource: launchTitleSource(request),
+        mcp,
+        ...(origin.createdBy ? { createdBy: origin.createdBy } : {})
+      })
+      accounts.emit() // un agente más en esa cuenta
+      return info
+    }
+
+    // Cascada equipo → space → repo: «Nuevos agentes» resueltos (lo elegido en el diálogo manda y lo que fija un
+    // settings no va por flag) y los archivos de este lanzamiento (`--settings`, `--mcp-config`, `--add-dir` y
+    // `--append-system-prompt-file`).
+    const prep = await cascade.prepareLaunch({
+      projectPath: repo,
+      kind: request.kind,
+      dialog: dialogLayer(request),
+      session
+    })
+
+    let agentName: string | null = null
+    if (request.kind === 'orchestrator') {
+      // El `orquestador.md` del repo o, si no tiene, el heredado (va en la carpeta de `--add-dir`).
+      agentName = inspection.orchestrator?.agentName ?? prep.orchestratorAgent
+      if (agentName === null) throw new Error(NO_ORCHESTRATOR_MESSAGE)
+    }
+
+    let worktree = null
+    if (request.worktree) {
+      if (!inspection.hasCommits) throw new Error(WORKTREE_NO_COMMITS_MESSAGE)
+      const slug = uniqueSlug(slugify(request.title), inspection.takenWorktreeSlugs)
+      worktree = { slug, path: worktreePath(repo, slug), baseRef: inspection.worktreeBase.ref }
+    }
+
+    const info = manager.launch({
+      cliPath,
+      // Sin `provider` en el registro es Claude (como los anteriores a los proveedores).
+      ...(request.provider ? { provider: request.provider } : {}),
+      env,
+      accountId,
+      projectPath: repo,
+      title: request.title,
+      kind: request.kind,
+      agentName,
+      worktree,
+      branch: inspection.currentBranch,
+      color: request.color ?? null,
+      cols: request.cols,
+      rows: request.rows,
+      // `model`, `effort`, `permissionMode`, `orchestrate` y `cascade`, ya resueltos.
+      ...prep.plan,
+      session,
+      initialPrompt: request.initialPrompt ?? null,
+      titleSource: launchTitleSource(request),
+      ...(origin.createdBy ? { createdBy: origin.createdBy } : {})
+    })
+    accounts.emit() // un agente más en esa cuenta
+    return info
   }
 
   const invoke: HostInvokeHandlers = {
@@ -317,133 +472,7 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
 
     [HOST_INVOKE.agentsList]: () => manager.list(),
 
-    [HOST_INVOKE.agentLaunch]: async (request) => {
-      const { repo, spaceId } = await requireRepoSpace(store, request.projectPath)
-      // Cuenta en cascada (elegida > repo > space > global, solo con sesión). Con `provider`, entre las suyas (una elegida
-      // de otro proveedor es un error); sin él (el lanzamiento con un clic), entre todas, y la cuenta decide el
-      // proveedor. Un visor solo pide un proveedor que este anfitrión anuncie.
-      const { accountId } = await accounts.resolveForLaunch({
-        chosen: request.accountId ?? null,
-        repo,
-        spaceId,
-        ...(request.provider ? { provider: request.provider } : {})
-      })
-      const provider = accounts.providerOf(accountId) ?? agentProvider(request)
-      if (request.provider && request.provider !== provider) throw new Error('Esa cuenta es de otro proveedor.')
-      const capabilities = PROVIDER_INFO[provider].capabilities
-      const cliPath = cliPathOf(await deps.getHostInfo(), provider)
-      if (!cliPath) throw new Error(missingCliMessage(provider))
-      // Su entorno (`CLAUDE_CONFIG_DIR` o `GROK_HOME`).
-      const env = await accounts.envFor(accountId)
-      const userConfigDir = accounts.configDirOf(accountId)
-      if (userConfigDir === null) throw new Error('Esa cuenta no existe.')
-      if (request.worktree && !capabilities.worktree) {
-        throw new Error(`${PROVIDER_INFO[provider].name} aún no puede trabajar en un worktree desde Orquesta.`)
-      }
-      const inspection = await inspectProject(repo, {
-        userConfigDir,
-        env,
-        liveAgents: liveIn(repo).map((r) => ({ worktreeSlug: r.worktree?.slug ?? null }))
-      })
-      const session = await deps.getSessionHooks()
-
-      if (!capabilities.launchDefaults) {
-        // Sin la cascada de Claude: sus propios «Nuevos agentes» (lo de la petición manda; lo que falte, lo resuelto en
-        // repo > space > equipo; sin nada, lo de su CLI). Las instrucciones del equipo y del space, las de orquestador y
-        // la del resumen van como texto (`--rules` en Grok).
-        const chosen = isDefaultsProvider(provider)
-          ? await cascade.providerLaunchDefaults(provider, repo, providerDialogLayer(request))
-          : { model: request.model ?? null, effort: request.effort ?? null, permissionMode: request.permissionMode ?? null }
-        const extra = await cascade.providerInstructions(repo, request.kind, request.orchestrate)
-        // Su worktree lo crea su CLI fuera del repo (Grok: `-w` en su `GROK_HOME`); la ruta real se confirma al aparecer.
-        let worktree = null
-        if (request.worktree) {
-          if (!inspection.hasCommits) throw new Error(WORKTREE_NO_COMMITS_MESSAGE)
-          const external = (deps.providers ?? defaultProviderRegistry()).get(provider).worktrees
-          if (!external) throw new Error(`${PROVIDER_INFO[provider].name} aún no puede trabajar en un worktree desde Orquesta.`)
-          const taken = [...inspection.takenWorktreeSlugs, ...(await external.takenSlugs(env, repo))]
-          const slug = uniqueSlug(slugify(request.title), taken)
-          const path = external.expectedPath(env, repo, slug)
-          if (!path) throw new Error('No se sabe dónde guarda los worktrees esa cuenta.')
-          worktree = { slug, path, baseRef: inspection.worktreeBase.ref }
-        }
-        await accounts.prepareLaunch(accountId, session?.providers?.[provider] ?? null)
-        const info = manager.launch({
-          cliPath,
-          provider,
-          env,
-          accountId,
-          projectPath: repo,
-          title: request.title,
-          kind: request.kind,
-          agentName: null,
-          worktree,
-          branch: inspection.currentBranch,
-          color: request.color ?? null,
-          cols: request.cols,
-          rows: request.rows,
-          model: chosen.model,
-          effort: chosen.effort,
-          permissionMode: chosen.permissionMode,
-          orchestrate: extra.orchestrate,
-          instructions: extra.text || null,
-          cascade: null,
-          session,
-          initialPrompt: request.initialPrompt ?? null,
-          titleSource: launchTitleSource(request)
-        })
-        accounts.emit() // un agente más en esa cuenta
-        return info
-      }
-
-      // Cascada equipo → space → repo: «Nuevos agentes» resueltos (lo elegido en el diálogo manda y lo que fija un
-      // settings no va por flag) y los archivos de este lanzamiento (`--settings`, `--mcp-config`, `--add-dir` y
-      // `--append-system-prompt-file`).
-      const prep = await cascade.prepareLaunch({
-        projectPath: repo,
-        kind: request.kind,
-        dialog: dialogLayer(request),
-        session
-      })
-
-      let agentName: string | null = null
-      if (request.kind === 'orchestrator') {
-        // El `orquestador.md` del repo o, si no tiene, el heredado (va en la carpeta de `--add-dir`).
-        agentName = inspection.orchestrator?.agentName ?? prep.orchestratorAgent
-        if (agentName === null) throw new Error(NO_ORCHESTRATOR_MESSAGE)
-      }
-
-      let worktree = null
-      if (request.worktree) {
-        if (!inspection.hasCommits) throw new Error(WORKTREE_NO_COMMITS_MESSAGE)
-        const slug = uniqueSlug(slugify(request.title), inspection.takenWorktreeSlugs)
-        worktree = { slug, path: worktreePath(repo, slug), baseRef: inspection.worktreeBase.ref }
-      }
-
-      const info = manager.launch({
-        cliPath,
-        // Sin `provider` en el registro es Claude (como los anteriores a los proveedores).
-        ...(request.provider ? { provider: request.provider } : {}),
-        env,
-        accountId,
-        projectPath: repo,
-        title: request.title,
-        kind: request.kind,
-        agentName,
-        worktree,
-        branch: inspection.currentBranch,
-        color: request.color ?? null,
-        cols: request.cols,
-        rows: request.rows,
-        // `model`, `effort`, `permissionMode`, `orchestrate` y `cascade`, ya resueltos.
-        ...prep.plan,
-        session,
-        initialPrompt: request.initialPrompt ?? null,
-        titleSource: launchTitleSource(request)
-      })
-      accounts.emit() // un agente más en esa cuenta
-      return info
-    },
+    [HOST_INVOKE.agentLaunch]: (request) => launchAgent(request),
 
     [HOST_INVOKE.agentClose]: (agentId) => manager.close(agentId),
     [HOST_INVOKE.agentDismiss]: (agentId) => manager.dismiss(agentId),
@@ -620,5 +649,5 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     [HOST_SEND.procRelease]: () => undefined
   }
 
-  return { invoke, send }
+  return { invoke, send, launchAgent }
 }

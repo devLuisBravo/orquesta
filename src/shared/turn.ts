@@ -76,6 +76,8 @@ export interface TurnAsked {
   at: string
   /** Mensajes que mandaste después dentro del mismo encargo (correcciones): los últimos 3, ≤ 500 cada uno. */
   followUps: string[]
+  /** El encargo lo mandó otro agente por el MCP de Orquesta: su nombre («Le pidió api-auth»). Falta si fue el usuario. */
+  from?: string
 }
 
 export const FILE_CHANGES = ['created', 'edited', 'deleted', 'unknown'] as const

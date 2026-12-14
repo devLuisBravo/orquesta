@@ -19,6 +19,8 @@ import { ProviderLogo } from '../ui/ProviderLogo'
 import { Tooltip } from '../ui/Tooltip'
 import { Where } from '../ui/Where'
 import { StateShape } from '../focus/StateShape'
+import { CreatedByChip } from '../CreatedByChip'
+import { cardElement, focusCard } from './AgentPopover'
 import { openAgentInFocus, openAgentTerminal } from './openTerminal'
 import { useAgentAccountChip } from './useAgentAccountChip'
 import { useAgentAddress } from './useAgentAddress'
@@ -27,6 +29,14 @@ import { useAgentAddress } from './useAgentAddress'
 function onAction(e: React.MouseEvent): boolean {
   const target = e.target instanceof Element ? e.target.closest('button, a, input') : null
   return target !== null && !target.hasAttribute('data-card-main')
+}
+
+/** «creado por»: selecciona al creador en el campo y lo pone a la vista (si sigue abierto). */
+function goToCard(parentKey: string): void {
+  if (!cardElement(document, parentKey)) return
+  useAgentsViewStore.getState().select(parentKey)
+  cardElement(document, parentKey)?.scrollIntoView({ block: 'nearest' })
+  focusCard(document, parentKey)
 }
 
 /**
@@ -41,7 +51,8 @@ export const AgentTile = memo(function AgentTile({
   id,
   tabbable,
   layout,
-  multiProvider
+  multiProvider,
+  depth = 0
 }: {
   /** Clave del agente (`agentKey`). */
   id: string
@@ -50,6 +61,8 @@ export const AgentTile = memo(function AgentTile({
   layout: AgentsLayout
   /** Hay agentes de más de una IA: se ve el logo de la suya. */
   multiProvider: boolean
+  /** Creado por otro agente del mismo repo: va sangrado bajo su padre (1, 2…). */
+  depth?: number
 }): React.JSX.Element | null {
   const agent = useStore((s) => findAgent(s.agents, id))
   // De una máquina sin conexión: su última foto, atenuada.
@@ -108,6 +121,7 @@ export const AgentTile = memo(function AgentTile({
   const where = (
     <Where className="av-where" nowrap address={address} branch={record.branch} worktree={record.worktree !== null} />
   )
+  const createdBy = <CreatedByChip record={record} onGo={goToCard} />
   const actions = (
     <span className="av-acts">
       <VoiceButton agentId={id} agentTitle={record.title} sizeClass="av-mic" />
@@ -141,6 +155,8 @@ export const AgentTile = memo(function AgentTile({
       data-tone={tone ?? undefined}
       data-open={open || undefined}
       data-offline={offline || undefined}
+      data-depth={depth > 0 ? depth : undefined}
+      style={depth > 0 && layout === 'list' ? { marginLeft: depth * 24 } : undefined}
       className={layout === 'grid' ? 'av-card' : 'av-row'}
       onClick={(e) => {
         // El segundo clic de un doble clic no cierra lo que abrió el primero (el doble clic va a la terminal).
@@ -169,6 +185,7 @@ export const AgentTile = memo(function AgentTile({
             {chip}
             {time && <span className="av-time">{time}</span>}
             <span className="flex-1" />
+            {createdBy}
             {actions}
           </span>
         </>
@@ -188,6 +205,7 @@ export const AgentTile = memo(function AgentTile({
               </span>
             </>
           )}
+          {createdBy}
           {actions}
         </>
       )}

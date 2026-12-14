@@ -2,6 +2,22 @@
 // No importar desde el preload (arrastraría zod al bundle con sandbox).
 
 import { z } from 'zod'
+import {
+  AGENT_NEW_NAME_MAX,
+  AGENT_NEW_TASK_MAX,
+  AGENT_SEND_MAX,
+  AGENT_WAIT_MAX_IDS,
+  LINKS_HARD_CAPS,
+  LINKS_MAX_AGENTS_RANGE,
+  LINKS_MAX_DEPTH_RANGE,
+  LINKS_SEE,
+  LINKS_SEND,
+  LINKS_SPAWN,
+  LINKS_SPAWN_WHERE,
+  LINK_STATES,
+  WAIT_MAX_SECONDS,
+  type AgentCreatedBy
+} from './agentLinks'
 import { AUTO_TITLE_MAX_UPDATES } from './agentTitle'
 import { POWER_SETTING_IDS, POWER_VALUE_MAX } from './availability'
 import { isBackupRef, type BackupSettingsPatch } from './backup'
@@ -239,6 +255,13 @@ export const AgentWorktreeSchema: z.ZodType<AgentWorktree> = z.object({
   baseRef: z.string().nullable()
 })
 
+/** `AgentRecord.createdBy`: quién lo creó por el MCP de Orquesta. */
+export const AgentCreatedBySchema: z.ZodType<AgentCreatedBy> = z.object({
+  agentId: IdSchema,
+  machineId: z.string().min(1).max(100),
+  depth: z.int().min(1).max(LINKS_HARD_CAPS.depth)
+})
+
 export const AgentRecordSchema: z.ZodType<AgentRecord> = z.object({
   id: IdSchema,
   title: z.string(),
@@ -266,7 +289,9 @@ export const AgentRecordSchema: z.ZodType<AgentRecord> = z.object({
   accountId: IdSchema.optional(),
   // Opcional: los registros anteriores a los proveedores no lo tienen (son de Claude). Uno desconocido (de una versión
   // más nueva) se conserva tal cual: el agente se ve, pero no se lanza.
-  provider: StoredProviderIdSchema.optional()
+  provider: StoredProviderIdSchema.optional(),
+  // Opcional: solo los que creó otro agente.
+  createdBy: AgentCreatedBySchema.optional()
 })
 
 /** Nombre de una cuenta (lo pone el usuario). */
@@ -296,7 +321,14 @@ const agentDefaultsShape = {
   maxConcurrentSubagents: z.int().min(1).max(50).nullable(),
   maxSpawnDepth: z.int().min(1).max(10).nullable(),
   subagentModel: ModelSchema.nullable(),
-  summary: z.boolean()
+  summary: z.boolean(),
+  linksEnabled: z.boolean(),
+  linksSee: z.enum(LINKS_SEE),
+  linksSend: z.enum(LINKS_SEND),
+  linksSpawn: z.enum(LINKS_SPAWN),
+  linksSpawnWhere: z.enum(LINKS_SPAWN_WHERE),
+  linksMaxAgents: z.int().min(LINKS_MAX_AGENTS_RANGE.min).max(LINKS_MAX_AGENTS_RANGE.max),
+  linksMaxDepth: z.int().min(LINKS_MAX_DEPTH_RANGE.min).max(LINKS_MAX_DEPTH_RANGE.max)
 }
 
 /** Predeterminados de los agentes nuevos (los del equipo, `HostSettings.agentDefaults`). */
@@ -707,7 +739,20 @@ export const REQUEST_MESSAGE_MAX = 10_000
 
 /** Respuesta a la petición abierta de un agente. Main comprueba además que encaja con lo que se pidió. */
 export const AgentRequestResponseSchema: z.ZodType<AgentRequestResponse> = z.discriminatedUnion('decision', [
-  z.object({ decision: z.literal('allow') }).strict(),
+  z
+    .object({
+      decision: z.literal('allow'),
+      // Solo en `spawn` («Editar»): lo que el usuario cambia antes de crear.
+      edit: z
+        .object({
+          task: z.string().trim().min(1).max(AGENT_NEW_TASK_MAX).optional(),
+          name: z.string().trim().min(1).max(AGENT_NEW_NAME_MAX).nullable().optional(),
+          worktree: z.boolean().optional()
+        })
+        .strict()
+        .optional()
+    })
+    .strict(),
   z
     .object({
       decision: z.literal('deny'),
@@ -933,3 +978,43 @@ export const hostSendArgSchemas: SendArgSchemas<HostSendContract> = {
 
 /** Validación de los argumentos de cada canal send (hoy, todos del anfitrión). */
 export const sendArgSchemas: SendArgSchemas<SendContract> = { ...hostSendArgSchemas }
+
+// ── Herramientas del servidor MCP de Orquesta (`@shared/agentLinks`) ──
+
+/** Id de agente tal como lo escribe otro agente: corto (8+ caracteres) o el UUID entero. */
+const LinkIdSchema = z.string().trim().regex(/^[0-9a-f-]{4,36}$/i, 'id de agente no válido')
+
+export const AgentsToolInputSchema = z
+  .object({
+    id: LinkIdSchema.optional(),
+    scope: z.enum(LINKS_SEE).optional(),
+    state: z.enum(LINK_STATES).optional()
+  })
+  .strict()
+export type AgentsToolInput = z.infer<typeof AgentsToolInputSchema>
+
+export const AgentSendToolInputSchema = z
+  .object({ id: LinkIdSchema, text: z.string().trim().min(1).max(AGENT_SEND_MAX) })
+  .strict()
+export type AgentSendToolInput = z.infer<typeof AgentSendToolInputSchema>
+
+export const AgentNewToolInputSchema = z
+  .object({
+    task: z.string().trim().min(1).max(AGENT_NEW_TASK_MAX),
+    name: z.string().trim().min(1).max(AGENT_NEW_NAME_MAX).optional(),
+    repo: z.string().trim().min(1).max(200).optional(),
+    worktree: z.boolean().optional(),
+    ai: ProviderIdSchema.optional(),
+    model: z.string().trim().min(1).max(100).optional()
+  })
+  .strict()
+export type AgentNewToolInput = z.infer<typeof AgentNewToolInputSchema>
+
+export const AgentWaitToolInputSchema = z
+  .object({
+    ids: z.array(LinkIdSchema).min(1).max(AGENT_WAIT_MAX_IDS),
+    all: z.boolean().optional(),
+    seconds: z.int().min(1).max(WAIT_MAX_SECONDS).optional()
+  })
+  .strict()
+export type AgentWaitToolInput = z.infer<typeof AgentWaitToolInputSchema>

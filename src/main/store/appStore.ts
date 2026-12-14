@@ -923,6 +923,11 @@ export class AppStore {
     return structuredClone(map[key] ?? {})
   }
 
+  /** ¿Algún parche de «Nuevos agentes» (spaces y repos) cumple esto? */
+  anyAgentDefaultsPatch(pred: (patch: AgentDefaultsPatch) => boolean): boolean {
+    return [...Object.values(this.data.agentDefaultsBySpace), ...Object.values(this.data.agentDefaultsByRepo)].some(pred)
+  }
+
   /**
    * Sustituye lo propio de un space o un repo (ruta canónica, ya comprobada por quien llama). Lanza si no valida o si
    * el space no existe; un parche vacío quita la entrada.

@@ -32,9 +32,13 @@ export interface AgentHistoryDeps {
   prepareResume?(record: AgentRecord, session: AgentSessionHooks | null): Promise<AgentCascadeLaunch>
   /**
    * Los proveedores sin cascada (Grok, `launchDefaults: false`): deja lo de su cuenta (hooks y status line) y devuelve
-   * las instrucciones extra como texto (null = ninguna). Omitido: sin nada.
+   * las instrucciones extra como texto (null = ninguna) y si lleva el MCP de Orquesta. Omitido: sin nada.
    */
-  prepareProviderResume?(record: AgentRecord, accountId: string | null, session: AgentSessionHooks | null): Promise<string | null>
+  prepareProviderResume?(
+    record: AgentRecord,
+    accountId: string | null,
+    session: AgentSessionHooks | null
+  ): Promise<{ instructions: string | null; mcp?: boolean }>
   pathExists(path: string): Promise<boolean>
   /**
    * Dónde puede estar el worktree de un agente cuya CLI los crea fuera del repo (Grok: `<GROK_HOME>/worktrees` de su
@@ -114,10 +118,20 @@ export class AgentHistory {
       const [account, session] = await Promise.all([this.agentAccount(record), this.deps.getSessionHooks()])
       if (!PROVIDER_INFO[provider].capabilities.launchDefaults) {
         // Sin cascada (es de Claude): las instrucciones como texto y lo que necesita su cuenta.
-        const instructions = this.deps.prepareProviderResume
+        const extra = this.deps.prepareProviderResume
           ? await this.deps.prepareProviderResume(record, account.accountId, session)
-          : null
-        return this.deps.manager.resume(record, { cliPath, ...account, worktreeExists, cols, rows, session, cascade: null, instructions })
+          : { instructions: null }
+        return this.deps.manager.resume(record, {
+          cliPath,
+          ...account,
+          worktreeExists,
+          cols,
+          rows,
+          session,
+          cascade: null,
+          instructions: extra.instructions,
+          mcp: extra.mcp === true
+        })
       }
       const cascade = this.deps.prepareResume ? await this.deps.prepareResume(record, session) : null
       return this.deps.manager.resume(record, { cliPath, ...account, worktreeExists, cols, rows, session, cascade })

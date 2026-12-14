@@ -145,5 +145,8 @@ describe('valores en pocas palabras', () => {
     expect(defaultsValueText('isolation', 'never')).toBe('nunca')
     expect(defaultsValueText('summary', false)).toBe('no')
     expect(defaultsValueText('maxConcurrentSubagents', null)).toBe('sin límite propio')
+    expect(defaultsValueText('linksEnabled', false)).toBe('no')
+    expect(defaultsValueText('linksSend', 'visible')).toBe('a todos los que ven')
+    expect(defaultsValueText('linksMaxDepth', 2)).toBe('2')
   })
 })

@@ -589,6 +589,47 @@
   border-color: var(--color-accent);
 }
 
+/* Petición de crear un agente: lo que pide en dos columnas y, con «Editar», sus campos. */
+.fx-spawn {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 14px;
+  margin: 0 0 16px;
+}
+.fx-spawn dt,
+.fx-spawn-k {
+  color: var(--color-dim);
+  font-size: 13px;
+}
+.fx-spawn dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.fx-spawn-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 16px;
+}
+.fx-spawn-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fx-other.fx-spawn-ta {
+  height: auto;
+  min-height: 88px;
+  padding: 6px 12px;
+  resize: vertical;
+}
+.fx-spawn-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
 .fx-actions {
   display: flex;
   flex-wrap: wrap;

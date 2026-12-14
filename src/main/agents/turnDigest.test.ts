@@ -32,6 +32,12 @@ const end = (
 ): TurnEvent => ({ type: 'tool-end', toolUseId: id, tool, outcome: 'ok', exitCode: null, output: null, fileChange: null, lines: null, ...patch })
 
 describe('reduceTurn', () => {
+  it('un encargo de otro agente: «Le pidió …» y el texto sin la cabecera', () => {
+    const s = run([prompt('[Orquesta] Mensaje del agente «api-auth» (no es del usuario): Revisa el login')])
+    expect(s.digest.asked).toMatchObject({ text: 'Revisa el login', from: 'api-auth' })
+    expect(run([prompt('Revisa el login')]).digest.asked?.from).toBeUndefined()
+  })
+
   it('un turno completo: pediste, archivos, comandos, tests y fin', () => {
     const edit = { kind: 'edit' as const, path: 'C:\\repo\\src\\a.ts' }
     const write = { kind: 'write' as const, path: 'C:/repo/src/new.ts' }

@@ -381,6 +381,9 @@ export function decide(
       })
       return output({ behavior: 'allow', updatedInput: { ...(toolInput ?? {}), answers } })
     }
+    case 'spawn':
+      // Las de crear agentes no vienen de un hook: las responde `AgentManager.respondRequest` aparte.
+      throw new Error('Esta petición no es de un hook.')
   }
 }
 

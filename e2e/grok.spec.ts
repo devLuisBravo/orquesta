@@ -2,7 +2,7 @@
 // carpeta, estados por hooks, salida con Ctrl+Q ×2 y reanudar. Nunca se usa el `grok` real ni el `~/.grok` real.
 import { expect, test } from '@playwright/test'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentInfo } from '../src/shared/types'
 import {
@@ -254,4 +254,32 @@ test('6. regresión: un agente de una cuenta de Claude sigue lanzando `claude`',
   await expect.poll(() => claudeLaunches(env).length, { timeout: 30_000 }).toBeGreaterThan(0)
   expect(claudeLaunches(env)[0]).toContain('--session-id')
   expect(grokLaunches(env)).toHaveLength(0)
+})
+
+test('7. agentes que se coordinan: el MCP de Orquesta en el config.toml de la cuenta, --allow y sus herramientas', async () => {
+  // Encendido en el equipo antes de arrancar.
+  const file = join(env.userData, 'orquesta.json')
+  const data = JSON.parse(readFileSync(file, 'utf8')) as { settings: Record<string, unknown> }
+  data.settings['agentDefaults'] = { linksEnabled: true }
+  writeFileSync(file, JSON.stringify(data))
+  const page = await start()
+  await addGrokAccount(page)
+  const agentId = await launchGrokAgent(page)
+  await trustFolder(page)
+  const launch = grokLaunches(env)[0]!
+  expect(launch.args).toContain('--allow')
+  expect(launch.args[launch.args.indexOf('--allow') + 1]).toBe('MCPTool(orquesta__*)')
+  // Sin secretos en el archivo: el puerto y el token, por variables.
+  const toml = readFileSync(join(accountDir(), 'config.toml'), 'utf8')
+  expect(toml).toContain('[mcp_servers.orquesta]\nurl = "http://127.0.0.1:${ORQUESTA_MCP_PORT}/mcp"\nbearer_token_env_var = "ORQUESTA_MCP_TOKEN"')
+  const mcp = (): { tool: string; result?: unknown }[] =>
+    readFileSync(env.grokLog, 'utf8')
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { mcp?: { tool: string; result?: unknown } })
+      .flatMap((x) => (x.mcp ? [x.mcp] : []))
+  await write(page, agentId, 'fake:mcp list\r')
+  await expect.poll(() => mcp()[0]?.result, { timeout: 30_000 }).toEqual(['agents', 'agent_send', 'agent_new', 'agent_wait'])
+  await write(page, agentId, 'fake:mcp agents\r')
+  await expect.poll(() => mcp()[1]?.result, { timeout: 30_000 }).toEqual({ agents: [] })
 })

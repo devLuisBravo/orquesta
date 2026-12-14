@@ -45,7 +45,8 @@ const TurnAskedSchema = z.object({
   text: z.string().max(MAX_ASKED + 1),
   truncated: z.boolean(),
   at: Iso,
-  followUps: z.array(z.string().max(MAX_FOLLOW_UP + 1)).max(MAX_FOLLOW_UPS)
+  followUps: z.array(z.string().max(MAX_FOLLOW_UP + 1)).max(MAX_FOLLOW_UPS),
+  from: z.string().max(80).optional()
 })
 
 const TurnFileSchema = z.object({

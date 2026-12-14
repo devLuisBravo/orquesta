@@ -61,6 +61,12 @@ describe('failureText', () => {
 })
 
 describe('timelineText', () => {
+  it('says who sent a message from another agent', () => {
+    const target = '[Orquesta] Mensaje del agente «api-auth» (no es del usuario):'
+    expect(timelineText({ seq: 1, at: null, action: 'prompt', target })).toBe('De api-auth')
+    expect(timelineText({ seq: 1, at: null, action: 'prompt', target: 'Arregla esto' })).toBe('Le pediste Arregla esto')
+  })
+
   it('agrupa lecturas y marca lo fallido', () => {
     expect(timelineText({ seq: 1, at: null, action: 'read', target: null, count: 6 })).toBe('Leyó 6 archivos')
     expect(timelineText({ seq: 2, at: null, action: 'run', target: 'npm test', outcome: 'failed' })).toBe(

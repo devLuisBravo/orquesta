@@ -72,6 +72,11 @@ export interface ProviderEnvInput {
   session: ProviderSessionHooks | null
   /** Id del agente en Orquesta (va al entorno para los hooks). */
   agentId: string
+  /**
+   * Lleva el MCP de Orquesta (su token y su puerto ya van en `extraEnv`). En Grok, además, `--allow` para sus
+   * herramientas; en Claude, nada: va en los archivos de la cascada.
+   */
+  mcp?: boolean
 }
 
 export interface ProviderLaunchInput extends ProviderEnvInput {
@@ -186,7 +191,7 @@ export interface ProviderAdapter {
    * status line en su `GROK_HOME`). `session` null = el servidor de hooks no arrancó. Opcional: Claude lo pasa todo por
    * argumentos.
    */
-  prepareAccount?(configDir: string, session: ProviderSessionFiles | null): Promise<void>
+  prepareAccount?(configDir: string, session: ProviderSessionFiles | null, options?: ProviderAccountOptions): Promise<void>
   buildLaunch(input: ProviderLaunchInput): ProviderLaunch
   buildResume(input: ProviderResumeInput): ProviderLaunch
   /** Con `capabilities.worktree` y worktrees fuera del repo (Grok). Omitido: los de Claude, en el repo. */
@@ -240,4 +245,13 @@ export interface ProviderTurnReaderInput {
   /** Carpeta de trabajo del agente (rutas relativas). */
   cwd: string | null
   platform: NodeJS.Platform
+}
+
+/** Lo que se deja en la carpeta de una cuenta al lanzar. */
+export interface ProviderAccountOptions {
+  /**
+   * El MCP de Orquesta en su configuración (Grok: `[mcp_servers.orquesta]` en su `config.toml`): true = ponerlo, false =
+   * quitarlo, omitido = no tocarlo.
+   */
+  mcp?: boolean
 }

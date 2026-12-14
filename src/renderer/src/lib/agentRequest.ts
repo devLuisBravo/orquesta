@@ -105,7 +105,12 @@ export function planChangesResponse(text: string): AgentRequestResponse | null {
 
 // ── Textos ────────────────────────────────────────────────────────────────────────────────────────
 
-const KIND_SHORT: Record<AgentRequestKind, string> = { permission: 'Permiso', question: 'Pregunta', plan: 'Plan' }
+const KIND_SHORT: Record<AgentRequestKind, string> = {
+  permission: 'Permiso',
+  question: 'Pregunta',
+  plan: 'Plan',
+  spawn: 'Crear agente'
+}
 
 /** «Ejecutar: npm test» → «Ejecutar npm test» (en la tarjeta, tras otros dos puntos). */
 function compactTitle(title: string): string {
@@ -135,6 +140,8 @@ export function requestTileStatus(request: AgentRequest): RequestTileStatus {
     }
     case 'plan':
       return { label: 'Plan para revisar', detail: null }
+    case 'spawn':
+      return { label: 'Crear agente', detail: request.spawn?.name ?? (compactTitle(request.title) || null) }
   }
 }
 
@@ -145,7 +152,9 @@ export function requestTileTitle(request: AgentRequest): string {
       ? `Pide permiso: ${request.title}`
       : request.kind === 'question'
         ? `Te pregunta: ${request.questions.map((q) => q.question).join(' · ') || request.title}`
-        : 'Tiene un plan para que lo revises'
+        : request.kind === 'spawn'
+          ? `Quiere crear un agente: ${request.spawn?.task ?? request.title}`
+          : 'Tiene un plan para que lo revises'
   return request.state === 'expired' ? `${what}\n${REQUEST_EXPIRED_TEXT}` : what
 }
 
@@ -158,6 +167,8 @@ export function requestHeading(request: AgentRequest): string {
       return request.questions.length > 1 ? `Te hace ${request.questions.length} preguntas` : 'Te pregunta'
     case 'plan':
       return 'Plan para revisar'
+    case 'spawn':
+      return 'Quiere crear un agente'
   }
 }
 

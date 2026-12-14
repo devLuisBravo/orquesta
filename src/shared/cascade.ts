@@ -26,6 +26,7 @@ import type {
 import { CAP_CONFIG_LEVELS, CAP_PROVIDER_SETTINGS } from './protocol'
 import { PROVIDER_INFO, providerAcceptsEffort, providerAcceptsPermissionMode } from './providers'
 import type { AgentEffort, AgentPermissionMode, ProviderId } from './providers'
+import { linksSeeAllowedAt, type LinksSee } from './agentLinks'
 import { AGENT_DEFAULTS_KEYS, DEFAULT_AGENT_DEFAULTS, EFFORT_LEVELS, PERMISSION_MODES } from './types'
 import type { AgentDefaults, AgentDefaultsKey, AgentDefaultsPatch, PermissionMode } from './types'
 
@@ -368,6 +369,8 @@ export function resolveAgentDefaults(layers: AgentDefaultsLayers): ResolvedAgent
     if (!patch) continue
     for (const key of AGENT_DEFAULTS_KEYS) {
       if (!defined(patch, key)) continue
+      // Ver otras máquinas solo se decide en el equipo: un space o un repo no puede pedirlo.
+      if (key === 'linksSee' && layer !== 'machine' && !linksSeeAllowedAt('repo', patch[key] as LinksSee)) continue
       Object.assign(value, { [key]: patch[key] })
       origin[key] = layer
     }

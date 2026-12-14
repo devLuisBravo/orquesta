@@ -13,6 +13,8 @@ import type {
   StoredProviderId
 } from './providers'
 import type { TurnDigest } from './turn'
+import { DEFAULT_LINKS_POLICY, LINKS_POLICY_KEYS } from './agentLinks'
+import type { AgentCreatedBy, AgentLinksPolicy } from './agentLinks'
 
 // Catálogos de Claude Code: viven en `./providers` (sin dependencias de vuelta) y se reexportan con sus nombres.
 export { EFFORT_LEVELS, MODEL_ALIASES, PERMISSION_MODES } from './providers'
@@ -115,7 +117,8 @@ export const DEFAULT_ORCHESTRATOR_INSTRUCTIONS = `Eres el orquestador: repartes 
  * Cómo nacen los agentes que se lanzan desde Orquesta (Ajustes de la app → Nuevos agentes). Vale para cualquier
  * proyecto y space. Nunca se escribe en los repos ni en `~/.claude`: se pasa al lanzar.
  */
-export interface AgentDefaults {
+/** Con los 7 campos de «Agentes que se coordinan» (`AgentLinksPolicy`), que valen para todos los proveedores. */
+export interface AgentDefaults extends AgentLinksPolicy {
   /** Modelo del agente (`--model`); null = el de Claude Code. */
   model: string | null
   /** `--effort`; null = el de Claude Code. */
@@ -153,7 +156,8 @@ export const AGENT_DEFAULTS_KEYS = [
   'maxConcurrentSubagents',
   'maxSpawnDepth',
   'subagentModel',
-  'summary'
+  'summary',
+  ...LINKS_POLICY_KEYS
 ] as const satisfies readonly (keyof AgentDefaults)[]
 export type AgentDefaultsKey = (typeof AGENT_DEFAULTS_KEYS)[number]
 
@@ -184,7 +188,8 @@ export const DEFAULT_AGENT_DEFAULTS: AgentDefaults = {
   maxConcurrentSubagents: 3,
   maxSpawnDepth: null,
   subagentModel: null,
-  summary: true
+  summary: true,
+  ...DEFAULT_LINKS_POLICY
 }
 
 /**
@@ -997,6 +1002,8 @@ export interface AgentRecord {
    * (el esquema zod no lo incluye). Falta si no se pudo saber.
    */
   expiry?: AgentExpiry
+  /** Lo creó otro agente por el MCP de Orquesta (falta si lo creó el usuario). */
+  createdBy?: AgentCreatedBy
 }
 
 /**
@@ -1122,6 +1129,8 @@ export interface AgentRuntimeState {
    * anterior no lo manda (undefined); null antes del primer prompt.
    */
   turn?: TurnDigest | null
+  /** Último aviso de «Agentes que se coordinan» de este agente (sin color: una línea en el hilo). */
+  linkNote?: AgentLinkNote | null
 }
 
 // ── Peticiones: permisos, preguntas y planes que se responden desde la app ──────────────────────
@@ -1130,7 +1139,7 @@ export interface AgentRuntimeState {
  * Qué pide un agente, según el hook `PermissionRequest` (que main retiene hasta que respondas):
  * permission = usar una herramienta, question = `AskUserQuestion`, plan = `ExitPlanMode`.
  */
-export const AGENT_REQUEST_KINDS = ['permission', 'question', 'plan'] as const
+export const AGENT_REQUEST_KINDS = ['permission', 'question', 'plan', 'spawn'] as const
 export type AgentRequestKind = (typeof AGENT_REQUEST_KINDS)[number]
 
 export interface AgentRequestOption {
@@ -1167,6 +1176,8 @@ export interface AgentRequest {
   questions: AgentRequestQuestion[]
   /** Solo con `plan`: el plan en Markdown, recortado. null en los demás. */
   plan: string | null
+  /** Solo con `spawn`: el agente que pide crear. Falta en los demás. */
+  spawn?: AgentSpawnDetail
   /** ISO de cuándo llegó. */
   createdAt: string
   state: 'pending' | 'expired'
@@ -1179,9 +1190,40 @@ export interface AgentRequest {
  * - answer: solo preguntas. Un array por pregunta, en el mismo orden, con las etiquetas elegidas y/o un texto libre.
  */
 export type AgentRequestResponse =
-  | { decision: 'allow' }
+  | { decision: 'allow'; edit?: AgentSpawnEdit }
   | { decision: 'deny'; message: string | null }
   | { decision: 'answer'; answers: string[][] }
+
+/**
+ * Petición `spawn`: un agente pide crear otro (`agent_new`). No viene de un hook: la sostiene Orquesta hasta que el
+ * usuario responda (o caduque a las 24 h); nunca se crea nada sin respuesta.
+ */
+export interface AgentSpawnDetail {
+  task: string
+  /** Nombre que propone; null = automático. */
+  name: string | null
+  /** Repo destino (ruta del anfitrión, como `projectPath`). */
+  projectPath: string
+  provider: ProviderId
+  /** Cuenta resuelta; null = la que toque al crear. */
+  accountId: string | null
+  model: string | null
+  worktree: boolean
+}
+
+/** «Editar» antes de crear: lo que el usuario cambia de la petición. */
+export interface AgentSpawnEdit {
+  task?: string
+  name?: string | null
+  worktree?: boolean
+}
+
+/** Una línea para el hilo de Foco sobre lo que hizo un agente con otros (creó uno, llegó a un límite). */
+export interface AgentLinkNote {
+  text: string
+  /** ISO; cambia con cada aviso nuevo. */
+  at: string
+}
 
 export interface AgentInfo {
   record: AgentRecord

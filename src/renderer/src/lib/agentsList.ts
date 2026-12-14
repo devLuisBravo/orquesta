@@ -5,6 +5,7 @@ import type { FieldGroup } from './agentsView'
 import type { VisibleState } from './agentState'
 import { focusShape, normalizeText, sinceText, waitText, type FocusShape } from './focus'
 import { baseName } from './format'
+import { nestUnderParents } from './agentLinks'
 import type { Rect, Size } from './peek'
 
 /** Desde cuántos agentes la vista pasa de tarjetas a lista agrupada (`01-principios` §3.4). */
@@ -29,8 +30,10 @@ export interface RepoGroup {
   /** Ruta del repo (dos repos con el mismo nombre en un space no se mezclan). */
   key: string
   name: string
-  /** Claves de sus agentes, en el orden del space (creación). */
+  /** Claves de sus agentes, en el orden del space (creación), con los hijos justo bajo su padre. */
   ids: string[]
+  /** Sangrado de los hijos (creados por otro agente del mismo repo): 1, 2…; falta si no hay ninguno. */
+  depth?: Record<string, number>
 }
 
 export interface SpaceGroup extends FieldGroup {
@@ -39,9 +42,14 @@ export interface SpaceGroup extends FieldGroup {
 
 /**
  * Reparte los agentes de cada space por repo. Los repos van por nombre (orden fijo: un estado nunca mueve nada) y,
- * dentro, en el orden del space. `pathOf` da la ruta del repo de cada agente; uno sin ruta no se pinta.
+ * dentro, en el orden del space. `pathOf` da la ruta del repo de cada agente; uno sin ruta no se pinta. Con
+ * `parentOf`, los agentes creados por otro del mismo repo van justo bajo su padre, sangrados.
  */
-export function splitByRepo(groups: readonly FieldGroup[], pathOf: (id: string) => string | undefined): SpaceGroup[] {
+export function splitByRepo(
+  groups: readonly FieldGroup[],
+  pathOf: (id: string) => string | undefined,
+  parentOf?: (id: string) => string | null
+): SpaceGroup[] {
   return groups.map((group) => {
     const repos = new Map<string, RepoGroup>()
     for (const id of group.ids) {
@@ -50,6 +58,13 @@ export function splitByRepo(groups: readonly FieldGroup[], pathOf: (id: string) 
       const repo = repos.get(path)
       if (repo) repo.ids.push(id)
       else repos.set(path, { key: path, name: baseName(path), ids: [id] })
+    }
+    if (parentOf) {
+      for (const repo of repos.values()) {
+        const nested = nestUnderParents(repo.ids, parentOf)
+        repo.ids = nested.ids
+        if (Object.keys(nested.depth).length > 0) repo.depth = nested.depth
+      }
     }
     const sorted = [...repos.values()].sort(
       (a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }) || a.key.localeCompare(b.key)

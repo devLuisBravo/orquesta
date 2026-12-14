@@ -3,6 +3,15 @@
 // `ConfigService.overviewAt`/`readAt`, con sus protecciones), resuelve con `resolve.ts` y deja los archivos con
 // `launchFiles.ts`. Nunca escribe en los repos, en los spaces ni en `~/.claude`.
 
+import {
+  CLAUDE_MCP_ALLOW_RULE,
+  LINKS_SEE_ALL_ONLY_MACHINE_MESSAGE,
+  linksSeeAllowedAt,
+  MCP_PATH,
+  MCP_PORT_ENV,
+  MCP_SERVER_NAME,
+  MCP_TOKEN_ENV
+} from '@shared/agentLinks'
 import { promises as fs } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import {
@@ -216,6 +225,8 @@ export class CascadeService {
   async setAgentDefaults(level: ConfigLevel, change: AgentDefaultsChange): Promise<AgentDefaultsView> {
     const canonical = await this.deps.levels.canonical(level)
     const { store } = this.deps
+    const see = change.set.linksSee
+    if (see !== undefined && !linksSeeAllowedAt(canonical.kind, see)) throw new Error(LINKS_SEE_ALL_ONLY_MACHINE_MESSAGE)
     if (canonical.kind === 'machine') {
       const current = store.getHostSettings().agentDefaults
       const next = resolveAgentDefaults({ machine: applyAgentDefaultsChange(current, change) }).value
@@ -374,13 +385,18 @@ export class CascadeService {
     // Un solo `--settings`: lo heredado debajo y lo de Orquesta (hooks http, status line, dictado y leer siempre
     // `AGENTS.md`) encima. Sin nada heredado vale el settings de sesión tal cual, que ya lo lleva; sin él (el servidor
     // de hooks no arrancó), se escribe uno solo con lo heredado y `AGENTS_MD_SETTINGS`.
-    const needsFile = Object.keys(launch.settings).length > 0 || !session
-    const settings = needsFile
+    // Agentes que se coordinan: el MCP de Orquesta (sin secretos: puerto y token por variables) y su permiso en el
+    // `--settings`. El nombre `orquesta` es reservado: lo heredado con ese nombre nunca se pasa.
+    const mcp = flags.defaults.linksEnabled
+    const mcpServers = withOrquestaMcp(launch.mcpServers, mcp)
+    const needsFile = Object.keys(launch.settings).length > 0 || !session || mcp
+    let settings = needsFile
       ? mergeSettings(mergeSettings(launch.settings, { ...AGENTS_MD_SETTINGS }), await this.sessionSettings(session))
       : null
+    if (settings && mcp) settings = mergeSettings(settings, { permissions: { allow: [CLAUDE_MCP_ALLOW_RULE] } })
     const paths = await this.deps.launchFiles.ensure({
       settings,
-      mcpServers: launch.mcpServers,
+      mcpServers,
       agents: launch.agents,
       skills: launch.skills,
       prompt
@@ -395,7 +411,8 @@ export class CascadeService {
         addDir: paths.addDir,
         promptPath: paths.promptPath,
         env: flags.orchestrate ? orchestratorEnv(flags.defaults) : {},
-        runDir: paths.dir
+        runDir: paths.dir,
+        mcp
       }
     }
   }
@@ -526,4 +543,22 @@ export class CascadeService {
       return null
     }
   }
+}
+
+/**
+ * Entrada del MCP de Orquesta en el `--mcp-config` de Claude (paso 0: Claude expande `${VAR}` en ese archivo). Igual para
+ * todos los agentes: no rompe la carpeta `run/<sha>` compartida.
+ */
+export const ORQUESTA_MCP_ENTRY: JsonObject = {
+  type: 'http',
+  url: `http://127.0.0.1:\${${MCP_PORT_ENV}}${MCP_PATH}`,
+  headers: { Authorization: `Bearer \${${MCP_TOKEN_ENV}}` }
+}
+
+/** Los servidores heredados sin el nombre reservado y, si el agente lo lleva, con el de Orquesta. */
+export function withOrquestaMcp(servers: Record<string, JsonObject>, on: boolean): Record<string, JsonObject> {
+  const out: Record<string, JsonObject> = {}
+  for (const [name, config] of Object.entries(servers)) if (name.toLowerCase() !== MCP_SERVER_NAME) out[name] = config
+  if (on) out[MCP_SERVER_NAME] = ORQUESTA_MCP_ENTRY
+  return out
 }

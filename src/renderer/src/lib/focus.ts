@@ -108,6 +108,7 @@ export type AskKind =
   | 'permission'
   | 'question'
   | 'plan'
+  | 'spawn'
   | 'expired'
   | 'terminal'
   | 'error'
@@ -141,7 +142,7 @@ export function askKind(subject: Pick<FocusSubject, 'runtime'>, seenSince: strin
 /** Etiqueta de la sección de abajo de la ficha. */
 export function askLabel(kind: AskKind): string {
   if (kind === 'error') return 'Falló'
-  if (kind === 'permission' || kind === 'question' || kind === 'plan' || kind === 'expired' || kind === 'terminal') {
+  if (isAsk(kind) || kind === 'expired' || kind === 'terminal') {
     return 'Pregunta'
   }
   return 'Ahora'
@@ -149,12 +150,12 @@ export function askLabel(kind: AskKind): string {
 
 /** El agente espera una decisión tuya (para el texto de la caja y la línea «Ya no te necesita»). */
 export function isAsk(kind: AskKind): boolean {
-  return kind === 'permission' || kind === 'question' || kind === 'plan'
+  return kind === 'permission' || kind === 'question' || kind === 'plan' || kind === 'spawn'
 }
 
 /** Qué pide, en una línea (filas de «Después» y del selector «Para»). */
 export function shortWhat(kind: AskKind, request: AgentRequest | null, summary: string | null): string {
-  if (request && (kind === 'permission' || kind === 'question' || kind === 'plan' || kind === 'expired')) {
+  if (request && (isAsk(kind) || kind === 'expired')) {
     const status = requestTileStatus(request)
     return status.detail ? `${status.label}: ${status.detail}` : status.label
   }
@@ -219,6 +220,7 @@ export function sendLabel(target: ComposerTarget): string {
   if (!target.inQueue) return `Enviar a ${name}`
   switch (ask) {
     case 'permission':
+    case 'spawn':
       return `Rechazar y enviar a ${name}`
     case 'plan':
       return `Pedir cambios a ${name}`
@@ -253,6 +255,8 @@ export function composerPlaceholder(target: ComposerTarget): string {
   switch (ask) {
     case 'permission':
       return `Escribe por qué no, y ${name} seguirá con esa indicación…`
+    case 'spawn':
+      return `Por qué no crearlo, y ${name} seguirá con esa indicación…`
     case 'plan':
       return `Qué cambiarías del plan de ${name}…`
     case 'question':
