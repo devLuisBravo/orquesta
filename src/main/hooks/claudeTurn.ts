@@ -6,7 +6,7 @@
 import { MAX_ASKED } from '@shared/turn'
 import type { FileChange } from '@shared/turn'
 import type { HookEventName } from '../agents/activity'
-import { parseExitCode, TEST_OUTPUT_TAIL } from '../agents/turnCommands'
+import { outputTail, parseExitCode, TEST_OUTPUT_TAIL } from '../agents/turnCommands'
 import type { TurnEvent } from '../agents/turnDigest'
 import { claudeTool, patchLines } from '../agents/turnTools'
 import { summarizeTool } from './payload'
@@ -82,7 +82,21 @@ export function claudeTurnEvent(event: HookEventName, body: unknown): TurnEvent 
         lines
       }
     }
+    case 'StopFailure':
+      return apiFailure(o)
     default:
       return null
   }
+}
+
+/** `StopFailure`: el tipo de error (`rate_limit`, `authentication_failed`…) y su detalle. También vale para Grok. */
+export function apiFailure(o: Record<string, unknown>): TurnEvent {
+  const code =
+    [o['error'], o['errorType'], o['error_type'], o['reason']].find(
+      (v): v is string => typeof v === 'string' && /^[a-z_]{1,64}$/.test(v)
+    ) ?? 'unknown'
+  const raw = [o['error_details'], o['errorDetails'], o['last_assistant_message'], o['lastAssistantMessage']].find(
+    (v): v is string => typeof v === 'string' && v.trim() !== ''
+  )
+  return { type: 'failure', failure: { kind: 'api', text: code, detail: raw ? outputTail(raw) : null } }
 }

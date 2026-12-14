@@ -5,6 +5,12 @@
 // `${ORQUESTA_AGENT_ID}`, que interpola al hacer la petición (comprobado en la fase 0). El servidor de hooks exige el
 // token, responde 204 vacío y nunca decide nada.
 
+import { MAX_ASKED } from '@shared/turn'
+import type { StepOutcome } from '@shared/turn'
+import { TEST_OUTPUT_TAIL } from '../../agents/turnCommands'
+import type { TurnEvent } from '../../agents/turnDigest'
+import { grokTool } from '../../agents/turnTools'
+import { apiFailure } from '../../hooks/claudeTurn'
 import { parseHookPayload, truncate } from '../../hooks/payload'
 import { HOOK_TIMEOUT_S } from '../../hooks/sessionSettings'
 import { HOOK_HOST } from '../../hooks/hookServer'
@@ -117,6 +123,48 @@ function fields(o: Record<string, unknown>): GrokFields {
 
 const IGNORE: ProviderHookAction = { kind: 'ignore' }
 
+function tail(value: unknown): string | null {
+  if (typeof value !== 'string' || value === '') return null
+  return value.length <= TEST_OUTPUT_TAIL ? value : value.slice(-TEST_OUTPUT_TAIL)
+}
+
+/**
+ * Final de un `PostToolUse` de Grok para el resumen del turno. `toolResult` (o `tool_response`) es el objeto de su
+ * herramienta, p. ej. `{ type: "Bash", exit_code, output_for_prompt }`; si pasaba de 128 KiB llega como texto
+ * (`toolResultTruncated`). Un código distinto de 0 llega por `PostToolUse`; `PostToolUseFailure` es un fallo al
+ * despachar o un error de MCP.
+ */
+export function grokToolEnd(event: string, o: Record<string, unknown>, toolName: string, input: unknown): TurnEvent {
+  const tool = grokTool(toolName, input)
+  const result = o['toolResult'] ?? o['tool_result'] ?? o['tool_response']
+  let exitCode: number | null = null
+  if (isRecord(result)) {
+    const code = result['exit_code'] ?? result['exitCode']
+    if (typeof code === 'number' && Number.isSafeInteger(code)) exitCode = code
+  }
+  let output = isRecord(result) ? tail(result['output_for_prompt'] ?? result['output'] ?? result['stdout']) : tail(result)
+  let outcome: StepOutcome = 'ok'
+  if (event === 'PostToolUseFailure') {
+    outcome = o['is_interrupt'] === true || o['isInterrupt'] === true ? 'interrupted' : 'failed'
+    output = tail(o['error']) ?? output
+  } else if (exitCode !== null && exitCode !== 0) {
+    outcome = 'failed'
+  } else if (isRecord(result) && result['timed_out'] === true) {
+    outcome = 'failed'
+  }
+  return {
+    type: 'tool-end',
+    toolUseId: text(o, 'tool_use_id', 'toolUseId', 200),
+    tool,
+    outcome,
+    exitCode,
+    output: tool.kind === 'command' ? output : null,
+    // Grok no dice si `write` creó o sobrescribió; sus líneas solo salen de la sesión.
+    fileChange: tool.kind === 'write' ? 'unknown' : null,
+    lines: null
+  }
+}
+
 /**
  * Evento de Grok → acción sobre el agente. `mainSessionId` es la sesión actual del agente (la de `-s`, o la nueva tras
  * `/clear`). Lo que llega con otra sesión es de un subagente: su `UserPromptSubmit` no lleva `subagentType`, así que
@@ -156,7 +204,11 @@ export function mapGrokHook(event: string, body: unknown, mainSessionId: string)
           toolName: null,
           reason: null,
           prompt: base.prompt,
-          transcriptPath: base.transcriptPath
+          transcriptPath: base.transcriptPath,
+          turn:
+            typeof o['prompt'] === 'string'
+              ? { type: 'prompt', promptId: f.promptId, text: (o['prompt'] as string).slice(0, MAX_ASKED + 1) }
+              : null
         }
       }
 
@@ -177,7 +229,19 @@ export function mapGrokHook(event: string, body: unknown, mainSessionId: string)
           toolUseId: text(o, 'tool_use_id', 'toolUseId', 200),
           toolSummary: f.toolName ? grokToolSummary(f.toolName, f.toolInput) : null,
           reason: null,
-          transcriptPath: fromSubagent ? null : base.transcriptPath
+          transcriptPath: fromSubagent ? null : base.transcriptPath,
+          // Solo lo del principal entra en «Hizo».
+          turn:
+            fromSubagent || !f.toolName
+              ? null
+              : event === 'PreToolUse'
+                ? {
+                    type: 'tool-start',
+                    toolUseId: text(o, 'tool_use_id', 'toolUseId', 200),
+                    tool: grokTool(f.toolName, f.toolInput),
+                    summary: grokToolSummary(f.toolName, f.toolInput)
+                  }
+                : grokToolEnd(event, o, f.toolName, f.toolInput)
         }
       }
     }
@@ -229,7 +293,15 @@ export function mapGrokHook(event: string, body: unknown, mainSessionId: string)
       if (fromSubagent) return IGNORE
       return {
         kind: 'hook',
-        hook: { event: 'StopFailure', sessionId: base.sessionId, agentId: null, notificationType: null, toolName: null, reason: f.reason }
+        hook: {
+          event: 'StopFailure',
+          sessionId: base.sessionId,
+          agentId: null,
+          notificationType: null,
+          toolName: null,
+          reason: f.reason,
+          turn: apiFailure(o)
+        }
       }
 
     case 'SubagentStart':

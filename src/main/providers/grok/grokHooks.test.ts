@@ -191,3 +191,64 @@ describe('mapGrokHook (payloads de la fase 0)', () => {
     expect(grokToolSummary('todo', null)).toBe('todo')
   })
 })
+
+describe('resumen del turno desde los hooks de Grok', () => {
+  const turnOf = (event: string, body: Record<string, unknown>): unknown => {
+    const action = mapGrokHook(event, body, MAIN)
+    return action.kind === 'hook' ? (action.hook.turn ?? null) : null
+  }
+
+  it('UserPromptSubmit: el prompt y su promptId', () => {
+    expect(turnOf('UserPromptSubmit', payload('UserPromptSubmit', MAIN, { prompt: 'Haz X', promptId: PROMPT }))).toEqual({
+      type: 'prompt',
+      promptId: PROMPT,
+      text: 'Haz X'
+    })
+  })
+
+  it('PreToolUse del principal → tool-start; el de un subagente no entra en «Hizo»', () => {
+    const input = { command: 'npm test' }
+    expect(turnOf('PreToolUse', payload('PreToolUse', MAIN, { toolName: 'run_terminal_command', toolUseId: 't1', toolInput: input }))).toEqual({
+      type: 'tool-start',
+      toolUseId: 't1',
+      tool: { kind: 'command', command: 'npm test' },
+      summary: 'run_terminal_command npm test'
+    })
+    expect(turnOf('PreToolUse', payload('PreToolUse', SUB, { toolName: 'run_terminal_command', toolInput: input }))).toBeNull()
+  })
+
+  it('PostToolUse de run_terminal_command: exit_code y salida', () => {
+    const body = payload('PostToolUse', MAIN, {
+      toolName: 'run_terminal_command',
+      toolUseId: 't1',
+      toolInput: { command: 'npm test' },
+      toolResult: { type: 'Bash', command: 'npm test', exit_code: 1, output_for_prompt: 'Tests  1 failed (1)' }
+    })
+    expect(turnOf('PostToolUse', body)).toMatchObject({ type: 'tool-end', outcome: 'failed', exitCode: 1, output: 'Tests  1 failed (1)' })
+    const ok = payload('PostToolUse', MAIN, {
+      toolName: 'run_terminal_command',
+      toolInput: { command: 'ls' },
+      toolResult: { type: 'Bash', exit_code: 0, output_for_prompt: 'a' }
+    })
+    expect(turnOf('PostToolUse', ok)).toMatchObject({ outcome: 'ok', exitCode: 0 })
+  })
+
+  it('write y search_replace: archivo (sin saber si se creó) y sin líneas', () => {
+    const w = payload('PostToolUse', MAIN, { toolName: 'write', toolInput: { path: 'C:\\repo\\hola.txt', content: 'x' }, toolResult: {} })
+    expect(turnOf('PostToolUse', w)).toMatchObject({ tool: { kind: 'write', path: 'C:\\repo\\hola.txt' }, fileChange: 'unknown', lines: null })
+    const e = payload('PostToolUse', MAIN, { toolName: 'search_replace', toolInput: { file_path: 'a.ts' }, toolResult: {} })
+    expect(turnOf('PostToolUse', e)).toMatchObject({ tool: { kind: 'edit', path: 'a.ts' }, outcome: 'ok' })
+  })
+
+  it('PostToolUseFailure: fallo al despachar', () => {
+    const body = payload('PostToolUseFailure', MAIN, { toolName: 'use_tool', toolInput: { server: 'linear' }, error: 'MCP error' })
+    expect(turnOf('PostToolUseFailure', body)).toMatchObject({ outcome: 'failed', tool: { kind: 'mcp', target: 'linear' } })
+  })
+
+  it('StopFailure: el tipo de error', () => {
+    expect(turnOf('StopFailure', payload('StopFailure', MAIN, { reason: 'rate_limit' }))).toEqual({
+      type: 'failure',
+      failure: { kind: 'api', text: 'rate_limit', detail: null }
+    })
+  })
+})
