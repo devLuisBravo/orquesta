@@ -9,6 +9,7 @@ import { StateShape } from './StateShape'
 import { BackIcon, CheckSmall, Chevron, InfoIcon } from './FocusIcons'
 import { FocusCard } from './FocusCard'
 import { titleOf } from './focusActions'
+import { defaultProject } from './FocusComposer'
 import type { FocusModel } from './useFocusModel'
 
 function LogText({ entry }: { entry: FocusLogEntry }): React.JSX.Element {
@@ -207,6 +208,21 @@ function EmptyState({ model }: { model: FocusModel }): React.JSX.Element {
   const { working } = model.counts
   const machines = new Set([...model.subjects.values()].filter((s) => s.runtime?.status === 'running').map((s) => s.machineId)).size
   const where = model.multiMachine && machines > 1 ? ` en ${machines} máquinas` : ''
+  // Día 1: aún no hay ningún agente. La caja de abajo lanza el primero en el repo por defecto.
+  if (model.subjects.size === 0) {
+    const project = defaultProject(model)
+    const repo = project ? model.addressOf(project).repo : null
+    return (
+      <div className="fx-empty">
+        <h2>Tu primer agente</h2>
+        <p className="fx-sub">
+          {repo
+            ? `Escribe abajo qué quieres que haga y pulsa «Lanzar en ${repo}». Trabajará en ese repo y aquí verás lo que te pregunte.`
+            : 'Añade una carpeta de proyectos en Terminales para lanzar tu primer agente.'}
+        </p>
+      </div>
+    )
+  }
   return (
     <div className="fx-empty">
       <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden>

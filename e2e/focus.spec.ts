@@ -59,10 +59,10 @@ test('Foco: inicio, lanzar, permiso y siguiente, Para con Ctrl+K, borrador bloqu
   const write = (id: string, data: string): Promise<void> =>
     page.evaluate(([i, d]) => (globalThis as unknown as Bridge).orquesta.agents.write(i, d), [id, data] as const)
 
-  // 1. Arranca en Foco, la primera vista de la barra de título, con «Todo al día».
+  // 1. Arranca en Foco, la primera vista de la barra de título; sin agentes, invita a lanzar el primero.
   await expect(focus).toBeVisible()
   await expect(page.getByRole('radio', { name: /Foco/ })).toHaveAttribute('aria-checked', 'true')
-  await expect(focus.getByRole('heading', { name: 'Todo al día' })).toBeVisible()
+  await expect(focus.getByRole('heading', { name: 'Tu primer agente' })).toBeVisible()
 
   // 2. Sin nadie en la ficha, la caja lanza un agente en el repo; la tarea es su primer mensaje (Ctrl+Enter).
   await expect(focus.getByLabel('Repo')).toContainText('repo-e2e')

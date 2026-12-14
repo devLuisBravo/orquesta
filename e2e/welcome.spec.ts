@@ -78,8 +78,11 @@ test('bienvenida: Conectar GitHub con el código de la gh falsa, elegir la carpe
   await expect(start).toBeEnabled()
   await start.click()
   await expect(page.getByRole('heading', { name: 'Bienvenido a Orquesta', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('navigation', { name: 'Máquinas y spaces' })).toBeVisible()
-  await expect(page.getByRole('button', { name: /repo-e2e/ })).toBeVisible()
+  // Día 1: Foco, con la caja lista para lanzar el primer agente en el repo recién elegido.
+  const focus = page.locator('[data-view="focus"]')
+  await expect(focus.getByRole('heading', { name: 'Tu primer agente', exact: true })).toBeVisible()
+  await expect(focus.getByLabel('Repo')).toContainText('repo-e2e')
+  await expect(focus.getByRole('button', { name: 'Lanzar en repo-e2e' })).toBeVisible()
 })
 
 test('ajustes de la app: General, la primera, con el resumen y las versiones', async () => {
