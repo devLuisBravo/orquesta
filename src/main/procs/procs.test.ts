@@ -53,7 +53,7 @@ function runner(bufferMaxChars = 100) {
       events.push(e)
     },
     emitSize: (e) => events.push(e),
-    options: { bufferMaxChars }
+    options: { bufferMaxChars, batchMs: 10, quietBatchMs: 10 }
   })
   return { procs, ptys, data, events }
 }

@@ -48,13 +48,18 @@ import { reapSurvivors, snapshotTree } from './processTree'
 import { RequestQueue, REQUEST_EXPIRE_MS } from './requests'
 import type { PermissionHookOutput, RequestInput } from './requests'
 import { SubagentTracker } from './subagents'
+import { batchDelay, OUTPUT_BATCH_MS, OUTPUT_QUIET_BATCH_MS } from '../pty/outputBatch'
 import type { SubagentFiles, SubagentHookInput } from './subagents'
 
 // Se movió a `./ptyEnv` (lo usan también las tareas, los servidores y los adaptadores); se reexporta para no romper.
 export { buildPtyEnv } from './ptyEnv'
 
 export interface AgentManagerOptions {
+  /** Salida agrupada: como mucho un lote cada `batchMs` mientras no para (ver `pty/outputBatch.ts`). */
   batchMs: number
+  /** Tras un silencio, el primer lote sale a los `quietBatchMs`. */
+  quietBatchMs: number
+  /** Buffer de repetición por agente. Claude repinta la pantalla entera: lo antiguo sirve de poco. */
   bufferMaxChars: number
   ctrlCGapMs: number
   closeTimeoutMs: number
@@ -72,8 +77,9 @@ export interface AgentManagerOptions {
 }
 
 export const DEFAULT_AGENT_OPTIONS: AgentManagerOptions = {
-  batchMs: 10,
-  bufferMaxChars: 2 * 1024 * 1024,
+  batchMs: OUTPUT_BATCH_MS,
+  quietBatchMs: OUTPUT_QUIET_BATCH_MS,
+  bufferMaxChars: 1024 * 1024,
   ctrlCGapMs: 150,
   closeTimeoutMs: 3000,
   killGraceMs: 2000,
@@ -264,6 +270,8 @@ interface AgentEntry {
   buffer: ReplayBuffer
   pending: string
   batchTimer: NodeJS.Timeout | null
+  /** Cuándo se emitió el último lote (ms). */
+  lastFlushAt: number
   closedByUs: boolean
   closing: Promise<AgentInfo> | null
   exited: Promise<void>
@@ -642,6 +650,7 @@ export class AgentManager {
       buffer: new ReplayBuffer(this.opts.bufferMaxChars),
       pending: '',
       batchTimer: null,
+      lastFlushAt: Number.NEGATIVE_INFINITY,
       closedByUs: false,
       closing: null,
       exited,
@@ -1248,7 +1257,10 @@ export class AgentManager {
   private onData(e: AgentEntry, data: string): void {
     if (e.missingTail !== null) this.checkMissing(e, data)
     e.pending += data
-    if (!e.batchTimer) e.batchTimer = setTimeout(() => this.flush(e), this.opts.batchMs)
+    if (!e.batchTimer) {
+      const wait = batchDelay(e.lastFlushAt, Date.now(), this.opts.batchMs, this.opts.quietBatchMs)
+      e.batchTimer = setTimeout(() => this.flush(e), wait)
+    }
   }
 
   /** Reanudación: «No conversation found» en los primeros `resumeCheckMs`. */
@@ -1280,6 +1292,7 @@ export class AgentManager {
     if (e.pending === '') return
     const data = e.pending
     e.pending = ''
+    e.lastFlushAt = Date.now()
     const seq = e.buffer.append(data)
     this.deps.emitData({ id: e.record.id, data, seq })
   }

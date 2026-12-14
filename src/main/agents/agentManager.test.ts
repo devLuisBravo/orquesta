@@ -86,7 +86,8 @@ function setup(overrides: Partial<AgentManagerDeps> = {}) {
     processOps: null,
     newId: () => IDS[n++] as string,
     now: () => new Date('2026-12-03T10:00:00.000Z'),
-    options: { bufferMaxChars: 100 },
+    // Lotes fijos de 10 ms en estos tests (los de verdad, en «agrupa la salida: …»).
+    options: { bufferMaxChars: 100, batchMs: 10, quietBatchMs: 10 },
     ...overrides
   }
   const manager = new AgentManager(deps)
@@ -164,6 +165,31 @@ describe('AgentManager', () => {
       { id: IDS[0], data: 'ab', seq: 1 },
       { id: IDS[0], data: 'c', seq: 2 }
     ])
+  })
+
+  it('agrupa la salida: tras un silencio, el primer lote enseguida; mientras no para, uno cada 32 ms como mucho', () => {
+    const { manager, ptys, data } = setup({ options: { bufferMaxChars: 100 } })
+    manager.launch(PLAN)
+    const pty = ptys[0] as FakePty
+    pty.emit('a')
+    vi.advanceTimersByTime(3)
+    pty.emit('b')
+    expect(data).toHaveLength(0)
+    vi.advanceTimersByTime(1)
+    expect(data).toEqual([{ id: IDS[0], data: 'ab', seq: 1 }])
+    // Sigue saliendo: el siguiente lote, 32 ms después del anterior.
+    pty.emit('c')
+    vi.advanceTimersByTime(20)
+    pty.emit('d')
+    vi.advanceTimersByTime(11)
+    expect(data).toHaveLength(1)
+    vi.advanceTimersByTime(1)
+    expect(data.at(-1)).toEqual({ id: IDS[0], data: 'cd', seq: 2 })
+    // Tras 32 ms sin salida, otra vez enseguida (el eco de lo que se teclea).
+    vi.advanceTimersByTime(40)
+    pty.emit('e')
+    vi.advanceTimersByTime(4)
+    expect(data.at(-1)).toEqual({ id: IDS[0], data: 'e', seq: 3 })
   })
 
   it('getBuffer emite lo pendiente y devuelve el seq del último trozo', () => {

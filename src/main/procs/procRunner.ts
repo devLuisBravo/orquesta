@@ -4,14 +4,22 @@
 
 import type { BufferDelta, ProcBufferSnapshot, ProcDataEvent, PtySize, TerminalSizeEvent } from '@shared/types'
 import type { PtyFactory, PtyProcess } from '../pty/ptyFactory'
+import { batchDelay, OUTPUT_BATCH_MS, OUTPUT_QUIET_BATCH_MS } from '../pty/outputBatch'
 import { ReplayBuffer } from '../pty/replayBuffer'
 
 export interface ProcRunnerOptions {
+  /** Como en los agentes (`pty/outputBatch.ts`). */
   batchMs: number
+  quietBatchMs: number
+  /** Los registros de un servidor no se repintan: se guarda más historia que en un agente. */
   bufferMaxChars: number
 }
 
-export const DEFAULT_PROC_OPTIONS: ProcRunnerOptions = { batchMs: 10, bufferMaxChars: 2 * 1024 * 1024 }
+export const DEFAULT_PROC_OPTIONS: ProcRunnerOptions = {
+  batchMs: OUTPUT_BATCH_MS,
+  quietBatchMs: OUTPUT_QUIET_BATCH_MS,
+  bufferMaxChars: 2 * 1024 * 1024
+}
 
 export interface ProcRunnerDeps {
   ptyFactory: PtyFactory
@@ -46,6 +54,7 @@ interface ProcEntry {
   buffer: ReplayBuffer
   pending: string
   batchTimer: NodeJS.Timeout | null
+  lastFlushAt: number
   exited: Promise<void>
   resolveExited: () => void
 }
@@ -70,6 +79,7 @@ export class ProcRunner {
         buffer: new ReplayBuffer(this.opts.bufferMaxChars),
         pending: '',
         batchTimer: null,
+        lastFlushAt: Number.NEGATIVE_INFINITY,
         exited: Promise.resolve(),
         resolveExited: () => undefined
       }
@@ -192,7 +202,10 @@ export class ProcRunner {
       console.error('[procs] Error al procesar la salida:', error)
     }
     e.pending += data
-    if (!e.batchTimer) e.batchTimer = setTimeout(() => this.flush(id, e), this.opts.batchMs)
+    if (!e.batchTimer) {
+      const wait = batchDelay(e.lastFlushAt, Date.now(), this.opts.batchMs, this.opts.quietBatchMs)
+      e.batchTimer = setTimeout(() => this.flush(id, e), wait)
+    }
   }
 
   private onExit(id: string, e: ProcEntry, pty: PtyProcess, exitCode: number | null): void {
@@ -217,6 +230,7 @@ export class ProcRunner {
     if (e.pending === '') return
     const data = e.pending
     e.pending = ''
+    e.lastFlushAt = Date.now()
     const seq = e.buffer.append(data)
     this.deps.emitData({ id, data, seq })
   }
