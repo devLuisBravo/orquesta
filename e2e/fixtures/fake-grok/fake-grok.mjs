@@ -215,6 +215,8 @@ async function fakeCommand(name, rest) {
     case 'error':
       await hook('UserPromptSubmit', { prompt: 'trabajo' }, { prompt: true })
       return hook('StopFailure', { reason: 'rate_limit', error: 'rate_limit' }, { prompt: true })
+    case 'turn':
+      return fakeTurn(rest || 'Haz el saludo')
     case 'sub': {
       const sub = `sub-${sessionId.slice(0, 8)}`
       await hook('UserPromptSubmit', { prompt: 'trabajo' }, { prompt: true })
@@ -226,6 +228,39 @@ async function fakeCommand(name, rest) {
       )
     }
   }
+}
+
+/**
+ * `fake:turn [prompt]`: un turno como los de Grok: escribe `hola.txt`, corre los tests (salen con 1) y acaba. Con
+ * `GROK_HOME` escribe antes su `updates.jsonl` mínimo en `<GROK_HOME>/sessions/<cwd>/<sesión>/`. Contenido inventado.
+ */
+async function fakeTurn(text) {
+  const promptId = `prompt-${Date.now()}`
+  const write = { path: join(cwd, 'hola.txt'), content: 'hola' }
+  const run = { command: 'npm test' }
+  const result = { type: 'Bash', command: 'npm test', exit_code: 1, timed_out: false, truncated: false, output_for_prompt: 'Tests  1 failed | 4 passed (5)' }
+  if (grokHome) {
+    const dir = join(grokHome, 'sessions', cwd.replace(/[^A-Za-z0-9]+/g, '-'), sessionId)
+    mkdirSync(dir, { recursive: true })
+    const upd = (update) => JSON.stringify({ method: 'session/update', params: { sessionId, update, _meta: { promptId } }, timestamp: new Date().toISOString() })
+    const lines = [
+      upd({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } }),
+      upd({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'pienso' } }),
+      upd({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Voy a ello.' } }),
+      upd({ sessionUpdate: 'tool_call', toolCallId: 'c1', title: 'write', rawInput: write, _meta: { 'x.ai/tool': { name: 'write', kind: 'edit' } } }),
+      upd({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed', content: [{ type: 'diff', path: write.path, oldText: null, newText: 'hola' }] }),
+      upd({ sessionUpdate: 'tool_call', toolCallId: 'c2', title: 'run', rawInput: run, _meta: { 'x.ai/tool': { name: 'run_terminal_command', kind: 'execute' } } }),
+      upd({ sessionUpdate: 'tool_call_update', toolCallId: 'c2', status: 'completed', rawOutput: result }),
+      upd({ sessionUpdate: 'turn_completed', prompt_id: promptId, stop_reason: 'end_turn', elapsed_ms: 900, usage: { input_tokens: 50, output_tokens: 9 } })
+    ]
+    appendFileSync(join(dir, 'updates.jsonl'), `${lines.join('\n')}\n`)
+  }
+  await hook('UserPromptSubmit', { prompt: text, promptId }, { prompt: true })
+  await hook('PreToolUse', { toolName: 'write', toolUseId: 'c1', toolInput: write })
+  await hook('PostToolUse', { toolName: 'write', toolUseId: 'c1', toolInput: write, toolResult: { type: 'Write' }, durationMs: 3 })
+  await hook('PreToolUse', { toolName: 'run_terminal_command', toolUseId: 'c2', toolInput: run })
+  await hook('PostToolUse', { toolName: 'run_terminal_command', toolUseId: 'c2', toolInput: run, toolResult: result, durationMs: 800 })
+  await hook('Stop', { reason: 'end_turn', lastAssistantMessage: 'Los tests fallan.', stopHookActive: false, promptId }, { prompt: true })
 }
 
 /** Ctrl+Q dos veces: `SessionEnd`, el `Stop` de `shutdown` (sin `promptId`) y fuera. */

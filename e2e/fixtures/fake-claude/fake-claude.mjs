@@ -1,8 +1,9 @@
 // `claude` falso para los tests e2e: sin red, sin credenciales.
 import { spawn } from 'node:child_process'
-import { appendFileSync, existsSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
 
@@ -414,7 +415,45 @@ async function fakeCommand(name, rest) {
     case 'error':
       await hook('UserPromptSubmit', { prompt: 'trabajo' })
       return hook('StopFailure', { error: 'rate_limit' })
+    case 'turn':
+      return fakeTurn(rest || 'Arregla el login')
   }
+}
+
+/**
+ * `fake:turn [prompt]`: un turno entero como los de Claude Code, con `prompt_id`: edita un archivo, corre los tests y
+ * fallan (`PostToolUseFailure` con «Exit code 1») y acaba. Con `CLAUDE_CONFIG_DIR` (nunca en el `~/.claude` real)
+ * escribe antes su transcript mínimo en `<CLAUDE_CONFIG_DIR>/projects/e2e/<sesión>.jsonl`. Contenido inventado.
+ */
+async function fakeTurn(text) {
+  const promptId = randomUUID()
+  const cwd = process.cwd()
+  const file = join(cwd, 'src', 'turno.ts')
+  const transcript = configDir ? join(configDir, 'projects', 'e2e', `${sessionId}.jsonl`) : null
+  const edit = { file_path: file, old_string: 'a', new_string: 'b' }
+  const patch = [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 2, lines: ['-a', '+b', '+c'] }]
+  const testOut = 'Exit code 1\nFAIL src/turno.test.ts\n      Tests  1 failed | 4 passed (5)'
+  if (transcript) {
+    mkdirSync(dirname(transcript), { recursive: true })
+    const base = () => ({ sessionId, cwd, isSidechain: false, promptId, timestamp: new Date().toISOString() })
+    const lines = [
+      { type: 'user', ...base(), message: { role: 'user', content: text } },
+      { type: 'assistant', ...base(), message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: 'Miro el login.' }], usage: { input_tokens: 30, output_tokens: 7 } } },
+      { type: 'assistant', ...base(), message: { id: 'm2', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_e1', name: 'Edit', input: edit }] } },
+      { type: 'user', ...base(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_e1', content: 'ok', is_error: false }] }, toolUseResult: { filePath: file, structuredPatch: patch } },
+      { type: 'assistant', ...base(), message: { id: 'm3', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_b1', name: 'Bash', input: { command: 'npm test' } }] } },
+      { type: 'user', ...base(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_b1', content: testOut, is_error: true }] }, toolUseResult: 'Error: Exit code 1' },
+      { type: 'system', subtype: 'turn_duration', durationMs: 1200, isSidechain: false, timestamp: new Date().toISOString() }
+    ]
+    appendFileSync(transcript, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+  }
+  const common = { prompt_id: promptId, ...(transcript ? { transcript_path: transcript } : {}) }
+  await hook('UserPromptSubmit', { ...common, prompt: text })
+  await hook('PreToolUse', { ...common, tool_name: 'Edit', tool_input: edit, tool_use_id: 'toolu_e1' })
+  await hook('PostToolUse', { ...common, tool_name: 'Edit', tool_input: edit, tool_use_id: 'toolu_e1', tool_response: { filePath: file, structuredPatch: patch } })
+  await hook('PreToolUse', { ...common, tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_use_id: 'toolu_b1' })
+  await hook('PostToolUseFailure', { ...common, tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_use_id: 'toolu_b1', error: testOut, is_interrupt: false })
+  await hook('Stop', { ...common, last_assistant_message: 'Los tests fallan.', background_tasks: [] })
 }
 
 // eslint-disable-next-line no-control-regex
