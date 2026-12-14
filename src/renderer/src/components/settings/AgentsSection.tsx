@@ -9,11 +9,13 @@ import {
   inheritedState,
   inheritedTip
 } from '@renderer/lib/settings/inherited'
-import { PlusIcon } from '../icons'
+import { useSettingsStore } from '@renderer/state/settingsStore'
+import { CopyIcon, PlusIcon } from '../icons'
+import { Tooltip } from '../ui/Tooltip'
 import { AgentEditor } from './AgentEditor'
 import { InheritedFilePanel } from './Inherited'
 import { ItemList, type ListItem } from './ItemList'
-import { SectionHeader, smallButton } from './ui'
+import { iconButton, SectionHeader, smallButton } from './ui'
 
 type Selection = { kind: 'file'; file: string } | { kind: 'new' } | { kind: 'inherited'; key: string } | null
 
@@ -28,16 +30,36 @@ const AGENTS_TIP: Record<ConfigLevel['kind'], React.ReactNode> = {
   machine: 'Subagentes para todos los agentes de esta máquina.'
 }
 
+/**
+ * «Copiar a Grok»: `.claude/agents/<file>.md` → `.grok/agents/<file>.md`, con vista previa. Si ya existe, la vista
+ * previa es la de sobrescribirlo y pide confirmarlo.
+ */
+export function copyAgentToGrok(level: ConfigLevel, file: string, exists: boolean): void {
+  void useSettingsStore.getState().requestSave(
+    level,
+    { kind: 'agentCopyToGrok', file, ...(exists ? { overwrite: true } : {}) },
+    exists
+      ? { title: `Sobrescribir .grok/agents/${file}.md`, confirmLabel: 'Sobrescribir', danger: true }
+      : { title: `Copiar ${file}.md a Grok`, confirmLabel: 'Copiar' }
+  )
+}
+
 export function AgentsSection({
   level,
   overview,
-  cascade
+  cascade,
+  copyToGrok = false,
+  title = 'Agentes'
 }: {
   level: ConfigLevel
   overview: ConfigOverview
   cascade: CascadeView | null
+  /** Ofrece «Copiar a Grok» en cada subagente propio (con Grok y en un repo). */
+  copyToGrok?: boolean
+  title?: string
 }): React.JSX.Element {
   const [selected, setSelected] = useState<Selection>(null)
+  const grokFiles = (overview.grokAgents ?? []).map((g) => g.file)
   const agents = overview.agents
   const inherited = inheritedAgents(cascade)
   const takenFiles = [...agents.map((a) => a.file), ORCHESTRATOR_FILE]
@@ -51,7 +73,19 @@ export function AgentsSection({
       id: a.file,
       title: a.name ?? a.file,
       detail: a.error ?? a.description ?? `${a.file}.md`,
-      error: a.error !== null
+      error: a.error !== null,
+      actions: copyToGrok ? (
+        <Tooltip content={grokFiles.includes(a.file) ? 'Copiar a Grok (sobrescribe)' : 'Copiar a Grok'}>
+          <button
+            type="button"
+            aria-label={`Copiar a Grok: ${a.name ?? a.file}`}
+            className={iconButton}
+            onClick={() => copyAgentToGrok(level, a.file, grokFiles.includes(a.file))}
+          >
+            <CopyIcon className="size-3.5" />
+          </button>
+        </Tooltip>
+      ) : undefined
     })),
     ...inherited.map((i) => ({
       id: inheritedKey(i),
@@ -64,7 +98,7 @@ export function AgentsSection({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <SectionHeader
-        title="Agentes"
+        title={title}
         tip={AGENTS_TIP[level.kind]}
         subtitle={<span className="font-mono">.claude/agents/*.md</span>}
       >

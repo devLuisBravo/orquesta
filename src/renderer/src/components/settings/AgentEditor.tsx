@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import type { ConfigLevel } from '@shared/cascade'
-import type { ConfigFileSnapshot, JsonValue } from '@shared/config'
+import type { ConfigFileRef, ConfigFileSnapshot, JsonValue } from '@shared/config'
 import { KNOWN_TOOLS, SUBAGENT_FRONTMATTER_COLORS, SUBAGENT_MEMORY_SCOPES } from '@shared/config'
 import {
   agentFileFor,
   agentFormFromData,
   buildAgentFrontmatter,
+  GROK_AGENT_FORM_KEYS,
   sameValues,
   validateAgentForm,
   type AgentFormValues
@@ -59,6 +60,16 @@ interface AgentEditorProps {
    * haya en el archivo (el resto de campos se conserva). Se guarda con el flujo de siempre (diff).
    */
   prefill?: AgentTemplate
+  /** De quién es el subagente: Claude (`.claude/agents`, por defecto) o Grok (`.grok/agents`: nombre, descripción, modelo). */
+  flavor?: AgentFlavor
+}
+
+export type AgentFlavor = 'claude' | 'grok'
+
+const AGENT_DIRS: Record<AgentFlavor, string> = { claude: '.claude/agents', grok: '.grok/agents' }
+
+function agentRef(flavor: AgentFlavor, file: string): ConfigFileRef {
+  return flavor === 'grok' ? { kind: 'grokAgent', file } : { kind: 'agent', file }
 }
 
 const NEW_META: EditorTextMeta = { eol: '\n', bom: false }
@@ -99,14 +110,14 @@ export function AgentEditor(props: AgentEditorProps): React.JSX.Element {
         <AgentFileForm {...props} file={file} />
       </div>
       <div className={mode === 'raw' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-        <RawFileEditor level={props.level} fileRef={{ kind: 'agent', file }} />
+        <RawFileEditor level={props.level} fileRef={agentRef(props.flavor ?? 'claude', file)} />
       </div>
     </div>
   )
 }
 
 function AgentFileForm(props: AgentEditorProps & { file: string }): React.JSX.Element {
-  const state = useConfigFile(props.level, { kind: 'agent', file: props.file })
+  const state = useConfigFile(props.level, agentRef(props.flavor ?? 'claude', props.file))
   if (!state.snap) return <Loading error={state.error} />
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -169,7 +180,8 @@ function AgentForm({
   onCancelNew,
   onDirty,
   onReload,
-  prefill
+  prefill,
+  flavor = 'claude'
 }: AgentEditorProps & {
   currentFile: string | null
   original: Record<string, unknown>
@@ -180,6 +192,8 @@ function AgentForm({
   onReload?(): Promise<void>
 }): React.JSX.Element {
   const requestSave = useSettingsStore((s) => s.requestSave)
+  const grok = flavor === 'grok'
+  const dir = AGENT_DIRS[flavor]
   const isNew = currentFile === null
   const [initial] = useState(initialValues)
   const [values, setValues] = useState(() => withPrefill(initialValues, prefill))
@@ -210,13 +224,15 @@ function AgentForm({
     const outcome = await requestSave(
       level,
       {
-        kind: 'agentSave',
+        kind: grok ? 'grokAgentSave' : 'agentSave',
         file,
         ...(renamed ? { previousFile: currentFile } : {}),
-        frontmatter: buildAgentFrontmatter(isNew ? null : initial, values, original),
+        frontmatter: grok
+          ? buildAgentFrontmatter(isNew ? null : initial, values, original, GROK_AGENT_FORM_KEYS)
+          : buildAgentFrontmatter(isNew ? null : initial, values, original),
         body: bodyForFile(values.body, meta)
       },
-      { title: isNew ? `Crear .claude/agents/${file}.md` : `Guardar ${relPath ?? `${file}.md`}` }
+      { title: isNew ? `Crear ${dir}/${file}.md` : `Guardar ${relPath ?? `${file}.md`}` }
     )
     if (outcome === 'applied' && (isNew || renamed)) onSaved?.(file)
     else if (outcome !== 'cancelled') await onReload?.()
@@ -226,7 +242,7 @@ function AgentForm({
     if (currentFile === null) return
     const outcome = await requestSave(
       level,
-      { kind: 'delete', ref: { kind: 'agent', file: currentFile } },
+      { kind: 'delete', ref: grok ? { kind: 'grokAgent', file: currentFile } : { kind: 'agent', file: currentFile } },
       { title: `Borrar ${relPath ?? `${currentFile}.md`}`, confirmLabel: 'Borrar', danger: true }
     )
     if (outcome === 'applied') onDeleted?.()
@@ -259,7 +275,7 @@ function AgentForm({
               </Field>
               {fixedFile ? (
                 <Field label="Archivo">
-                  <input className={`${inputClass} font-mono`} value={`.claude/agents/${fixedFile}.md`} disabled />
+                  <input className={`${inputClass} font-mono`} value={`${dir}/${fixedFile}.md`} disabled />
                 </Field>
               ) : (
                 <Field
@@ -267,7 +283,7 @@ function AgentForm({
                   tip={isNew && !fileTouched ? 'Sale del nombre; puedes cambiarlo.' : 'Si lo cambias, el archivo se renombra.'}
                 >
                   <div className="flex min-w-0 items-center gap-1">
-                    <span className="shrink-0 font-mono text-dim">.claude/agents/</span>
+                    <span className="shrink-0 font-mono text-dim">{dir}/</span>
                     <input
                       className={`${inputClass} min-w-0 font-mono`}
                       value={file}
@@ -290,78 +306,92 @@ function AgentForm({
               />
             </Field>
           </Block>
-          <Block title="Modelo y herramientas" tip="Con qué piensa y qué puede hacer.">
-            <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
-              <FieldGroup label="Modelo">
-                <ModelPicker
-                  ariaLabel="Modelo"
+          {grok ? (
+            <Block title="Modelo" tip="Vacío: el del agente que lo llama.">
+              <Field label="Modelo">
+                <input
+                  className={`${inputClass} font-mono`}
                   value={values.model}
-                  onChange={(model) => update({ model })}
-                  defaultLabel="Sin definir (inherit)"
-                />
-              </FieldGroup>
-              <Field label="Esfuerzo">
-                <EffortSelect
-                  value={values.effort}
-                  onChange={(effort) => update({ effort })}
-                  defaultLabel="Sin definir"
+                  placeholder="Por defecto"
+                  spellCheck={false}
+                  onChange={(e) => update({ model: e.target.value })}
                 />
               </Field>
-            </div>
-            <FieldGroup label="Herramientas" tip="Ninguna marcada y sin otras = todas las herramientas.">
-              <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-                {otherKnown.map((tool) => (
-                  <label key={tool} className="flex items-center gap-1.5 text-muted">
-                    <input
-                      type="checkbox"
-                      checked={values.knownTools.includes(tool)}
-                      onChange={(e) => toggleTool(tool, e.target.checked)}
-                    />
-                    {tool}
-                  </label>
-                ))}
+            </Block>
+          ) : (
+            <Block title="Modelo y herramientas" tip="Con qué piensa y qué puede hacer.">
+              <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
+                <FieldGroup label="Modelo">
+                  <ModelPicker
+                    ariaLabel="Modelo"
+                    value={values.model}
+                    onChange={(model) => update({ model })}
+                    defaultLabel="Sin definir (inherit)"
+                  />
+                </FieldGroup>
+                <Field label="Esfuerzo">
+                  <EffortSelect
+                    value={values.effort}
+                    onChange={(effort) => update({ effort })}
+                    defaultLabel="Sin definir"
+                  />
+                </Field>
               </div>
-              <input
-                aria-label="Otras herramientas"
-                className={inputClass}
-                value={values.otherTools}
-                placeholder="Otras, separadas por comas (p. ej. mcp__github__search_code)"
-                onChange={(e) => update({ otherTools: e.target.value })}
-              />
-            </FieldGroup>
-            <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2 @3xl:grid-cols-3">
-              <Field label="Memoria">
-                <select className={inputClass} value={values.memory} onChange={(e) => update({ memory: e.target.value })}>
-                  <option value="">Sin memoria</option>
-                  {SUBAGENT_MEMORY_SCOPES.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
+              <FieldGroup label="Herramientas" tip="Ninguna marcada y sin otras = todas las herramientas.">
+                <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                  {otherKnown.map((tool) => (
+                    <label key={tool} className="flex items-center gap-1.5 text-muted">
+                      <input
+                        type="checkbox"
+                        checked={values.knownTools.includes(tool)}
+                        onChange={(e) => toggleTool(tool, e.target.checked)}
+                      />
+                      {tool}
+                    </label>
                   ))}
-                </select>
-              </Field>
-              <Field label="Color">
-                <select className={inputClass} value={values.color} onChange={(e) => update({ color: e.target.value })}>
-                  <option value="">Sin color</option>
-                  {SUBAGENT_FRONTMATTER_COLORS.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <FieldGroup label="Opciones">
-                <div className="flex flex-col gap-2 py-0.5">
-                  <Switch label="worktree (trabaja aislado)" checked={values.isolation} onChange={(isolation) => update({ isolation })}>
-                    <span className="text-muted">worktree (trabaja aislado)</span>
-                  </Switch>
-                  <Switch label="en segundo plano" checked={values.background} onChange={(background) => update({ background })}>
-                    <span className="text-muted">en segundo plano</span>
-                  </Switch>
                 </div>
+                <input
+                  aria-label="Otras herramientas"
+                  className={inputClass}
+                  value={values.otherTools}
+                  placeholder="Otras, separadas por comas (p. ej. mcp__github__search_code)"
+                  onChange={(e) => update({ otherTools: e.target.value })}
+                />
               </FieldGroup>
-            </div>
-          </Block>
+              <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2 @3xl:grid-cols-3">
+                <Field label="Memoria">
+                  <select className={inputClass} value={values.memory} onChange={(e) => update({ memory: e.target.value })}>
+                    <option value="">Sin memoria</option>
+                    {SUBAGENT_MEMORY_SCOPES.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Color">
+                  <select className={inputClass} value={values.color} onChange={(e) => update({ color: e.target.value })}>
+                    <option value="">Sin color</option>
+                    {SUBAGENT_FRONTMATTER_COLORS.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <FieldGroup label="Opciones">
+                  <div className="flex flex-col gap-2 py-0.5">
+                    <Switch label="worktree (trabaja aislado)" checked={values.isolation} onChange={(isolation) => update({ isolation })}>
+                      <span className="text-muted">worktree (trabaja aislado)</span>
+                    </Switch>
+                    <Switch label="en segundo plano" checked={values.background} onChange={(background) => update({ background })}>
+                      <span className="text-muted">en segundo plano</span>
+                    </Switch>
+                  </div>
+                </FieldGroup>
+              </div>
+            </Block>
+          )}
           <Block title="Instrucciones" tip="El prompt de sistema del agente: el cuerpo del archivo.">
             <CodeTextarea
               ariaLabel="Instrucciones del agente"

@@ -11,6 +11,8 @@ export interface ListItem {
    * `tip`. `struck`: no se usa aquí (lo sustituye uno de abajo o «No usar aquí»), tachado.
    */
   inherited?: { tip: string; struck: boolean }
+  /** Botones de la fila (siempre visibles), a la derecha. */
+  actions?: React.ReactNode
 }
 
 /**
@@ -61,14 +63,22 @@ export function ItemList({
                 )}
               </button>
             )
+            const row = inherited ? (
+              <Tooltip content={inherited.tip} side="right">
+                {button}
+              </Tooltip>
+            ) : (
+              button
+            )
             return (
               <li key={item.id} className={inherited && !active ? 'opacity-75' : undefined}>
-                {inherited ? (
-                  <Tooltip content={inherited.tip} side="right">
-                    {button}
-                  </Tooltip>
+                {item.actions ? (
+                  <div className="flex items-center gap-1">
+                    <div className="min-w-0 flex-1">{row}</div>
+                    <span className="flex shrink-0 items-center gap-0.5">{item.actions}</span>
+                  </div>
                 ) : (
-                  button
+                  row
                 )}
               </li>
             )
