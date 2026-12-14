@@ -4,7 +4,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
-import type { AgentBufferSnapshot, AgentDataEvent, PtySize, TerminalSizeEvent } from '@shared/types'
+import type { AgentBufferSnapshot, AgentDataEvent, BufferSince, PtySize, TerminalSizeEvent } from '@shared/types'
 import { getApi } from '@renderer/lib/api'
 import { setLastTerminalSize, type TerminalSource } from '@renderer/lib/terminalBus'
 import { focusClaims, TerminalSizing } from '@renderer/lib/terminalSizing'
@@ -29,6 +29,11 @@ const REDRAW_GAP_MS = 60
  * admite unos 16 contextos a la vez: con muchos agentes, solo las que se ven lo tienen.
  */
 const WEBGL_RELEASE_MS = 5000
+/**
+ * Filas de historial de xterm. El TUI de Claude repinta sin parar y el histórico útil ya está en el buffer del anfitrión
+ * (que se repite al volver a montarla): con 10000, una terminal llena de 140 columnas pasaba de 15 MB.
+ */
+const SCROLLBACK = 5000
 
 export const TERMINAL_THEME: ITheme = {
   background: '#0c0c0f',
@@ -123,8 +128,12 @@ export function setTerminalTheme(theme: ResolvedTheme): void {
 }
 
 /**
- * Una instancia de xterm por fuente (agente o proceso auxiliar). Vive mientras la fuente exista:
- * cambiar lo que se ve solo cambia `setVisible`, nunca la destruye.
+ * Una instancia de xterm por fuente (agente o proceso auxiliar), mientras su vista esté montada (`CenterView` monta
+ * solo las que se ven y unas pocas recientes).
+ *
+ * Salida: solo mientras se ve. La primera vez que se muestra pide el buffer entero; al ocultarse suelta la suscripción
+ * (y el main deja de seguirla si nadie más la escucha, ver `terminalBus`) y conserva lo pintado; al volver a verse pide
+ * solo lo que falta desde su último `seq` (`afterSeq` + `epoch`) o, si ya no está, el buffer entero.
  *
  * Tamaño (`lib/terminalSizing.ts`): con otros visores del mismo PTY (otras ventanas, de este equipo o de otro), lo
  * marca el último que se usó. Esta terminal, si es la dueña, se ajusta a su contenedor y manda su tamaño, como siempre;
@@ -142,8 +151,16 @@ export class TerminalController {
   private webglUnsupported = false
   private webglReleaseTimer: ReturnType<typeof setTimeout> | null = null
   private readonly resizeObserver: ResizeObserver
-  private readonly unsubscribeData: () => void
-  private readonly unsubscribeSize: () => void
+  /** Suelta la suscripción a su salida y su tamaño; null si no está suscrita (oculta o aún no vista). */
+  private detachStream: (() => void) | null = null
+  /** Cada suscripción tiene su número: lo que llegue de una anterior se descarta. */
+  private generation = 0
+  /** Ya pintó un buffer: al volver se pide solo lo que falta. */
+  private loaded = false
+  /** `epoch` del buffer del que viene `lastSeq`; null si no se sabe (entonces se pide el entero). */
+  private epoch: string | null = null
+  /** Se ocultó antes de recibir el buffer: se suelta al recibirlo, si sigue oculta. */
+  private detachWhenReady = false
   private readonly disposeInput: { dispose(): void }[]
   private readonly sizing = new TerminalSizing()
   /** Aviso de tamaño llegado antes del snapshot: se aplica después de él. */
@@ -191,7 +208,7 @@ export class TerminalController {
       fontSize: 13,
       lineHeight: 1.15,
       cursorBlink: true,
-      scrollback: 10000,
+      scrollback: SCROLLBACK,
       theme: currentTheme,
       macOptionIsMeta: true
     })
@@ -220,11 +237,7 @@ export class TerminalController {
     for (const type of USER_EVENTS) container.addEventListener(type, this.onUserEvent, true)
     container.addEventListener('focusin', this.onFocusIn, true)
     this.syncDataset()
-
-    // Primero la suscripción (encolando), luego el snapshot: así no se pierde ni se duplica nada.
-    this.unsubscribeData = source.subscribe((event) => this.handleData(event))
-    this.unsubscribeSize = source.subscribeSize((event) => this.handleSize(event))
-    void this.replay()
+    // La salida, al hacerse visible (`setVisible`).
 
     this.resizeObserver = new ResizeObserver(() => this.scheduleFit())
     this.resizeObserver.observe(container)
@@ -236,10 +249,13 @@ export class TerminalController {
     if (this.disposed || visible === !wasHidden) return
     if (!visible) {
       this.scheduleWebglRelease()
+      this.pause()
       return
     }
     this.cancelWebglRelease()
+    this.detachWhenReady = false
     if (!this.webgl) this.loadWebgl()
+    if (!this.detachStream) this.attach()
     // Al mostrar una terminal oculta: siempre fit + resize + repintado (en el siguiente frame, ya con el
     // layout hecho). El repintado también cubre el cambio de render DOM → WebGL.
     if (this.showFrame !== null) cancelAnimationFrame(this.showFrame)
@@ -291,8 +307,7 @@ export class TerminalController {
     this.disposed = true
     controllers.delete(this)
     this.resizeObserver.disconnect()
-    this.unsubscribeData()
-    this.unsubscribeSize()
+    this.detach()
     for (const type of USER_EVENTS) this.container.removeEventListener(type, this.onUserEvent, true)
     this.container.removeEventListener('focusin', this.onFocusIn, true)
     if (this.resizeTimer) clearTimeout(this.resizeTimer)
@@ -341,21 +356,96 @@ export class TerminalController {
     this.webglReleaseTimer = null
   }
 
-  private async replay(): Promise<void> {
-    let snapshot: AgentBufferSnapshot = { data: '', seq: -1 }
-    try {
-      snapshot = await this.source.getBuffer()
-    } catch {
-      // Sin buffer (agente o proceso ya descartado en main, por ejemplo): se sigue con lo que llegue.
+  /**
+   * Se suscribe a su salida y su tamaño (encolando) y después pide el buffer: así no se pierde ni se duplica nada. Ya
+   * pintada, desde su último `seq`. Congelada (cerrándose) y ya pintada, no: se queda la última pantalla.
+   */
+  private attach(): void {
+    if (this.disposed || this.detachStream || (this.frozen && this.loaded)) return
+    const generation = ++this.generation
+    this.ready = false
+    this.queue = []
+    this.pendingSize = null
+    const offData = this.source.subscribe(
+      (event) => {
+        if (generation === this.generation) this.handleData(event)
+      },
+      { follow: false }
+    )
+    const offSize = this.source.subscribeSize((event) => {
+      if (generation === this.generation) this.handleSize(event)
+    })
+    this.detachStream = () => {
+      offData()
+      offSize()
     }
-    if (this.disposed) return
+    const since: BufferSince | undefined =
+      this.loaded && this.lastSeq >= 0 && this.epoch !== null ? { afterSeq: this.lastSeq, epoch: this.epoch } : undefined
+    void this.replay(generation, since)
+  }
 
-    // El tamaño antes que la salida: una seguidora la pinta ya con las columnas del PTY.
-    this.sizing.open(snapshot.size)
-    this.followPty()
-    if (snapshot.data) this.writeReplay(snapshot.data)
-    this.lastSeq = snapshot.seq
+  /** Suelta la suscripción (lo pintado se queda). Lo que llegue de ella después se descarta. */
+  private detach(): void {
+    this.generation += 1
+    this.detachWhenReady = false
+    if (!this.detachStream) return
+    this.detachStream()
+    this.detachStream = null
+    this.ready = false
+    this.queue = []
+    this.pendingSize = null
+  }
+
+  /** Oculta: suelta su salida; si aún espera el buffer, al recibirlo. */
+  private pause(): void {
+    if (!this.detachStream) return
+    if (!this.ready) {
+      this.detachWhenReady = true
+      return
+    }
+    this.detach()
+  }
+
+  private async replay(generation: number, since: BufferSince | undefined): Promise<void> {
+    let snapshot: AgentBufferSnapshot = { data: '', seq: -1 }
+    let failed = false
+    try {
+      snapshot = await this.source.getBuffer(since)
+    } catch {
+      // Sin buffer (agente o proceso ya descartado en main, sin conexión…): se sigue con lo que llegue.
+      failed = true
+    }
+    if (this.disposed || generation !== this.generation) return
+
+    let redraw = false
+    if (!this.loaded) {
+      // El tamaño antes que la salida: una seguidora la pinta ya con las columnas del PTY.
+      this.sizing.open(snapshot.size)
+      this.followPty()
+      if (snapshot.data) this.writeReplay(snapshot.data)
+      this.lastSeq = snapshot.seq
+      redraw = snapshot.data !== ''
+    } else if (failed) {
+      // Al volver sin poder pedir nada: se queda lo pintado.
+    } else if (since !== undefined && snapshot.reset === false) {
+      // Lo que faltaba, a continuación de lo pintado.
+      if (snapshot.data && !this.frozen) this.writeReplay(snapshot.data)
+      this.lastSeq = Math.max(this.lastSeq, snapshot.seq)
+    } else {
+      // El buffer entero (ya no estaba lo que faltaba, o se pidió sin `seq`): desde cero.
+      if (!this.frozen) {
+        this.term.reset()
+        if (snapshot.data) this.writeReplay(snapshot.data)
+        redraw = snapshot.data !== ''
+      }
+      this.lastSeq = snapshot.seq
+    }
+    if (!failed) this.epoch = snapshot.epoch ?? null
+    const reopened = this.loaded
+    this.loaded = true
     this.ready = true
+    // Al volver, su tamaño puede haberlo marcado otro visor mientras no se veía.
+    if (reopened && snapshot.size) this.handleSize({ id: this.source.id, ...snapshot.size })
     const pendingSize = this.pendingSize
     this.pendingSize = null
     if (pendingSize) this.handleSize(pendingSize)
@@ -364,10 +454,11 @@ export class TerminalController {
     // Un buffer entero (`reset`) que llegó antes que el snapshot y es más viejo que él ya está dentro.
     for (const event of pending) if (!event.reset || event.seq >= this.lastSeq) this.handleData(event)
 
-    if (snapshot.data) {
+    if (redraw) {
       this.needsRedraw = true
       if (this.visible) this.fitAndResize(true)
     }
+    if (this.detachWhenReady && !this.visible) this.detach()
   }
 
   /** Repite un buffer sin mandar al PTY lo que xterm conteste mientras (ver `replaying`). */
@@ -491,8 +582,9 @@ export class TerminalController {
     }
     if (event.reset) {
       // El anfitrión mandó el buffer entero (se reinició, o este id tiene un buffer nuevo): se pinta desde cero,
-      // aunque su `seq` sea menor que el último visto.
+      // aunque su `seq` sea menor que el último visto. Su `epoch` no viene: al volver se pedirá el entero.
       this.lastSeq = event.seq
+      this.epoch = null
       if (this.frozen) return
       this.term.reset()
       if (event.data) this.writeReplay(event.data)

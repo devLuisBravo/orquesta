@@ -15,6 +15,7 @@ import { agentFeatures, agentProviderOf } from '@renderer/lib/providers'
 import { clampPercent, CONTEXT_TOOLTIP } from '@renderer/lib/metrics'
 import { agentColor, agentColorVar, stateOutlineColor } from '@renderer/lib/agentColors'
 import { paneIndex, paneRects, type CellRect, type Pane } from '@renderer/lib/panes'
+import { nextMounted, sameList } from '@renderer/lib/terminalMounts'
 import { BranchIcon, CloseIcon, MaximizeIcon, PowerIcon, RestoreIcon } from '../icons'
 import { StateDot } from '../StateDot'
 import { AgentColorPicker } from '../AgentColorPicker'
@@ -469,12 +470,18 @@ function PaneFrame({
   )
 }
 
+/** Clave de una terminal del centro en la lista de montadas. */
+function mountKey(pane: Pane): string {
+  return `${pane.kind}:${pane.id}`
+}
+
 /**
  * Centro: rejilla de hasta seis paneles (agentes o salida de servidores) del proyecto seleccionado.
- * Todas las terminales siguen montadas en un mismo contenedor: las de un panel se colocan en el
- * rectángulo de su celda y las demás quedan ocultas. Encima pueden ir los ajustes del proyecto o la
- * terminal de una tarea de bienvenida. En la vista «Agentes», las tarjetas lo cubren todo: las terminales
- * siguen montadas pero ocultas (en pausa) y los ajustes abiertos no pierden nada.
+ * Solo están montadas las terminales de los paneles y unas pocas vistas hace poco (`lib/terminalMounts`), en un mismo
+ * contenedor: las de un panel se colocan en el rectángulo de su celda y las demás quedan ocultas, sin recibir su
+ * salida (al volver, piden lo que falta). Encima pueden ir los ajustes del proyecto o la terminal de una tarea de
+ * bienvenida. En las vistas Foco y Agentes lo cubren todo: las terminales quedan ocultas y los ajustes abiertos no
+ * pierden nada.
  */
 export function CenterView(): React.JSX.Element {
   // Claves y estado del proceso (alineados por índice): lo único de los agentes que necesita la rejilla.
@@ -502,6 +509,17 @@ export function CenterView(): React.JSX.Element {
   const showSettings = settingsVisible(settingsFor, selected, settingsWindows)
   const covered = agentsMode || viewedSetup !== null || showSettings
   const mountedServers = servers.filter((s) => openedServerKeys.includes(serverKey(s)))
+
+  // Montadas: las de los paneles y las vistas hace poco que aún existen (de la más reciente a la más vieja).
+  // (Se guarda en el estado durante el render, el patrón de React para «lo de la vez anterior».)
+  const [lastMounted, setLastMounted] = useState<string[]>([])
+  const exists = (key: string): boolean =>
+    key.startsWith('agent:')
+      ? agentIds.includes(key.slice(6))
+      : mountedServers.some((s) => `server:${serverKey(s)}` === key)
+  const mountedList = nextMounted(lastMounted, layout.panes.map(mountKey), exists)
+  if (!sameList(mountedList, lastMounted)) setLastMounted(mountedList)
+  const mounted = new Set(mountedList)
 
   const resolved = layout.panes.map((pane) => resolvePane(pane, agentIds, agentStatuses, servers))
   const rects = paneRects(layout.panes.length, layout.maximized)
@@ -542,6 +560,7 @@ export function CenterView(): React.JSX.Element {
         })}
 
         {agentIds.map((id, i) => {
+          if (!mounted.has(mountKey({ kind: 'agent', id }))) return null
           const place = placement({ kind: 'agent', id })
           const status = agentStatuses[i]
           return (
@@ -560,6 +579,7 @@ export function CenterView(): React.JSX.Element {
         })}
         {mountedServers.map((server) => {
           const key = serverKey(server)
+          if (!mounted.has(mountKey({ kind: 'server', id: key }))) return null
           const place = placement({ kind: 'server', id: key })
           return (
             <TerminalView

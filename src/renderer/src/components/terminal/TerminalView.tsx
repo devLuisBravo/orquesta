@@ -23,7 +23,8 @@ interface TerminalViewProps {
 }
 
 /**
- * Se monta una vez por fuente y no se desmonta al cambiar lo que se ve. Las ocultas quedan invisibles y
+ * Una por fuente, mientras su vista la tenga montada (en el centro, las de los paneles y unas pocas recientes). Oculta,
+ * no recibe salida y al volver pide lo que falta (ver `TerminalController`). Las ocultas quedan invisibles y
  * fuera de la pantalla, con su tamaño: xterm pausa su render (su IntersectionObserver deja de verlas) y
  * sigue pudiendo medir. Con solo `visibility: hidden` las seguía viendo y repintaba toda su salida; con
  * `display: none` el render DOM (el de las que soltaron WebGL) no puede cachear el ancho de los
