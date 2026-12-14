@@ -12,6 +12,7 @@ import {
   TranscriptFileReader,
   UsageTracker
 } from './transcriptUsage'
+import type { SessionTitles } from './transcriptUsage'
 
 const SESSION = 'aaaaaaaa-2222-4333-8444-555555555555'
 let dir = ''
@@ -276,5 +277,43 @@ describe('UsageTracker', () => {
       ['a', { input: 0, output: 1, cacheCreation: 0, cacheRead: 0 }],
       ['b', { input: 0, output: 7, cacheCreation: 0, cacheRead: 0 }]
     ])
+  })
+})
+
+describe('títulos de la sesión (ai-title y custom-title)', () => {
+  const title = (type: string, field: string, value: string): string =>
+    `${JSON.stringify({ type, [field]: value, sessionId: SESSION })}\n`
+
+  it('solo el transcript principal: el último de cada tipo, en la misma lectura que los tokens', async () => {
+    const file = join(projectDir, `${SESSION}.jsonl`)
+    await fs.writeFile(file, title('ai-title', 'aiTitle', 'Cambios de UI en Foco') + line('m1', { output_tokens: 2 }))
+    const titles: [string, SessionTitles][] = []
+    const tracker = new UsageTracker({
+      projectsDir: () => projects,
+      onUpdate: () => undefined,
+      onTitles: (id, t) => titles.push([id, t])
+    })
+    tracker.track('a', file)
+    await tracker.refreshNow('a')
+    expect(titles).toEqual([['a', { aiTitle: 'Cambios de UI en Foco', customTitle: null }]])
+    // El mismo título reescrito no avisa otra vez.
+    await fs.appendFile(file, title('ai-title', 'aiTitle', 'Cambios de UI en Foco'))
+    await tracker.refreshNow('a')
+    expect(titles).toHaveLength(1)
+    await fs.appendFile(file, title('custom-title', 'customTitle', 'mi-nombre') + title('ai-title', 'aiTitle', 'Rediseño de Ajustes'))
+    await tracker.refreshNow('a')
+    expect(titles.at(-1)?.[1]).toEqual({ aiTitle: 'Rediseño de Ajustes', customTitle: 'mi-nombre' })
+    tracker.dispose()
+  })
+
+  it('un reader sin títulos (subagentes) no los mira', async () => {
+    const file = join(projectDir, `${SESSION}.jsonl`)
+    await fs.writeFile(file, title('ai-title', 'aiTitle', 'Algo'))
+    const reader = new TranscriptFileReader(file)
+    await reader.read()
+    expect(reader.titles).toEqual({ aiTitle: null, customTitle: null })
+    const main = new TranscriptFileReader(file, true)
+    await main.read()
+    expect(main.titles.aiTitle).toBe('Algo')
   })
 })

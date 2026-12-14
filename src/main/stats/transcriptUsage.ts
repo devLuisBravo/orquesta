@@ -10,6 +10,38 @@ import type { Env } from '../env/shellEnv'
 const READ_CHUNK_BYTES = 1024 * 1024
 const NEWLINE = 0x0a
 const USAGE_MARKER = Buffer.from('"usage"')
+const AI_TITLE_PREFIX = Buffer.from('{"type":"ai-title"')
+const CUSTOM_TITLE_PREFIX = Buffer.from('{"type":"custom-title"')
+/** Más largo no es un título: no se parsea. */
+const MAX_TITLE_LINE_BYTES = 4096
+
+/**
+ * Títulos que Claude Code escribe en el transcript (sin modelo extra): `ai-title` (`aiTitle`, el que genera si la
+ * sesión no tiene nombre) y `custom-title` (`customTitle`, de `--name` o `/rename`). null = aún no hay.
+ */
+export interface SessionTitles {
+  aiTitle: string | null
+  customTitle: string | null
+}
+
+export const NO_TITLES: SessionTitles = { aiTitle: null, customTitle: null }
+
+function startsWithBytes(line: Buffer, prefix: Buffer): boolean {
+  return line.length >= prefix.length && line.subarray(0, prefix.length).equals(prefix)
+}
+
+/** Valor de `field` de una línea de título; null si no se entiende. */
+export function parseTitleLine(line: string, field: 'aiTitle' | 'customTitle'): string | null {
+  let obj: unknown
+  try {
+    obj = JSON.parse(line)
+  } catch {
+    return null
+  }
+  if (typeof obj !== 'object' || obj === null) return null
+  const value = (obj as Record<string, unknown>)[field]
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null
+}
 
 export const ZERO_USAGE: TokenUsage = { input: 0, output: 0, cacheCreation: 0, cacheRead: 0 }
 
@@ -135,8 +167,14 @@ export async function readNewLines(
 export class TranscriptFileReader {
   private offset = 0
   private readonly byId = new Map<string, TokenUsage>()
+  /** El último de cada tipo (Claude los reescribe a menudo; casi siempre igual). */
+  titles: SessionTitles = NO_TITLES
 
-  constructor(readonly file: string) {}
+  constructor(
+    readonly file: string,
+    /** Solo el transcript principal tiene títulos; los de subagentes no se miran. */
+    private readonly withTitles = false
+  ) {}
 
   /** Lee lo nuevo. Si el archivo ha encogido, empieza de cero. Lanza si no se puede leer. */
   async read(): Promise<void> {
@@ -146,12 +184,25 @@ export class TranscriptFileReader {
       (line) => this.consume(line),
       () => {
         this.byId.clear()
+        this.titles = NO_TITLES
         return 0
       }
     )
   }
 
   private consume(line: Buffer): void {
+    if (this.withTitles && line.length <= MAX_TITLE_LINE_BYTES) {
+      if (startsWithBytes(line, AI_TITLE_PREFIX)) {
+        const aiTitle = parseTitleLine(line.toString('utf8'), 'aiTitle')
+        if (aiTitle) this.titles = { ...this.titles, aiTitle }
+        return
+      }
+      if (startsWithBytes(line, CUSTOM_TITLE_PREFIX)) {
+        const customTitle = parseTitleLine(line.toString('utf8'), 'customTitle')
+        if (customTitle) this.titles = { ...this.titles, customTitle }
+        return
+      }
+    }
     if (line.indexOf(USAGE_MARKER) === -1) return
     const parsed = parseUsageLine(line.toString('utf8'))
     if (parsed) this.byId.set(parsed.id, parsed.usage)
@@ -180,6 +231,7 @@ export async function listSubagentTranscripts(transcript: string): Promise<strin
 export class AgentUsage {
   private readonly transcripts = new Set<string>()
   private readonly readers = new Map<string, TranscriptFileReader>()
+  private lastTitles: SessionTitles = NO_TITLES
 
   constructor(
     /** null = no se puede leer nada (p. ej. la cuenta del agente ya no existe). */
@@ -205,14 +257,23 @@ export class AgentUsage {
         if (!safe) continue
         let reader = this.readers.get(safe)
         if (!reader) {
-          reader = new TranscriptFileReader(safe)
+          reader = new TranscriptFileReader(safe, file === real)
           this.readers.set(safe, reader)
         }
         await reader.read()
         total = addUsage(total ?? ZERO_USAGE, reader.total())
+        // Tras `/clear` hay otro transcript: manda el último que tenga títulos.
+        if (file === real && (reader.titles.aiTitle !== null || reader.titles.customTitle !== null)) {
+          this.lastTitles = reader.titles
+        }
       }
     }
     return total
+  }
+
+  /** Títulos de la sesión según la última lectura. */
+  titles(): SessionTitles {
+    return this.lastTitles
   }
 }
 
@@ -220,6 +281,8 @@ export interface UsageTrackerOptions {
   /** `projects` de la cuenta de ese agente (cada cuenta tiene su carpeta; la 1, la heredada); null = nada. */
   projectsDir: (agentId: string) => string | null
   onUpdate(agentId: string, tokens: TokenUsage | null): void
+  /** Cambiaron los títulos de la sesión (`ai-title`, `custom-title`) leídos en la misma pasada. */
+  onTitles?(agentId: string, titles: SessionTitles): void
   /** Como mucho una lectura cada `minIntervalMs` por agente. */
   minIntervalMs?: number
   platform?: NodeJS.Platform
@@ -233,6 +296,7 @@ interface TrackedAgent {
   running: Promise<void> | null
   rerun: boolean
   last: TokenUsage | null
+  lastTitles: SessionTitles
 }
 
 const sameUsage = (a: TokenUsage | null, b: TokenUsage | null): boolean =>
@@ -264,7 +328,8 @@ export class UsageTracker {
         timer: null,
         running: null,
         rerun: false,
-        last: null
+        last: null,
+        lastTitles: NO_TITLES
       }
       this.agents.set(agentId, e)
     }
@@ -323,6 +388,15 @@ export class UsageTracker {
           this.opts.onUpdate(agentId, tokens)
         } catch (error) {
           console.error('[usage] Error al notificar los tokens:', error)
+        }
+      }
+      const titles = e.usage.titles()
+      if (titles.aiTitle !== e.lastTitles.aiTitle || titles.customTitle !== e.lastTitles.customTitle) {
+        e.lastTitles = titles
+        try {
+          this.opts.onTitles?.(agentId, titles)
+        } catch (error) {
+          console.error('[usage] Error al notificar el título:', error)
         }
       }
     })()
