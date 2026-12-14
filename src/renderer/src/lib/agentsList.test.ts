@@ -52,6 +52,18 @@ describe('splitByRepo', () => {
     expect(lab.repos).toEqual([{ key: '/home/l/lab/panel', name: 'panel', ids: ['e'] }])
   })
 
+  it('con parentOf, los hijos van bajo su padre y sangrados', () => {
+    const parents: Record<string, string> = { a: 'c' }
+    const [taller] = splitByRepo([groups[0]], (id) => paths[id], (id) => parents[id] ?? null)
+    expect(taller.repos.find((r) => r.name === 'web')).toEqual({
+      key: 'C:\\taller\\web',
+      name: 'web',
+      ids: ['c', 'a'],
+      depth: { a: 1 }
+    })
+    expect(taller.ids).toEqual(['d', 'b', 'c', 'a'])
+  })
+
   it('un agente sin ruta no se pinta', () => {
     const [taller] = splitByRepo([groups[0]], (id) => (id === 'b' ? undefined : paths[id]))
     expect(taller.ids).toEqual(['d', 'a', 'c'])

@@ -34,6 +34,7 @@ import { agentKey, forAttention, machineKey, spaceKey, groupByMachine, isMachine
 import { MACHINE_TONE_LABEL, machineStatusText, machineTone } from '@renderer/lib/machineIcons'
 import { spaceOfProject } from '@renderer/lib/paths'
 import { baseName } from '@renderer/lib/format'
+import { parentKeyOf } from '@renderer/lib/agentLinks'
 import { agentProviderOf, providerName } from '@renderer/lib/providers'
 import { FolderIcon } from '../icons'
 import { MachineIcon } from '../ui/MachineIcon'
@@ -136,7 +137,14 @@ function SpaceSection({
           </div>
           <div className={layout === 'grid' ? 'av-grid' : 'av-list'}>
             {repo.ids.map((id) => (
-              <AgentTile key={id} id={id} tabbable={id === current} layout={layout} multiProvider={multiProvider} />
+              <AgentTile
+                key={id}
+                id={id}
+                tabbable={id === current}
+                layout={layout}
+                multiProvider={multiProvider}
+                depth={repo.depth?.[id] ?? 0}
+              />
             ))}
           </div>
         </div>
@@ -253,7 +261,8 @@ export function AgentsView(): React.JSX.Element {
   const signature = useStore((s) => {
     const groups = fieldGroups(s.agents, s.spaces, s.windowsOf)
     const paths = new Map(s.agents.map((a) => [agentKey(a), a.record.projectPath]))
-    return JSON.stringify(splitByRepo(groups, (id) => paths.get(id)))
+    const parents = new Map(s.agents.map((a) => [agentKey(a), parentKeyOf(a.record)]))
+    return JSON.stringify(splitByRepo(groups, (id) => paths.get(id), (id) => parents.get(id) ?? null))
   })
   const tree = useMemo(() => JSON.parse(signature) as SpaceGroup[], [signature])
   const total = useMemo(() => tree.reduce((n, g) => n + g.ids.length, 0), [tree])
