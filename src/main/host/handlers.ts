@@ -378,7 +378,8 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
           orchestrate: extra.orchestrate,
           instructions: extra.text || null,
           cascade: null,
-          session
+          session,
+          initialPrompt: request.initialPrompt ?? null
         })
         accounts.emit() // un agente más en esa cuenta
         return info
@@ -425,7 +426,8 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
         rows: request.rows,
         // `model`, `effort`, `permissionMode`, `orchestrate` y `cascade`, ya resueltos.
         ...prep.plan,
-        session
+        session,
+        initialPrompt: request.initialPrompt ?? null
       })
       accounts.emit() // un agente más en esa cuenta
       return info

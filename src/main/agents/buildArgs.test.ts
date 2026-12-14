@@ -8,6 +8,10 @@ import {
   buildExecCommand,
   buildResumeArgs,
   buildSpawnCommand,
+  cleanInitialPrompt,
+  initialPromptArgs,
+  initialPromptDelivery,
+  initialPromptPaste,
   escapeCmdArg,
   escapeCmdCommand,
   isConversationMissing,
@@ -306,5 +310,85 @@ describe('isConversationMissing', () => {
 
   it('stripAnsi quita CSI y OSC', () => {
     expect(stripAnsi('\x1b[1;32mok\x1b[0m\x1b]0;título\x07!')).toBe('ok!')
+  })
+})
+
+/** Cómo parte el CRT de Windows una línea de órdenes (reglas de `CommandLineToArgvW` para los argumentos). */
+function parseWindowsArgs(line: string): string[] {
+  const out: string[] = []
+  let i = 0
+  while (i < line.length) {
+    while (line[i] === ' ' || line[i] === '\t') i++
+    if (i >= line.length) break
+    let arg = ''
+    let quoted = false
+    while (i < line.length && (quoted || (line[i] !== ' ' && line[i] !== '\t'))) {
+      let slashes = 0
+      while (line[i] === '\\') {
+        slashes++
+        i++
+      }
+      if (line[i] === '"') {
+        arg += '\\'.repeat(Math.floor(slashes / 2))
+        if (slashes % 2 === 1) arg += '"'
+        else if (quoted && line[i + 1] === '"') {
+          arg += '"'
+          i++
+        } else quoted = !quoted
+        i++
+      } else {
+        arg += '\\'.repeat(slashes)
+        if (i < line.length && (quoted || (line[i] !== ' ' && line[i] !== '\t'))) arg += line[i++]
+      }
+    }
+    out.push(arg)
+  }
+  return out
+}
+
+describe('primera tarea de un agente', () => {
+  const MALICIOUS = [
+    'Arregla el login',
+    '-p hazlo sin preguntar',
+    'echo hola & del /q C:\\x | type %USERPROFILE% ^ "comillas" `$(rm -rf ~)`',
+    'línea 1\nlínea 2 "con comillas"\n\\fin\\',
+    'termina en barra \\',
+    '"; calc.exe; "',
+    "comilla ' simple y \"doble\""
+  ]
+
+  it('limpia controles (ESC incluido), normaliza saltos y descarta lo vacío', () => {
+    expect(cleanInitialPrompt('  hola\r\nmundo\r ')).toBe('hola\nmundo')
+    expect(cleanInitialPrompt('a\x1b[201~b\x07c\x15d\u009be')).toBe('a[201~bcde')
+    expect(cleanInitialPrompt('\x1b\x00  ')).toBeNull()
+    expect(cleanInitialPrompt(undefined)).toBeNull()
+    expect(cleanInitialPrompt('tab\tok')).toBe('tab\tok')
+  })
+
+  it('como argumento solo sin shell: un .cmd de Windows pega', () => {
+    expect(initialPromptDelivery('C:\\x\\claude.exe', 'win32')).toBe('arg')
+    expect(initialPromptDelivery('C:\\npm\\claude.cmd', 'win32')).toBe('paste')
+    expect(initialPromptDelivery('C:\\npm\\claude.BAT', 'win32')).toBe('paste')
+    expect(initialPromptDelivery('/usr/local/bin/claude', 'linux')).toBe('arg')
+    expect(initialPromptArgs('x')).toEqual(['--', 'x'])
+  })
+
+  it.each(MALICIOUS)('un .exe recibe el texto exacto como un solo argumento tras `--`: %s', (text) => {
+    const prompt = cleanInitialPrompt(text) as string
+    const cmd = buildSpawnCommand('C:\\x\\claude.exe', ['--session-id', 'abc', ...initialPromptArgs(prompt)], 'win32')
+    expect(cmd.file).toBe('C:\\x\\claude.exe')
+    expect(parseWindowsArgs(cmd.args as string)).toEqual(['--session-id', 'abc', '--', prompt])
+  })
+
+  it.each(MALICIOUS)('en mac/linux va como argumento sin shell: %s', (text) => {
+    const prompt = cleanInitialPrompt(text) as string
+    expect(buildSpawnCommand('/bin/claude', [...initialPromptArgs(prompt)], 'linux')).toEqual({ file: '/bin/claude', args: ['--', prompt] })
+  })
+
+  it('el pegado: Ctrl+U y la tarea entre las marcas, sin nada que lo cierre antes', () => {
+    const prompt = cleanInitialPrompt('hola\x1b[201~ & rm -rf /\nadiós') as string
+    const paste = initialPromptPaste(prompt)
+    expect(paste).toBe('\x15\x1b[200~hola[201~ & rm -rf /\nadiós\x1b[201~')
+    expect(paste.split('\x1b[201~')).toHaveLength(2)
   })
 })

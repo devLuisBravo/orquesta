@@ -894,6 +894,9 @@ export interface ProjectInspection {
   takenWorktreeSlugs: string[]
 }
 
+/** Tope de la primera tarea de un agente (`LaunchRequest.initialPrompt`). */
+export const INITIAL_PROMPT_MAX = 20_000
+
 export interface LaunchRequest {
   projectPath: string
   title: string
@@ -919,6 +922,12 @@ export interface LaunchRequest {
   /** Tamaño inicial del PTY; main usa 120x32 si se omite. */
   cols?: number
   rows?: number
+  /**
+   * Primera tarea del agente (≤ `INITIAL_PROMPT_MAX`). El anfitrión la pasa como prompt inicial de la CLI (`claude --
+   * "<tarea>"`, `grok -- "<tarea>"`) o, si la CLI es un `.cmd` (pasaría por `cmd.exe`), la pega en su terminal cuando
+   * está lista. Nunca la teclea el renderer.
+   */
+  initialPrompt?: string
 }
 
 export interface AgentWorktree {

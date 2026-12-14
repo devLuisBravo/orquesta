@@ -61,6 +61,17 @@ export const CAP_INSTALL_GROK = 'install-grok'
  */
 export const CAP_TURN_TIMELINE = 'turn-timeline'
 
+/**
+ * Capacidad `initial-prompt` (`welcome.caps`): el anfitrión entiende `LaunchRequest.initialPrompt` (la primera tarea va
+ * como prompt inicial de la CLI o pegada por él). Un anfitrión anterior la descartaría: el visor la teclea como antes.
+ */
+export const CAP_INITIAL_PROMPT = 'initial-prompt'
+
+/** ¿Acepta ese anfitrión la primera tarea al lanzar? */
+export function hasInitialPrompt(caps: readonly string[] | null | undefined): boolean {
+  return caps?.includes(CAP_INITIAL_PROMPT) ?? false
+}
+
 /** ¿Tiene ese anfitrión el resumen y la línea de tiempo de los turnos? */
 export function hasTurnTimeline(caps: readonly string[] | null | undefined): boolean {
   return caps?.includes(CAP_TURN_TIMELINE) ?? false

@@ -1806,3 +1806,55 @@ describe('AgentManager: línea de tiempo bajo demanda', () => {
     expect(turns.length).toBe(before + 2)
   })
 })
+
+describe('AgentManager: primera tarea', () => {
+  const TASK = 'Arregla & "esto" | %PATH%\nsegunda línea\x1b[201~'
+
+  it('con un .exe va como prompt inicial tras `--` y no se teclea nada', () => {
+    const { manager, ptys } = setup()
+    manager.launch({ ...PLAN, initialPrompt: TASK })
+    const pty = ptys[0] as FakePty
+    expect(String(pty.options.args).endsWith(' -- "Arregla & \\"esto\\" | %PATH%\nsegunda línea[201~"')).toBe(true)
+    pty.emit('> ')
+    vi.advanceTimersByTime(20_000)
+    expect(pty.written).toEqual([])
+  })
+
+  it('con un .cmd no va como argumento: se pega de una vez cuando la terminal calla, y luego Enter', () => {
+    const { manager, ptys } = setup()
+    manager.launch({ ...PLAN, cliPath: 'C:\\npm\\claude.cmd', initialPrompt: TASK })
+    const pty = ptys[0] as FakePty
+    expect(String(pty.options.args)).not.toContain('Arregla')
+    expect(String(pty.options.args)).not.toContain('PATH')
+    pty.emit('cargando')
+    vi.advanceTimersByTime(500)
+    pty.emit('> ')
+    vi.advanceTimersByTime(500)
+    expect(pty.written).toEqual([])
+    vi.advanceTimersByTime(400)
+    expect(pty.written).toEqual(['\x15\x1b[200~Arregla & "esto" | %PATH%\nsegunda línea[201~\x1b[201~'])
+    vi.advanceTimersByTime(300)
+    expect(pty.written.at(-1)).toBe('\r')
+    expect(pty.written).toHaveLength(2)
+  })
+
+  it('con un .cmd que no saca nada, se pega a los 15 s; si sale antes, no', () => {
+    const silent = setup()
+    silent.manager.launch({ ...PLAN, cliPath: 'C:\\npm\\claude.cmd', initialPrompt: 'hola' })
+    vi.advanceTimersByTime(15_000)
+    expect((silent.ptys[0] as FakePty).written[0]).toContain('hola')
+    const gone = setup()
+    gone.manager.launch({ ...PLAN, cliPath: 'C:\\npm\\claude.cmd', initialPrompt: 'hola' })
+    ;(gone.ptys[0] as FakePty).exit(1)
+    vi.advanceTimersByTime(20_000)
+    expect((gone.ptys[0] as FakePty).written).toEqual([])
+  })
+
+  it('sin tarea, ni argumento ni pegado', () => {
+    const { manager, ptys } = setup()
+    manager.launch({ ...PLAN, initialPrompt: '  \x1b ' })
+    expect(String((ptys[0] as FakePty).options.args)).not.toContain(' -- ')
+    vi.advanceTimersByTime(20_000)
+    expect((ptys[0] as FakePty).written).toEqual([])
+  })
+})

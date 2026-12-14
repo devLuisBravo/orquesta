@@ -235,7 +235,11 @@ export function useNewAgentForm(target: ProjectRef) {
    * Lanza el agente (con `titleOverride`, ese título en lugar del del formulario) y, si se pidió, guarda lo elegido
    * como predeterminado. null si no se pudo lanzar (el error queda en `launchError`).
    */
-  async function launch(titleOverride?: string): Promise<NewAgentLaunch | null> {
+  /**
+   * `initialPrompt`: la primera tarea; la entrega el anfitrión (prompt inicial de la CLI o pegada por él), nunca se
+   * teclea desde aquí. Solo se manda si ese anfitrión la entiende (`hasInitialPrompt`).
+   */
+  async function launch(titleOverride?: string, initialPrompt?: string): Promise<NewAgentLaunch | null> {
     const finalTitle = (titleOverride ?? title).trim()
     if (!ready || finalTitle === '') return null
     setLaunching(true)
@@ -267,7 +271,8 @@ export function useNewAgentForm(target: ProjectRef) {
         ...(levels && usesDefaults ? dialogLaunchFields(prefs, chosen) : explicit),
         ...(showAccount && accountValue ? { accountId: accountValue } : {}),
         ...launchProviderField(provider),
-        ...(size ? { cols: size.cols, rows: size.rows } : {})
+        ...(size ? { cols: size.cols, rows: size.rows } : {}),
+        ...(initialPrompt ? { initialPrompt } : {})
       })
     } catch (err) {
       setLaunchError(errorMessage(err))

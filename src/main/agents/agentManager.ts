@@ -45,7 +45,16 @@ import type {
   ProviderWorktrees
 } from '../providers/types'
 import { appendedSystemPrompt, orchestratorEnv } from './orchestrator'
-import { buildSpawnCommand, isConversationMissing, isSessionInBackground, resumeSessionId } from './buildArgs'
+import {
+  buildSpawnCommand,
+  cleanInitialPrompt,
+  initialPromptArgs,
+  initialPromptDelivery,
+  initialPromptPaste,
+  isConversationMissing,
+  isSessionInBackground,
+  resumeSessionId
+} from './buildArgs'
 import type { ProcInfo, ProcessTreeOps } from './processTree'
 import { reapSurvivors, snapshotTree } from './processTree'
 import { RequestQueue, REQUEST_EXPIRE_MS } from './requests'
@@ -81,6 +90,12 @@ export interface AgentManagerOptions {
   requestExpireMs: number
   /** Cada cuánto se mira el transcript en busca de un Esc mientras el agente trabaja (ver `interruptWatcher.ts`). */
   interruptPollMs: number
+  /** Primera tarea pegada (CLI `.cmd`): tras tanto tiempo sin salida de la terminal (su prompt ya está pintado)… */
+  pasteQuietMs: number
+  /** …o, como mucho, a los tantos ms del arranque. */
+  pasteDeadlineMs: number
+  /** Pausa entre el pegado y el Enter (juntos, la CLI tomaría el Enter como parte del pegado). */
+  pasteEnterMs: number
 }
 
 export const DEFAULT_AGENT_OPTIONS: AgentManagerOptions = {
@@ -94,7 +109,10 @@ export const DEFAULT_AGENT_OPTIONS: AgentManagerOptions = {
   subagentEmitMs: 250,
   resumeCheckMs: 15000,
   requestExpireMs: REQUEST_EXPIRE_MS,
-  interruptPollMs: INTERRUPT_POLL_MS
+  interruptPollMs: INTERRUPT_POLL_MS,
+  pasteQuietMs: 800,
+  pasteDeadlineMs: 15_000,
+  pasteEnterMs: 250
 }
 
 /** Error de un agente reanudado cuya conversación ya no existe. */
@@ -185,6 +203,8 @@ export interface AgentLaunchPlan {
   rows?: number
   /** Hooks y status line de Orquesta. null si el servidor de hooks no arrancó. */
   session?: AgentSessionHooks | null
+  /** Primera tarea (`LaunchRequest.initialPrompt`): prompt inicial de la CLI o, con un `.cmd`, pegada al estar lista. */
+  initialPrompt?: string | null
   /**
    * Cascada ya resuelta (`cascade/cascadeService.ts`): sus archivos y variables sustituyen a las instrucciones y los
    * límites de `agentDefaults` (que entonces no se miran). Quien la prepara pone también `model`, `effort`,
@@ -323,6 +343,8 @@ interface AgentEntry {
   transcriptPath: string | null
   /** Lector de la línea de tiempo («Más»): vive mientras se pide y se suelta a los `TURN_READER_IDLE_MS`. */
   turnReader: { reader: TurnFileReader | null; idle: NodeJS.Timeout | null; reread: NodeJS.Timeout | null } | null
+  /** Primera tarea por pegar (CLI `.cmd`) cuando su terminal calle; null si no hay. */
+  pendingPaste: { text: string; quiet: NodeJS.Timeout | null; deadline: NodeJS.Timeout | null } | null
 }
 
 /** Archivos y variables que se añaden a un lanzamiento o una reanudación (con o sin cascada). */
@@ -459,7 +481,7 @@ export class AgentManager {
     entry.runDir = extras.runDir
     this.agents.set(id, entry)
 
-    const launch = adapter.buildLaunch({
+    const launchBase = adapter.buildLaunch({
       sessionId: id,
       title: plan.title,
       agentName: plan.agentName,
@@ -475,8 +497,15 @@ export class AgentManager {
       session: plan.session ?? null,
       agentId: id
     })
+    // La primera tarea nunca se teclea: va como prompt inicial o, con un `.cmd`, se pega cuando la CLI esté lista.
+    const prompt = cleanInitialPrompt(plan.initialPrompt)
+    const asArg = prompt !== null && initialPromptDelivery(plan.cliPath, this.deps.platform) === 'arg'
+    const launch = asArg ? { ...launchBase, args: [...launchBase.args, ...initialPromptArgs(prompt)] } : launchBase
     const spec = { cliPath: plan.cliPath, env: plan.env, launch, cols: plan.cols, rows: plan.rows }
-    return this.start(entry, spec, plan.worktree)
+    if (prompt !== null && !asArg) entry.pendingPaste = { text: prompt, quiet: null, deadline: null }
+    const info = this.start(entry, spec, plan.worktree)
+    if (entry.pendingPaste) this.armPaste(entry)
+    return info
   }
 
   /** Carpetas `run/<sha>` de la cascada que usan los agentes vivos (no se pueden borrar). */
@@ -735,7 +764,8 @@ export class AgentManager {
       turnEmittedRev: -1,
       env: null,
       transcriptPath: null,
-      turnReader: null
+      turnReader: null,
+      pendingPaste: null
     }
     return entry
   }
@@ -1503,8 +1533,40 @@ export class AgentManager {
     return result
   }
 
+  /**
+   * Primera tarea por pegar: cuando la terminal lleva `pasteQuietMs` sin sacar nada (la CLI ya pintó su prompt) o, como
+   * mucho, a los `pasteDeadlineMs`. Cada salida nueva vuelve a esperar.
+   */
+  private armPaste(e: AgentEntry): void {
+    const p = e.pendingPaste
+    if (!p) return
+    if (p.quiet) clearTimeout(p.quiet)
+    p.quiet = setTimeout(() => this.firePaste(e), this.opts.pasteQuietMs)
+    p.deadline ??= setTimeout(() => this.firePaste(e), this.opts.pasteDeadlineMs)
+  }
+
+  private cancelPaste(e: AgentEntry): void {
+    const p = e.pendingPaste
+    if (!p) return
+    if (p.quiet) clearTimeout(p.quiet)
+    if (p.deadline) clearTimeout(p.deadline)
+    e.pendingPaste = null
+  }
+
+  /** Pega la tarea de una sola escritura (sin que se mezcle nada en medio) y, tras una pausa, Enter. */
+  private firePaste(e: AgentEntry): void {
+    const p = e.pendingPaste
+    this.cancelPaste(e)
+    if (!p || !e.pty || e.runtime.status !== 'running') return
+    e.pty.write(initialPromptPaste(p.text))
+    setTimeout(() => {
+      if (e.pty && e.runtime.status === 'running') e.pty.write('\r')
+    }, this.opts.pasteEnterMs)
+  }
+
   private onData(e: AgentEntry, data: string): void {
     if (e.missingTail !== null) this.checkMissing(e, data)
+    if (e.pendingPaste) this.armPaste(e)
     e.pending += data
     if (!e.batchTimer) {
       const wait = batchDelay(e.lastFlushAt, Date.now(), this.opts.batchMs, this.opts.quietBatchMs)
@@ -1553,6 +1615,7 @@ export class AgentManager {
     this.stopWorktreeWatch(e)
     this.stopMissingCheck(e)
     e.interrupts?.stop()
+    this.cancelPaste(e)
     // El estado final (con los subagentes interrumpidos) sale en el agentUpdate de setStatus.
     e.subagents.interruptRunning()
     this.stopSubagentEmit(e)

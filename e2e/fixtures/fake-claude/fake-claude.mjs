@@ -458,11 +458,30 @@ async function fakeTurn(text) {
 
 // eslint-disable-next-line no-control-regex
 const PASTE_MARKS = /\x1b\[20[01]~/g
+// Como la CLI real, que interpreta las secuencias de la terminal (respuestas a sus consultas, foco…) en vez de tomarlas
+// por texto, y Ctrl+U, que vacía lo escrito hasta ahí.
+// eslint-disable-next-line no-control-regex
+const TERMINAL_SEQUENCES = /\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]/g
+const CLEAR_LINE = '\x15'
+
+/** Lo tecleado en una línea, como lo vería la CLI: sin marcas de pegado ni secuencias, y tras el último Ctrl+U. */
+function typed(line) {
+  const afterClear = line.slice(line.lastIndexOf(CLEAR_LINE) + 1)
+  return afterClear.replace(PASTE_MARKS, '').replace(TERMINAL_SEQUENCES, '')
+}
+
+// Prompt inicial (`claude … -- "<tarea>"`): como la CLI real, lo envía nada más arrancar (se anota como una entrada).
+const dashDash = args.indexOf('--')
+if (dashDash !== -1 && args[dashDash + 1] !== undefined) {
+  const initial = args[dashDash + 1]
+  if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ input: initial })}\n`)
+  console.log(`eco: ${initial}`)
+}
 
 const rl = createInterface({ input: process.stdin })
 rl.on('line', (line) => {
   // Lo recibido, sin las marcas de pegado: los tests lo leen del registro (una línea JSON con `input`).
-  const text = line.replace(PASTE_MARKS, '')
+  const text = typed(line)
   if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ input: text })}\n`)
   console.log(`eco: ${text}`)
   process.stdout.write('> ')

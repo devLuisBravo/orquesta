@@ -20,6 +20,7 @@ import {
 } from '@renderer/lib/focus'
 import type { AgentEffort } from '@shared/types'
 import { missingCliMessage } from '@shared/providers'
+import { hasInitialPrompt } from '@shared/protocol'
 import { VoiceButton } from '../VoiceButton'
 import { useNewAgentForm } from '../dialogs/useNewAgentForm'
 import { respondTo } from '../agentsView/useRequestResponder'
@@ -263,7 +264,10 @@ function NewAgentComposer({
     const task = draft.trim()
     if (!task || !form.canLaunch) return
     const taken = useStore.getState().agents.map((a) => a.record.title)
-    const result = await stayInFocus(() => form.launch(titleFromTask(task, taken)))
+    // La tarea la entrega el anfitrión al lanzar (prompt inicial o pegada por él): teclearla aquí podía mezclarse con
+    // las respuestas de la terminal al arrancar. Un anfitrión anterior no la entiende: entonces se teclea como antes.
+    const byHost = hasInitialPrompt(useStore.getState().machines.find((m) => m.machineId === project.machineId)?.hostCaps)
+    const result = await stayInFocus(() => form.launch(titleFromTask(task, taken), byHost ? task : undefined))
     if (!result?.agent) return
     const agent = result.agent
     const key = agentKey(agent)
@@ -272,7 +276,7 @@ function NewAgentComposer({
     focus.setDraft('')
     focus.note({ kind: 'ok', verb: 'Lanzado', name: agent.record.title, after: ` en ${address.repo}`, address: address.text, quote: null })
     focus.setTarget({ kind: 'card' })
-    void sendWhenReady(key, task)
+    if (!byHost) void sendWhenReady(key, task)
   }
 
   const repoOptions = model.repos.filter(

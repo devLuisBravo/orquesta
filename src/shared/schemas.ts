@@ -61,6 +61,7 @@ import {
   AGENT_COLORS,
   AGENT_DEFAULTS_KEYS,
   APP_THEMES,
+  INITIAL_PROMPT_MAX,
   ISOLATION_MODES,
   type AgentDefaults,
   type AgentDefaultsPatch,
@@ -170,7 +171,13 @@ export const LaunchRequestSchema: z.ZodType<LaunchRequest> = z.object({
   accountId: IdSchema.optional(),
   provider: ProviderIdSchema.optional(),
   cols: TermSizeSchema.optional(),
-  rows: TermSizeSchema.optional()
+  rows: TermSizeSchema.optional(),
+  // Texto del usuario: cualquier carácter imprimible y saltos de línea. Main lo limpia otra vez antes de usarlo.
+  initialPrompt: z
+    .string()
+    .max(INITIAL_PROMPT_MAX, 'La tarea es demasiado larga.')
+    .refine((s) => s.trim() !== '', 'La tarea está vacía.')
+    .optional()
 })
   // Cada proveedor, con sus propios catálogos (Claude no admite `bypassPermissions` ni `none`/`minimal`).
   .superRefine((request, ctx) => {

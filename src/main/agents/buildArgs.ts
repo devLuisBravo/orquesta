@@ -201,3 +201,47 @@ export function buildExecCommand(
   }
   return { file: bin, args, verbatim: false }
 }
+
+// ── Primera tarea de un agente (`LaunchRequest.initialPrompt`) ──
+
+const PASTE_START = '\x1b[200~'
+const PASTE_END = '\x1b[201~'
+/** Ctrl+U: vacía la línea de la CLI (por si una respuesta de la terminal dejó algo escrito) antes de pegar. */
+const CLEAR_LINE = '\x15'
+
+/**
+ * La tarea lista para la CLI: saltos de línea normalizados a `\n`, sin ningún otro carácter de control (ni ESC: así
+ * no puede cerrar un pegado ni colar secuencias) y sin espacios en los extremos. null si queda vacía.
+ */
+export function cleanInitialPrompt(text: string | null | undefined): string | null {
+  if (typeof text !== 'string') return null
+  const clean = text
+    .replace(/\r\n?/g, '\n')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x08\x0b-\x1f\x7f\u0080-\u009f]/g, '')
+    .trim()
+  return clean === '' ? null : clean
+}
+
+/**
+ * Cómo llega la tarea a la CLI. `arg`: como prompt inicial (`<cli> … -- "<tarea>"`, documentado en Claude Code y en
+ * Grok); node-pty lanza el ejecutable sin shell (en Windows, con `quoteWindowsArg`). `paste`: la CLI es un `.cmd`
+ * (instalación por npm) y pasaría por `cmd.exe`, donde `&`, `|`, `%`, `^`, `"` o un salto de línea son órdenes: nunca
+ * como argumento; se pega en su terminal cuando está lista.
+ */
+export function initialPromptDelivery(cliPath: string, platform: NodeJS.Platform): 'arg' | 'paste' {
+  return platform === 'win32' && isCmdScript(cliPath) ? 'paste' : 'arg'
+}
+
+/** Argumentos del prompt inicial: al final y tras `--`, para que una tarea que empiece por `-` no sea una opción. */
+export function initialPromptArgs(prompt: string): string[] {
+  return ['--', prompt]
+}
+
+/**
+ * Lo que se escribe de una vez en el PTY para pegar la tarea: Ctrl+U y la tarea como pegado (bracketed paste). La
+ * tarea ya viene limpia (sin ESC): no puede cerrar el pegado antes de tiempo. El Enter va aparte, después.
+ */
+export function initialPromptPaste(prompt: string): string {
+  return `${CLEAR_LINE}${PASTE_START}${prompt}${PASTE_END}`
+}
