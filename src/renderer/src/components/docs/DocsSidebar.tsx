@@ -87,13 +87,17 @@ function ContextMenu({ menu, local, onClose, onName }: {
   const closeDoc = useDocsStore((s) => s.closeDoc)
   const setNotice = useDocsStore((s) => s.setNotice)
 
+  const closeRef = useRef(onClose)
+  useEffect(() => {
+    closeRef.current = onClose
+  })
   useEffect(() => {
     ref.current?.querySelector('button')?.focus()
     const onDown = (e: MouseEvent): void => {
-      if (!ref.current?.contains(e.target as Node)) onClose()
+      if (!ref.current?.contains(e.target as Node)) closeRef.current()
     }
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') closeRef.current()
     }
     window.addEventListener('mousedown', onDown)
     window.addEventListener('keydown', onKey)
@@ -101,7 +105,7 @@ function ContextMenu({ menu, local, onClose, onName }: {
       window.removeEventListener('mousedown', onDown)
       window.removeEventListener('keydown', onKey)
     }
-  }, [onClose])
+  }, [])
 
   const dirRel = menu.kind === 'file' ? null : (menu.rel ?? '')
   async function trash(): Promise<void> {

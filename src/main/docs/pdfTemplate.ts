@@ -66,3 +66,17 @@ export function safeFileName(title: string, ext: string): string {
   const base = title.replace(/\.md$/i, '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim().slice(0, 120) || 'nota'
   return `${base}.${ext}`
 }
+
+/** Solo la plantilla (el mismo `file:`, comparado sin mayúsculas ni codificación) y las imágenes `data:`. */
+export function isAllowedPdfRequest(url: string, template: string | null): boolean {
+  if (url.startsWith('data:')) return true
+  if (template === null || !url.startsWith('file:')) return false
+  const path = (u: string): string => {
+    try {
+      return decodeURIComponent(new URL(u).pathname).toLowerCase()
+    } catch {
+      return ''
+    }
+  }
+  return path(url) !== '' && path(url) === path(template)
+}

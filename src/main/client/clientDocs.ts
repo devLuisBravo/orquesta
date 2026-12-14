@@ -12,7 +12,7 @@ import { app, BrowserWindow, dialog, nativeImage, session, shell } from 'electro
 import type { NativeImage } from 'electron'
 import { docBaseName } from '@shared/docs'
 import type { DocFile, DocPdfRequest, DocsLevel } from '@shared/docs'
-import { pdfFooter, pdfHtml, safeFileName } from '../docs/pdfTemplate'
+import { isAllowedPdfRequest, pdfFooter, pdfHtml, safeFileName } from '../docs/pdfTemplate'
 
 export const DOCS_LOCAL_ONLY_MESSAGE = 'Eso solo se puede hacer con los docs de este equipo.'
 
@@ -30,8 +30,7 @@ function pdfSession(allowedUrl: () => string | null): Electron.Session {
   if (!partitionReady) {
     partitionReady = true
     ses.webRequest.onBeforeRequest((details, callback) => {
-      const allowed = details.url.startsWith('data:') || details.url === allowedUrl()
-      callback({ cancel: !allowed })
+      callback({ cancel: !isAllowedPdfRequest(details.url, allowedUrl()) })
     })
     ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
   }
@@ -39,6 +38,7 @@ function pdfSession(allowedUrl: () => string | null): Electron.Session {
 }
 
 let currentTemplateUrl: string | null = null
+
 
 /** El PDF de una nota (bytes). La ventana se cierra siempre. */
 export async function renderPdf(request: DocPdfRequest, now: Date = new Date()): Promise<Buffer> {

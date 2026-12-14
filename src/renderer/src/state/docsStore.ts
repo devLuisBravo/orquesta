@@ -208,8 +208,13 @@ export const useDocsStore = create<DocsState>()((set, get) => {
         const result = await machineApi(open.machineId).docs.toggleTask(open.level, open.rel, task.line, task.text)
         const now = get()
         if (now.open !== open || !now.editor) return
+        // Lo escrito por mí no es «cambió en disco»: la base pasa a ser lo guardado. Si la tarea ya no estaba, se recarga.
+        const editorNow =
+          result.kind === 'saved' && now.editor.draft === null
+            ? { ...now.editor, base: result.file, status: 'idle' as const }
+            : diskRead(now.editor, result.file, Date.now())
         set({
-          editor: diskRead(now.editor, result.file, Date.now()),
+          editor: editorNow,
           notice: result.kind === 'changed' ? result.message || DOC_TASK_CHANGED_MESSAGE : null
         })
       } catch (err) {
