@@ -7,7 +7,14 @@ import { ConfigService } from '../config/configService'
 import { ConfigWatcher } from '../config/configWatcher'
 import { ConfigLevels, machineConfigDir } from '../config/levels'
 import { AppStore } from '../store/appStore'
-import { CascadeService, MCP_CHANGED_MESSAGE, MCP_GONE_MESSAGE, PRUNE_EVERY_MS, SESSION_SETTINGS_ERROR } from './cascadeService'
+import {
+  CascadeService,
+  INSTRUCTIONS_TEXT_MAX,
+  MCP_CHANGED_MESSAGE,
+  MCP_GONE_MESSAGE,
+  PRUNE_EVERY_MS,
+  SESSION_SETTINGS_ERROR
+} from './cascadeService'
 import { cascadePaths, LaunchFiles } from './launchFiles'
 import { mcpFingerprint } from './resolve'
 
@@ -132,7 +139,7 @@ describe('CascadeService.prepareLaunch', () => {
         PostToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: 'fmt' }] }],
         Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:9/hook' }] }]
       },
-      // El repo tiene AGENTS.md y el equipo/space un CLAUDE.md: se pide que lo siga leyendo.
+      // Orquesta pide siempre que Claude lea AGENTS.md (también va en el settings de sesión).
       pluginConfigs: { 'cc-plugin-agents-md@builtin': { options: { instructionFiles: 'claude-md-and-agents-md' } } },
       statusLine: { type: 'command', command: 'orquesta-status' }
     })
@@ -330,5 +337,75 @@ describe('CascadeService: canales', () => {
     expect(store.getAgentDefaultsPatch(repoLevel())).toEqual({})
     expect(cleared.resolved.effort).toBe('max')
     expect(cleared.origin.effort).toBe('space')
+  })
+})
+
+describe('AGENTS.md siempre para Claude', () => {
+  it('sin servidor de hooks ni nada heredado: un --settings propio con el pluginConfigs', async () => {
+    const prepared = await service.prepareLaunch({ projectPath: repo, kind: 'claude', dialog: {}, session: null })
+    expect(await json(prepared.plan.cascade.settingsPath)).toEqual({
+      pluginConfigs: { 'cc-plugin-agents-md@builtin': { options: { instructionFiles: 'claude-md-and-agents-md' } } }
+    })
+  })
+})
+
+describe('Grok: instrucciones de encima por --rules', () => {
+  it('lleva el CLAUDE.md y el AGENTS.md del equipo y del space (también con el repo dentro), y después lo de orquestador', async () => {
+    await writeIn(equipo, 'CLAUDE.md', '@AGENTS.md\n')
+    await writeIn(equipo, 'AGENTS.md', 'Usa pnpm.\n')
+    await writeIn(spaceDir, 'CLAUDE.md', 'Commits en inglés.\n')
+    const { text, orchestrate } = await service.providerInstructions(repo, 'claude', false)
+    expect(orchestrate).toBe(false)
+    expect(text.startsWith('# Instrucciones del equipo')).toBe(true)
+    expect(text).toContain('Usa pnpm.')
+    expect(text).not.toContain('@AGENTS.md')
+    expect(text).toContain('Commits en inglés.')
+    expect(text.endsWith(SUMMARY_INSTRUCTION)).toBe(true)
+  })
+
+  it('sin nada encima: solo lo de siempre; demasiado largo: error claro', async () => {
+    expect((await service.providerInstructions(repo, 'claude', false)).text).toBe(SUMMARY_INSTRUCTION)
+    await writeIn(equipo, 'AGENTS.md', 'x'.repeat(INSTRUCTIONS_TEXT_MAX))
+    await expect(service.providerInstructions(repo, 'claude', false)).rejects.toThrow(/línea de comandos/)
+  })
+})
+
+describe('«Nuevos agentes» de Grok', () => {
+  it('por nivel, resueltos al lanzar y sin mezclarse con los de Claude', async () => {
+    await service.setProviderDefaults('grok', { kind: 'machine' }, { set: { model: 'grok-4.5', effort: 'low' }, unset: [] })
+    await service.setProviderDefaults('grok', SPACE, { set: { effort: 'high' }, unset: [] })
+    const view = await service.setProviderDefaults('grok', repoLevel(), { set: { permissionMode: 'plan' }, unset: [] })
+    expect(view.resolved).toEqual({ model: 'grok-4.5', effort: 'high', permissionMode: 'plan' })
+    expect(view.origin).toEqual({ model: 'machine', effort: 'space', permissionMode: 'repo' })
+    expect(view.spaceName).toBe('self')
+
+    // Al lanzar: lo de la petición manda campo a campo.
+    expect(await service.providerLaunchDefaults('grok', repo, { effort: 'max' })).toEqual({
+      model: 'grok-4.5',
+      effort: 'max',
+      permissionMode: 'plan'
+    })
+
+    // Los de Claude no cambian, y los de Grok no aparecen en ellos.
+    const claude = await service.agentDefaults(repoLevel())
+    expect(claude.resolved).toMatchObject({ model: 'opus', effort: 'high', permissionMode: null })
+    expect(store.getHostSettings().agentDefaults).toEqual(DEFAULT_AGENT_DEFAULTS)
+
+    // Quitar del repo vuelve a heredar.
+    const unset = await service.setProviderDefaults('grok', repoLevel(), { set: {}, unset: ['permissionMode'] })
+    expect(unset.resolved.permissionMode).toBeNull()
+    expect(unset.origin.permissionMode).toBe('cli')
+  })
+
+  it('catálogos de Grok y nunca Claude', async () => {
+    await expect(
+      service.setProviderDefaults('grok', repoLevel(), { set: { permissionMode: 'acceptEdits' }, unset: [] })
+    ).rejects.toThrow(/permisos/)
+    await expect(service.providerDefaults('claude' as 'grok', repoLevel())).rejects.toThrow(/Claude/)
+  })
+
+  it('un repo que ya no es de ningún space: lo del equipo', async () => {
+    await service.setProviderDefaults('grok', { kind: 'machine' }, { set: { model: 'grok-4.5' }, unset: [] })
+    expect((await service.providerLaunchDefaults('grok', join(tmp, 'fuera'), {})).model).toBe('grok-4.5')
   })
 })

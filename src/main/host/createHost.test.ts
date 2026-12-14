@@ -1,3 +1,4 @@
+import type { ProviderDefaultsView } from '@shared/cascade'
 import { mkdtempSync, promises as fs, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -912,6 +913,40 @@ describe('createHost: agentes de Grok', () => {
     expect(await bad.text()).toBe('')
     expect((await fetch(url(token), { method: 'POST', body })).status).toBe(204)
     await vi.waitFor(() => expect(th.host.agentInfo(agent.record.id)?.runtime.activity).toBe('working'))
+  })
+
+  it('«Nuevos agentes» de Grok: los de su nivel por provider-defaults, la petición manda y nunca los de Claude', async () => {
+    const th = grokSetup()
+    const { project, grokId } = await grokRepo(th)
+    const claude: AgentDefaultsChange = { set: { model: 'sonnet', effort: 'max' }, unset: [] }
+    value(await th.host.dispatch(HOST_INVOKE.agentDefaultsSetLevel, [{ kind: 'machine' }, claude], 'full'))
+    const grokMachine = { set: { model: 'grok-4.6', effort: 'minimal' as const }, unset: [] }
+    value(await th.host.dispatch(HOST_INVOKE.providerDefaultsSetLevel, ['grok', { kind: 'machine' }, grokMachine], 'full'))
+    const repoLevel = { kind: 'repo', projectPath: project.path } as const
+    const grokRepoChange = { set: { permissionMode: 'plan' as const }, unset: [] }
+    const view = value(
+      await th.host.dispatch(HOST_INVOKE.providerDefaultsSetLevel, ['grok', repoLevel, grokRepoChange], 'full')
+    ) as ProviderDefaultsView
+    expect(view.resolved).toEqual({ model: 'grok-4.6', effort: 'minimal', permissionMode: 'plan' })
+    const refused = await th.host.dispatch(HOST_INVOKE.providerDefaultsGetLevel, ['claude', repoLevel], 'full')
+    expect(refused.ok).toBe(false)
+
+    const request: LaunchRequest = {
+      projectPath: project.path,
+      title: 'Grok',
+      kind: 'claude',
+      worktree: false,
+      provider: 'grok',
+      accountId: grokId,
+      effort: 'high'
+    }
+    const agent = value(await th.host.dispatch(HOST_INVOKE.agentLaunch, [request], 'full'))
+    expect(agent.record).toMatchObject({ model: 'grok-4.6', effort: 'high', permissionMode: 'plan' })
+    const pty = th.ptys.find((p) => p.options.file === FAKE_GROK && JSON.stringify(p.options.args).includes('-s')) as FakePty
+    const args = JSON.stringify(pty.options.args)
+    expect(args).toContain('grok-4.6')
+    expect(args).not.toContain('sonnet')
+    expect(args).not.toContain('minimal')
   })
 
   it('tokens al terminar el turno: si Grok aún no ha guardado la sesión, se vuelve a leer', async () => {

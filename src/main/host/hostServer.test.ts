@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
-import { CAP_CONFIG_LEVELS, PROTOCOL } from '@shared/protocol'
+import { CAP_CONFIG_LEVELS, CAP_PROVIDER_SETTINGS, PROTOCOL } from '@shared/protocol'
 import type { BufferMessage } from '@shared/protocol'
 import type { AgentDataEvent, AgentInfo, HostInfo, SpacesState, TerminalSizeEvent } from '@shared/types'
 import { DEV_BUILD_ID } from '../buildInfo'
@@ -112,7 +112,7 @@ describe('hostServer: saludo', () => {
         { id: 'grok', version: null }
       ],
       scope: 'local',
-      caps: [CAP_CONFIG_LEVELS]
+      caps: [CAP_CONFIG_LEVELS, CAP_PROVIDER_SETTINGS]
     })
     expect(welcome.providers?.[0]).not.toHaveProperty('path')
     expect(welcome.now).toBeGreaterThanOrEqual(before - 1000)

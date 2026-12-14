@@ -4,10 +4,21 @@
 // `launchFiles.ts`. Nunca escribe en los repos, en los spaces ni en `~/.claude`.
 
 import { promises as fs } from 'node:fs'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import {
   agentDefaultsView,
   applyAgentDefaultsChange,
+  applyProviderDefaultsChange,
+  CLAUDE_DEFAULTS_MESSAGE,
+  isDefaultsProvider,
+  providerDefaultsError,
+  providerDefaultsView,
+  resolveProviderDefaults,
+  type DefaultsProviderId,
+  type ProviderAgentDefaults,
+  type ProviderAgentDefaultsPatch,
+  type ProviderDefaultsChange,
+  type ProviderDefaultsView,
   LEVEL_SETTINGS_SCOPES,
   MACHINE_LEVEL,
   repoFileDefaults,
@@ -24,6 +35,7 @@ import type { ConfigFileRef } from '@shared/config'
 import type { AgentDefaults, AgentDefaultsPatch, AgentKind, AgentRecord, HostSettings } from '@shared/types'
 import type { AgentCascadeLaunch, AgentLaunchPlan, AgentSessionHooks } from '../agents/agentManager'
 import { appendedSystemPrompt, composeSystemPrompt, orchestratorEnv } from '../agents/orchestrator'
+import { AGENTS_MD_SETTINGS } from '../hooks/sessionSettings'
 import type { ConfigLevels } from '../config/levels'
 import type { ConfigService } from '../config/configService'
 import { repoConfigRoot } from '../config/paths'
@@ -46,6 +58,16 @@ import {
 
 export const MCP_GONE_MESSAGE = 'Ese servidor ya no está en el .mcp.json de ese nivel. Recarga los ajustes.'
 export const MCP_CHANGED_MESSAGE = 'El servidor cambió desde que lo viste. Recarga los ajustes y vuelve a aprobarlo.'
+/**
+ * Como mucho tantos caracteres de instrucciones como texto en la línea de comandos (Grok, `--rules`). Windows admite
+ * 32 767 en toda la línea y las comillas pueden duplicar algunos caracteres: se deja margen.
+ */
+export const INSTRUCTIONS_TEXT_MAX = 16_000
+
+export function instructionsTooLongMessage(length: number): string {
+  return `Las instrucciones del equipo, del space y de orquestador ocupan ${length.toLocaleString('es')} caracteres, y Grok las recibe por la línea de comandos (máximo ${INSTRUCTIONS_TEXT_MAX.toLocaleString('es')}). Acórtalas en Ajustes.`
+}
+
 export const SESSION_SETTINGS_ERROR = 'No se pudo leer el settings de sesión de Orquesta para combinarlo con lo heredado.'
 
 /** Cada cuánto, como mucho, se podan las carpetas `run/<sha>` que ya no usa nadie (al preparar un lanzamiento). */
@@ -63,6 +85,8 @@ export type CascadeStore = Pick<
   | 'setCascadeOptOut'
   | 'getMcpApprovals'
   | 'setMcpApproval'
+  | 'getProviderDefaultsPatch'
+  | 'setProviderDefaultsPatch'
 >
 
 export interface CascadeServiceDeps {
@@ -100,11 +124,6 @@ export interface PreparedLaunch {
 async function isDirectory(path: string): Promise<boolean> {
   const st = await fs.stat(path).catch(() => null)
   return st?.isDirectory() ?? false
-}
-
-async function isFile(path: string): Promise<boolean> {
-  const st = await fs.stat(path).catch(() => null)
-  return st?.isFile() ?? false
 }
 
 function isObject(value: unknown): value is JsonObject {
@@ -210,10 +229,13 @@ export class CascadeService {
   // ── Lanzar y reanudar ──
 
   /**
-   * Para los proveedores sin cascada (Grok): el modo orquestador y las instrucciones extra como texto (orquestador y
-   * petición del resumen), con «Nuevos agentes» resueltos en el repo. Solo `orchestrate`, `instructions` y `summary`:
-   * nunca el modelo, el esfuerzo ni los permisos, que son de Claude. Sin archivo de agente, un agente de tipo orquestador
-   * es uno normal con las instrucciones de orquestador. Si el repo ya no es de ningún space, los del equipo.
+   * Para los proveedores sin cascada (Grok): el modo orquestador y las instrucciones extra como texto. Primero las
+   * instrucciones del equipo y del space (su `CLAUDE.md` y su `AGENTS.md`: Grok no sube por encima de la raíz del
+   * repo), después las de orquestador y la petición del resumen, con «Nuevos agentes» resueltos en el repo. Solo
+   * `orchestrate`, `instructions` y `summary`: el modelo, el esfuerzo y los permisos van en `providerLaunchDefaults`.
+   * Sin archivo de agente, un agente de tipo orquestador es uno normal con las instrucciones de orquestador. Si el repo
+   * ya no es de ningún space, los del equipo. Lanza (`instructionsTooLongMessage`) si el texto no cabe en la línea de
+   * comandos.
    */
   async providerInstructions(
     projectPath: string,
@@ -227,7 +249,76 @@ export class CascadeService {
       defaults = this.deps.store.getHostSettings().agentDefaults
     }
     const on = kind === 'orchestrator' || (orchestrate ?? defaults.orchestrate)
-    return { orchestrate: on, text: appendedSystemPrompt('claude', on, defaults) }
+    const own = appendedSystemPrompt('claude', on, defaults)
+    const upper = (await this.resolve(await this.repoChain(projectPath), null)).launch.upperInstructions
+    const text = composeSystemPrompt(upper, own)
+    if (text.length > INSTRUCTIONS_TEXT_MAX) throw new Error(instructionsTooLongMessage(text.length))
+    return { orchestrate: on, text }
+  }
+
+  /** La cadena de un repo; si ya no es de ningún space, el equipo y el propio repo. */
+  private async repoChain(projectPath: string): Promise<ConfigRoot[]> {
+    try {
+      return await this.deps.levels.chain({ kind: 'repo', projectPath })
+    } catch {
+      return [...(await this.deps.levels.chain(MACHINE_LEVEL)), repoConfigRoot(projectPath)]
+    }
+  }
+
+  // ── «Nuevos agentes» de los demás proveedores ──
+
+  /** `provider-defaults:get-level`: los de ese proveedor en ese nivel (nunca los de Claude). */
+  async providerDefaults(provider: DefaultsProviderId, level: ConfigLevel): Promise<ProviderDefaultsView> {
+    if (!isDefaultsProvider(provider)) throw new Error(CLAUDE_DEFAULTS_MESSAGE)
+    const roots = split(await this.deps.levels.chain(level))
+    const canonical = (roots.repo ?? roots.space ?? roots.machine)?.level ?? level
+    const spaceId = await this.spaceIdOf(roots)
+    const { store } = this.deps
+    return providerDefaultsView(
+      provider,
+      canonical,
+      {
+        machine: store.getProviderDefaultsPatch(provider, MACHINE_LEVEL),
+        space: spaceId ? store.getProviderDefaultsPatch(provider, { kind: 'space', spaceId }) : null,
+        repo: roots.repo ? store.getProviderDefaultsPatch(provider, roots.repo.level) : null
+      },
+      spaceId ? (store.getSpace(spaceId)?.name ?? null) : null
+    )
+  }
+
+  /** `provider-defaults:set-level`: fija o quita campos en ese nivel, con los catálogos del proveedor. */
+  async setProviderDefaults(
+    provider: DefaultsProviderId,
+    level: ConfigLevel,
+    change: ProviderDefaultsChange
+  ): Promise<ProviderDefaultsView> {
+    if (!isDefaultsProvider(provider)) throw new Error(CLAUDE_DEFAULTS_MESSAGE)
+    const canonical = await this.deps.levels.canonical(level)
+    const { store } = this.deps
+    const next = applyProviderDefaultsChange(store.getProviderDefaultsPatch(provider, canonical), change)
+    const error = providerDefaultsError(provider, next)
+    if (error) throw new Error(error)
+    store.setProviderDefaultsPatch(provider, canonical, next)
+    return this.providerDefaults(provider, canonical)
+  }
+
+  /**
+   * Modelo, esfuerzo y modo de permisos de un agente nuevo de ese proveedor en el repo: lo elegido en el diálogo
+   * (`dialog`, solo lo que trae la petición) y, para lo demás, lo resuelto en repo > space > equipo. null = lo de su CLI.
+   * Si el repo ya no es de ningún space, el equipo.
+   */
+  async providerLaunchDefaults(
+    provider: DefaultsProviderId,
+    projectPath: string,
+    dialog: ProviderAgentDefaultsPatch
+  ): Promise<ProviderAgentDefaults> {
+    let view: ProviderDefaultsView
+    try {
+      view = await this.providerDefaults(provider, { kind: 'repo', projectPath })
+    } catch {
+      view = await this.providerDefaults(provider, MACHINE_LEVEL)
+    }
+    return resolveProviderDefaults({ repo: view.resolved, dialog }).value
   }
 
   /**
@@ -277,9 +368,13 @@ export class CascadeService {
     const { launch } = resolved
     const flags = launchFlags(resolved.agentDefaults, launch.settings)
     const prompt = composeSystemPrompt(launch.instructions, appendedSystemPrompt(kind, flags.orchestrate, flags.defaults))
-    // Un solo `--settings`: lo heredado debajo y lo de Orquesta (hooks http, status line, dictado) encima.
-    const settings =
-      Object.keys(launch.settings).length > 0 ? mergeSettings(launch.settings, await this.sessionSettings(session)) : null
+    // Un solo `--settings`: lo heredado debajo y lo de Orquesta (hooks http, status line, dictado y leer siempre
+    // `AGENTS.md`) encima. Sin nada heredado vale el settings de sesión tal cual, que ya lo lleva; sin él (el servidor
+    // de hooks no arrancó), se escribe uno solo con lo heredado y `AGENTS_MD_SETTINGS`.
+    const needsFile = Object.keys(launch.settings).length > 0 || !session
+    const settings = needsFile
+      ? mergeSettings(mergeSettings(launch.settings, { ...AGENTS_MD_SETTINGS }), await this.sessionSettings(session))
+      : null
     const paths = await this.deps.launchFiles.ensure({
       settings,
       mcpServers: launch.mcpServers,
@@ -382,23 +477,19 @@ export class CascadeService {
   private async snapshot(root: ConfigRoot): Promise<LevelSnapshot> {
     const { dir, level } = root
     if (!(await isDirectory(dir))) return emptySnapshot(dir)
-    const [overview, settings, claudeMd, hasAgentsMd] = await Promise.all([
+    const [overview, settings, claudeMd, agentsMd] = await Promise.all([
       this.deps.config.overviewAt(root).catch((error: unknown) => {
         console.warn(`[cascade] No se pudo leer la configuración de ${dir}:`, error)
         return null
       }),
       this.readSettings(root),
       level.kind === 'repo' ? Promise.resolve(null) : this.readText(root, { kind: 'claudeMd', file: 'CLAUDE.md' }),
-      level.kind === 'repo' ? isFile(join(dir, 'AGENTS.md')) : Promise.resolve(false)
+      level.kind === 'repo' ? Promise.resolve(null) : this.readText(root, { kind: 'agentsMd' })
     ])
     return {
       root: dir,
       claudeMd,
-      hasClaudeMd:
-        level.kind === 'repo'
-          ? (overview?.claudeMd.some((f) => f.exists && f.file !== 'CLAUDE.local.md') ?? false)
-          : claudeMd !== null,
-      hasAgentsMd,
+      agentsMd,
       settings,
       agents: overview ? [...(overview.orchestrator ? [overview.orchestrator] : []), ...overview.agents] : [],
       skills: overview?.skills ?? [],

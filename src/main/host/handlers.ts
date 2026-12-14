@@ -3,6 +3,8 @@
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { basename, dirname, isAbsolute } from 'node:path'
+import { isDefaultsProvider } from '@shared/cascade'
+import type { ProviderAgentDefaultsPatch } from '@shared/cascade'
 import { isGithubSetupTask } from '@shared/github'
 import { HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
 import { agentProvider, missingCliMessage, PROVIDER_INFO } from '@shared/providers'
@@ -13,6 +15,7 @@ import type {
   HostSettings,
   HostStatus,
   HostStopOptions,
+  LaunchRequest,
   MachineIconChoice,
   MachineIconId,
   MachineIdentity,
@@ -84,7 +87,16 @@ export interface HostHandlerDeps {
    */
   cascade: Pick<
     CascadeService,
-    'view' | 'setOptOut' | 'approveMcp' | 'agentDefaults' | 'setAgentDefaults' | 'prepareLaunch' | 'providerInstructions'
+    | 'view'
+    | 'setOptOut'
+    | 'approveMcp'
+    | 'agentDefaults'
+    | 'setAgentDefaults'
+    | 'prepareLaunch'
+    | 'providerInstructions'
+    | 'providerDefaults'
+    | 'setProviderDefaults'
+    | 'providerLaunchDefaults'
   >
   /** Tras guardar ajustes (p. ej. para regenerar el settings de sesión si cambia el idioma del dictado). */
   onHostSettingsChanged?(patch: Partial<HostSettings>, settings: HostSettings): void
@@ -127,11 +139,21 @@ export const HOST_STOP_UNAVAILABLE_MESSAGE = 'Este equipo no se puede parar desd
 export const AUTOSTART_UNAVAILABLE_MESSAGE = 'El arranque con el sistema no está disponible en este anfitrión.'
 export const MACHINE_RENAME_UNAVAILABLE_MESSAGE = 'El nombre de este equipo no se puede cambiar ahora.'
 export const MACHINE_ICON_UNAVAILABLE_MESSAGE = 'El icono de este equipo no se puede cambiar ahora.'
-export const PROVIDER_SETTINGS_UNAVAILABLE_MESSAGE = 'Los ajustes por IA aún no están disponibles en este equipo.'
 export const NO_ORCHESTRATOR_MESSAGE =
   'Este repo no tiene .claude/agents/orquestador.md, y tampoco lo hereda de su space ni del equipo.'
 
 const NOT_A_REPO_MESSAGE = 'Esa carpeta no es un repo de ninguno de tus spaces.'
+
+/** Capa `dialog` de un proveedor que no es Claude: solo lo que trae la petición (ya validado con sus catálogos). */
+export function providerDialogLayer(
+  request: Pick<LaunchRequest, 'model' | 'effort' | 'permissionMode'>
+): ProviderAgentDefaultsPatch {
+  const patch: ProviderAgentDefaultsPatch = {}
+  if (request.model !== undefined) patch.model = request.model
+  if (request.effort !== undefined) patch.effort = request.effort
+  if (request.permissionMode !== undefined) patch.permissionMode = request.permissionMode
+  return patch
+}
 
 async function requireRepo(store: AppStore, projectPath: string): Promise<string> {
   const repo = await findRegisteredRepo(projectPath, store.getSpaces())
@@ -310,8 +332,12 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
       const session = await deps.getSessionHooks()
 
       if (!capabilities.launchDefaults) {
-        // Sin cascada ni «Nuevos agentes» (son de Claude): solo lo que pida la petición; lo demás, lo de su CLI. Las
-        // instrucciones de orquestador y del resumen van como texto (`--rules` en Grok).
+        // Sin la cascada de Claude: sus propios «Nuevos agentes» (lo de la petición manda; lo que falte, lo resuelto en
+        // repo > space > equipo; sin nada, lo de su CLI). Las instrucciones del equipo y del space, las de orquestador y
+        // la del resumen van como texto (`--rules` en Grok).
+        const chosen = isDefaultsProvider(provider)
+          ? await cascade.providerLaunchDefaults(provider, repo, providerDialogLayer(request))
+          : { model: request.model ?? null, effort: request.effort ?? null, permissionMode: request.permissionMode ?? null }
         const extra = await cascade.providerInstructions(repo, request.kind, request.orchestrate)
         await accounts.prepareLaunch(accountId, session?.providers?.[provider] ?? null)
         const info = manager.launch({
@@ -328,9 +354,9 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
           color: request.color ?? null,
           cols: request.cols,
           rows: request.rows,
-          model: request.model ?? null,
-          effort: request.effort ?? null,
-          permissionMode: request.permissionMode ?? null,
+          model: chosen.model,
+          effort: chosen.effort,
+          permissionMode: chosen.permissionMode,
           orchestrate: extra.orchestrate,
           instructions: extra.text || null,
           cascade: null,
@@ -467,12 +493,9 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     [HOST_INVOKE.cascadeApproveMcp]: (level, name, fingerprint) => cascade.approveMcp(level, name, fingerprint),
     [HOST_INVOKE.agentDefaultsGetLevel]: (level) => cascade.agentDefaults(level),
     [HOST_INVOKE.agentDefaultsSetLevel]: (level, change) => cascade.setAgentDefaults(level, change),
-    [HOST_INVOKE.providerDefaultsGetLevel]: () => {
-      throw new Error(PROVIDER_SETTINGS_UNAVAILABLE_MESSAGE)
-    },
-    [HOST_INVOKE.providerDefaultsSetLevel]: () => {
-      throw new Error(PROVIDER_SETTINGS_UNAVAILABLE_MESSAGE)
-    },
+    [HOST_INVOKE.providerDefaultsGetLevel]: (provider, level) => cascade.providerDefaults(provider, level),
+    [HOST_INVOKE.providerDefaultsSetLevel]: (provider, level, change) =>
+      cascade.setProviderDefaults(provider, level, change),
 
     [HOST_INVOKE.serversList]: () => servers.list(),
     [HOST_INVOKE.serverSave]: (input) => servers.save(input),
