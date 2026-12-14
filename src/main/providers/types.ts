@@ -58,6 +58,8 @@ export interface ProviderLaunchFiles {
   mcpConfigPath: string | null
   /** Carpeta con agentes y skills heredados; en Claude, `--add-dir`. */
   addDir: string | null
+  /** Carpetas de docs con «y darles acceso»; en Claude, más `--add-dir`. Omitido = ninguna. */
+  docsDirs?: readonly string[]
   /** Instrucciones extra (orquestador y resumen) en un archivo; en Claude, `--append-system-prompt-file`. */
   instructionsPath: string | null
 }

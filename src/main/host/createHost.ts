@@ -54,6 +54,11 @@ import { CascadeService } from '../cascade/cascadeService'
 import { cascadePaths, LaunchFiles } from '../cascade/launchFiles'
 import { ConfigService } from '../config/configService'
 import { ConfigWatcher } from '../config/configWatcher'
+import { docsAgentInfo } from '../docs/agentLine'
+import { DocsHost } from '../docs/docsHost'
+import { DocsService } from '../docs/docsService'
+import { DocsWatcher } from '../docs/docsWatcher'
+import { DocsRoots } from '../docs/roots'
 import { ConfigLevels } from '../config/levels'
 import { claudeAuthLogout, claudeAuthStatus } from '../env/claudeAuth'
 import { claudeVersion, findClaude } from '../env/claudeBin'
@@ -690,6 +695,12 @@ export function createHost(options: HostOptions): Host {
     config,
     launchFiles,
     dirsInUse: () => manager.cascadeDirsInUse(),
+    // Docs: la línea del prompt y `--add-dir`, solo con las casillas de cada nivel (apagadas por defecto).
+    docsAgent: (projectPath) =>
+      docsAgentInfo(
+        { roots: docsRoots, getSpaces: () => store.getSpaces(), getDocsLevel: (level) => store.getDocsLevel(level) },
+        projectPath
+      ),
     // «Nuevos agentes» del equipo son `HostSettings.agentDefaults`: lo mismo que tras `host-settings:set`.
     onHostSettingsChanged
   })
@@ -1033,45 +1044,68 @@ export function createHost(options: HostOptions): Host {
     }
   }
 
+  // Docs por nivel (`docs/`): nunca la carpeta de datos, la de una cuenta, `~/.claude` ni `~/.grok`.
+  const docsExcluded = (): string[] => [
+    paths.userDataDir,
+    join(sys.homeDir, '.claude'),
+    join(sys.homeDir, '.grok'),
+    ...accounts.configDirs()
+  ]
+  const docsRoots = new DocsRoots({
+    userDataDir: paths.userDataDir,
+    getSpaces: () => store.getSpaces(),
+    getDocsLevel: (level) => store.getDocsLevel(level),
+    folderRules: () => ({ platform, homeDir: sys.homeDir, excluded: docsExcluded() })
+  })
+  const docs = new DocsHost({
+    roots: docsRoots,
+    // Assist vive dentro de `userData`: solo se prohíbe lo demás para no cerrarle su propia raíz.
+    service: new DocsService({ roots: docsRoots, forbidden: () => docsExcluded().filter((d) => d !== paths.userDataDir) }),
+    watcher: new DocsWatcher({ emit: (event) => emit(HOST_EVENT.docsChanged, event) }),
+    getDocsLevel: (level) => store.getDocsLevel(level),
+    setDocsLevel: (level, patch) => store.setDocsLevel(level, patch)
+  })
+
   const handlers = createHostHandlers({
-      store,
-      manager,
-      history,
-      getEnv: () => envPromise,
-      getHostInfo,
-      getMachineKind: () => machineKindPromise,
-      accounts,
-      providers,
-      getSessionHooks,
-      getRateLimits: () => limits.get(accounts.globalId()),
-      recheckClaude,
-      claudeAuthStatus: getClaudeAuthStatus,
-      setup,
-      servers,
-      procs,
-      config,
-      configWatcher,
-      configLevels,
-      cascade,
-      onHostSettingsChanged,
-      requestStop: options.requestStop,
-      hostStatus,
-      network: () => options.network?.() ?? null,
-      autostart: () => options.autostart?.() ?? null,
-      renameMachine,
-      setMachineIcon,
-      github,
-      health,
-      availability,
-      dictation,
-      backup,
-      // Nunca la carpeta de datos (cuentas, tokens) ni la de ninguna cuenta de Claude.
-      folders: new FolderBrowser({
-        platform,
-        homeDir: sys.homeDir,
-        excluded: () => [paths.userDataDir, join(sys.homeDir, '.claude'), ...accounts.configDirs()]
-      })
+    store,
+    manager,
+    history,
+    getEnv: () => envPromise,
+    getHostInfo,
+    getMachineKind: () => machineKindPromise,
+    accounts,
+    providers,
+    getSessionHooks,
+    getRateLimits: () => limits.get(accounts.globalId()),
+    recheckClaude,
+    claudeAuthStatus: getClaudeAuthStatus,
+    setup,
+    servers,
+    procs,
+    config,
+    configWatcher,
+    configLevels,
+    cascade,
+    onHostSettingsChanged,
+    requestStop: options.requestStop,
+    hostStatus,
+    network: () => options.network?.() ?? null,
+    autostart: () => options.autostart?.() ?? null,
+    renameMachine,
+    setMachineIcon,
+    github,
+    health,
+    availability,
+    dictation,
+    backup,
+    docs,
+    // Nunca la carpeta de datos (cuentas, tokens) ni la de ninguna cuenta de Claude.
+    folders: new FolderBrowser({
+      platform,
+      homeDir: sys.homeDir,
+      excluded: () => [paths.userDataDir, join(sys.homeDir, '.claude'), ...accounts.configDirs()]
     })
+  })
   const { dispatch, send } = createDispatcher(handlers)
 
   // Las herramientas de los agentes, contra este anfitrión: mismo «Nuevo agente», misma cascada y `logs/agents.log`.
@@ -1137,6 +1171,7 @@ export function createHost(options: HostOptions): Host {
       const stopping = Promise.allSettled([
         hookServer.stop(),
         configWatcher.close(),
+        docs.close(),
         dictation.shutdown(),
         mcpServer?.close() ?? Promise.resolve()
       ])

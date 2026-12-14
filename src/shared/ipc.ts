@@ -56,6 +56,18 @@ import type { AccountDeviceEvent, ProviderId, ProviderModelsResult } from './pro
 import type { MachineAvailability, PowerChange } from './availability'
 import type { DictationStatus, DictationTranscript } from './dictation'
 import type { HealthSnapshot, MachineHealth } from './health'
+import type {
+  DocAsset,
+  DocFile,
+  DocPdfRequest,
+  DocsChangedEvent,
+  DocsLevel,
+  DocsLevelSettings,
+  DocsRoots,
+  DocsTree,
+  DocToggleResult,
+  DocWriteResult
+} from './docs'
 import type { AgentTurnEvent, TurnTimeline, TurnTimelineRequest } from './turn'
 import type {
   AccountCreateResult,
@@ -357,7 +369,31 @@ export const HOST_INVOKE = {
   /** Borra de GitHub las copias de esta máquina (o todas) de ese repo. */
   backupDelete: 'backup:delete',
   /** «Crear repo privado» con `gh` para un repo sin remoto de GitHub (sin subir ramas). */
-  backupCreateRepo: 'backup:create-repo'
+  backupCreateRepo: 'backup:create-repo',
+  // Docs por nivel (`@shared/docs`). Solo con `CAP_DOCS`. El renderer manda el nivel y una ruta relativa; la carpeta
+  // la pone el anfitrión (`main/docs/roots.ts`).
+  /** Las raíces de docs de la máquina: equipo, Assist (si existe), spaces y sus repos. */
+  docsRoots: 'docs:roots',
+  /** Carpetas, `.md` e imágenes de una raíz (con topes). */
+  docsTree: 'docs:tree',
+  /** Un `.md` con su huella. */
+  docsRead: 'docs:read',
+  /** Guarda un `.md` si el disco sigue como se leyó; si no, devuelve lo de ahora (conflicto). */
+  docsWrite: 'docs:write',
+  /** Crea una nota o una carpeta (nunca pisa nada). */
+  docsCreate: 'docs:create',
+  /** Crea la carpeta de docs del repo o del space (vacía). */
+  docsCreateRoot: 'docs:create-root',
+  /** Marca o desmarca una tarea cambiando solo su línea. */
+  docsToggleTask: 'docs:toggle-task',
+  /** Una imagen (lista cerrada) como base64. */
+  docsReadAsset: 'docs:read-asset',
+  /** Vigila esas raíces durante una concesión de 10 s (renovar cada 5 s; [] = nada). */
+  docsWatch: 'docs:watch',
+  /** Carpeta (relativa; en el equipo solo quitarla) y casillas de lo que se dice a los agentes, por nivel. */
+  docsSetLevel: 'docs:set-level',
+  /** Carpeta de docs del equipo con un handle de `fs:browse` (desde otra máquina). */
+  docsSetMachineDir: 'docs:set-machine-dir'
 } as const
 
 /**
@@ -420,7 +456,11 @@ export const HOST_LOCAL_INVOKE = {
   /** Empieza a grabar o, si ya graba, para y transcribe. Sin sesión, la arranca y graba en cuanto esté lista. */
   dictationTap: 'dictation:tap',
   /** Descarta la grabación (o la transcripción en curso) sin enviar nada. */
-  dictationCancel: 'dictation:cancel'
+  dictationCancel: 'dictation:cancel',
+  /** Carpeta de docs del equipo elegida en el diálogo nativo del visor local. */
+  docsSetMachineDirPath: 'docs:set-machine-dir-path',
+  /** Ruta absoluta de un archivo de docs (para «Mostrar en la carpeta», arrastrar, la Papelera u Obsidian, en local). */
+  docsResolvePath: 'docs:resolve-path'
 } as const
 
 /** Canales del visor con respuesta: los atiende siempre el main de la ventana. */
@@ -526,7 +566,27 @@ export const CLIENT_INVOKE = {
   /** Perfil de este visor en `client.json` (hoy, el alias; ya sin interfaz, pero se sigue leyendo). */
   profileGet: 'profile:get',
   /** Cambia el alias (recortado; vacío o null lo quita). Devuelve el perfil guardado. */
-  profileSet: 'profile:set'
+  profileSet: 'profile:set',
+  // Docs: lo que solo hace el visor (diálogos, la carpeta del sistema, arrastrar y el PDF). Mostrar, arrastrar desde
+  // disco, Obsidian y la Papelera solo con la máquina de esta ventana; el PDF y las copias se guardan siempre aquí.
+  /** Elige en el diálogo nativo la carpeta de docs del equipo de esta ventana. null si se cancela. */
+  docsPickMachineDir: 'docs:pick-machine-dir',
+  /** «Mostrar en la carpeta» un archivo de docs de esta máquina (o la raíz, con rel null). */
+  docsShowInFolder: 'docs:show-in-folder',
+  /** Manda a la Papelera un archivo o carpeta de docs de esta máquina. */
+  docsTrash: 'docs:trash',
+  /** Abre la carpeta de docs de esta máquina en Obsidian (`obsidian://open?path=…`). */
+  docsOpenObsidian: 'docs:open-obsidian',
+  /** Prepara el arrastre de un `.md` (de otra máquina, copiado antes a una carpeta temporal de aquí). */
+  docsDragPrepare: 'docs:drag-prepare',
+  /** Empieza el arrastre preparado (en el `dragstart` del asa). */
+  docsDragStart: 'docs:drag-start',
+  /** Exporta a PDF en una ventana oculta sin JS ni red y lo guarda con «Guardar como…». Devuelve el nombre o null. */
+  docsExportPdf: 'docs:export-pdf',
+  /** «Guardar una copia…» del `.md`. Devuelve el nombre o null. */
+  docsSaveCopy: 'docs:save-copy',
+  /** «Mostrar en la carpeta» el último PDF o copia guardados. */
+  docsShowSaved: 'docs:show-saved'
 } as const
 
 /** Canales renderer → main con respuesta: unión de los dos lados. */
@@ -612,7 +672,9 @@ export const HOST_EVENT = {
   /** Una transcripción del dictado local, para teclearla en el agente que dictaba. Solo al visor local. */
   dictationTranscript: 'dictation:transcript',
   /** Cambió el estado de la copia en GitHub de un repo (`BackupRepoStatus`). Solo con `CAP_BACKUP`. */
-  backupChanged: 'backup:changed'
+  backupChanged: 'backup:changed',
+  /** Cambios en una raíz de docs vigilada (`DocsChangedEvent`, lotes de 300 ms). Solo con `CAP_DOCS`. */
+  docsChanged: 'docs:changed'
 } as const
 
 /** Eventos del visor: los emite el main de la ventana. */
@@ -781,6 +843,23 @@ export interface HostInvokeContract {
   [HOST_INVOKE.backupRestore]: { args: [projectPath: string, ref: string]; result: BackupRestoreResult }
   [HOST_INVOKE.backupDelete]: { args: [projectPath: string, scope: BackupDeleteScope]; result: BackupRepoStatus }
   [HOST_INVOKE.backupCreateRepo]: { args: [projectPath: string]; result: BackupRepoStatus }
+  [HOST_INVOKE.docsRoots]: { args: []; result: DocsRoots }
+  [HOST_INVOKE.docsTree]: { args: [level: DocsLevel]; result: DocsTree }
+  [HOST_INVOKE.docsRead]: { args: [level: DocsLevel, rel: string]; result: DocFile }
+  [HOST_INVOKE.docsWrite]: {
+    args: [level: DocsLevel, rel: string, content: string, baseHash: string | null]
+    result: DocWriteResult
+  }
+  [HOST_INVOKE.docsCreate]: { args: [level: DocsLevel, dirRel: string, name: string, kind: 'note' | 'dir']; result: string }
+  [HOST_INVOKE.docsCreateRoot]: { args: [level: DocsLevel]; result: void }
+  [HOST_INVOKE.docsToggleTask]: {
+    args: [level: DocsLevel, rel: string, line: number, expected: string]
+    result: DocToggleResult
+  }
+  [HOST_INVOKE.docsReadAsset]: { args: [level: DocsLevel, rel: string]; result: DocAsset }
+  [HOST_INVOKE.docsWatch]: { args: [levels: DocsLevel[]]; result: void }
+  [HOST_INVOKE.docsSetLevel]: { args: [level: ConfigLevel, patch: DocsLevelSettingsPatch]; result: DocsLevelSettings }
+  [HOST_INVOKE.docsSetMachineDir]: { args: [handle: string]; result: DocsLevelSettings }
 }
 
 /** Argumentos y resultado de cada canal del anfitrión de ámbito `local`. */
@@ -803,6 +882,8 @@ export interface HostLocalInvokeContract {
   [HOST_LOCAL_INVOKE.dictationPrepare]: { args: []; result: DictationStatus }
   [HOST_LOCAL_INVOKE.dictationTap]: { args: []; result: DictationStatus }
   [HOST_LOCAL_INVOKE.dictationCancel]: { args: []; result: DictationStatus }
+  [HOST_LOCAL_INVOKE.docsSetMachineDirPath]: { args: [path: string]; result: DocsLevelSettings }
+  [HOST_LOCAL_INVOKE.docsResolvePath]: { args: [level: DocsLevel, rel: string | null]; result: string }
 }
 
 /** Argumentos y resultado de todo lo que despacha el anfitrión con respuesta. */
@@ -852,6 +933,15 @@ export interface ClientInvokeContract {
   [CLIENT_INVOKE.accountOpenDevice]: { args: [url: string]; result: void }
   [CLIENT_INVOKE.profileGet]: { args: []; result: ClientProfile }
   [CLIENT_INVOKE.profileSet]: { args: [alias: string | null]; result: ClientProfile }
+  [CLIENT_INVOKE.docsPickMachineDir]: { args: []; result: DocsLevelSettings | null }
+  [CLIENT_INVOKE.docsShowInFolder]: { args: [machineId: string, level: DocsLevel, rel: string | null]; result: void }
+  [CLIENT_INVOKE.docsTrash]: { args: [machineId: string, level: DocsLevel, rel: string]; result: void }
+  [CLIENT_INVOKE.docsOpenObsidian]: { args: [machineId: string, level: DocsLevel]; result: void }
+  [CLIENT_INVOKE.docsDragPrepare]: { args: [machineId: string, level: DocsLevel, rel: string]; result: void }
+  [CLIENT_INVOKE.docsDragStart]: { args: []; result: void }
+  [CLIENT_INVOKE.docsExportPdf]: { args: [request: DocPdfRequest]; result: string | null }
+  [CLIENT_INVOKE.docsSaveCopy]: { args: [name: string, content: string]; result: string | null }
+  [CLIENT_INVOKE.docsShowSaved]: { args: []; result: void }
 }
 
 /** Argumentos y resultado de cada canal invoke (los dos lados). */
@@ -895,6 +985,7 @@ export interface HostEventContract {
   [HOST_EVENT.dictationState]: DictationStatus
   [HOST_EVENT.dictationTranscript]: DictationTranscript
   [HOST_EVENT.backupChanged]: BackupRepoStatus
+  [HOST_EVENT.docsChanged]: DocsChangedEvent
 }
 
 export interface ClientEventContract {
@@ -1199,6 +1290,21 @@ export interface OrquestaApi {
     setCollapsed(machineId: string, collapsed: boolean): Promise<void>
     setHiddenSpaces(machineId: string, spaceIds: string[]): Promise<void>
   }
+  /**
+   * Docs: lo del visor (diálogos, carpeta del sistema, arrastrar, PDF). Lo de los archivos va por `machine(id).docs`.
+   * `showInFolder`, `trash` y `openObsidian` solo valen con la máquina de esta ventana.
+   */
+  docs: {
+    pickMachineDir(): Promise<DocsLevelSettings | null>
+    showInFolder(machineId: string, level: DocsLevel, rel: string | null): Promise<void>
+    trash(machineId: string, level: DocsLevel, rel: string): Promise<void>
+    openObsidian(machineId: string, level: DocsLevel): Promise<void>
+    dragPrepare(machineId: string, level: DocsLevel, rel: string): Promise<void>
+    dragStart(): Promise<void>
+    exportPdf(request: DocPdfRequest): Promise<string | null>
+    saveCopy(name: string, content: string): Promise<string | null>
+    showSaved(): Promise<void>
+  }
   /** La API del anfitrión de una máquina. El mismo camino para la de esta ventana y las demás. */
   machine(machineId: string): MachineApi
 }
@@ -1295,4 +1401,29 @@ export interface MachineApi {
     createRepo(projectPath: string): Promise<BackupRepoStatus>
     onChanged(listener: (status: BackupRepoStatus) => void): () => void
   }
+  /**
+   * Docs de esa máquina por nivel (`@shared/docs`). Solo si su anfitrión anuncia `CAP_DOCS` (`hasDocs`); si no, cada
+   * llamada falla con «Canal desconocido».
+   */
+  docs: {
+    roots(): Promise<DocsRoots>
+    tree(level: DocsLevel): Promise<DocsTree>
+    read(level: DocsLevel, rel: string): Promise<DocFile>
+    write(level: DocsLevel, rel: string, content: string, baseHash: string | null): Promise<DocWriteResult>
+    create(level: DocsLevel, dirRel: string, name: string, kind: 'note' | 'dir'): Promise<string>
+    createRoot(level: DocsLevel): Promise<void>
+    toggleTask(level: DocsLevel, rel: string, line: number, expected: string): Promise<DocToggleResult>
+    readAsset(level: DocsLevel, rel: string): Promise<DocAsset>
+    watch(levels: DocsLevel[]): Promise<void>
+    setLevel(level: ConfigLevel, patch: DocsLevelSettingsPatch): Promise<DocsLevelSettings>
+    setMachineDir(handle: string): Promise<DocsLevelSettings>
+    onChanged(listener: (event: DocsChangedEvent) => void): () => void
+  }
+}
+
+/** Cambio de los docs de un nivel (`docs:set-level`). */
+export interface DocsLevelSettingsPatch {
+  dir?: string | null
+  tellAgents?: boolean
+  grantAccess?: boolean
 }

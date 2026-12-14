@@ -30,6 +30,8 @@ import { MACHINES_UNAVAILABLE_MESSAGE } from './client/remoteMachines'
 import type { RemoteMachines } from './client/remoteMachines'
 import { probeTcp, viewServer } from './client/serverView'
 import { errorMessage } from './host/dispatch'
+import type { DocFile, DocsLevelSettings } from '@shared/docs'
+import { ClientDocs } from './client/clientDocs'
 import type { UpdateChecker } from './updates/updateChecker'
 import type { UpdateInstaller } from './updates/updateInstaller'
 
@@ -325,10 +327,39 @@ export function registerMachinesIpc(deps: Pick<ClientIpcDeps, 'getWindow' | 'rem
   )
 }
 
+/**
+ * Docs (`docs:*` del visor): el PDF y las copias se guardan en este equipo; mostrar, la Papelera y Obsidian solo con
+ * la máquina de esta ventana (la ruta la da su anfitrión con `docs:resolve-path`, de ámbito `local`).
+ */
+export function registerDocsIpc(deps: Pick<IpcDeps, 'getWindow' | 'host' | 'router' | 'machines'>): void {
+  const { getWindow, host } = deps
+  const docs = new ClientDocs({
+    getWindow,
+    isLocal: (machineId) => deps.machines().some((m) => m.machineId === machineId && m.isLocal),
+    resolveLocal: (level, rel) => callHost(host, HOST_LOCAL_INVOKE.docsResolvePath, [level, rel]),
+    readDoc: async (machineId, level, rel) => {
+      const result = await deps.router.invoke(machineId, HOST_INVOKE.docsRead, [level, rel])
+      if (!result.ok) throw new HostCallError(result.error)
+      return result.value as DocFile
+    },
+    setMachineDirPath: (path) => callHost(host, HOST_LOCAL_INVOKE.docsSetMachineDirPath, [path])
+  })
+  handleClient(INVOKE.docsPickMachineDir, getWindow, async () => (await docs.pickMachineDir()) as DocsLevelSettings | null)
+  handleClient(INVOKE.docsShowInFolder, getWindow, (machineId, level, rel) => docs.showInFolder(machineId, level, rel))
+  handleClient(INVOKE.docsTrash, getWindow, (machineId, level, rel) => docs.trash(machineId, level, rel))
+  handleClient(INVOKE.docsOpenObsidian, getWindow, (machineId, level) => docs.openObsidian(machineId, level))
+  handleClient(INVOKE.docsDragPrepare, getWindow, (machineId, level, rel) => docs.dragPrepare(machineId, level, rel))
+  handleClient(INVOKE.docsDragStart, getWindow, () => docs.dragStart())
+  handleClient(INVOKE.docsExportPdf, getWindow, (request) => docs.exportPdf(request))
+  handleClient(INVOKE.docsSaveCopy, getWindow, (name, content) => docs.saveCopy(name, content))
+  handleClient(INVOKE.docsShowSaved, getWindow, () => docs.showSaved())
+}
+
 /** Los canales de la ventana: los del anfitrión (por la conexión local) y los del visor. */
 export function registerIpc(deps: IpcDeps): void {
   registerHostIpc(deps.getWindow, deps.router)
   registerClientIpc(deps, deps.host)
+  registerDocsIpc(deps)
   // Servidores de cualquier máquina: el anfitrión da el puerto; la dirección y la comprobación las pone este visor.
   handleClient(INVOKE.serverView, deps.getWindow, (machineId, serverId) =>
     viewServer(

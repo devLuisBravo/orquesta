@@ -42,6 +42,7 @@ import { Where } from '../ui/Where'
 import { StateShape } from './StateShape'
 import { DotsH, LaterIcon, TermIcon } from './FocusIcons'
 import { useAgentTurn } from './useAgentTurn'
+import { DocsWritten } from './FocusDocs'
 import { TurnTimelineList } from './TurnTimelineList'
 import { turnTimelineOn } from './useTurnWatch'
 import { advance, noteInfo, noteOk, openTerminal, resumeSubject, sleepSubject, titleOf } from './focusActions'
@@ -133,6 +134,7 @@ export function FocusCard({ subject, model }: { subject: FocusSubject; model: Fo
           <div className="fx-lab">Hizo</div>
           <div className="fx-bd">
             {turn.did ? <p>{turn.did}</p> : <p className="fx-none">—</p>}
+            <DocsWritten machineId={subject.machineId} projectPath={record.projectPath} digest={turn.digest} />
             {moreDid && turn.facts.length > 0 && (
               <ul className="fx-facts">
                 {turn.facts.map((fact, i) => (

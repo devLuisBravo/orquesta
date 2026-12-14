@@ -17,7 +17,8 @@ export const SETTINGS_SECTIONS = [
   'instructions',
   'grokNewAgents',
   'grokAgents',
-  'backup'
+  'backup',
+  'docs'
 ] as const
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
 
@@ -34,7 +35,8 @@ export const SECTION_LABELS: Record<SettingsSection, string> = {
   mcp: 'MCP',
   grokNewAgents: 'Nuevos agentes',
   grokAgents: 'Subagentes',
-  backup: 'Copia en GitHub'
+  backup: 'Copia en GitHub',
+  docs: 'Docs'
 }
 
 /** Nombre en el índice: en los grupos por IA, los agentes de `.claude/agents` son «Subagentes» (como los de Grok). */
@@ -57,6 +59,8 @@ export interface LevelSectionOptions {
   providers?: readonly ProviderId[]
   /** El anfitrión tiene la copia en GitHub (`CAP_BACKUP`): «Copia en GitHub» al final del primer grupo, solo en un repo. */
   backup?: boolean
+  /** El anfitrión tiene docs por nivel (`CAP_DOCS`): «Docs» al final del primer grupo, en cada nivel. */
+  docs?: boolean
 }
 
 /** Un grupo del índice: `common`, el de una IA o, sin ajustes por IA, `null` (una sola lista, sin título). */
@@ -101,6 +105,7 @@ function inLevel(id: SettingsSection, kind: ConfigLevelKind, local: boolean): bo
 export function levelSectionGroups(kind: ConfigLevelKind, opts: LevelSectionOptions): SectionGroup[] {
   const groups = sectionGroupsWithoutBackup(kind, opts)
   if (opts.backup && kind === 'repo' && groups[0]) groups[0] = { ...groups[0], sections: [...groups[0].sections, 'backup'] }
+  if (opts.docs && opts.levels && groups[0]) groups[0] = { ...groups[0], sections: [...groups[0].sections, 'docs'] }
   return groups
 }
 
@@ -251,6 +256,7 @@ export function sectionStatus(section: SettingsSection, o: ConfigOverview, extra
     case 'grokNewAgents':
     case 'account':
     case 'backup':
+    case 'docs':
       return { text: '…', tone: 'empty' }
     case 'limits': {
       const withError = o.settings.find((s) => s.error)

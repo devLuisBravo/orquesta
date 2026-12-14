@@ -180,6 +180,49 @@ describe('dispatch', () => {
     expect(EVENT_SCOPES[HOST_EVENT.agentTurn]).toBe('view')
   })
 
+  it('docs: nivel + ruta relativa con ámbito `full` (nunca rutas absolutas); la ruta real y la carpeta elegida, `local`', async () => {
+    const { dispatch, invokeMocks: invoke } = setup()
+    const repo = { kind: 'repo', projectPath: ABS_PATH }
+    const ok: [HostDispatchChannel, unknown[]][] = [
+      [HOST_INVOKE.docsRoots, []],
+      [HOST_INVOKE.docsTree, [repo]],
+      [HOST_INVOKE.docsRead, [repo, 'notas/a.md']],
+      [HOST_INVOKE.docsWrite, [repo, 'a.md', 'hola', null]],
+      [HOST_INVOKE.docsCreate, [{ kind: 'space', spaceId: SPACE_ID }, '', 'Decisión de diseño', 'note']],
+      [HOST_INVOKE.docsCreateRoot, [repo]],
+      [HOST_INVOKE.docsToggleTask, [{ kind: 'machine' }, 'a.md', 3, '- [ ] x']],
+      [HOST_INVOKE.docsReadAsset, [{ kind: 'assist' }, 'img/x.png']],
+      [HOST_INVOKE.docsWatch, [[repo, { kind: 'machine' }]]],
+      [HOST_INVOKE.docsSetLevel, [repo, { tellAgents: true, dir: 'notas' }]]
+    ]
+    for (const [channel, args] of ok) {
+      expect(await dispatch(channel, args, 'full')).toMatchObject({ ok: true })
+      for (const scope of ['respond', 'view'] as const) {
+        expect(await dispatch(channel, args, scope)).toEqual({ ok: false, error: SCOPE_DENIED_MESSAGE })
+      }
+    }
+    // Rutas que salen de la raíz o absolutas, en cualquier canal con `rel`.
+    for (const rel of ['../a.md', 'C:/a.md', '/etc/a.md', 'a\\b.md', '.obsidian/a.md', 'a/../../b.md', '']) {
+      expect(await dispatch(HOST_INVOKE.docsRead, [repo, rel], 'full')).toMatchObject({ ok: false })
+      expect(await dispatch(HOST_INVOKE.docsWrite, [repo, rel, 'x', null], 'full')).toMatchObject({ ok: false })
+      expect(await dispatch(HOST_INVOKE.docsToggleTask, [repo, rel, 0, 'x'], 'full')).toMatchObject({ ok: false })
+    }
+    for (const name of ['a/b', '..', '.oculto', 'x:y']) {
+      expect(await dispatch(HOST_INVOKE.docsCreate, [repo, '', name, 'note'], 'full')).toMatchObject({ ok: false })
+    }
+    // La carpeta de un nivel es relativa: una absoluta no pasa (la del equipo va por handle o por el diálogo local).
+    expect(await dispatch(HOST_INVOKE.docsSetLevel, [repo, { dir: ABS_PATH }], 'full')).toMatchObject({ ok: false })
+    expect(await dispatch(HOST_INVOKE.docsSetMachineDir, [ABS_PATH], 'full')).toMatchObject({ ok: false })
+    expect(await dispatch(HOST_INVOKE.docsTree, [{ kind: 'otro' }], 'full')).toMatchObject({ ok: false })
+    for (const channel of [HOST_LOCAL_INVOKE.docsSetMachineDirPath, HOST_LOCAL_INVOKE.docsResolvePath]) {
+      const args = channel === HOST_LOCAL_INVOKE.docsResolvePath ? [repo, 'a.md'] : [ABS_PATH]
+      expect(await dispatch(channel, args, 'full')).toEqual({ ok: false, error: SCOPE_DENIED_MESSAGE })
+      expect(await dispatch(channel, args, 'local')).toMatchObject({ ok: true })
+    }
+    expect(invoke[HOST_INVOKE.docsRead]).toHaveBeenCalledTimes(1)
+    expect(EVENT_SCOPES[HOST_EVENT.docsChanged]).toBe('full')
+  })
+
   it('`local` incluye a `full`; `respond` y `view` aún no llegan a ningún canal', async () => {
     const { dispatch } = setup()
     expect(await dispatch(HOST_INVOKE.agentsList, [], 'full')).toMatchObject({ ok: true })

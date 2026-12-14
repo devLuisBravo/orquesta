@@ -73,6 +73,17 @@ export const CAP_INITIAL_PROMPT = 'initial-prompt'
  */
 export const CAP_BACKUP = 'backup'
 
+/**
+ * Capacidad `docs` (`welcome.caps`): documentación por nivel (`@shared/docs`, canales `docs:*` y evento
+ * `docs:changed`). Sin ella, la vista Docs no lista esa máquina.
+ */
+export const CAP_DOCS = 'docs'
+
+/** ¿Tiene ese anfitrión los docs por nivel? */
+export function hasDocs(caps: readonly string[] | null | undefined): boolean {
+  return caps?.includes(CAP_DOCS) ?? false
+}
+
 /** ¿Tiene ese anfitrión la copia continua en GitHub? */
 export function hasBackup(caps: readonly string[] | null | undefined): boolean {
   return caps?.includes(CAP_BACKUP) ?? false

@@ -108,6 +108,17 @@ import {
 } from './types'
 
 import { TurnTimelineRequestSchema, TurnWatchIdsSchema } from './turnSchemas'
+import {
+  DocContentSchema,
+  DocDirRelSchema,
+  DocHashSchema,
+  DocNameSchema,
+  DocPdfRequestSchema,
+  DocRelSchema,
+  DocsFontSchema,
+  DocsLevelSchema,
+  DocsLevelSettingsPatchSchema
+} from './docsSchemas'
 
 // Resumen y línea de tiempo de los turnos (`./turnSchemas`).
 export {
@@ -352,7 +363,8 @@ const clientPrefsShape = {
   soundEnabled: z.boolean(),
   volume: z.number().min(0).max(1),
   theme: z.enum(APP_THEMES),
-  checkUpdates: z.boolean()
+  checkUpdates: z.boolean(),
+  docsFont: DocsFontSchema.optional()
 }
 
 const hostSettingsShape = {
@@ -881,7 +893,24 @@ export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.backupList]: z.tuple([PathSchema]),
   [HOST_INVOKE.backupRestore]: z.tuple([PathSchema, BackupRefSchema]),
   [HOST_INVOKE.backupDelete]: z.tuple([PathSchema, z.enum(['this-machine', 'all'])]),
-  [HOST_INVOKE.backupCreateRepo]: z.tuple([PathSchema])
+  [HOST_INVOKE.backupCreateRepo]: z.tuple([PathSchema]),
+  // Docs: nivel + ruta relativa (nunca absoluta, sin `..`); la carpeta la pone el anfitrión.
+  [HOST_INVOKE.docsRoots]: z.tuple([]),
+  [HOST_INVOKE.docsTree]: z.tuple([DocsLevelSchema]),
+  [HOST_INVOKE.docsRead]: z.tuple([DocsLevelSchema, DocRelSchema]),
+  [HOST_INVOKE.docsWrite]: z.tuple([DocsLevelSchema, DocRelSchema, DocContentSchema, DocHashSchema]),
+  [HOST_INVOKE.docsCreate]: z.tuple([DocsLevelSchema, DocDirRelSchema, DocNameSchema, z.enum(['note', 'dir'])]),
+  [HOST_INVOKE.docsCreateRoot]: z.tuple([DocsLevelSchema]),
+  [HOST_INVOKE.docsToggleTask]: z.tuple([
+    DocsLevelSchema,
+    DocRelSchema,
+    z.number().int().min(0).max(1_000_000),
+    z.string().max(10_000)
+  ]),
+  [HOST_INVOKE.docsReadAsset]: z.tuple([DocsLevelSchema, DocRelSchema]),
+  [HOST_INVOKE.docsWatch]: z.tuple([z.array(DocsLevelSchema).max(50)]),
+  [HOST_INVOKE.docsSetLevel]: z.tuple([ConfigLevelSchema, DocsLevelSettingsPatchSchema]),
+  [HOST_INVOKE.docsSetMachineDir]: z.tuple([FolderHandleSchema])
 }
 
 /** Canales de ámbito `local` (visor de esta máquina): las rutas salen de su diálogo nativo (ya absolutas). */
@@ -904,7 +933,9 @@ export const hostLocalInvokeArgSchemas: DispatchArgSchemas<HostLocalInvokeChanne
   [HOST_LOCAL_INVOKE.dictationStatus]: z.tuple([]),
   [HOST_LOCAL_INVOKE.dictationPrepare]: z.tuple([]),
   [HOST_LOCAL_INVOKE.dictationTap]: z.tuple([]),
-  [HOST_LOCAL_INVOKE.dictationCancel]: z.tuple([])
+  [HOST_LOCAL_INVOKE.dictationCancel]: z.tuple([]),
+  [HOST_LOCAL_INVOKE.docsSetMachineDirPath]: z.tuple([PathSchema]),
+  [HOST_LOCAL_INVOKE.docsResolvePath]: z.tuple([DocsLevelSchema, DocRelSchema.nullable()])
 }
 
 /** Todo lo que despacha el anfitrión con respuesta (lo del renderer y lo de ámbito `local`). */
@@ -956,7 +987,16 @@ export const clientInvokeArgSchemas: ArgSchemas<ClientInvokeChannel> = {
   [CLIENT_INVOKE.githubOpenDevice]: z.tuple([GithubUrlSchema]),
   [CLIENT_INVOKE.accountOpenDevice]: z.tuple([ProviderLoginUrlSchema]),
   [CLIENT_INVOKE.profileGet]: z.tuple([]),
-  [CLIENT_INVOKE.profileSet]: z.tuple([ProfileAliasSchema])
+  [CLIENT_INVOKE.profileSet]: z.tuple([ProfileAliasSchema]),
+  [CLIENT_INVOKE.docsPickMachineDir]: z.tuple([]),
+  [CLIENT_INVOKE.docsShowInFolder]: z.tuple([MachineIdSchema, DocsLevelSchema, DocRelSchema.nullable()]),
+  [CLIENT_INVOKE.docsTrash]: z.tuple([MachineIdSchema, DocsLevelSchema, DocRelSchema]),
+  [CLIENT_INVOKE.docsOpenObsidian]: z.tuple([MachineIdSchema, DocsLevelSchema]),
+  [CLIENT_INVOKE.docsDragPrepare]: z.tuple([MachineIdSchema, DocsLevelSchema, DocRelSchema]),
+  [CLIENT_INVOKE.docsDragStart]: z.tuple([]),
+  [CLIENT_INVOKE.docsExportPdf]: z.tuple([DocPdfRequestSchema]),
+  [CLIENT_INVOKE.docsSaveCopy]: z.tuple([z.string().min(1).max(300), DocContentSchema]),
+  [CLIENT_INVOKE.docsShowSaved]: z.tuple([])
 }
 
 /** Validación de los argumentos de cada canal invoke (los dos lados). */

@@ -48,6 +48,8 @@ import { SavePreviewDialog } from './SavePreviewDialog'
 import { SkillsSection } from './SkillsSection'
 import { BackupSection } from './BackupSection'
 import { useBackupSectionStatus, useHasBackup } from '../backup/useBackupStatus'
+import { hasDocs } from '@shared/protocol'
+import { DocsLevelSection } from './DocsLevelSection'
 import { iconButton, Loading, navItemClass, Segmented } from './ui'
 import { Button } from '../ui/Button'
 
@@ -86,7 +88,8 @@ export function useSectionOptions(machineId: string, levels: boolean): LevelSect
   const accounts = useStore((s) => (s.localMachineId === machineId ? s.accounts : (s.remoteAccounts[machineId] ?? null)))
   const providers = settingsProviders(info, accounts)
   const backup = useHasBackup(machineId)
-  return { levels, local, providerSettings, providers, backup }
+  const docs = useStore((s) => hasDocs(s.machines.find((m) => m.machineId === machineId)?.hostCaps))
+  return { levels, local, providerSettings, providers, backup, docs }
 }
 
 export function SettingsView({ target, onClose }: SettingsViewProps): React.JSX.Element {
@@ -238,6 +241,8 @@ export function SettingsView({ target, onClose }: SettingsViewProps): React.JSX.
             />
           ) : section === 'account' ? (
             <LevelAccountSection machineId={machineId} level={level} />
+          ) : section === 'docs' ? (
+            <DocsLevelSection key={`${machineId}:${levelKeyText}:docs`} machineId={machineId} level={level} />
           ) : section === 'backup' ? (
             level.kind === 'repo' ? (
               <BackupSection key={`${machineId}:${level.projectPath}`} machineId={machineId} projectPath={level.projectPath} />
@@ -272,7 +277,7 @@ function SectionBody({
   grouped,
   providers
 }: {
-  section: Exclude<SettingsSection, 'newAgents' | 'grokNewAgents' | 'account' | 'backup'>
+  section: Exclude<SettingsSection, 'newAgents' | 'grokNewAgents' | 'account' | 'backup' | 'docs'>
   level: ConfigLevel
   overview: ConfigOverview
   /** Lo heredado (null sin ajustes por nivel o mientras carga). */

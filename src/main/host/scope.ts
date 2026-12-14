@@ -91,7 +91,9 @@ export const EVENT_SCOPES: Record<HostEventChannel, HostScope> = {
   [HOST_EVENT.dictationState]: 'local',
   [HOST_EVENT.dictationTranscript]: 'local',
   // Copia en GitHub de los repos (rutas, ramas y archivos excluidos): como la config de los repos.
-  [HOST_EVENT.backupChanged]: 'full'
+  [HOST_EVENT.backupChanged]: 'full',
+  // Cambios en los docs (rutas de las notas): como la config de los repos.
+  [HOST_EVENT.docsChanged]: 'full'
 }
 
 /** Ámbito de un evento; uno desconocido, el más exigente. */

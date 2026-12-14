@@ -26,6 +26,7 @@ import { Select } from '../ui/Select'
 import { CheckSmall, Chevron } from '../ui/UiIcons'
 import { openTerminal, resumeSubject, sleepSubject } from './focusActions'
 import type { FocusModel } from './useFocusModel'
+import { RepoDocsSection } from './FocusDocs'
 import { Button } from '../ui/Button'
 import { Sheet, SheetActions, SheetMessage, SheetNote, SheetRow, SheetSection } from '../ui/Sheet'
 
@@ -191,6 +192,7 @@ function RepoSheet({ project, model }: { project: ProjectRef; model: FocusModel 
         <AgentsMdSection project={project} />
         <NewAgentsSection project={project} />
         <ServerSection project={project} />
+        <RepoDocsSection project={project} />
         <SheetSection>
           <button type="button" className="fx-disclose" aria-expanded={more} onClick={() => setMore((v) => !v)}>
             <Chevron dir={more ? 'up' : 'down'} /> Más ajustes

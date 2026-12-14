@@ -11,7 +11,7 @@ const ROW_CLASS = {
   skip: 'text-dim'
 } as const
 
-function ChangeDiff({ change }: { change: ConfigFileChange }): React.JSX.Element {
+export function ChangeDiff({ change }: { change: ConfigFileChange }): React.JSX.Element {
   const stats = diffStats(change.diff)
   const rows = diffRows(change.diff)
   return (

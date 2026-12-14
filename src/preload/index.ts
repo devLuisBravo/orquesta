@@ -206,6 +206,17 @@ const api: OrquestaApi = {
     onState: (listener) => subscribe(HOST_EVENT.dictationState, listener),
     onTranscript: (listener) => subscribe(HOST_EVENT.dictationTranscript, listener)
   },
+  docs: {
+    pickMachineDir: () => invoke(CLIENT_INVOKE.docsPickMachineDir),
+    showInFolder: (machineId, level, rel) => invoke(CLIENT_INVOKE.docsShowInFolder, machineId, level, rel),
+    trash: (machineId, level, rel) => invoke(CLIENT_INVOKE.docsTrash, machineId, level, rel),
+    openObsidian: (machineId, level) => invoke(CLIENT_INVOKE.docsOpenObsidian, machineId, level),
+    dragPrepare: (machineId, level, rel) => invoke(CLIENT_INVOKE.docsDragPrepare, machineId, level, rel),
+    dragStart: () => invoke(CLIENT_INVOKE.docsDragStart),
+    exportPdf: (request) => invoke(CLIENT_INVOKE.docsExportPdf, request),
+    saveCopy: (name, content) => invoke(CLIENT_INVOKE.docsSaveCopy, name, content),
+    showSaved: () => invoke(CLIENT_INVOKE.docsShowSaved)
+  },
   localMachineId,
   machines: {
     list: () => invoke(CLIENT_INVOKE.machinesList),
