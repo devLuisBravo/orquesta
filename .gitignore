@@ -21,3 +21,6 @@ playwright-report/
 
 # TypeScript
 *.tsbuildinfo
+
+# Caché de PowerShell que crea un test en la raíz
+/Microsoft/
