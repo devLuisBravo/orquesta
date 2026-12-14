@@ -14,6 +14,9 @@ import { createBackupGit } from './git'
 const URL = 'https://github.com/prueba/demo.git'
 const MACHINE = '082782f1-e4f5-40b7-ac43-02fad082a7dd'
 
+// git real en Windows: cada proceso ~100 ms, bastante más con toda la batería en paralelo.
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 })
+
 let base: string
 let repo: string
 let remote: string
@@ -86,7 +89,12 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await service.stop()
-  rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  // Un git que tarde en soltar la carpeta no hace fallar la prueba.
+  try {
+    rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  } catch {
+    // Se queda en la carpeta temporal.
+  }
 })
 
 describe('BackupService', () => {

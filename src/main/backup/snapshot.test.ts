@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { backupRefName, machineRefKey } from '@shared/backup'
 import { cleanEnv } from '../env/shellEnv'
 import { assertAllowedGit, createBackupGit, FORBIDDEN_COMMANDS } from './git'
@@ -16,6 +16,9 @@ import type { BackupTarget } from './snapshot'
 
 const git = createBackupGit({ getEnv: async () => cleanEnv(process.env) })
 const secretKey = ['-----BEGIN', 'RSA', 'PRIVATE', 'KEY-----'].join(' ')
+
+// git real en Windows: cada proceso ~100 ms, bastante más con toda la batería en paralelo.
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 })
 
 let base: string
 let repo: string
@@ -78,7 +81,12 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  // Un git que tarde en soltar la carpeta no hace fallar la prueba.
+  try {
+    rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  } catch {
+    // Se queda en la carpeta temporal.
+  }
 })
 
 describe('instantánea', () => {
