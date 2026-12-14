@@ -44,6 +44,7 @@ import type { ServerManager } from '../servers/serverManager'
 import { createProjectFolder, findParentRepo, gitInit, PendingInitStore } from '../spaces/projects'
 import { findRegisteredRepo, findRegisteredRepoSpace, isGitRepo, isScanLocation, samePath, scanRepos } from '../spaces/scanRepos'
 import type { AppStore } from '../store/appStore'
+import type { DictationService } from '../voice/dictation'
 import type { HostAutostartApi } from './autostart/hostFlag'
 import type { HostHandlers, HostInvokeHandlers, HostSendHandlers } from './dispatch'
 import type { FolderBrowser } from './fsBrowse'
@@ -136,6 +137,8 @@ export interface HostHandlerDeps {
   health: Pick<HealthMonitor, 'snapshot' | 'watch'>
   /** Disponibilidad de esta máquina y su perfil de energía (`availability/availabilityMonitor.ts`). */
   availability: Pick<AvailabilityMonitor, 'get' | 'applyOffice' | 'restore'>
+  /** Dictado con el micro de esta máquina (`voice/dictation.ts`), solo para su visor local. */
+  dictation: Pick<DictationService, 'status' | 'prepare' | 'tap' | 'cancel'>
 }
 
 export const HOST_STOP_UNAVAILABLE_MESSAGE = 'Este equipo no se puede parar desde aquí.'
@@ -572,7 +575,12 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
       const setMachineIcon = deps.setMachineIcon
       if (!setMachineIcon) throw new Error(MACHINE_ICON_UNAVAILABLE_MESSAGE)
       return setMachineIcon(icon)
-    }
+    },
+    // Dictado con el micro de esta máquina: nunca desde otra (un visor remoto no puede encenderlo).
+    [HOST_LOCAL_INVOKE.dictationStatus]: () => deps.dictation.status(),
+    [HOST_LOCAL_INVOKE.dictationPrepare]: () => deps.dictation.prepare(),
+    [HOST_LOCAL_INVOKE.dictationTap]: () => deps.dictation.tap(),
+    [HOST_LOCAL_INVOKE.dictationCancel]: () => deps.dictation.cancel()
   }
 
   const send: HostSendHandlers = {

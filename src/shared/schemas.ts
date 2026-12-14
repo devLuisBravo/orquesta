@@ -803,7 +803,11 @@ export const hostLocalInvokeArgSchemas: DispatchArgSchemas<HostLocalInvokeChanne
   [HOST_LOCAL_INVOKE.autostartSet]: z.tuple([z.boolean()]),
   [HOST_LOCAL_INVOKE.tailscaleLogin]: z.tuple([]),
   [HOST_LOCAL_INVOKE.machineRename]: z.tuple([HostMachineNameSchema]),
-  [HOST_LOCAL_INVOKE.machineSetIcon]: z.tuple([MachineIconSchema.nullable()])
+  [HOST_LOCAL_INVOKE.machineSetIcon]: z.tuple([MachineIconSchema.nullable()]),
+  [HOST_LOCAL_INVOKE.dictationStatus]: z.tuple([]),
+  [HOST_LOCAL_INVOKE.dictationPrepare]: z.tuple([]),
+  [HOST_LOCAL_INVOKE.dictationTap]: z.tuple([]),
+  [HOST_LOCAL_INVOKE.dictationCancel]: z.tuple([])
 }
 
 /** Todo lo que despacha el anfitrión con respuesta (lo del renderer y lo de ámbito `local`). */
@@ -837,6 +841,10 @@ export const clientInvokeArgSchemas: ArgSchemas<ClientInvokeChannel> = {
   [CLIENT_INVOKE.thisMachineAutostartSet]: z.tuple([z.boolean()]),
   [CLIENT_INVOKE.thisMachineRename]: z.tuple([HostMachineNameSchema]),
   [CLIENT_INVOKE.thisMachineSetIcon]: z.tuple([MachineIconSchema.nullable()]),
+  [CLIENT_INVOKE.thisMachineDictationStatus]: z.tuple([]),
+  [CLIENT_INVOKE.thisMachineDictationPrepare]: z.tuple([]),
+  [CLIENT_INVOKE.thisMachineDictationTap]: z.tuple([]),
+  [CLIENT_INVOKE.thisMachineDictationCancel]: z.tuple([]),
   [CLIENT_INVOKE.machinesList]: z.tuple([]),
   [CLIENT_INVOKE.machinesPeers]: z.tuple([]),
   [CLIENT_INVOKE.machinesPair]: z.tuple([MachineAddressInputSchema, PairCodeInputSchema]),

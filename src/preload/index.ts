@@ -197,6 +197,15 @@ const api: OrquestaApi = {
     onPairChanged: (listener) => subscribe(HOST_EVENT.pairChanged, listener),
     onDevicesChanged: (listener) => subscribe(HOST_EVENT.devicesChanged, listener)
   },
+  // Dictado con el micro de este equipo: por el main de la ventana a los `dictation:*` de ámbito `local`.
+  dictation: {
+    status: () => invoke(CLIENT_INVOKE.thisMachineDictationStatus),
+    prepare: () => invoke(CLIENT_INVOKE.thisMachineDictationPrepare),
+    tap: () => invoke(CLIENT_INVOKE.thisMachineDictationTap),
+    cancel: () => invoke(CLIENT_INVOKE.thisMachineDictationCancel),
+    onState: (listener) => subscribe(HOST_EVENT.dictationState, listener),
+    onTranscript: (listener) => subscribe(HOST_EVENT.dictationTranscript, listener)
+  },
   localMachineId,
   machines: {
     list: () => invoke(CLIENT_INVOKE.machinesList),

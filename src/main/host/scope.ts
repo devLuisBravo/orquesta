@@ -84,7 +84,10 @@ export const EVENT_SCOPES: Record<HostEventChannel, HostScope> = {
   // Salud de la máquina (CPU, GPU, discos, red): datos de la máquina, como sus cuentas y servidores.
   [HOST_EVENT.machineHealth]: 'full',
   // Disponibilidad (energía, arranques, esperas): igual que la salud.
-  [HOST_EVENT.machineAvailability]: 'full'
+  [HOST_EVENT.machineAvailability]: 'full',
+  // El micro de esta máquina: su estado y lo dictado solo van al visor local (nunca a otra máquina).
+  [HOST_EVENT.dictationState]: 'local',
+  [HOST_EVENT.dictationTranscript]: 'local'
 }
 
 /** Ámbito de un evento; uno desconocido, el más exigente. */

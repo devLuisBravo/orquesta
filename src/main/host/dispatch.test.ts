@@ -113,6 +113,24 @@ describe('dispatch', () => {
     expect(invoke[HOST_INVOKE.devicesRevoke]).toHaveBeenCalledOnce()
   })
 
+  it('dictado: el micro de esta máquina solo desde su visor local, y sus eventos solo a él', async () => {
+    const { dispatch, invokeMocks: invoke } = setup()
+    const channels = [
+      HOST_LOCAL_INVOKE.dictationStatus,
+      HOST_LOCAL_INVOKE.dictationPrepare,
+      HOST_LOCAL_INVOKE.dictationTap,
+      HOST_LOCAL_INVOKE.dictationCancel
+    ]
+    for (const channel of channels) {
+      expect(await dispatch(channel, [], 'full')).toEqual({ ok: false, error: SCOPE_DENIED_MESSAGE })
+      expect(invoke[channel]).not.toHaveBeenCalled()
+      expect(await dispatch(channel, [], 'local')).toMatchObject({ ok: true })
+      expect(await dispatch(channel, ['algo'], 'local')).toMatchObject({ ok: false })
+    }
+    expect(eventScope(HOST_EVENT.dictationState)).toBe('local')
+    expect(eventScope(HOST_EVENT.dictationTranscript)).toBe('local')
+  })
+
   it('GitHub: estado y tareas con ámbito `full` (también desde otro equipo); sus opciones, validadas', async () => {
     const { dispatch, invokeMocks: invoke } = setup()
     for (const channel of [HOST_INVOKE.githubStatus, HOST_INVOKE.githubTasks]) {

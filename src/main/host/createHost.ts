@@ -79,6 +79,9 @@ import { probeUsage, UsagePoller } from '../stats/usageProbe'
 import type { UsageWindows } from '../stats/usageProbe'
 import { AppStore } from '../store/appStore'
 import { BUILD_ID } from '../buildInfo'
+import { DictationService, pickDictationAccount } from '../voice/dictation'
+import type { DictationLaunchResult } from '../voice/dictation'
+import { supportsDictation } from '../voice/dictationSettings'
 import type { HostAutostartApi } from './autostart/hostFlag'
 import { createDispatcher } from './dispatch'
 import type { HostDispatch, HostSendDispatch } from './dispatch'
@@ -586,6 +589,8 @@ export function createHost(options: HostOptions): Host {
       // Canal antiguo (una sola cuenta): si cambia la global, sus límites son otros.
       if (lastGlobalAccountId !== null && lastGlobalAccountId !== state.defaultAccountId) {
         emit(HOST_EVENT.rateLimits, limits.get(state.defaultAccountId))
+        // El dictado usa la cuenta global: se rehace con la nueva.
+        dictation.refresh()
       }
       lastGlobalAccountId = state.defaultAccountId
     },
@@ -865,8 +870,55 @@ export function createHost(options: HostOptions): Host {
 
   /** Tras guardar los ajustes del anfitrión (`host-settings:set` o «Nuevos agentes» del equipo): lo que depende. */
   function onHostSettingsChanged(patch: Partial<HostSettings>): void {
-    if (patch.voiceLanguage !== undefined) refreshSessionSettings()
+    if (patch.voiceLanguage !== undefined) {
+      refreshSessionSettings()
+      dictation.refresh()
+    }
   }
+
+  /**
+   * Con qué se lanza el `claude` oculto del dictado: el de esta máquina (con `onFailure`), la cuenta global si tiene
+   * sesión de claude.ai (si no, la primera de Claude que la tenga) y el idioma del dictado de los ajustes.
+   */
+  async function resolveDictationLaunch(): Promise<DictationLaunchResult> {
+    const info = await getHostInfo()
+    if (!info.claudePath) return { ok: false, reason: 'no-claude' }
+    if (!supportsDictation(info.claudeVersion)) return { ok: false, reason: 'claude-outdated' }
+    const ids = [
+      ...new Set([
+        accounts.globalId(),
+        accounts.primaryId(),
+        ...store
+          .getAccounts()
+          .filter((a) => a.provider === 'claude')
+          .map((a) => a.id)
+      ])
+    ].filter((id) => accounts.providerOf(id) === 'claude')
+    const candidates = await Promise.all(
+      ids.map(async (id) => ({ id, auth: accounts.authOf(id) ?? (await accounts.refreshAuth(id)) }))
+    )
+    const picked = pickDictationAccount(candidates)
+    if (!picked.ok) return picked
+    return {
+      ok: true,
+      launch: {
+        claudePath: info.claudePath,
+        env: await accounts.envFor(picked.id),
+        voiceLanguage: store.getHostSettings().voiceLanguage
+      }
+    }
+  }
+
+  // Dictado local: un `claude` oculto con el micro de esta máquina, solo para su visor local (`voice/dictation.ts`).
+  const dictation = new DictationService({
+    userDataDir: paths.userDataDir,
+    platform,
+    ptyFactory: sys.ptyFactory,
+    resolveLaunch: resolveDictationLaunch,
+    treeKill: (pid) => sys.treeKill(pid),
+    emitState: (status) => emit(HOST_EVENT.dictationState, status),
+    emitTranscript: (transcript) => emit(HOST_EVENT.dictationTranscript, transcript)
+  })
 
   // Salud de la máquina (`machine:health`): solo se mide con algún visor conectado (local o remoto).
   const health = new HealthMonitor({
@@ -945,6 +997,7 @@ export function createHost(options: HostOptions): Host {
       github,
       health,
       availability,
+      dictation,
       // Nunca la carpeta de datos (cuentas, tokens) ni la de ninguna cuenta de Claude.
       folders: new FolderBrowser({
         platform,
@@ -984,7 +1037,7 @@ export function createHost(options: HostOptions): Host {
       accounts.stop()
       health.stop()
       availability.stop()
-      const stopping = Promise.allSettled([hookServer.stop(), configWatcher.close()])
+      const stopping = Promise.allSettled([hookServer.stop(), configWatcher.close(), dictation.shutdown()])
       // Si se sale sin pasar por la confirmación de la ventana, no pueden quedar agentes ni servidores vivos.
       await (hasLiveWork() ? closeAll() : setup.killAll()).catch((error) =>
         console.error('[app] Error al cerrar agentes y servidores:', error)

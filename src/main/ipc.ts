@@ -279,6 +279,11 @@ export function registerClientIpc(deps: ClientIpcDeps, host: LocalHost): void {
   handleClient(INVOKE.thisMachineSetIcon, getWindow, async (icon) => {
     await callHost(host, HOST_LOCAL_INVOKE.machineSetIcon, [icon])
   })
+  // Dictado con el micro de este equipo: solo el anfitrión local (los remotos no tienen estos canales).
+  handleClient(INVOKE.thisMachineDictationStatus, getWindow, () => callHost(host, HOST_LOCAL_INVOKE.dictationStatus, []))
+  handleClient(INVOKE.thisMachineDictationPrepare, getWindow, () => callHost(host, HOST_LOCAL_INVOKE.dictationPrepare, []))
+  handleClient(INVOKE.thisMachineDictationTap, getWindow, () => callHost(host, HOST_LOCAL_INVOKE.dictationTap, []))
+  handleClient(INVOKE.thisMachineDictationCancel, getWindow, () => callHost(host, HOST_LOCAL_INVOKE.dictationCancel, []))
 }
 
 /**

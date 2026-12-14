@@ -47,6 +47,7 @@ import type {
 import type { GithubDeviceEvent, GithubStatus, GithubStatusOptions, GithubTasks } from './github'
 import type { AccountDeviceEvent, ProviderId, ProviderModelsResult } from './providers'
 import type { MachineAvailability, PowerChange } from './availability'
+import type { DictationStatus, DictationTranscript } from './dictation'
 import type { HealthSnapshot, MachineHealth } from './health'
 import type {
   AccountCreateResult,
@@ -373,7 +374,17 @@ export const HOST_LOCAL_INVOKE = {
    * desde ahora y el de todos sus visores al momento (`machine:icon-changed`), también los de otros equipos, salvo
    * los que le pusieron uno suyo.
    */
-  machineSetIcon: 'machine:set-icon'
+  machineSetIcon: 'machine:set-icon',
+  // Dictado local (`@shared/dictation`): el micro de esta máquina. Nunca desde otra máquina: un visor remoto no puede
+  // encenderlo.
+  /** Estado del dictado. */
+  dictationStatus: 'dictation:status',
+  /** Arranca el `claude` oculto del dictado (si no lo está) sin grabar, para que el primer `tap` sea inmediato. */
+  dictationPrepare: 'dictation:prepare',
+  /** Empieza a grabar o, si ya graba, para y transcribe. Sin sesión, la arranca y graba en cuanto esté lista. */
+  dictationTap: 'dictation:tap',
+  /** Descarta la grabación (o la transcripción en curso) sin enviar nada. */
+  dictationCancel: 'dictation:cancel'
 } as const
 
 /** Canales del visor con respuesta: los atiende siempre el main de la ventana. */
@@ -439,6 +450,11 @@ export const CLIENT_INVOKE = {
    * después con `machines:changed`.
    */
   thisMachineSetIcon: 'this-machine:set-icon',
+  /** Dictado con el micro de este equipo: pasan a los `dictation:*` de ámbito `local` de su anfitrión. */
+  thisMachineDictationStatus: 'this-machine:dictation-status',
+  thisMachineDictationPrepare: 'this-machine:dictation-prepare',
+  thisMachineDictationTap: 'this-machine:dictation-tap',
+  thisMachineDictationCancel: 'this-machine:dictation-cancel',
   /** Las máquinas de esta ventana (esta y las emparejadas) con su estado de conexión. */
   machinesList: 'machines:list',
   // Otras máquinas (Ajustes → Máquinas, asistente «Conectar una máquina» y columna izquierda). Las guarda el visor
@@ -549,7 +565,11 @@ export const HOST_EVENT = {
    */
   machineHealth: 'machine:health',
   /** La disponibilidad de esta máquina, a todos sus visores, cuando cambia (se lee cada 15 min con alguno conectado). */
-  machineAvailability: 'machine:availability'
+  machineAvailability: 'machine:availability',
+  /** El estado del dictado local cambió (`DictationStatus`). Solo al visor local. */
+  dictationState: 'dictation:state',
+  /** Una transcripción del dictado local, para teclearla en el agente que dictaba. Solo al visor local. */
+  dictationTranscript: 'dictation:transcript'
 } as const
 
 /** Eventos del visor: los emite el main de la ventana. */
@@ -727,6 +747,10 @@ export interface HostLocalInvokeContract {
   [HOST_LOCAL_INVOKE.tailscaleLogin]: { args: []; result: TailscaleLoginResult }
   [HOST_LOCAL_INVOKE.machineRename]: { args: [name: string]; result: MachineIdentity }
   [HOST_LOCAL_INVOKE.machineSetIcon]: { args: [icon: MachineIconId | null]; result: MachineIconChoice }
+  [HOST_LOCAL_INVOKE.dictationStatus]: { args: []; result: DictationStatus }
+  [HOST_LOCAL_INVOKE.dictationPrepare]: { args: []; result: DictationStatus }
+  [HOST_LOCAL_INVOKE.dictationTap]: { args: []; result: DictationStatus }
+  [HOST_LOCAL_INVOKE.dictationCancel]: { args: []; result: DictationStatus }
 }
 
 /** Argumentos y resultado de todo lo que despacha el anfitrión con respuesta. */
@@ -757,6 +781,10 @@ export interface ClientInvokeContract {
   [CLIENT_INVOKE.thisMachineAutostartSet]: { args: [enabled: boolean]; result: AutostartInfo }
   [CLIENT_INVOKE.thisMachineRename]: { args: [name: string]; result: void }
   [CLIENT_INVOKE.thisMachineSetIcon]: { args: [icon: MachineIconId | null]; result: void }
+  [CLIENT_INVOKE.thisMachineDictationStatus]: { args: []; result: DictationStatus }
+  [CLIENT_INVOKE.thisMachineDictationPrepare]: { args: []; result: DictationStatus }
+  [CLIENT_INVOKE.thisMachineDictationTap]: { args: []; result: DictationStatus }
+  [CLIENT_INVOKE.thisMachineDictationCancel]: { args: []; result: DictationStatus }
   [CLIENT_INVOKE.machinesList]: { args: []; result: MachineInfo[] }
   [CLIENT_INVOKE.machinesPeers]: { args: []; result: MachinePeer[] }
   [CLIENT_INVOKE.machinesPair]: { args: [address: string, code: string]; result: MachineInfo }
@@ -809,6 +837,8 @@ export interface HostEventContract {
   [HOST_EVENT.accountDevice]: AccountDeviceEvent
   [HOST_EVENT.machineHealth]: MachineHealth
   [HOST_EVENT.machineAvailability]: MachineAvailability
+  [HOST_EVENT.dictationState]: DictationStatus
+  [HOST_EVENT.dictationTranscript]: DictationTranscript
 }
 
 export interface ClientEventContract {
@@ -1058,6 +1088,23 @@ export interface OrquestaApi {
     onListenChanged(listener: (info: ListenInfo) => void): () => void
     onPairChanged(listener: (event: PairChangedEvent) => void): () => void
     onDevicesChanged(listener: (devices: PairedDevice[]) => void): () => void
+  }
+  /**
+   * Dictado con el micro de este equipo (`@shared/dictation`), para agentes de otra máquina: el anfitrión local
+   * mantiene un `claude` oculto en modo `tap` y entrega cada transcripción por `onTranscript`; el renderer la teclea en
+   * el agente. Nunca llega a ningún modelo. Las llamadas devuelven el estado justo después de la orden; los cambios
+   * siguientes (listo, grabando, transcribiendo, errores) llegan por `onState`.
+   */
+  dictation: {
+    status(): Promise<DictationStatus>
+    /** Arranca la sesión oculta sin grabar (p. ej. al enseñar el botón del micro). */
+    prepare(): Promise<DictationStatus>
+    /** Empieza a grabar o, si graba, para y transcribe. */
+    tap(): Promise<DictationStatus>
+    /** Descarta la grabación en curso. */
+    cancel(): Promise<DictationStatus>
+    onState(listener: (status: DictationStatus) => void): () => void
+    onTranscript(listener: (transcript: DictationTranscript) => void): () => void
   }
   /**
    * `machineId` de la máquina de esta ventana. Los grupos del anfitrión de arriba (`agents`, `spaces`…) son los de
