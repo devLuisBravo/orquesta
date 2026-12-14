@@ -123,8 +123,9 @@ test('cascada: sin nada heredado, el lanzamiento es el de siempre', async () => 
     '--settings',
     '--append-system-prompt-file'
   ])
-  expect(flag(args, '--model')).toBe(DEFAULT_AGENT_DEFAULTS.model)
-  expect(flag(args, '--effort')).toBe(DEFAULT_AGENT_DEFAULTS.effort)
+  // El perfil trae un orquesta.json de antes sin «Nuevos agentes»: conserva los de entonces (opus y high).
+  expect(flag(args, '--model')).toBe('opus')
+  expect(flag(args, '--effort')).toBe('high')
   // El settings de la sesión tal cual (hooks y status line de Orquesta), sin fundir con nada.
   expect(relative(join(env.userData, SESSION_SETTINGS_FILE), flag(args, '--settings') as string)).toBe('')
   // Las instrucciones de orquestador y la petición del resumen, como siempre; el archivo va en `cascade/run/`.
@@ -188,7 +189,7 @@ test('cascada: lo del equipo y del space llega en --settings, el prompt, --add-d
   expect(Object.keys(settings['hooks'] as object)).toContain('Stop')
   // El model sale del settings del equipo: viaja en --settings y no va --model; --effort, el de «Nuevos agentes».
   expect(args).not.toContain('--model')
-  expect(flag(args, '--effort')).toBe(DEFAULT_AGENT_DEFAULTS.effort)
+  expect(flag(args, '--effort')).toBe('high')
 
   // Prompt: el CLAUDE.md del equipo con su cabecera y, tras `---`, lo de siempre. El del space no: el repo está
   // dentro de su carpeta y Claude Code ya lo lee solo.
