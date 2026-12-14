@@ -174,7 +174,10 @@ export function RecipientPicker({ model }: { model: FocusModel }): React.JSX.Ele
                 onClick={pick}
                 onMouseMove={() => setIndex(at)}
               >
-                <PlusSmall />
+                <span />
+                <span className="fx-pi-ic">
+                  <PlusSmall size={12} />
+                </span>
                 <span className="fx-pn">Nuevo agente en {row.repo.name}…</span>
               </div>
             )
