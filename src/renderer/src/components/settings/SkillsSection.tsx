@@ -45,7 +45,7 @@ import {
 type Selection = { kind: 'dir'; dir: string } | { kind: 'new' } | { kind: 'inherited'; key: string } | null
 
 const SKILLS_TIP: Record<ConfigLevel['kind'], string> = {
-  repo: 'Instrucciones que Claude carga cuando hacen falta.',
+  repo: 'Instrucciones que la IA carga cuando hacen falta.',
   space: 'Skills para todos los repos de este space.',
   machine: 'Skills para todos los agentes de esta máquina.'
 }
@@ -287,7 +287,7 @@ function SkillForm({
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="flex max-w-3xl flex-col gap-4">
           {isNew && <Notice>Skill nueva: el nombre es también la carpeta. Guarda para crearla.</Notice>}
-          <Block title="Skill" tip="Nombre, carpeta y cuándo la carga Claude.">
+          <Block title="Skill" tip="Nombre, carpeta y cuándo la carga la IA.">
             <Field
               label="Nombre"
               tip="Minúsculas, números y guiones. Es también el nombre de su carpeta."
@@ -305,7 +305,7 @@ function SkillForm({
                 onChange={(e) => update({ name: e.target.value })}
               />
             </Field>
-            <Field label="Descripción" tip="Qué hace y cuándo usarla: Claude la lee para decidir si la carga.">
+            <Field label="Descripción" tip="Qué hace y cuándo usarla: la IA la lee para decidir si la carga.">
               <textarea
                 className={`${inputClass} resize-y`}
                 rows={2}

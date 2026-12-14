@@ -42,7 +42,7 @@ import {
 } from './ui'
 
 const HOOKS_HELP =
-  'Comandos que Claude ejecuta en momentos concretos de la sesión.'
+  'Comandos que la IA ejecuta en momentos concretos de la sesión.'
 
 /** Añadir, editar o «Cambiar solo aquí» (una copia del heredado, que deja de usarse aquí al guardarla). */
 type FormTarget = { kind: 'add' } | { kind: 'edit'; entry: HookEntry } | { kind: 'copy'; item: InheritedOf<'hooks'> }
