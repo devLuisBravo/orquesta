@@ -86,7 +86,9 @@ export default function App(): React.JSX.Element {
         {/* La bienvenida va a pantalla completa, sin las columnas. Los ajustes de la app, encima de ellas: siguen
             montadas (las terminales no se rehacen ni cambian de tamaño), pero inertes. */}
         {welcome ? (
-          <WelcomeScreen />
+          <div inert={settings} className="flex min-h-0 min-w-0 flex-1">
+            <WelcomeScreen />
+          </div>
         ) : (
           <>
             <div inert={settings} className="flex min-h-0 min-w-0 flex-1">
@@ -94,9 +96,9 @@ export default function App(): React.JSX.Element {
               <CenterView />
               {!focus && <RightPanel />}
             </div>
-            {settings && <AppSettingsView />}
           </>
         )}
+        {settings && <AppSettingsView />}
       </div>
       {newAgentFor && (
         <NewAgentDialog key={machineKey(newAgentFor.machineId, newAgentFor.path)} project={newAgentFor} />
