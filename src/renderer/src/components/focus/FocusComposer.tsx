@@ -490,7 +490,7 @@ function ComposerShell({
         )}
         {assistNote && (
           <div className="fx-assist-note">
-            <span style={{ color: 'var(--fx-accent)' }}>
+            <span style={{ color: 'var(--color-accent)' }}>
               <AssistIcon />
             </span>
             <span>

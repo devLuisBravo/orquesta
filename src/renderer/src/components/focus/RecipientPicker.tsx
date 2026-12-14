@@ -149,7 +149,7 @@ export function RecipientPicker({ model }: { model: FocusModel }): React.JSX.Ele
                 onClick={pick}
                 onMouseMove={() => setIndex(at)}
               >
-                <span style={{ color: 'var(--fx-accent)' }}>
+                <span style={{ color: 'var(--color-accent)' }}>
                   <AssistIcon />
                 </span>
                 <span className="fx-pn">

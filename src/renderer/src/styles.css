@@ -1,97 +1,223 @@
 @import 'tailwindcss';
+@import './components/ui/ui.css';
 
-@theme {
-  /* Interfaz en la sans del sistema; monoespaciada solo para lo que es código: terminales, rutas, ramas, comandos,
-     diffs y editores de archivos (`font-mono`, y `code`, `kbd`, `pre` por la base de Tailwind). */
-  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
-  --font-mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+/* =====================================================================================================================
+   Sistema de diseño (`docs/rediseno/03-sistema.md`): tokens globales para toda la app. Los valores de aquí son los del
+   tema oscuro; `light` y `dim` (intermedio: gris grafito, no negro) los redefinen más abajo. `static`: se emiten todos,
+   también los que solo usan los CSS que Tailwind no procesa (`focus.css`).
+   ===================================================================================================================== */
+@theme static {
+  /* Tipografía. Interfaz en Segoe UI Variable (13-14 px de cuerpo, nunca menos de 12); monoespaciada solo para lo que
+     es código: terminales, rutas, ramas, comandos, diffs y editores (`font-mono`, y `code`, `kbd`, `pre`). */
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-body: 13px;
+  --text-body--line-height: 18px;
+  --text-base: 14px;
+  --text-base--line-height: 20px;
+  --text-title: 18px;
+  --text-title--line-height: 24px;
+  --text-headline: 22px;
+  --text-headline--line-height: 28px;
 
-  /* Superficies y texto */
-  --color-bg: #0b0d12;
-  --color-panel: #0f1218;
-  --color-raised: #161a22;
-  --color-hover: #1c212b;
-  --color-line: #222734;
-  --color-fg: #d7dce5;
-  --color-muted: #8a93a6;
-  --color-dim: #5b6375;
-  --color-accent: #7aa2f7;
-  --color-danger: #f7768e;
+  /* Radios: controles cuadrados, cápsulas (botones, chips, selección), menús, filas, tarjetas y capas flotantes. */
+  --radius-control: 8px;
+  --radius-pill: 999px;
+  --radius-row: 14px;
+  --radius-menu: 16px;
+  --radius-card: 22px;
+  --radius-float: 26px;
+
+  /* Página y superficies opacas. `page` es el fondo más profundo (Foco, cielo); `bg` el de las vistas clásicas y las
+     terminales; `panel` el de barras laterales y la barra de título; `raised` y `hover`, por encima. */
+  --color-page: #08080a;
+  --color-well: #0c0c0f;
+  --color-bg: #0c0c0f;
+  --color-panel: #111114;
+  --color-raised: #18181c;
+  --color-hover: #1f1f24;
+  --color-line: #26262b;
+  --color-card: #131317;
+  --color-card-hover: #18181d;
+
+  /* Rellenos translúcidos (sobre cualquier superficie): botones, chips, pistas de segmentos, selección y líneas finas. */
+  --color-fill: rgb(255 255 255 / 0.075);
+  --color-fill-hover: rgb(255 255 255 / 0.12);
+  --color-fill-soft: rgb(255 255 255 / 0.07);
+  --color-selected: rgb(255 255 255 / 0.08);
+  --color-chip: rgb(255 255 255 / 0.08);
+  --color-chip-hover: rgb(255 255 255 / 0.13);
+  --color-track: rgb(255 255 255 / 0.06);
+  --color-track-on: rgb(255 255 255 / 0.13);
+  --color-tile: rgb(255 255 255 / 0.06);
+  --color-hairline: rgb(255 255 255 / 0.065);
+  --color-hairline-strong: rgb(255 255 255 / 0.13);
+  --color-code-bg: rgb(0 0 0 / 0.35);
+  --color-thread: rgb(255 255 255 / 0.2);
+
+  /* Cristal: solo en lo que flota (caja, menús, hojas, la ficha). `glass` es el más transparente; `glass-solid`, el de
+     menús y hojas. Las filas usan un cristal simulado sin desenfoque (`row-glass`). */
+  --color-glass: rgb(26 26 32 / 0.68);
+  --color-glass-solid: rgb(22 22 27 / 0.94);
+  --color-glass-border: rgb(255 255 255 / 0.1);
+  --color-card-glass: rgb(19 19 23 / 0.74);
+  --color-card-sheen: rgb(255 255 255 / 0.03);
+  --color-row-glass: rgb(255 255 255 / 0.035);
+  --color-glow: rgb(96 122 210 / 0.16);
+  --color-glow-2: rgb(150 110 220 / 0.07);
+
+  /* Texto */
+  --color-fg: #f3f3f6;
+  --color-muted: #a7a7b0;
+  --color-dim: #868690;
+
+  /* Acento: solo enlaces, foco y selección. La acción principal no es azul: `cta` (blanca en oscuro, negra en claro). */
+  --color-accent: #74adff;
+  --color-accent-bg: #3381f7;
+  --color-accent-fg: #ffffff;
+  --color-accent-soft: rgb(116 173 255 / 0.14);
+  --color-cta: #f3f3f6;
+  --color-cta-fg: #0a0a0c;
+
+  /* Estados que te dicen algo: Te necesita, Error y Listo. Ninguno más lleva color. */
+  --color-needs: #ffa01f;
+  --color-error: #ff5a4f;
+  --color-done: #3ccf63;
+  --color-needs-soft: rgb(255 160 31 / 0.13);
+  --color-error-soft: rgb(255 90 79 / 0.13);
+  --color-done-soft: rgb(60 207 99 / 0.12);
+
+  /* Alias de las vistas clásicas (Terminales, Agentes, Ajustes): siguen a los de arriba. */
+  --color-danger: var(--color-error);
   --color-warn: #e0af68;
   /* Marca de Claude (✻) en el bloque de cuentas: arena. */
   --color-claude: #d9b48f;
+  --color-status-idle: #8b8b95;
+  --color-status-working: var(--color-accent);
+  --color-status-needs-input: var(--color-needs);
+  --color-status-done: var(--color-done);
+  --color-status-closing: #5c5c66;
+  --color-status-closed: #34343b;
+  --color-status-error: var(--color-error);
 
-  /* Estados de agente: en espera (gris), trabajando (azul), te necesita (naranja),
-     terminado (verde), error (rojo), cerrando y cerrado (apagado). */
-  --color-status-idle: #8b93a3;
-  --color-status-working: #7aa2f7;
-  --color-status-needs-input: #ff9e3b;
-  --color-status-done: #9ece6a;
-  --color-status-closing: #5a6170;
-  --color-status-closed: #343a47;
-  --color-status-error: #f7768e;
+  /* Sombras: filo de luz interior, capas flotantes, la ficha, el cristal y la acción principal. */
+  --shadow-edge: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  --shadow-glass-hi: inset 0 1px 0 rgb(255 255 255 / 0.07);
+  --shadow-row-hi: inset 0 1px 0 rgb(255 255 255 / 0.05);
+  --shadow-float: 0 24px 70px -12px rgb(0 0 0 / 0.7), 0 2px 8px rgb(0 0 0 / 0.4);
+  --shadow-pop: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 24px 70px -12px rgb(0 0 0 / 0.7), 0 2px 8px rgb(0 0 0 / 0.4);
+  --shadow-card: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 30px 80px -30px rgb(0 0 0 / 0.8);
+  --shadow-cta: 0 0 0 1px rgb(255 255 255 / 0.04), 0 6px 20px -6px rgb(0 0 0 / 0.5);
 }
 
-/* Tema claro: los mismos tokens, redefinidos. Texto y estados con contraste suficiente sobre blanco. */
-:root[data-theme='light'] {
-  color-scheme: light;
-  --color-bg: #fbfbfc;
-  --color-panel: #f2f3f6;
-  --color-raised: #e7e9ef;
-  --color-hover: #dfe2e9;
-  --color-line: #d3d7e0;
-  --color-fg: #1f2430;
-  --color-muted: #4b5465;
-  --color-dim: #6b7385;
-  --color-accent: #2f63d8;
-  --color-danger: #c8243f;
-  --color-warn: #9a5b00;
-  --color-claude: #a86f32;
+:root {
+  color-scheme: dark;
+  /* Desenfoque del cristal (`backdrop-filter`): el de menús y hojas, y el más ligero de la caja y la ficha. */
+  --glass-filter: blur(30px) saturate(1.6);
+  --glass-filter-thin: blur(26px) saturate(1.6);
 
-  --color-status-idle: #6b7385;
-  --color-status-working: #2f63d8;
-  --color-status-needs-input: #d35a00;
-  --color-status-done: #2f7d18;
-  --color-status-closing: #8a92a3;
-  --color-status-closed: #b9bfcc;
-  --color-status-error: #c8243f;
+  /* Cielo de constelaciones (`ui/Sky.tsx`): estrellas de tres tonos, líneas de las figuras, nebulosas y la opacidad
+     del campo y de las figuras. */
+  --sky-star: #e9ecf6;
+  --sky-star-cool: #c9d6ff;
+  --sky-star-warm: #f6e3c8;
+  --sky-lines: rgb(200 212 255 / 0.13);
+  --sky-field: 0.55;
+  --sky-figures: 0.7;
+  --sky-nebula-a: rgb(90 110 200 / 0.07);
+  --sky-nebula-b: rgb(140 100 200 / 0.045);
 
-  --scrollbar: #c3c8d3;
-  --selection: #c9d6f5;
-  --sheen: rgb(255 255 255 / 0.75);
-  --edge: rgb(255 255 255 / 0.9);
-  --shade: rgb(31 36 48 / 0.12);
-  --agent-tint: 6%;
-  --agent-tint-hover: 8%;
-  --agent-tint-active: 10%;
+  --scrollbar: #2c2c33;
+  --selection: #2b3a55;
+  /* Brillo de superficie (degradado de arriba), filo interior de 1 px y sombra de capas flotantes (vistas clásicas). */
+  --sheen: rgb(255 255 255 / 0.03);
+  --edge: rgb(255 255 255 / 0.05);
+  --shade: rgb(0 0 0 / 0.6);
+  /* Tinte del color del agente en el fondo de su tarjeta o cabecera (`.agent-tint`): en reposo, con el ratón encima y
+     activa. Menos en el tema claro. */
+  --agent-tint: 9%;
+  --agent-tint-hover: 11%;
+  --agent-tint-active: 13%;
 }
 
-/* Tema intermedio: gris pizarra medio (referencia: GitHub «dark dimmed»). Colores de estado algo más
-   suaves que en el oscuro, con contraste suficiente sobre #22272e. */
+/* Intermedio: gris grafito, no negro, con la misma sensación que el oscuro (superficies neutras, cristal, la acción
+   principal blanca). Un poco más de relleno y de línea para que se separen sobre un fondo más claro. */
 :root[data-theme='dim'] {
   color-scheme: dark;
-  --color-bg: #22272e;
-  --color-panel: #272d35;
-  --color-raised: #2d333b;
-  --color-hover: #363d47;
-  --color-line: #3d444e;
-  --color-fg: #cdd5df;
-  --color-muted: #9ba6b4;
-  --color-dim: #7d8896;
-  --color-accent: #6cb6ff;
-  --color-danger: #f47067;
-  --color-warn: #daaa3f;
-  --color-claude: #d9b48f;
+  --color-page: #1a1a1e;
+  --color-well: #1e1e22;
+  --color-bg: #1e1e22;
+  --color-panel: #212125;
+  --color-raised: #2a2a2f;
+  --color-hover: #313137;
+  --color-line: #38383f;
+  --color-card: #242429;
+  --color-card-hover: #29292e;
 
-  --color-status-idle: #8b949e;
-  --color-status-working: #6cb6ff;
-  --color-status-needs-input: #f69d50;
-  --color-status-done: #8ddb8c;
-  --color-status-closing: #636e7b;
-  --color-status-closed: #4a525d;
-  --color-status-error: #f47067;
+  --color-fill: rgb(255 255 255 / 0.08);
+  --color-fill-hover: rgb(255 255 255 / 0.13);
+  --color-fill-soft: rgb(255 255 255 / 0.075);
+  --color-selected: rgb(255 255 255 / 0.09);
+  --color-chip: rgb(255 255 255 / 0.085);
+  --color-chip-hover: rgb(255 255 255 / 0.14);
+  --color-track: rgb(255 255 255 / 0.065);
+  --color-track-on: rgb(255 255 255 / 0.14);
+  --color-tile: rgb(255 255 255 / 0.065);
+  --color-hairline: rgb(255 255 255 / 0.075);
+  --color-hairline-strong: rgb(255 255 255 / 0.14);
+  --color-code-bg: rgb(0 0 0 / 0.2);
+  --color-thread: rgb(255 255 255 / 0.2);
 
-  --scrollbar: #4a525d;
+  --color-glass: rgb(44 44 50 / 0.7);
+  --color-glass-solid: rgb(39 39 44 / 0.95);
+  --color-glass-border: rgb(255 255 255 / 0.1);
+  --color-card-glass: rgb(37 37 42 / 0.8);
+  --color-card-sheen: rgb(255 255 255 / 0.035);
+  --color-row-glass: rgb(255 255 255 / 0.04);
+  --color-glow: rgb(110 135 220 / 0.11);
+  --color-glow-2: rgb(160 120 225 / 0.05);
+
+  --color-fg: #ededf1;
+  --color-muted: #b1b1ba;
+  --color-dim: #95959f;
+
+  --color-accent: #7db3ff;
+  --color-accent-bg: #3a86f5;
+  --color-accent-fg: #ffffff;
+  --color-accent-soft: rgb(125 179 255 / 0.16);
+  --color-cta: #f3f3f6;
+  --color-cta-fg: #0a0a0c;
+
+  --color-needs: #ffa62e;
+  --color-error: #ff6a5f;
+  --color-done: #48d46e;
+  --color-needs-soft: rgb(255 166 46 / 0.14);
+  --color-error-soft: rgb(255 106 95 / 0.14);
+  --color-done-soft: rgb(72 212 110 / 0.13);
+
+  --color-warn: #e2b356;
+  --color-status-idle: #9a9aa4;
+  --color-status-closing: #6c6c76;
+  --color-status-closed: #4a4a52;
+
+  --shadow-edge: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  --shadow-glass-hi: inset 0 1px 0 rgb(255 255 255 / 0.07);
+  --shadow-row-hi: inset 0 1px 0 rgb(255 255 255 / 0.05);
+  --shadow-float: 0 24px 60px -12px rgb(0 0 0 / 0.55), 0 2px 8px rgb(0 0 0 / 0.3);
+  --shadow-pop: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 24px 60px -12px rgb(0 0 0 / 0.55), 0 2px 8px rgb(0 0 0 / 0.3);
+  --shadow-card: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 30px 70px -30px rgb(0 0 0 / 0.6);
+  --shadow-cta: 0 0 0 1px rgb(255 255 255 / 0.04), 0 6px 18px -6px rgb(0 0 0 / 0.45);
+
+  --sky-lines: rgb(200 212 255 / 0.12);
+  --sky-field: 0.5;
+  --sky-figures: 0.65;
+  --sky-nebula-a: rgb(100 120 210 / 0.08);
+  --sky-nebula-b: rgb(150 110 210 / 0.05);
+
+  --scrollbar: #4a4a52;
   --selection: #3a4a63;
   --sheen: rgb(255 255 255 / 0.035);
   --edge: rgb(255 255 255 / 0.06);
@@ -101,19 +227,92 @@
   --agent-tint-active: 14%;
 }
 
-:root {
-  color-scheme: dark;
-  --scrollbar: #2a3040;
-  --selection: #2e3a55;
-  /* Brillo de superficie (degradado de arriba), filo interior de 1 px y sombra de capas flotantes. */
-  --sheen: rgb(255 255 255 / 0.03);
-  --edge: rgb(255 255 255 / 0.05);
-  --shade: rgb(0 0 0 / 0.6);
-  /* Tinte del color del agente en el fondo de su tarjeta o cabecera (`.agent-tint`): en reposo, con el ratón encima y
-     activa. Menos en el tema claro. */
-  --agent-tint: 9%;
-  --agent-tint-hover: 11%;
-  --agent-tint-active: 13%;
+/* Claro: casi blanco, superficies blancas con sombras suaves; la acción principal negra. Texto y estados con contraste
+   suficiente sobre blanco. */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --color-page: #f1f1f4;
+  --color-well: #ececf0;
+  --color-bg: #fbfbfc;
+  --color-panel: #f1f1f4;
+  --color-raised: #e8e8ed;
+  --color-hover: #e0e0e6;
+  --color-line: #d5d5dc;
+  --color-card: #ffffff;
+  --color-card-hover: #fafafc;
+
+  --color-fill: rgb(0 0 0 / 0.045);
+  --color-fill-hover: rgb(0 0 0 / 0.08);
+  --color-fill-soft: rgb(0 0 0 / 0.05);
+  --color-selected: rgb(0 0 0 / 0.05);
+  --color-chip: rgb(0 0 0 / 0.05);
+  --color-chip-hover: rgb(0 0 0 / 0.09);
+  --color-track: rgb(0 0 0 / 0.045);
+  --color-track-on: #ffffff;
+  --color-tile: rgb(0 0 0 / 0.04);
+  --color-hairline: rgb(0 0 0 / 0.06);
+  --color-hairline-strong: rgb(0 0 0 / 0.12);
+  --color-code-bg: rgb(0 0 0 / 0.035);
+  --color-thread: rgb(20 24 40 / 0.18);
+
+  --color-glass: rgb(255 255 255 / 0.7);
+  --color-glass-solid: rgb(250 250 252 / 0.95);
+  --color-glass-border: rgb(0 0 0 / 0.07);
+  --color-card-glass: rgb(255 255 255 / 0.76);
+  --color-card-sheen: rgb(255 255 255 / 0);
+  --color-row-glass: rgb(255 255 255 / 0.62);
+  --color-glow: rgb(120 150 255 / 0.13);
+  --color-glow-2: rgb(190 140 255 / 0.07);
+
+  --color-fg: #0d0d10;
+  --color-muted: #595961;
+  --color-dim: #6d6d75;
+
+  --color-accent: #0062d1;
+  --color-accent-bg: #0a6de4;
+  --color-accent-fg: #ffffff;
+  --color-accent-soft: rgb(10 109 228 / 0.1);
+  --color-cta: #0d0d10;
+  --color-cta-fg: #ffffff;
+
+  --color-needs: #bf5200;
+  --color-error: #cc1f2f;
+  --color-done: #1d7a36;
+  --color-needs-soft: rgb(191 82 0 / 0.09);
+  --color-error-soft: rgb(204 31 47 / 0.08);
+  --color-done-soft: rgb(29 122 54 / 0.08);
+
+  --color-warn: #9a5b00;
+  --color-claude: #a86f32;
+  --color-status-idle: #6d6d75;
+  --color-status-closing: #8b8b94;
+  --color-status-closed: #bcbcc4;
+
+  --shadow-edge: 0 0 0 0.5px rgb(0 0 0 / 0.06);
+  --shadow-glass-hi: inset 0 1px 0 rgb(255 255 255 / 0.9);
+  --shadow-row-hi: inset 0 1px 0 rgb(255 255 255 / 0.9);
+  --shadow-float: 0 22px 60px -14px rgb(25 30 60 / 0.22), 0 2px 6px rgb(25 30 60 / 0.06);
+  --shadow-pop: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 22px 60px -14px rgb(25 30 60 / 0.22), 0 2px 6px rgb(25 30 60 / 0.06);
+  --shadow-card: 0 1px 2px rgb(25 30 60 / 0.04), 0 28px 70px -30px rgb(25 30 60 / 0.22);
+  --shadow-cta: 0 6px 18px -6px rgb(13 13 16 / 0.45);
+
+  --sky-star: #59607a;
+  --sky-star-cool: #4f62a3;
+  --sky-star-warm: #8a6a48;
+  --sky-lines: rgb(60 75 130 / 0.14);
+  --sky-field: 0.4;
+  --sky-figures: 0.6;
+  --sky-nebula-a: rgb(110 135 230 / 0.06);
+  --sky-nebula-b: rgb(170 130 230 / 0.04);
+
+  --scrollbar: #c4c4cc;
+  --selection: #c9d6f5;
+  --sheen: rgb(255 255 255 / 0.75);
+  --edge: rgb(255 255 255 / 0.9);
+  --shade: rgb(31 36 48 / 0.12);
+  --agent-tint: 6%;
+  --agent-tint-hover: 8%;
+  --agent-tint-active: 10%;
 }
 
 /* Barra de título. En Windows la ventana no tiene la nativa (`main/titleBar.ts`): la cabecera (`TopBar`, `.titlebar`)

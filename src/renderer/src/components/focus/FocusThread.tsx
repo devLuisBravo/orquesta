@@ -225,8 +225,8 @@ function EmptyState({ model }: { model: FocusModel }): React.JSX.Element {
   return (
     <div className="fx-empty">
       <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden>
-        <circle cx="20" cy="20" r="17" fill="none" stroke="var(--fx-done)" strokeWidth="2" />
-        <path d="m12.5 20.5 5 5 10-11" fill="none" stroke="var(--fx-done)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="20" cy="20" r="17" fill="none" stroke="var(--color-done)" strokeWidth="2" />
+        <path d="m12.5 20.5 5 5 10-11" fill="none" stroke="var(--color-done)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
       <h2>Todo al día</h2>
       <p className="fx-sub">

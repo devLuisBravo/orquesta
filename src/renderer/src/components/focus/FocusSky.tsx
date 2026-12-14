@@ -4,9 +4,9 @@ import { makeSky, type StarTone } from '@renderer/lib/sky'
 const SKY = makeSky()
 
 const TONE_FILL: Record<StarTone, string> = {
-  cool: 'var(--fx-star-cool)',
-  neutral: 'var(--fx-star)',
-  warm: 'var(--fx-star-warm)'
+  cool: 'var(--sky-star-cool)',
+  neutral: 'var(--sky-star)',
+  warm: 'var(--sky-star-warm)'
 }
 
 /**
@@ -20,17 +20,17 @@ export const FocusSky = memo(function FocusSky(): React.JSX.Element {
     <svg className="fx-sky" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid slice" aria-hidden>
       <defs>
         <radialGradient id="fx-neb-a" cx="0.22" cy="0.18" r="0.55">
-          <stop offset="0" stopColor="var(--fx-nebula-a)" />
-          <stop offset="1" stopColor="var(--fx-nebula-a)" stopOpacity="0" />
+          <stop offset="0" stopColor="var(--sky-nebula-a)" />
+          <stop offset="1" stopColor="var(--sky-nebula-a)" stopOpacity="0" />
         </radialGradient>
         <radialGradient id="fx-neb-b" cx="0.82" cy="0.78" r="0.5">
-          <stop offset="0" stopColor="var(--fx-nebula-b)" />
-          <stop offset="1" stopColor="var(--fx-nebula-b)" stopOpacity="0" />
+          <stop offset="0" stopColor="var(--sky-nebula-b)" />
+          <stop offset="1" stopColor="var(--sky-nebula-b)" stopOpacity="0" />
         </radialGradient>
         <radialGradient id="fx-halo">
-          <stop offset="0" stopColor="var(--fx-star)" stopOpacity="0.5" />
-          <stop offset="0.35" stopColor="var(--fx-star)" stopOpacity="0.12" />
-          <stop offset="1" stopColor="var(--fx-star)" stopOpacity="0" />
+          <stop offset="0" stopColor="var(--sky-star)" stopOpacity="0.5" />
+          <stop offset="0.35" stopColor="var(--sky-star)" stopOpacity="0.12" />
+          <stop offset="1" stopColor="var(--sky-star)" stopOpacity="0" />
         </radialGradient>
       </defs>
       <rect width={width} height={height} fill="url(#fx-neb-a)" />

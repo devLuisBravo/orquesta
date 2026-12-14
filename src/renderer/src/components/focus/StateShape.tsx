@@ -11,18 +11,18 @@ export function StateShape({ shape, size = 16, label }: { shape: FocusShape; siz
     case 'needs':
       return (
         <svg {...common}>
-          <circle cx="8" cy="8" r="5" fill="var(--fx-needs)" />
+          <circle cx="8" cy="8" r="5" fill="var(--color-needs)" />
         </svg>
       )
     case 'error':
       return (
         <svg {...common}>
-          <path d="M8 2.2 13.8 8 8 13.8 2.2 8Z" fill="var(--fx-error)" />
+          <path d="M8 2.2 13.8 8 8 13.8 2.2 8Z" fill="var(--color-error)" />
         </svg>
       )
     case 'done':
       return (
-        <svg {...common} fill="none" stroke="var(--fx-done)" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+        <svg {...common} fill="none" stroke="var(--color-done)" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
           <circle cx="8" cy="8" r="5.6" />
           <path d="M5.4 8.2 7.2 10l3.4-3.8" />
         </svg>
@@ -37,13 +37,13 @@ export function StateShape({ shape, size = 16, label }: { shape: FocusShape; siz
     case 'seen':
       return (
         <svg {...common}>
-          <circle cx="8" cy="8" r="3" fill="var(--fx-dim)" />
+          <circle cx="8" cy="8" r="3" fill="var(--color-dim)" />
         </svg>
       )
     case 'asleep':
       return (
         <svg {...common}>
-          <circle cx="8" cy="8" r="4.8" fill="none" stroke="var(--fx-dim)" strokeWidth={1.5} />
+          <circle cx="8" cy="8" r="4.8" fill="none" stroke="var(--color-dim)" strokeWidth={1.5} />
         </svg>
       )
   }

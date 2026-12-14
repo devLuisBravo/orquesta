@@ -31,10 +31,10 @@ const REDRAW_GAP_MS = 60
 const WEBGL_RELEASE_MS = 5000
 
 export const TERMINAL_THEME: ITheme = {
-  background: '#0b0d12',
+  background: '#0c0c0f',
   foreground: '#d7dce5',
   cursor: '#c0caf5',
-  cursorAccent: '#0b0d12',
+  cursorAccent: '#0c0c0f',
   selectionBackground: '#2e3a55',
   black: '#1a1e27',
   red: '#f7768e',
@@ -79,12 +79,12 @@ export const TERMINAL_THEME_LIGHT: ITheme = {
   brightWhite: '#9ca3af'
 }
 
-/** Para el tema intermedio: fondo igual que `--color-bg` intermedio y ANSI tipo GitHub «dark dimmed». */
+/** Para el tema intermedio: fondo igual que `--color-bg` intermedio (grafito) y ANSI tipo GitHub «dark dimmed». */
 export const TERMINAL_THEME_DIM: ITheme = {
-  background: '#22272e',
-  foreground: '#cdd5df',
+  background: '#1e1e22',
+  foreground: '#e0e0e6',
   cursor: '#6cb6ff',
-  cursorAccent: '#22272e',
+  cursorAccent: '#1e1e22',
   selectionBackground: '#3a4a63',
   black: '#545d68',
   red: '#f47067',
