@@ -1,28 +1,43 @@
-import type { AccountProvider, AgentColor } from '@shared/types'
-import { agentColorVar } from '@renderer/lib/agentColors'
-import { ProviderLogo } from '../ui/ProviderLogo'
+import { useMemo } from 'react'
+import type { AgentRecord } from '@shared/types'
+import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
+import { agentGlyph } from '@renderer/lib/agentGlyph'
 
 /**
- * Icono de un agente en todas las vistas de Foco: el logo oficial de su IA, sin modificar, sobre el fondo neutro y con
- * un aro de 2 px del color del agente (variante B de `foco-c21.html`). 40 px en la ficha y 22 px en las filas. Es el
- * único sitio que decide cómo se ve: cambiar de variante (aro, relleno o monograma) es tocar solo este componente.
+ * Identidad de un agente en todas las vistas de Foco: su glifo (constelación de 4–5 puntos en una rejilla 3×3, en el
+ * orden que sale de su id: no cambia al renombrarlo), pintado en el color del agente. Sin fondo de color: en la ficha (`lg`, 44 px) va sobre
+ * una baldosa neutra; en las filas (`sm`, 22 px), suelto. Es el único sitio que decide cómo se ve.
  */
 export function AgentAvatar({
-  provider,
-  color,
+  record,
   size
 }: {
-  provider: AccountProvider
-  color: AgentColor
+  record: Pick<AgentRecord, 'id' | 'color'>
   size: 'lg' | 'sm'
 }): React.JSX.Element {
+  const glyph = useMemo(() => agentGlyph(record.id), [record.id])
   return (
     <span
       aria-hidden
       className={`fx-av ${size === 'lg' ? 'fx-lg' : 'fx-sm'}`}
-      style={{ '--fx-agent': agentColorVar(color) } as React.CSSProperties}
+      style={{ color: agentColorVar(agentColor(record)) }}
     >
-      <ProviderLogo provider={provider} size={size === 'lg' ? 22 : 12} />
+      <svg viewBox="0 0 24 24">
+        <path
+          d={glyph.path}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.4}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          opacity={0.55}
+        />
+        <g fill="currentColor">
+          {glyph.dots.map((d, i) => (
+            <circle key={i} cx={d.x} cy={d.y} r={i === 0 ? 2.5 : 1.7} />
+          ))}
+        </g>
+      </svg>
     </span>
   )
 }

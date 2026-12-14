@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFocusStore } from '@renderer/state/focusStore'
-import { agentColor } from '@renderer/lib/agentColors'
-import { agentProviderOf } from '@renderer/lib/providers'
+import type { FocusSubject } from '@renderer/lib/focus'
 import { SHAPE_WORD } from '@renderer/lib/focus'
 import { isSelectable, pickerRows, stepPicker, type SelectableRow } from '@renderer/lib/focusPicker'
 import { AgentAvatar } from './AgentAvatar'
@@ -80,10 +79,7 @@ export function RecipientPicker({ model }: { model: FocusModel }): React.JSX.Ele
     document.getElementById('fx-ta')?.focus()
   }
 
-  const subjectOf = (key: string): { provider: ReturnType<typeof agentProviderOf>; color: ReturnType<typeof agentColor> } | null => {
-    const s = model.subjects.get(key)
-    return s ? { provider: agentProviderOf(s.record), color: agentColor(s.record) } : null
-  }
+  const subjectOf = (key: string): FocusSubject['record'] | null => model.subjects.get(key)?.record ?? null
 
   let i = -1
   return (
@@ -195,7 +191,7 @@ export function RecipientPicker({ model }: { model: FocusModel }): React.JSX.Ele
               onMouseMove={() => setIndex(at)}
             >
               <StateShape shape={row.agent.shape} />
-              {look ? <AgentAvatar provider={look.provider ?? 'claude'} color={look.color} size="sm" /> : <span />}
+              {look ? <AgentAvatar record={look} size="sm" /> : <span />}
               <span className="fx-pn">
                 <b>{row.agent.title}</b>
                 {here ? ' · ahora en la ficha' : ''}

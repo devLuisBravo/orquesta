@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useStore } from '@renderer/state/store'
 import { useFocusStore } from '@renderer/state/focusStore'
-import { agentColor } from '@renderer/lib/agentColors'
 import { agentFeatures, agentProviderOf } from '@renderer/lib/providers'
 import { answersResponse, denyResponse, planChangesResponse } from '@renderer/lib/agentRequest'
 import { agentKey, type ProjectRef } from '@renderer/lib/machines'
@@ -127,7 +126,7 @@ function CardComposer({ model }: { model: FocusModel }): React.JSX.Element {
           aria-label={`Para: ${current.record.title}. Cambiar destinatario`}
           onClick={() => setPickerOpen(!pickerOpen)}
         >
-          <AgentAvatar provider={agentProviderOf(current.record) ?? 'claude'} color={agentColor(current.record)} size="sm" />
+          <AgentAvatar record={current.record} size="sm" />
           <span className="fx-pname">{current.record.title}</span>
           <span className="fx-chev">
             <Chevron dir="down" />

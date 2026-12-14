@@ -88,7 +88,7 @@ function AgentSheet({ subject, model }: { subject: FocusSubject; model: FocusMod
 
   return (
     <aside className="fx-sheet" aria-label={`Opciones de ${record.title}`}>
-      <SheetHead title={record.title} sub={address.text} avatar={<AgentAvatar provider={provider} color={color} size="sm" />} />
+      <SheetHead title={record.title} sub={address.text} avatar={<AgentAvatar record={record} size="sm" />} />
       <div className="fx-sh-body">
         <section className="fx-sh-sec">
           <Row k="Nombre">

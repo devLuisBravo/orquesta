@@ -4,7 +4,6 @@ import { useStore } from '@renderer/state/store'
 import { useFocusStore } from '@renderer/state/focusStore'
 import { getApi } from '@renderer/lib/api'
 import { useNow } from '@renderer/lib/clock'
-import { agentColor } from '@renderer/lib/agentColors'
 import { agentProviderOf, providerName } from '@renderer/lib/providers'
 import { isTextField } from '@renderer/lib/shortcuts'
 import {
@@ -67,7 +66,7 @@ export function FocusCard({ subject, model }: { subject: FocusSubject; model: Fo
   return (
     <article aria-label={`Ficha de ${record.title}`} data-agent={subject.key}>
       <header className="fx-card-head">
-        <AgentAvatar provider={provider} color={agentColor(record)} size="lg" />
+        <AgentAvatar record={record} size="lg" />
         <div style={{ minWidth: 0 }}>
           <div className="fx-head-row">
             <h1 className="fx-name">{record.title}</h1>
