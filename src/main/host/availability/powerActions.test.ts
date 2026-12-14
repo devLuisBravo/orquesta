@@ -23,7 +23,10 @@ const hex = (n: number): string => `0x${n.toString(16).padStart(8, '0')}`
  * `powercfg` falso: un plan en memoria con sus valores con corriente y con batería. Nunca toca el plan de energía de
  * verdad. `stuck`: ajustes que no cambian al escribirlos (para probar la comprobación).
  */
-function fakePowercfg(ac: Record<PowerSettingId, number>, options: { stuck?: PowerSettingId[] } = {}) {
+function fakePowercfg(
+  ac: Record<PowerSettingId, number>,
+  options: { stuck?: PowerSettingId[]; unreadable?: PowerSettingId[] } = {}
+) {
   const values = { ...ac }
   const dc: Record<PowerSettingId, number> = { display: 300, lockDisplay: 30, sleep: 7200, unattendedSleep: 120, lid: 1 }
   const calls: string[][] = []
@@ -35,6 +38,7 @@ function fakePowercfg(ac: Record<PowerSettingId, number>, options: { stuck?: Pow
     const def = POWER_SETTINGS.find((d) => d.subgroup === subgroup && d.setting === setting)
     if (!def || (scheme !== SCHEME && scheme !== 'SCHEME_CURRENT')) throw new Error('Parámetros no válidos.')
     if (command === '/qh') {
+      if (options.unreadable?.includes(def.id)) throw new Error('Parámetros no válidos.')
       return [
         `GUID de plan de energía: ${SCHEME}  (Equilibrado)`,
         `      Mínima configuración posible: 0x00000000`,
@@ -136,11 +140,23 @@ describe('perfil oficina', () => {
     expect(hostJson()['powerBackup']).toBeUndefined()
   })
 
-  it('un ajuste que no cambia: falla diciendo cuál (la copia queda para restaurar)', async () => {
+  it('un ajuste que no cambia: falla diciendo cuál, anota solo lo que cambió y la copia queda para restaurar', async () => {
     const fake = fakePowercfg(LAPTOP, { stuck: ['lid'] })
-    const actions = new PowerActions({ userDataDir: dir, run: fake.run })
+    const audit: AuditEvent[] = []
+    const actions = new PowerActions({ userDataDir: dir, run: fake.run, audit: (e) => audit.push(e) })
     await expect(actions.applyOffice(OFFICE_PLAN)).rejects.toThrow(/lid/)
     expect(await readPowerBackup(dir)).toMatchObject({ scheme: SCHEME, ac: LAPTOP })
+    expect(audit).toEqual([
+      {
+        event: 'power-profile',
+        action: 'apply',
+        changes: { display: '1800→0', lockDisplay: '60→0', sleep: '1800→0', unattendedSleep: '120→0' }
+      }
+    ])
+    // Restaurar devuelve lo que sí cambió.
+    await actions.restore(OFFICE_PLAN.filter((c) => c.id !== 'lid').map((c) => ({ id: c.id, from: c.to, to: c.from })))
+    expect(fake.values).toEqual(LAPTOP)
+    expect(hostJson()['powerBackup']).toBeUndefined()
   })
 
   it('aplicar otra vez conserva los valores de antes del primero', async () => {
@@ -164,6 +180,42 @@ describe('perfil oficina', () => {
     expect(hostJson()).toEqual({ machineId: 'm-1', extra: { keep: true } })
     expect(audit.map((e) => e.event === 'power-profile' && e.action)).toEqual(['apply', 'restore'])
     await expect(actions.restore(back)).rejects.toThrow(POWER_NOTHING_TO_RESTORE_MESSAGE)
+  })
+
+  it('aplicar y restaurar deja los valores exactos de antes, con corriente y con batería', async () => {
+    const fake = fakePowercfg(LAPTOP)
+    const dcBefore = { ...fake.dc }
+    const actions = new PowerActions({ userDataDir: dir, run: fake.run })
+    const before = await readPowerSettings(fake.run, SCHEME)
+    await actions.applyOffice(OFFICE_PLAN)
+    await actions.restore(OFFICE_PLAN.map((c) => ({ id: c.id, from: c.to, to: c.from })))
+    expect(await readPowerSettings(fake.run, SCHEME)).toEqual(before)
+    expect(fake.dc).toEqual(dcBefore)
+    // Nunca otra orden que leer, escribir con corriente o activar el plan.
+    expect(new Set(fake.calls.map((c) => c[0]))).toEqual(new Set(['/getactivescheme', '/qh', '/setacvalueindex', '/setactive']))
+  })
+
+  it('restaurar exige el antes que se enseñó: si cambió entretanto, no toca nada', async () => {
+    const fake = fakePowercfg(LAPTOP)
+    const actions = new PowerActions({ userDataDir: dir, run: fake.run })
+    await actions.applyOffice(OFFICE_PLAN)
+    const shown = OFFICE_PLAN.map((c) => ({ id: c.id, from: c.to, to: c.from }))
+    // Alguien pone la pantalla a 5 min a mano después de ver el diálogo.
+    fake.values.display = 300
+    const before = fake.calls.length
+    await expect(actions.restore(shown)).rejects.toThrow(POWER_PLAN_STALE_MESSAGE)
+    expect(fake.calls.slice(before).some((c) => c[0] === '/setacvalueindex')).toBe(false)
+    expect(fake.values.display).toBe(300)
+  })
+
+  it('restaurar con un ajuste que hoy no se lee: lo deja en la copia para la próxima vez', async () => {
+    const fake = fakePowercfg(LAPTOP)
+    const actions = new PowerActions({ userDataDir: dir, run: fake.run, now: () => 7 })
+    await actions.applyOffice(OFFICE_PLAN)
+    const reading = fakePowercfg({ ...fake.values }, { unreadable: ['lid'] })
+    const restoring = new PowerActions({ userDataDir: dir, run: reading.run })
+    await restoring.restore(OFFICE_PLAN.filter((c) => c.id !== 'lid').map((c) => ({ id: c.id, from: c.to, to: c.from })))
+    expect(await readPowerBackup(dir)).toEqual({ at: 7, scheme: SCHEME, ac: { lid: 1 } })
   })
 
   it('restaurar con un plan que no es el de la copia: no toca nada', async () => {
