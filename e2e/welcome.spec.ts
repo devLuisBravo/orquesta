@@ -1,8 +1,9 @@
 // La bienvenida y Ajustes → General por la interfaz, con la `gh` falsa del perfil (instalada y sin sesión), el
 // `claude` falso (con sesión) y el Tailscale falso:
-// - Bienvenida a pantalla completa (sin columnas) → «Conectar GitHub» → el código de la `gh` falsa → «Abrir GitHub»
-//   (la página, apuntada en vez de abierta) → «Conectado como @fake-user» → «Elegir carpeta» (el diálogo nativo,
-//   sustituido) no la cierra → «Empezar».
+// - Bienvenida a pantalla completa (sin columnas), en tres pasos: 1 · Tus IAs (Claude con sesión) → «Continuar» →
+//   2 · la carpeta («Elegir carpeta», con el diálogo nativo sustituido) → «Continuar» → 3 · Listo, con GitHub ofrecido
+//   ahí: «Conectar GitHub» → el código de la `gh` falsa → «Abrir GitHub» (apuntada en vez de abierta) → «Conectado como
+//   @fake-user» → «Empezar» → Foco con «Tu primer agente».
 // - General: el resumen (GitHub, cuentas de IA y máquinas) y las versiones de las herramientas falsas.
 import { expect, test } from '@playwright/test'
 import type { ElectronApplication } from '@playwright/test'
@@ -28,7 +29,7 @@ function withoutSpaces(env: Env): void {
   writeFileSync(file, JSON.stringify({ ...data, spaces: [], activeSpaceId: null }))
 }
 
-test('bienvenida: Conectar GitHub con el código de la gh falsa, elegir la carpeta y Empezar', async () => {
+test('bienvenida: tres pasos, elegir la carpeta, Conectar GitHub con el código de la gh falsa y Empezar', async () => {
   test.setTimeout(120_000)
   const env = createEnv()
   withoutSpaces(env)
@@ -45,22 +46,36 @@ test('bienvenida: Conectar GitHub con el código de la gh falsa, elegir la carpe
   await expect(page.getByRole('heading', { name: 'Bienvenido a Orquesta', exact: true })).toBeVisible()
   await expect(page.getByRole('navigation', { name: 'Máquinas y spaces' })).toHaveCount(0)
   const steps = page.getByRole('list', { name: 'Pasos' })
-  const ais = steps.getByRole('listitem', { name: 'Tus IAs' })
-  const github = steps.getByRole('listitem', { name: 'GitHub' })
-  const tailscale = steps.getByRole('listitem', { name: 'Tailscale' })
-  const space = steps.getByRole('listitem', { name: 'Tu primer space' })
-  // Ninguna IA es obligatoria: basta una con la sesión iniciada (aquí, la del `claude` falso). Grok sale también.
+  await expect(steps.getByRole('listitem')).toHaveCount(3)
+  const stepButton = (name: string) => steps.getByRole('listitem', { name }).getByRole('button')
+  await expect(stepButton('Tus IAs')).toHaveAttribute('aria-current', 'step')
+  // Tailscale no es un paso: se pide al conectar otra máquina.
+  await expect(steps.getByRole('listitem', { name: 'Tailscale' })).toHaveCount(0)
+
+  // 1 · Ninguna IA es obligatoria: basta una con la sesión iniciada (aquí, la del `claude` falso). Grok sale también.
+  const ais = page.getByRole('region', { name: 'Tus IAs' })
   const aiRows = ais.getByRole('list', { name: 'Tus IAs' })
   await expect(aiRows.getByRole('listitem', { name: 'Claude Code' })).toContainText('Sesión iniciada')
   await expect(aiRows.getByRole('listitem', { name: 'Grok' })).toBeVisible()
   await expect(page.getByText('Obligatorio', { exact: true })).toHaveCount(0)
-  await expect(ais.getByText('Hecho', { exact: true }).first()).toBeVisible()
-  await expect(tailscale.getByText('Hecho', { exact: true })).toBeVisible()
-  const start = page.getByRole('button', { name: 'Empezar', exact: true })
-  await expect(start).toBeDisabled()
-  await expect(page.getByText('Falta tu primer space', { exact: true })).toBeVisible()
+  // La carpeta aún no se puede saltar.
+  await expect(stepButton('Listo')).toBeDisabled()
+  await ais.getByRole('button', { name: 'Continuar', exact: true }).click()
 
-  // GitHub: sin sesión → «Conectar GitHub» → terminal y código → «Abrir GitHub» → conectado.
+  // 2 · La carpeta: el paso queda hecho y la bienvenida sigue.
+  const space = page.getByRole('region', { name: 'Tu primera carpeta de proyectos' })
+  await expect(space.getByRole('button', { name: 'Continuar', exact: true })).toBeDisabled()
+  await expect(space.getByText('Falta tu primer space', { exact: true })).toBeVisible()
+  await space.getByRole('button', { name: 'Elegir carpeta', exact: true }).click()
+  await expect(space.getByText('Hecho', { exact: true })).toBeVisible()
+  await expect(space.getByText('space-e2e', { exact: true })).toBeVisible()
+  await space.getByRole('button', { name: 'Continuar', exact: true }).click()
+
+  // 3 · Listo, con GitHub opcional: sin sesión → «Conectar GitHub» → terminal y código → «Abrir GitHub» → conectado.
+  const ready = page.getByRole('region', { name: 'Listo' })
+  const start = ready.getByRole('button', { name: 'Empezar', exact: true })
+  await expect(start).toBeEnabled()
+  const github = ready.getByRole('region', { name: 'GitHub' })
   await expect(github.getByText('Recomendado', { exact: true })).toBeVisible()
   await github.getByRole('button', { name: 'Conectar GitHub', exact: true }).click()
   await expect(github.getByLabel('Código de GitHub')).toHaveText('FAKE-1234', { timeout: 30_000 })
@@ -71,11 +86,6 @@ test('bienvenida: Conectar GitHub con el código de la gh falsa, elegir la carpe
   await expect(github.getByLabel('Código de GitHub')).toHaveCount(0)
   expect(await openedUrls(app)).toEqual(['https://github.com/login/device'])
 
-  // La carpeta: el paso queda hecho y la bienvenida sigue hasta «Empezar».
-  await space.getByRole('button', { name: 'Elegir carpeta', exact: true }).click()
-  await expect(space.getByText('Hecho', { exact: true })).toBeVisible()
-  await expect(space.getByText('space-e2e', { exact: true })).toBeVisible()
-  await expect(start).toBeEnabled()
   await start.click()
   await expect(page.getByRole('heading', { name: 'Bienvenido a Orquesta', exact: true })).toHaveCount(0)
   // Día 1: Foco, con la caja lista para lanzar el primer agente en el repo recién elegido.
@@ -92,7 +102,7 @@ test('ajustes de la app: General, la primera, con el resumen y las versiones', a
   const page = launched.page
 
   await page.getByRole('banner').getByRole('button', { name: 'Ajustes de la app' }).click()
-  const settings = page.getByRole('dialog', { name: 'Ajustes de la app' })
+  const settings = page.getByRole('region', { name: 'Ajustes de la app' })
   // «General», la primera del menú y la que sale al abrir; sin «Perfil» ni alias.
   const nav = settings.getByRole('navigation', { name: 'Secciones de los ajustes de la app' })
   await expect(nav.getByRole('button').first()).toHaveText('General')

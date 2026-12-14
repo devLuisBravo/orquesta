@@ -5,14 +5,8 @@ import { TAILSCALE_REQUIRED } from '@renderer/lib/thisMachine'
 import { useWelcomeStore } from '@renderer/state/welcomeStore'
 import { ConnectMachineWizard } from '../machines/ConnectMachineWizard'
 import { PairCodeDialog } from '../thisMachine/PairCodeDialog'
-import { Tooltip } from '../ui/Tooltip'
 
-const link =
-  'text-muted hover:text-fg hover:underline disabled:cursor-not-allowed disabled:text-dim disabled:no-underline'
-
-const CONNECT_TIP = 'Maneja los agentes de otro PC. Necesita Tailscale.'
-const SHOW_CODE_TIP =
-  'Para que otro PC maneje este. Activa «Permitir conexiones».'
+const link = 'ui-link disabled:cursor-default disabled:text-dim disabled:no-underline'
 
 /**
  * Debajo de los pasos, discreto: «Conectar una máquina que ya tengo» (el asistente; si falta Tailscale, lo dice ahí
@@ -43,9 +37,9 @@ export function OtherMachineLinks({ tailscaleReady }: { tailscaleReady: boolean 
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px]">
-        <Tooltip content={CONNECT_TIP}>
+    <div className="flex min-w-0 flex-col gap-1.5 px-1 text-[12px] leading-4">
+      <span className="text-dim">¿Tienes otro PC con Orquesta?</span>
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <button
             type="button"
             className={link}
@@ -57,25 +51,21 @@ export function OtherMachineLinks({ tailscaleReady }: { tailscaleReady: boolean 
           >
             Conectar una máquina que ya tengo
           </button>
-        </Tooltip>
         <span aria-hidden="true" className="text-dim">
           ·
         </span>
-        <Tooltip content={tailscaleReady ? SHOW_CODE_TIP : TAILSCALE_REQUIRED}>
-          <span className="flex">
-            <button type="button" className={link} disabled={!tailscaleReady || busy} onClick={() => void showCode()}>
-              Mostrar código
-            </button>
-          </span>
-        </Tooltip>
+        <button type="button" className={link} disabled={!tailscaleReady || busy} onClick={() => void showCode()}>
+          Mostrar código para que otro PC maneje este
+        </button>
       </div>
+      {!tailscaleReady && <span className="text-dim">{TAILSCALE_REQUIRED}</span>}
       {error && (
-        <span role="alert" className="text-[11px] text-danger select-text">
+        <span role="alert" className="text-error select-text">
           {error}
         </span>
       )}
       {connected && (
-        <span role="status" className="text-[11px] text-status-done">
+        <span role="status" className="text-done">
           {connected}
         </span>
       )}
