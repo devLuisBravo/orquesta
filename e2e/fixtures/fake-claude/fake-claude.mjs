@@ -81,7 +81,138 @@ if (args.includes('-p') && args.includes('/usage')) {
   process.exit(0)
 }
 
-logArgs()
+// Sesión oculta del dictado local (`src/main/voice/dictation.ts`): la lanza el anfitrión con su token en el entorno.
+if (process.env.ORQUESTA_DICTATION_TOKEN) {
+  await runDictation()
+} else {
+  logArgs()
+}
+
+/**
+ * Dictado en modo `tap` como el de Claude Code, sin micro: con el cuadro vacío, Espacio «graba»; otro Espacio para y
+ * escribe `FAKE_CLAUDE_DICTATION_TEXT` (por defecto, `texto dictado de prueba`). Con tres palabras o más lo envía; con
+ * menos lo deja en el cuadro (Enter lo envía). Esc cancela y Ctrl+U vacía el cuadro. Enviar es el hook
+ * `UserPromptSubmit` del `--settings` (url y cabeceras con sus variables): si responde `block`, o falla (`onFailure`),
+ * el texto vuelve al cuadro; si no, «llamaría al modelo» (`{ dictationLeaked }` en el registro). Con
+ * `FAKE_CLAUDE_TRUST_DIALOG`, antes pide confiar en la carpeta («No, exit» marcado) hasta que se acepta una vez.
+ * Registro (`FAKE_CLAUDE_LOG`): `{ dictation: 'session' | 'start' | 'stop' | 'cancel' | 'blocked', … }`.
+ */
+async function runDictation() {
+  const { readFileSync } = await import('node:fs')
+  const settingsAt = args.indexOf('--settings')
+  const settings = JSON.parse(readFileSync(args[settingsAt + 1], 'utf8'))
+  const hookDef = settings.hooks?.UserPromptSubmit?.[0]?.hooks?.[0] ?? null
+  const dlog = (entry) => {
+    if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify(entry)}\n`)
+  }
+  const out = (text) => process.stdout.write(text)
+  if (process.stdin.isTTY) process.stdin.setRawMode(true)
+  process.stdin.setEncoding('utf8')
+
+  const trustMarker = join(process.cwd(), '.fake-trusted')
+  let trusting = Boolean(process.env.FAKE_CLAUDE_TRUST_DIALOG) && !existsSync(trustMarker)
+  let trustYes = false
+  const drawTrust = () =>
+    out(`\r\nIs this a project you created or one you trust?\r\n${trustYes ? '  No, exit\r\n❯ Yes, I trust this folder' : '❯ No, exit\r\n  Yes, I trust this folder'}\r\n`)
+  const banner = () => {
+    dlog({ dictation: 'session', args, language: settings.language ?? null, voice: settings.voice ?? null })
+    out('\r\n ▐▛███▜▌   Claude Code v9.9.9\r\n❯ ')
+  }
+  if (trusting) drawTrust()
+  else banner()
+
+  let box = ''
+  let recording = false
+  let ctrlC = 0
+  const text = process.env.FAKE_CLAUDE_DICTATION_TEXT ?? 'texto dictado de prueba'
+
+  async function submit(prompt) {
+    let blocked
+    try {
+      const headers = { 'Content-Type': 'application/json' }
+      for (const [k, v] of Object.entries(hookDef?.headers ?? {})) {
+        headers[k] = String(v).replace(/\$\{?([A-Z_][A-Z0-9_]*)\}?/g, (_, name) =>
+          (hookDef.allowedEnvVars ?? []).includes(name) ? (process.env[name] ?? '') : ''
+        )
+      }
+      const res = await fetch(hookDef.url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ session_id: 'fake-dictation', hook_event_name: 'UserPromptSubmit', cwd: process.cwd(), prompt })
+      })
+      const body = await res.text()
+      if (res.status < 200 || res.status > 299) blocked = hookDef.onFailure === 'block'
+      else blocked = body !== '' && JSON.parse(body)?.decision === 'block'
+    } catch {
+      blocked = hookDef?.onFailure === 'block'
+    }
+    if (blocked) {
+      dlog({ dictation: 'blocked', text: prompt })
+      out('\r\nUserPromptSubmit operation blocked by hook\r\n❯ ')
+      // Como el de verdad: el texto vuelve al cuadro.
+      box = prompt
+      out(box)
+    } else {
+      dlog({ dictationLeaked: prompt })
+      out('\r\nMODEL CALLED\r\n❯ ')
+      box = ''
+    }
+  }
+
+  process.stdin.on('data', (chunk) => {
+    if (trusting) {
+      if (chunk === '\x1b[B' || chunk === '\x1b[A') {
+        trustYes = !trustYes
+        drawTrust()
+      } else if (chunk === '\r') {
+        if (!trustYes) {
+          out("\r\nClaude Code didn't start because this folder isn't trusted.\r\n")
+          process.exit(1)
+        }
+        writeFileSync(trustMarker, 'yes')
+        trusting = false
+        banner()
+      }
+      return
+    }
+    for (const ch of chunk === '\x1b[B' || chunk === '\x1b[A' ? [chunk] : [...chunk]) {
+      if (ch === '\x03') {
+        if (++ctrlC >= 2) process.exit(0)
+        continue
+      }
+      ctrlC = 0
+      if (ch === ' ' && recording) {
+        recording = false
+        dlog({ dictation: 'stop', text })
+        if (text.trim().split(/\s+/).length >= 3) void submit(text)
+        else {
+          box = text
+          out(`\r\n❯ ${box}`)
+        }
+      } else if (ch === ' ' && box === '') {
+        recording = true
+        dlog({ dictation: 'start' })
+        out('\r\n● REC · tap to send')
+      } else if (ch === '\x1b') {
+        if (recording) {
+          recording = false
+          dlog({ dictation: 'cancel' })
+          out('\r\n❯ ')
+        }
+      } else if (ch === '\x15') {
+        box = ''
+        out('\r\n❯ ')
+      } else if (ch === '\r') {
+        if (box !== '') void submit(box)
+      } else if (ch >= ' ') {
+        box += ch
+        out(ch)
+      }
+    }
+  })
+  setInterval(() => {}, 1 << 30)
+  await new Promise(() => {})
+}
 
 // `--resume <id>` con un id que no existe (contiene «deadbeef»): falla como el Claude real.
 const resumeAt = args.indexOf('--resume')
