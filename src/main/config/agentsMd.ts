@@ -44,14 +44,14 @@ export function migrateToAgentsMd(claudeMd: string | null, agentsMd: string | nu
   if (claudeMd === null) return { kind: 'error', message: NO_CLAUDE_MD_MESSAGE }
   if (isAgentsMdBridge(claudeMd)) return { kind: 'nothing' }
   const claudeEol = eolOf(claudeMd)
-  const claudeBom = claudeMd.startsWith('﻿') ? '﻿' : ''
+  const claudeBom = claudeMd.startsWith('\uFEFF') ? '\uFEFF' : ''
   const moved = trimBlankLines(
     claudeMd
-      .replace(/^﻿/, '')
+      .replace(/^\uFEFF/, '')
       .split(/\r?\n/)
       .filter((line) => !isAgentsMdImportLine(line))
   )
-  const hasAgents = agentsMd !== null && agentsMd.replace(/^﻿/, '').trim() !== ''
+  const hasAgents = agentsMd !== null && agentsMd.replace(/^\uFEFF/, '').trim() !== ''
   if (moved.length === 0 && agentsMd === null) return { kind: 'error', message: EMPTY_CLAUDE_MD_MESSAGE }
 
   let nextAgents: string

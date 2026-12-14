@@ -38,7 +38,7 @@ describe('migrateToAgentsMd (texto)', () => {
   })
 
   it('conserva el BOM y el CRLF de CLAUDE.md', () => {
-    expect(migrateToAgentsMd('﻿# A\r\n', null)).toEqual({ kind: 'done', agentsMd: '﻿# A\r\n', claudeMd: '﻿@AGENTS.md\r\n' })
+    expect(migrateToAgentsMd('\uFEFF# A\r\n', null)).toEqual({ kind: 'done', agentsMd: '\uFEFF# A\r\n', claudeMd: '\uFEFF@AGENTS.md\r\n' })
   })
 })
 
