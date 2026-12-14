@@ -185,6 +185,15 @@ describe('tareas de la bienvenida', () => {
       file: '/bin/bash',
       args: ['-lc', 'curl -fsSL https://claude.ai/install.sh | bash']
     })
+    // Grok, con su instalador oficial: PowerShell directamente en Windows (sin cmd en medio) y bash en los demás.
+    expect(setupCommand('install-grok', 'win32', null)).toEqual({
+      file: 'powershell.exe',
+      args: '-NoProfile -ExecutionPolicy Bypass -Command "irm https://x.ai/cli/install.ps1 | iex"'
+    })
+    expect(setupCommand('install-grok', 'linux', '/usr/bin/claude')).toEqual({
+      file: '/bin/bash',
+      args: ['-lc', 'curl -fsSL https://x.ai/cli/install.sh | bash']
+    })
     expect(setupCommand('login', 'linux', '/home/l/.local/bin/claude')).toEqual({
       file: '/home/l/.local/bin/claude',
       args: ['auth', 'login', '--claudeai']
@@ -228,6 +237,27 @@ describe('tareas de la bienvenida', () => {
     pty.emit('First copy your one-time code: ABCD-1234')
     expect(chunks).toEqual(['First copy your one-time code: ABCD-1234'])
     expect(setup.get('gh-login')).toEqual(info)
+  })
+
+  it('instalar Grok: su propia tarea (aparte de la de Claude), en la carpeta del usuario', async () => {
+    const { procs, ptys } = runner()
+    let n = 0
+    const setup = new SetupManager({
+      procs,
+      platform: 'win32',
+      homeDir: 'C:\\Users\\l',
+      getEnv: async () => ({ Path: 'C:\\x' }),
+      getClaudePath: async () => null,
+      emitUpdate: () => undefined,
+      newId: () => `id-${++n}`
+    })
+    const claude = await setup.run('install-claude', 80, 24)
+    const grok = await setup.run('install-grok', 80, 24)
+    expect(grok).toEqual({ id: 'id-2', task: 'install-grok', status: 'running', exitCode: null })
+    expect(claude.id).not.toBe(grok.id)
+    expect(ptys[1]?.options).toMatchObject({ file: 'powershell.exe', cwd: 'C:\\Users\\l' })
+    expect(String(ptys[1]?.options.args)).toContain('https://x.ai/cli/install.ps1')
+    expect(setup.isRunning('install-grok')).toBe(true)
   })
 
   it('una tarea de GitHub sin su comando no se lanza', async () => {

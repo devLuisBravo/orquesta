@@ -1,4 +1,4 @@
-// Tareas de la bienvenida (instalar Claude Code, iniciar sesión) en una terminal visible.
+// Tareas de la bienvenida (instalar Claude Code o Grok, iniciar sesión) en una terminal visible.
 // Los comandos están fijos aquí: del renderer solo llega el nombre de la tarea (y, al iniciar sesión, la cuenta,
 // cuyo entorno con su `CLAUDE_CONFIG_DIR` lo pone main). Las de GitHub (`install-gh`, `gh-login`) traen su comando
 // y su entorno de `host/githubService.ts` (`SetupRunOptions.command`, `env` y `extraEnv`).
@@ -12,6 +12,17 @@ import type { ProcRunner, ProcSpawn } from './procRunner'
 
 export const INSTALL_PS1 = 'irm https://claude.ai/install.ps1 | iex'
 export const INSTALL_SH = 'curl -fsSL https://claude.ai/install.sh | bash'
+/** Instaladores oficiales de Grok (`user-guide/01-getting-started.md`): el de PowerShell deja `~/.grok/bin` en el PATH. */
+export const GROK_INSTALL_PS1 = 'irm https://x.ai/cli/install.ps1 | iex'
+export const GROK_INSTALL_SH = 'curl -fsSL https://x.ai/cli/install.sh | bash'
+
+/** Un instalador oficial: en Windows con PowerShell directamente (sin cmd en medio); en los demás, con bash. */
+function installerCommand(platform: NodeJS.Platform, ps1: string, sh: string): Pick<ProcSpawn, 'file' | 'args'> {
+  if (platform === 'win32') {
+    return { file: 'powershell.exe', args: `-NoProfile -ExecutionPolicy Bypass -Command "${ps1}"` }
+  }
+  return { file: '/bin/bash', args: ['-lc', sh] }
+}
 
 export const NO_CLAUDE_FOR_LOGIN =
   'No se encontró el ejecutable de claude. Instálalo primero y vuelve a comprobarlo.'
@@ -26,12 +37,8 @@ export function setupCommand(
   claudePath: string | null,
   comspec?: string
 ): Pick<ProcSpawn, 'file' | 'args'> {
-  if (task === 'install-claude') {
-    if (platform === 'win32') {
-      return { file: 'powershell.exe', args: `-NoProfile -ExecutionPolicy Bypass -Command "${INSTALL_PS1}"` }
-    }
-    return { file: '/bin/bash', args: ['-lc', INSTALL_SH] }
-  }
+  if (task === 'install-claude') return installerCommand(platform, INSTALL_PS1, INSTALL_SH)
+  if (task === 'install-grok') return installerCommand(platform, GROK_INSTALL_PS1, GROK_INSTALL_SH)
   if (task !== 'login') throw new Error(NO_COMMAND_FOR_TASK)
   if (!claudePath) throw new Error(NO_CLAUDE_FOR_LOGIN)
   return buildSpawnCommand(claudePath, LOGIN_ARGS, platform, comspec)
@@ -72,7 +79,7 @@ export interface SetupManagerDeps {
 const taskKey = (task: SetupTask, accountId?: string): string => (accountId ? `${task}:${accountId}` : task)
 
 export class SetupManager {
-  /** Por tarea y cuenta (`login:<id>`); `install-claude` va sola. */
+  /** Por tarea y cuenta (`login:<id>`); las de instalar (`install-claude`, `install-grok`) van solas. */
   private readonly tasks = new Map<string, SetupTaskInfo>()
   private readonly starting = new Map<string, Promise<SetupTaskInfo>>()
   private readonly newId: () => string

@@ -288,10 +288,22 @@ export interface ClaudeAuthStatus {
 
 /**
  * Tareas de la bienvenida que se ejecutan en una terminal visible. El comando lo fija main. Las de GitHub
- * (`install-gh`, `gh-login`) están en `./github` (`GITHUB_SETUP_TASKS`).
+ * (`install-gh`, `gh-login`) están en `./github` (`GITHUB_SETUP_TASKS`). `install-grok` solo se le pide a un anfitrión
+ * que anuncie `CAP_INSTALL_GROK` (uno anterior la rechaza).
  */
-export const SETUP_TASKS = ['install-claude', 'login', ...GITHUB_SETUP_TASKS] as const
+export const SETUP_TASKS = ['install-claude', 'login', ...GITHUB_SETUP_TASKS, 'install-grok'] as const
 export type SetupTask = (typeof SETUP_TASKS)[number]
+
+/** La tarea que instala la CLI de cada proveedor con su instalador oficial. */
+export const PROVIDER_INSTALL_TASKS: Readonly<Record<ProviderId, SetupTask>> = {
+  claude: 'install-claude',
+  grok: 'install-grok'
+}
+
+/** ¿Es una tarea de instalar la CLI de un proveedor? (al terminar, se vuelve a buscar). */
+export function isProviderInstallTask(task: SetupTask): boolean {
+  return (Object.values(PROVIDER_INSTALL_TASKS) as SetupTask[]).includes(task)
+}
 
 export interface SetupTaskInfo {
   /** UUID del proceso: sirve para su terminal (`procs`). */

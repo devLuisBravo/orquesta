@@ -33,6 +33,7 @@ import type {
   Platform,
   RemoteMachineInfo
 } from '@shared/types'
+import { CAP_INSTALL_GROK } from '@shared/protocol'
 import { parseWelcomeProviders } from '../host/protocolSchemas'
 import { formatMachineAddress } from './machineAddress'
 import { createLocalHost } from './localHost'
@@ -347,6 +348,14 @@ export class MachineRouter {
       if (!hostAcceptsProvider(announced, provider)) {
         const what = launch ? 'lanzar agentes' : 'crear cuentas'
         return { ok: false, error: `Esa máquina no puede ${what} de ${PROVIDER_INFO[provider].name}: actualiza Orquesta en ella.` }
+      }
+    }
+    if (channel === HOST_INVOKE.setupRun && args[0] === 'install-grok') {
+      // Un anfitrión anterior no conoce la tarea (la rechazaría sin explicar por qué): solo a uno que la anuncie.
+      const welcome = entry.machine.connection.welcome
+      const caps: unknown[] = Array.isArray(welcome?.caps) ? welcome.caps : []
+      if (!caps.includes(CAP_INSTALL_GROK)) {
+        return { ok: false, error: 'Esa máquina no puede instalar Grok desde aquí: actualiza Orquesta en ella.' }
       }
     }
     return entry.host.dispatch(channel, args)

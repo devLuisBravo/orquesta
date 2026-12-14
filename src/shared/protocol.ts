@@ -25,7 +25,7 @@
 // Cambios futuros: solo aditivos (los campos desconocidos se ignoran) o subiendo `PROTOCOL`, con `caps` para lo
 // opcional.
 
-import type { AnnouncedProvider } from './providers'
+import type { AnnouncedProvider, ProviderId } from './providers'
 import type { Platform, TerminalSize } from './types'
 
 /** Versión del protocolo que habla esta versión de Orquesta. */
@@ -47,6 +47,21 @@ export const CAP_CONFIG_LEVELS = 'config-levels'
  * el visor no los pide: un anfitrión anterior rechaza esas referencias y esos cambios, y no conoce esos canales.
  */
 export const CAP_PROVIDER_SETTINGS = 'provider-settings'
+
+/**
+ * Capacidad `install-grok` (`welcome.caps`): el anfitrión instala Grok con su instalador oficial (tarea `install-grok` de
+ * `setup:run`). Sin ella, el visor no la pide (un anfitrión anterior la rechaza) y da el comando para copiar.
+ */
+export const CAP_INSTALL_GROK = 'install-grok'
+
+/**
+ * ¿Puede instalar ese anfitrión la CLI de ese proveedor desde Orquesta? Claude, siempre; Grok, con `CAP_INSTALL_GROK`.
+ * `caps` undefined: aún no se sabe (o un anfitrión antiguo): solo Claude.
+ */
+export function hostCanInstall(provider: ProviderId, caps: readonly string[] | null | undefined): boolean {
+  if (provider === 'claude') return true
+  return caps?.includes(CAP_INSTALL_GROK) ?? false
+}
 
 /** Quién se conecta: la ventana de escritorio o (más adelante) la web móvil. */
 export type ClientKind = 'desktop' | 'web'

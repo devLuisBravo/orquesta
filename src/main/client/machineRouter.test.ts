@@ -191,6 +191,20 @@ describe('MachineRouter', () => {
     expect(remote.invoked.filter((c) => c.channel === HOST_INVOKE.agentLaunch)).toHaveLength(2)
   })
 
+  it('instalar Grok: solo en un anfitrión que anuncie la tarea (`install-grok` en caps)', async () => {
+    const { router } = setup()
+    const remote = new FakeConnection(REMOTE) // anfitrión antiguo: sin `caps` con `install-grok`
+    router.add(fromRemoteMachine(fakeRemote(remote)))
+    expect(await router.invoke(REMOTE, HOST_INVOKE.setupRun, ['install-grok', 80, 24])).toEqual({
+      ok: false,
+      error: 'Esa máquina no puede instalar Grok desde aquí: actualiza Orquesta en ella.'
+    })
+    expect((await router.invoke(REMOTE, HOST_INVOKE.setupRun, ['install-claude', 80, 24])).ok).toBe(true)
+    if (remote.welcome) remote.welcome = { ...remote.welcome, caps: ['install-grok'] }
+    expect((await router.invoke(REMOTE, HOST_INVOKE.setupRun, ['install-grok', 80, 24])).ok).toBe(true)
+    expect(remote.invoked.filter((c) => c.channel === HOST_INVOKE.setupRun)).toHaveLength(2)
+  })
+
   it('requestedProvider: sin provider, Claude; uno que esta versión no conoce, null', () => {
     expect(requestedProvider({})).toBe('claude')
     expect(requestedProvider(undefined)).toBe('claude')

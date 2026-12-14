@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { CAP_INSTALL_GROK, hostCanInstall } from './protocol'
 import {
   AGENT_EFFORT_LEVELS,
   AGENT_PERMISSION_MODES,
@@ -20,7 +21,15 @@ import {
   unknownProviderMessage
 } from './providers'
 import { AgentRecordSchema, LaunchRequestSchema, ProviderLoginUrlSchema } from './schemas'
-import { ACCOUNT_PROVIDERS, EFFORT_LEVELS, MODEL_ALIASES, PERMISSION_MODES } from './types'
+import {
+  ACCOUNT_PROVIDERS,
+  EFFORT_LEVELS,
+  isProviderInstallTask,
+  MODEL_ALIASES,
+  PERMISSION_MODES,
+  PROVIDER_INSTALL_TASKS,
+  SETUP_TASKS
+} from './types'
 import type { AgentRecord } from './types'
 
 const RECORD: AgentRecord = {
@@ -239,5 +248,23 @@ describe('esquemas con provider', () => {
     expect(LaunchRequestSchema.safeParse({ ...base, provider: 'grok', effort: 'minimal' }).success).toBe(true)
     expect(LaunchRequestSchema.safeParse({ ...base, provider: 'grok', permissionMode: 'bypassPermissions' }).success).toBe(true)
     expect(LaunchRequestSchema.safeParse({ ...base, provider: 'grok', permissionMode: 'acceptEdits' }).success).toBe(false)
+  })
+})
+
+describe('instalar la CLI de cada proveedor', () => {
+  it('una tarea por proveedor, de las de `setup:run`; las demás no son de instalar', () => {
+    expect(PROVIDER_INSTALL_TASKS).toEqual({ claude: 'install-claude', grok: 'install-grok' })
+    for (const task of Object.values(PROVIDER_INSTALL_TASKS)) {
+      expect(SETUP_TASKS).toContain(task)
+      expect(isProviderInstallTask(task)).toBe(true)
+    }
+    expect(isProviderInstallTask('login')).toBe(false)
+    expect(isProviderInstallTask('install-gh')).toBe(false)
+  })
+
+  it('hostCanInstall: Claude siempre; Grok solo con CAP_INSTALL_GROK', () => {
+    expect(hostCanInstall('claude', undefined)).toBe(true)
+    expect(hostCanInstall('grok', undefined)).toBe(false)
+    expect(hostCanInstall('grok', [CAP_INSTALL_GROK])).toBe(true)
   })
 })

@@ -916,6 +916,33 @@ describe('createHost: agentes de Grok', () => {
     await vi.waitFor(() => expect(th.host.agentInfo(agent.record.id)?.runtime.activity).toBe('working'))
   })
 
+  it('instalar Grok: el instalador oficial en una terminal y, al volver a buscar, aparece en providers', async () => {
+    let installed: string | null = null
+    const th = setup({
+      system: {
+        grok: {
+          findGrok: async () => installed,
+          grokVersion: async () => 'grok 1.0.112 (test)',
+          models: async () => ({ loggedIn: false, method: null, defaultModel: null, models: [] }),
+          logout: async () => undefined,
+          sessionUsage: async () => null
+        }
+      }
+    })
+    await th.host.start()
+    const before = value(await th.host.dispatch(HOST_INVOKE.hostInfo, [], 'full'))
+    expect(before.providers?.find((p) => p.id === 'grok')?.path).toBeNull()
+    const task = value(await th.host.dispatch(HOST_INVOKE.setupRun, ['install-grok', 80, 24], 'full'))
+    expect(task).toMatchObject({ task: 'install-grok', status: 'running' })
+    const pty = th.ptys.at(-1) as FakePty
+    expect(JSON.stringify(pty.options.args)).toContain('https://x.ai/cli/install.')
+    // El instalador (falso) deja grok en ~/.grok/bin y termina.
+    installed = join(th.userData, 'fake-home', '.grok', 'bin', 'grok.exe')
+    pty.exit(0)
+    const after = value(await th.host.dispatch(HOST_INVOKE.claudeRecheck, [], 'full'))
+    expect(after.providers?.find((p) => p.id === 'grok')).toMatchObject({ path: installed, version: 'grok 1.0.112 (test)' })
+  })
+
   it('worktree: `-w` con un nombre que Grok no tenga ya y la ruta prevista en el GROK_HOME de su cuenta', async () => {
     const th = grokSetup()
     const { project, grokId } = await grokRepo(th)
