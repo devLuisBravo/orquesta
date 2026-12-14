@@ -6,11 +6,9 @@ import { providerInstallCommand, providerInstallTask } from '@renderer/lib/provi
 import { providerNotices, type ProviderNotice } from '@renderer/lib/providerNotices'
 import { loginTaskKey } from '@renderer/lib/setup'
 import { AccountWizard, type WizardTarget } from './appSettings/AccountWizard'
+import { Banner } from './ui/Banner'
+import { Button, buttonClass } from './ui/Button'
 import { CopyCommandButton } from './ui/CopyCommandButton'
-import { HelpTip } from './ui/Tooltip'
-
-const bannerButton = 'rounded border border-warn/40 px-2 py-0.5 hover:bg-warn/15 disabled:opacity-50'
-const bannerClass = 'flex shrink-0 flex-wrap items-center gap-3 border-b border-warn/30 bg-warn/10 px-4 py-2 text-warn'
 
 /** Botón que lanza una tarea de bienvenida en el centro; si ya está en marcha, muestra su terminal. */
 function SetupButton({
@@ -26,15 +24,15 @@ function SetupButton({
   const machineId = useStore((s) => s.localMachineId)
   if (info?.status === 'running') {
     return (
-      <button type="button" className={bannerButton} onClick={() => showProc({ kind: 'setup', machineId, id: info.id })}>
+      <Button size="sm" onClick={() => showProc({ kind: 'setup', machineId, id: info.id })}>
         Ver terminal
-      </button>
+      </Button>
     )
   }
   return (
-    <button type="button" className={bannerButton} onClick={onRun}>
+    <Button size="sm" variant="primary" onClick={onRun}>
       {label}
-    </button>
+    </Button>
   )
 }
 
@@ -42,9 +40,8 @@ function SetupButton({
 function CheckButton({ label, busyLabel, onCheck }: { label: string; busyLabel: string; onCheck(): Promise<void> }): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   return (
-    <button
-      type="button"
-      className={bannerButton}
+    <Button
+      size="sm"
       disabled={busy}
       onClick={() => {
         setBusy(true)
@@ -52,7 +49,7 @@ function CheckButton({ label, busyLabel, onCheck }: { label: string; busyLabel: 
       }}
     >
       {busy ? busyLabel : label}
-    </button>
+    </Button>
   )
 }
 
@@ -76,17 +73,24 @@ function ProviderBanner({
 
   if (notice.kind === 'missing') {
     return (
-      <div className={bannerClass}>
-        <span className="flex-1">
-          No se encontró {info.name} (<code>{info.cli}</code>): sin él no se lanzan sus agentes.
-        </span>
-        {installTask ? (
-          <SetupButton info={install} label="Instalar" onRun={() => void runSetup(installTask, true)} />
-        ) : (
-          <CopyCommandButton command={providerInstallCommand(notice.provider, platform)} className={bannerButton} />
-        )}
-        <CheckButton label="Buscar de nuevo" busyLabel="Buscando…" onCheck={recheckClaude} />
-      </div>
+      <Banner
+        tone="needs"
+        actions={
+          <>
+            <CheckButton label="Buscar de nuevo" busyLabel="Buscando…" onCheck={recheckClaude} />
+            {installTask ? (
+              <SetupButton info={install} label="Instalar" onRun={() => void runSetup(installTask, true)} />
+            ) : (
+              <CopyCommandButton
+                command={providerInstallCommand(notice.provider, platform)}
+                className={buttonClass('primary', { size: 'sm' })}
+              />
+            )}
+          </>
+        }
+      >
+        No se encontró {info.name} (<code className="font-mono">{info.cli}</code>): sin él no se lanzan sus agentes.
+      </Banner>
     )
   }
 
@@ -94,32 +98,30 @@ function ProviderBanner({
   // Con código de dispositivo (Grok), el asistente enseña el código y abre la página; si no, la terminal en el centro.
   const signIn =
     info.capabilities.login === 'device-code' ? (
-      <button type="button" className={bannerButton} onClick={() => onWizard({ kind: 'login', accountId: account.id })}>
+      <Button size="sm" variant="primary" onClick={() => onWizard({ kind: 'login', accountId: account.id })}>
         {login?.status === 'running' ? 'Ver' : 'Iniciar sesión'}
-      </button>
+      </Button>
     ) : (
       <SetupButton info={login} label="Iniciar sesión" onRun={() => void loginAccount(account.id, true)} />
     )
 
   return (
-    <div className={bannerClass}>
-      {notice.kind === 'global-signed-out' ? (
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="min-w-0 truncate">La cuenta global («{account.name}») no tiene la sesión iniciada.</span>
-          <HelpTip label="Más información: cuenta sin sesión">
-            Los agentes nuevos usarán otra cuenta con sesión, si la hay.
-          </HelpTip>
-        </span>
-      ) : notice.several ? (
-        <span className="min-w-0 flex-1 truncate">
-          Ninguna cuenta de {info.name} tiene la sesión iniciada («{account.name}», entre otras).
-        </span>
-      ) : (
-        <span className="flex-1">No hay sesión de {info.name} iniciada. Sus agentes no podrán trabajar.</span>
-      )}
-      {signIn}
-      <CheckButton label="Comprobar de nuevo" busyLabel="Comprobando…" onCheck={refreshAccounts} />
-    </div>
+    <Banner
+      tone="needs"
+      note={notice.kind === 'global-signed-out' ? 'Los agentes nuevos usarán otra cuenta con sesión, si la hay.' : undefined}
+      actions={
+        <>
+          <CheckButton label="Comprobar de nuevo" busyLabel="Comprobando…" onCheck={refreshAccounts} />
+          {signIn}
+        </>
+      }
+    >
+      {notice.kind === 'global-signed-out'
+        ? `La cuenta global («${account.name}») no tiene la sesión iniciada.`
+        : notice.several
+          ? `Ninguna cuenta de ${info.name} tiene la sesión iniciada («${account.name}», entre otras).`
+          : `No hay sesión de ${info.name} iniciada. Sus agentes no podrán trabajar.`}
+    </Banner>
   )
 }
 

@@ -3,10 +3,9 @@ import { useStore } from '@renderer/state/store'
 import { lastSessionAgents } from '@renderer/lib/history'
 import { agentKey, forAttention, recordKey } from '@renderer/lib/machines'
 import { agentBlockedReason } from '@renderer/lib/providers'
-import { CloseIcon } from './icons'
-import { Tooltip } from './ui/Tooltip'
-
-const bannerButton = 'rounded border border-accent/40 px-2 py-0.5 hover:bg-accent/15 disabled:opacity-50'
+import { StateShape } from './focus/StateShape'
+import { Banner } from './ui/Banner'
+import { Button } from './ui/Button'
 
 /**
  * Al abrir: agentes que seguían vivos cuando se cerró la app (en las máquinas conectadas). Se pueden reanudar
@@ -32,28 +31,16 @@ export function LastSessionBanner(): React.JSX.Element | null {
   const n = pending.length
 
   return (
-    <div className="flex shrink-0 items-center gap-3 border-b border-accent/30 bg-accent/10 px-4 py-2 text-accent">
-      <span className="min-w-0 flex-1 truncate">
-        Tienes {n} {n === 1 ? 'agente' : 'agentes'} de la última vez.
-      </span>
-      <button
-        type="button"
-        className={bannerButton}
-        disabled={resuming}
-        onClick={() => void resumeAgents(pending.map(recordKey))}
-      >
-        {resuming ? 'Reanudando…' : n === 1 ? 'Reanudar' : 'Reanudar todos'}
-      </button>
-      <Tooltip content="Cerrar aviso" side="left">
-        <button
-          type="button"
-          onClick={dismissLastSession}
-          className="rounded p-0.5 hover:bg-accent/20"
-          aria-label="Cerrar aviso"
-        >
-          <CloseIcon className="size-3" />
-        </button>
-      </Tooltip>
-    </div>
+    <Banner
+      icon={<StateShape shape="asleep" size={16} />}
+      actions={
+        <Button size="sm" variant="primary" disabled={resuming} onClick={() => void resumeAgents(pending.map(recordKey))}>
+          {resuming ? 'Reanudando…' : n === 1 ? 'Reanudar' : 'Reanudar todos'}
+        </Button>
+      }
+      onDismiss={dismissLastSession}
+    >
+      Tienes {n} {n === 1 ? 'agente' : 'agentes'} de la última vez.
+    </Banner>
   )
 }
