@@ -66,6 +66,8 @@ export function createAvailabilityProbe(options: AvailabilityProbeOptions): RunA
           { windowsHide: true, timeout: AVAILABILITY_PROBE_TIMEOUT_MS, maxBuffer: MAX_OUTPUT, encoding: 'utf8' },
           (error, stdout) => {
             if (error) {
+              // La próxima vez se vuelve a escribir (por si alguien borró el archivo).
+              script = null
               warnOnce(`No se pudo leer la disponibilidad de este equipo: ${error.message.split(/\r?\n/)[0]}`)
               resolve(null)
             } else {

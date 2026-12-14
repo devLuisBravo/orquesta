@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AVAILABILITY_READ_MS } from '@shared/availability'
 import type { MachineAvailability, PowerChange } from '@shared/availability'
-import { AVAILABILITY_FIRST_READ_MS, AvailabilityMonitor } from './availabilityMonitor'
+import { AVAILABILITY_FIRST_READ_MS, AVAILABILITY_RETRY_MS, AvailabilityMonitor } from './availabilityMonitor'
 import type { AvailabilitySource } from './availabilitySource'
 
 function availability(at: number, rebootPending: boolean | null = false): MachineAvailability {
@@ -101,10 +101,63 @@ describe('AvailabilityMonitor', () => {
     t.monitor.stop()
   })
 
-  it('si aplicar falla, el error llega y no se lee', async () => {
+  it('si aplicar falla, el error llega y se vuelve a leer y mandar (el visor ve lo de ahora)', async () => {
     const t = setup()
     t.source.applyOffice.mockRejectedValueOnce(new Error('No se pudo.'))
     await expect(t.monitor.applyOffice([])).rejects.toThrow('No se pudo.')
-    expect(t.source.read).not.toHaveBeenCalled()
+    expect(t.source.read).toHaveBeenCalledTimes(1)
+    expect(t.emitted).toHaveLength(1)
+    t.source.restore.mockRejectedValueOnce(new Error('Cambió.'))
+    await expect(t.monitor.restore([])).rejects.toThrow('Cambió.')
+    expect(t.source.read).toHaveBeenCalledTimes(2)
+  })
+
+  it('sin ninguna lectura buena, get() reintenta como mucho una vez por minuto', async () => {
+    const t = setup()
+    t.source.read.mockResolvedValue(null as unknown as MachineAvailability)
+    t.monitor.start()
+    for (let i = 0; i < 5; i++) t.monitor.get()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(t.source.read).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(AVAILABILITY_RETRY_MS - 1)
+    t.monitor.get()
+    await vi.advanceTimersByTimeAsync(0)
+    // La primera del temporizador (a los 20 s) sí cuenta; get() no añade más.
+    expect(t.source.read).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    t.monitor.get()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(t.source.read).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(AVAILABILITY_RETRY_MS)
+    t.monitor.get()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(t.source.read).toHaveBeenCalledTimes(3)
+    t.monitor.stop()
+  })
+
+  it('nunca dos lecturas a la vez: lo que llega durante una se suma a ella o espera a que acabe', async () => {
+    const t = setup()
+    let active = 0
+    let most = 0
+    let release: (() => void) | null = null
+    t.source.read.mockImplementation(async () => {
+      active++
+      most = Math.max(most, active)
+      await new Promise<void>((resolve) => (release = resolve))
+      active--
+      return availability(Date.now())
+    })
+    t.monitor.start()
+    t.monitor.get()
+    const plan: PowerChange[] = [{ id: 'display', from: 1800, to: 0 }]
+    const first = t.monitor.applyOffice(plan)
+    const second = t.monitor.restore(plan)
+    for (let i = 0; i < 5; i++) {
+      await vi.advanceTimersByTimeAsync(0)
+      ;(release as (() => void) | null)?.()
+    }
+    await Promise.all([first, second])
+    expect(most).toBe(1)
+    t.monitor.stop()
   })
 })
