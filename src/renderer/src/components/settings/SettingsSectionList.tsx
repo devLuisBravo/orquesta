@@ -3,12 +3,13 @@
 import { useEffect } from 'react'
 import { levelSectionStatus } from '@renderer/lib/settings/levelStatus'
 import { isRepoTarget, machineLevels, repoTarget } from '@renderer/lib/settings/levels'
-import { levelSections, SECTION_LABELS, sectionOrDefault } from '@renderer/lib/settings/sections'
+import { levelSectionGroups, sectionLabel, sectionOrDefault, sectionReaders } from '@renderer/lib/settings/sections'
 import type { ProjectRef } from '@renderer/lib/machines'
 import { levelEntry, useSettingsStore } from '@renderer/state/settingsStore'
 import { useStore } from '@renderer/state/store'
 import { ChevronIcon } from '../icons'
-import { useLevelAccountText } from './SettingsView'
+import { ProviderChips, SectionGroupTitle } from './ProviderChips'
+import { useLevelAccountText, useSectionOptions } from './SettingsView'
 import { navItemClass } from './ui'
 
 export interface SettingsSectionListProps {
@@ -20,7 +21,6 @@ const TONE_CLASS = { ok: 'text-status-done', empty: 'text-dim', error: 'text-dan
 export function SettingsSectionList({ project }: SettingsSectionListProps): React.JSX.Element {
   const { machineId, path: projectPath } = project
   const levels = useStore((s) => machineLevels(s.machines, machineId))
-  const local = useStore((s) => s.localMachineId === machineId)
   const windows = useStore((s) => s.windowsOf(machineId))
   const level = { kind: 'repo', projectPath } as const
   const open = useSettingsStore((s) => s.open)
@@ -31,7 +31,10 @@ export function SettingsSectionList({ project }: SettingsSectionListProps): Reac
   const accountText = useLevelAccountText(machineId, level)
   const overview = overviewEntry?.value ?? null
   const cascade = cascadeEntry?.value ?? null
-  const available = levelSections('repo', { levels, local })
+  const options = useSectionOptions(machineId, levels)
+  const groups = levelSectionGroups('repo', options)
+  const grouped = groups.some((g) => g.id !== null)
+  const available = groups.flatMap((g) => g.sections)
   const activeSection = isRepoTarget(openFor, project, windows) ? sectionOrDefault(section, available) : null
 
   useEffect(() => {
@@ -44,30 +47,42 @@ export function SettingsSectionList({ project }: SettingsSectionListProps): Reac
   return (
     <div className="flex flex-col px-2 py-3">
       {overviewEntry?.error && !overview && <p className="px-2 pb-2 text-[11px] text-danger">{overviewEntry.error}</p>}
-      <ul className="flex flex-col gap-1">
-        {available.map((id) => {
-          const status = levelSectionStatus(id, overview, cascade, accountText)
-          const active = id === activeSection
-          return (
-            <li key={id}>
-              <button
-                type="button"
-                aria-current={active ? 'true' : undefined}
-                onClick={() => open(repoTarget(project, levels), id)}
-                className={`group ${navItemClass(active)} items-center gap-2`}
-              >
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="truncate">{SECTION_LABELS[id]}</span>
-                  <span className={`truncate text-[11px] ${status ? TONE_CLASS[status.tone] : 'text-dim'}`}>
-                    {status ? status.text : '…'}
-                  </span>
-                </span>
-                <ChevronIcon className="h-3 w-3 shrink-0 text-dim group-hover:translate-x-0.5 group-hover:text-muted" />
-              </button>
-            </li>
-          )
-        })}
-      </ul>
+      {groups.map((group) => (
+        <div key={group.id ?? 'all'} className="flex flex-col">
+          <SectionGroupTitle id={group.id} />
+          <ul className="flex flex-col gap-1">
+            {group.sections.map((id) => {
+              const status = levelSectionStatus(id, overview, cascade, accountText)
+              const active = id === activeSection
+              // Sin estado: cargando, salvo en las que el índice no resume (los «Nuevos agentes» de Grok).
+              const statusText = status ? status.text : overview ? null : '…'
+              return (
+                <li key={id}>
+                  <button
+                    type="button"
+                    aria-current={active ? 'true' : undefined}
+                    onClick={() => open(repoTarget(project, levels), id)}
+                    className={`group ${navItemClass(active)} items-center gap-2`}
+                  >
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="flex items-center gap-2">
+                        <span className="min-w-0 flex-1 truncate">{sectionLabel(id, grouped)}</span>
+                        <ProviderChips readers={sectionReaders(id, options.providers)} decorative />
+                      </span>
+                      {statusText !== null && (
+                        <span className={`truncate text-[11px] ${status ? TONE_CLASS[status.tone] : 'text-dim'}`}>
+                          {statusText}
+                        </span>
+                      )}
+                    </span>
+                    <ChevronIcon className="h-3 w-3 shrink-0 text-dim group-hover:translate-x-0.5 group-hover:text-muted" />
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      ))}
     </div>
   )
 }

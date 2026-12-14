@@ -4,6 +4,7 @@ import { useEffect } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CascadeView, ConfigLevel } from '@shared/cascade'
 import type { ConfigOverview } from '@shared/config'
+import type { ProviderId } from '@shared/providers'
 import { levelAccount, levelAccountStatus } from '@renderer/lib/account'
 import { machineApi } from '@renderer/lib/api'
 import { levelSectionStatus } from '@renderer/lib/settings/levelStatus'
@@ -14,7 +15,16 @@ import {
   type LevelContext,
   type SettingsTarget
 } from '@renderer/lib/settings/levels'
-import { levelSections, SECTION_LABELS, sectionOrDefault, type SettingsSection } from '@renderer/lib/settings/sections'
+import {
+  claudeMdIsBridge,
+  levelSectionGroups,
+  sectionLabel,
+  sectionOrDefault,
+  sectionReaders,
+  type LevelSectionOptions,
+  type SettingsSection
+} from '@renderer/lib/settings/sections'
+import { machineProviderSettings, settingsProviders } from '@renderer/lib/settings/settingsProviders'
 import { levelEntry, useSettingsStore } from '@renderer/state/settingsStore'
 import { useStore } from '@renderer/state/store'
 import { CloseIcon } from '../icons'
@@ -23,11 +33,15 @@ import { HelpTip, Tooltip } from '../ui/Tooltip'
 import { AgentDefaultsLevelSection } from './AgentDefaultsLevelSection'
 import { AgentsSection } from './AgentsSection'
 import { ClaudeMdSection } from './ClaudeMdSection'
+import { GrokAgentsSection } from './GrokAgentsSection'
 import { HooksSection } from './HooksSection'
 import { ArrowLeftIcon } from './icons'
+import { InstructionsSection } from './InstructionsSection'
 import { LimitsSection } from './LimitsSection'
 import { McpSection } from './McpSection'
 import { OrchestratorSection } from './OrchestratorSection'
+import { ProviderChips, SectionGroupTitle } from './ProviderChips'
+import { ProviderDefaultsSection } from './ProviderDefaultsSection'
 import { SavePreviewDialog } from './SavePreviewDialog'
 import { SkillsSection } from './SkillsSection'
 import { headerGradient, iconButton, Loading, navItemClass, Segmented } from './ui'
@@ -56,11 +70,26 @@ export function useLevelAccountText(machineId: string, level: ConfigLevel): stri
   return accounts ? levelAccountStatus(levelAccount(accounts, level, ctx)) : null
 }
 
+/**
+ * Cómo se agrupan las secciones en esa máquina: ajustes por IA en su anfitrión y las IAs que tienes allí (su CLI o sus
+ * cuentas). Sin ajustes por IA, como antes.
+ */
+export function useSectionOptions(machineId: string, levels: boolean): LevelSectionOptions & { providers: ProviderId[] } {
+  const local = useStore((s) => s.localMachineId === machineId)
+  const providerSettings = useStore((s) => machineProviderSettings(s.machines, machineId))
+  const info = useStore((s) => (s.localMachineId === machineId ? s.appInfo : (s.remoteHostInfo[machineId] ?? null)))
+  const accounts = useStore((s) => (s.localMachineId === machineId ? s.accounts : (s.remoteAccounts[machineId] ?? null)))
+  const providers = settingsProviders(info, accounts)
+  return { levels, local, providerSettings, providers }
+}
+
 export function SettingsView({ target, onClose }: SettingsViewProps): React.JSX.Element {
   const { machineId, level, levels } = target
   const ctx = useLevelContext(machineId)
-  const local = useStore((s) => s.localMachineId === machineId)
-  const available = levelSections(level.kind, { levels, local })
+  const options = useSectionOptions(machineId, levels)
+  const groups = levelSectionGroups(level.kind, options)
+  const grouped = groups.some((g) => g.id !== null)
+  const available = groups.flatMap((g) => g.sections)
   const section = sectionOrDefault(
     useSettingsStore((s) => s.section),
     available
@@ -156,36 +185,51 @@ export function SettingsView({ target, onClose }: SettingsViewProps): React.JSX.
             aria-label="Secciones de ajustes"
             className="w-52 shrink-0 overflow-y-auto border-r border-line bg-panel/40 px-2 py-3"
           >
-            <ul className="flex flex-col gap-1">
-              {available.map((id) => {
-                const active = id === section
-                const status = levelSectionStatus(id, overview, cascade, accountText)
-                return (
-                  <li key={id}>
-                    <button
-                      type="button"
-                      aria-current={active ? 'page' : undefined}
-                      onClick={() => open(target, id)}
-                      className={`${navItemClass(active)} flex-col items-start gap-0.5`}
-                    >
-                      <span>{SECTION_LABELS[id]}</span>
-                      {status && (
-                        <span
-                          className={`w-full truncate text-[11px] ${status.tone === 'error' ? 'text-danger' : 'text-dim'}`}
+            {groups.map((group) => (
+              <div key={group.id ?? 'all'} className="flex flex-col">
+                <SectionGroupTitle id={group.id} />
+                <ul className="flex flex-col gap-1">
+                  {group.sections.map((id) => {
+                    const active = id === section
+                    const status = levelSectionStatus(id, overview, cascade, accountText)
+                    return (
+                      <li key={id}>
+                        <button
+                          type="button"
+                          aria-current={active ? 'page' : undefined}
+                          onClick={() => open(target, id)}
+                          className={`${navItemClass(active)} flex-col items-start gap-0.5`}
                         >
-                          {status.text}
-                        </span>
-                      )}
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
+                          <span className="flex w-full items-center gap-2">
+                            <span className="min-w-0 flex-1 truncate">{sectionLabel(id, grouped)}</span>
+                            <ProviderChips readers={sectionReaders(id, options.providers)} decorative />
+                          </span>
+                          {status && (
+                            <span
+                              className={`w-full truncate text-[11px] ${status.tone === 'error' ? 'text-danger' : 'text-dim'}`}
+                            >
+                              {status.text}
+                            </span>
+                          )}
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            ))}
           </nav>
         )}
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           {section === 'newAgents' ? (
             <AgentDefaultsLevelSection key={`${machineId}:${levelKeyText}`} machineId={machineId} level={level} />
+          ) : section === 'grokNewAgents' ? (
+            <ProviderDefaultsSection
+              key={`${machineId}:${levelKeyText}:grok`}
+              machineId={machineId}
+              level={level}
+              provider="grok"
+            />
           ) : section === 'account' ? (
             <LevelAccountSection machineId={machineId} level={level} />
           ) : overview ? (
@@ -195,6 +239,8 @@ export function SettingsView({ target, onClose }: SettingsViewProps): React.JSX.
               level={level}
               overview={overview}
               cascade={cascade}
+              grouped={grouped}
+              providers={options.providers}
             />
           ) : (
             <Loading error={overviewEntry?.error} />
@@ -210,23 +256,43 @@ function SectionBody({
   section,
   level,
   overview,
-  cascade
+  cascade,
+  grouped,
+  providers
 }: {
-  section: Exclude<SettingsSection, 'newAgents' | 'account'>
+  section: Exclude<SettingsSection, 'newAgents' | 'grokNewAgents' | 'account'>
   level: ConfigLevel
   overview: ConfigOverview
   /** Lo heredado (null sin ajustes por nivel o mientras carga). */
   cascade: CascadeView | null
+  /** Con ajustes por IA (grupos «Común» y por IA). */
+  grouped: boolean
+  /** Las IAs que tienes en esa máquina. */
+  providers: readonly ProviderId[]
 }): React.JSX.Element {
   switch (section) {
+    case 'instructions':
+      return <InstructionsSection level={level} overview={overview} cascade={cascade} providers={providers} />
     case 'claudeMd':
-      return <ClaudeMdSection level={level} overview={overview} cascade={cascade} />
+      return (
+        <ClaudeMdSection level={level} overview={overview} cascade={cascade} bridge={grouped && claudeMdIsBridge(overview)} />
+      )
+    case 'grokAgents':
+      return <GrokAgentsSection level={level} overview={overview} />
     case 'limits':
       return <LimitsSection level={level} />
     case 'orchestrator':
       return <OrchestratorSection level={level} overview={overview} cascade={cascade} />
     case 'agents':
-      return <AgentsSection level={level} overview={overview} cascade={cascade} />
+      return (
+        <AgentsSection
+          level={level}
+          overview={overview}
+          cascade={cascade}
+          title={grouped ? 'Subagentes' : 'Agentes'}
+          copyToGrok={grouped && level.kind === 'repo' && providers.includes('grok')}
+        />
+      )
     case 'hooks':
       return <HooksSection level={level} overview={overview} cascade={cascade} />
     case 'skills':
