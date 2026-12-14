@@ -1,18 +1,19 @@
-// Logo de la herramienta de una cuenta o un agente. El de Claude es un recurso sin modificar, en `assets/`; el de Grok,
-// un monograma provisional propio (su logo es marca registrada: lo decide el usuario).
+// Logo de la herramienta de una cuenta o un agente: recursos oficiales sin modificar, en `assets/` (cada marca pide
+// usar su logo tal cual). Un proveedor sin logo en archivo lleva un monograma neutro.
 import type { AccountProvider } from '@shared/types'
 // Chispa de Claude («Claude Spark - Clay» del kit de prensa de Anthropic), tal cual.
 import claudeSparkUrl from '@renderer/assets/claude-spark.svg'
+// Icono de Grok tal como lo sirve grok.com (`/images/favicon.svg`), sin modificar.
+import grokIconUrl from '@renderer/assets/grok-icon.svg'
 
 /** Recurso de cada proveedor con logo en archivo; los demás van con un monograma en SVG. */
 const PROVIDER_LOGOS: Readonly<Partial<Record<AccountProvider, string>>> = {
-  claude: claudeSparkUrl
+  claude: claudeSparkUrl,
+  grok: grokIconUrl
 }
 
 /** Letra del monograma provisional de los proveedores sin logo en archivo. */
-const PROVIDER_MONOGRAMS: Readonly<Partial<Record<AccountProvider, string>>> = {
-  grok: 'G'
-}
+const PROVIDER_MONOGRAMS: Readonly<Partial<Record<AccountProvider, string>>> = {}
 
 /**
  * Logo del proveedor de una cuenta, cuadrado. Decorativo por defecto (el nombre de la cuenta ya va al lado); con
