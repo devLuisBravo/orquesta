@@ -3,6 +3,7 @@
 // `ConfigService.overviewAt`/`readAt`, con sus protecciones), resuelve con `resolve.ts` y deja los archivos con
 // `launchFiles.ts`. Nunca escribe en los repos, en los spaces ni en `~/.claude`.
 
+import { LINKS_SEE_ALL_ONLY_MACHINE_MESSAGE, linksSeeAllowedAt } from '@shared/agentLinks'
 import { promises as fs } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import {
@@ -216,6 +217,8 @@ export class CascadeService {
   async setAgentDefaults(level: ConfigLevel, change: AgentDefaultsChange): Promise<AgentDefaultsView> {
     const canonical = await this.deps.levels.canonical(level)
     const { store } = this.deps
+    const see = change.set.linksSee
+    if (see !== undefined && !linksSeeAllowedAt(canonical.kind, see)) throw new Error(LINKS_SEE_ALL_ONLY_MACHINE_MESSAGE)
     if (canonical.kind === 'machine') {
       const current = store.getHostSettings().agentDefaults
       const next = resolveAgentDefaults({ machine: applyAgentDefaultsChange(current, change) }).value

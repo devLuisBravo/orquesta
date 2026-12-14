@@ -10,6 +10,14 @@ import {
   type PermissionMode
 } from '@shared/types'
 import { ORCHESTRATOR_TEMPLATE } from '@shared/config'
+import {
+  LINKS_MAX_AGENTS_RANGE,
+  LINKS_MAX_DEPTH_RANGE,
+  type LinksSee,
+  type LinksSend,
+  type LinksSpawn,
+  type LinksSpawnWhere
+} from '@shared/agentLinks'
 import { MODEL_ID_RE } from './settings/agentForm'
 
 export const MAX_CONCURRENT_RANGE = { min: 1, max: 10 } as const
@@ -29,6 +37,14 @@ export interface AgentDefaultsForm {
   subagentModel: string
   /** «Resumen al terminar». */
   summary: boolean
+  /** «Agentes que se coordinan». */
+  linksEnabled: boolean
+  linksSee: LinksSee
+  linksSend: LinksSend
+  linksSpawn: LinksSpawn
+  linksSpawnWhere: LinksSpawnWhere
+  linksMaxAgents: string
+  linksMaxDepth: string
 }
 
 export function formFromDefaults(d: AgentDefaults): AgentDefaultsForm {
@@ -42,7 +58,14 @@ export function formFromDefaults(d: AgentDefaults): AgentDefaultsForm {
     maxConcurrentSubagents: d.maxConcurrentSubagents === null ? '' : String(d.maxConcurrentSubagents),
     maxSpawnDepth: d.maxSpawnDepth === null ? '' : String(d.maxSpawnDepth),
     subagentModel: d.subagentModel ?? '',
-    summary: d.summary
+    summary: d.summary,
+    linksEnabled: d.linksEnabled,
+    linksSee: d.linksSee,
+    linksSend: d.linksSend,
+    linksSpawn: d.linksSpawn,
+    linksSpawnWhere: d.linksSpawnWhere,
+    linksMaxAgents: String(d.linksMaxAgents),
+    linksMaxDepth: String(d.linksMaxDepth)
   }
 }
 
@@ -84,6 +107,12 @@ export function validateDefaultsForm(form: AgentDefaultsForm): string[] {
   if (form.maxSpawnDepth.trim() !== '' && intInRange(form.maxSpawnDepth, MAX_DEPTH_RANGE) === null) {
     errors.push(`Niveles de anidamiento: de ${MAX_DEPTH_RANGE.min} a ${MAX_DEPTH_RANGE.max}.`)
   }
+  if (intInRange(form.linksMaxAgents, LINKS_MAX_AGENTS_RANGE) === null) {
+    errors.push(`Agentes creados por agentes: de ${LINKS_MAX_AGENTS_RANGE.min} a ${LINKS_MAX_AGENTS_RANGE.max}.`)
+  }
+  if (intInRange(form.linksMaxDepth, LINKS_MAX_DEPTH_RANGE) === null) {
+    errors.push(`Generaciones de agentes: de ${LINKS_MAX_DEPTH_RANGE.min} a ${LINKS_MAX_DEPTH_RANGE.max}.`)
+  }
   return errors
 }
 
@@ -99,7 +128,14 @@ export function defaultsFromForm(form: AgentDefaultsForm): AgentDefaults {
     maxConcurrentSubagents: intInRange(form.maxConcurrentSubagents, MAX_CONCURRENT_RANGE),
     maxSpawnDepth: intInRange(form.maxSpawnDepth, MAX_DEPTH_RANGE),
     subagentModel: optionalModel(form.subagentModel),
-    summary: form.summary
+    summary: form.summary,
+    linksEnabled: form.linksEnabled,
+    linksSee: form.linksSee,
+    linksSend: form.linksSend,
+    linksSpawn: form.linksSpawn,
+    linksSpawnWhere: form.linksSpawnWhere,
+    linksMaxAgents: intInRange(form.linksMaxAgents, LINKS_MAX_AGENTS_RANGE) ?? LINKS_MAX_AGENTS_RANGE.min,
+    linksMaxDepth: intInRange(form.linksMaxDepth, LINKS_MAX_DEPTH_RANGE) ?? LINKS_MAX_DEPTH_RANGE.min
   }
 }
 

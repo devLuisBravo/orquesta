@@ -108,6 +108,7 @@ export type AskKind =
   | 'permission'
   | 'question'
   | 'plan'
+  | 'spawn'
   | 'expired'
   | 'terminal'
   | 'error'
@@ -141,7 +142,7 @@ export function askKind(subject: Pick<FocusSubject, 'runtime'>, seenSince: strin
 /** Etiqueta de la sección de abajo de la ficha. */
 export function askLabel(kind: AskKind): string {
   if (kind === 'error') return 'Falló'
-  if (kind === 'permission' || kind === 'question' || kind === 'plan' || kind === 'expired' || kind === 'terminal') {
+  if (isAsk(kind) || kind === 'expired' || kind === 'terminal') {
     return 'Pregunta'
   }
   return 'Ahora'
@@ -149,12 +150,12 @@ export function askLabel(kind: AskKind): string {
 
 /** El agente espera una decisión tuya (para el texto de la caja y la línea «Ya no te necesita»). */
 export function isAsk(kind: AskKind): boolean {
-  return kind === 'permission' || kind === 'question' || kind === 'plan'
+  return kind === 'permission' || kind === 'question' || kind === 'plan' || kind === 'spawn'
 }
 
 /** Qué pide, en una línea (filas de «Después» y del selector «Para»). */
 export function shortWhat(kind: AskKind, request: AgentRequest | null, summary: string | null): string {
-  if (request && (kind === 'permission' || kind === 'question' || kind === 'plan' || kind === 'expired')) {
+  if (request && (isAsk(kind) || kind === 'expired')) {
     const status = requestTileStatus(request)
     return status.detail ? `${status.label}: ${status.detail}` : status.label
   }
