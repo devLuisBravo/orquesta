@@ -448,12 +448,13 @@ textarea {
     box-shadow: 0 0 6px color-mix(in srgb, var(--color-accent) 60%, transparent);
   }
 
-  /* Tooltip propio (`components/ui/Tooltip.tsx`): capa sobre todo, sin transiciones. */
+  /* Tooltip propio (`components/ui/Tooltip.tsx`): cristal opaco (flota sobre todo), sin transiciones. */
   .tooltip {
-    border: 1px solid color-mix(in srgb, var(--color-fg) 14%, transparent);
-    background: var(--color-hover);
+    border: 1px solid var(--color-glass-border);
+    border-radius: 10px;
+    background: var(--color-glass-solid);
     color: var(--color-fg);
-    box-shadow: 0 6px 18px var(--shade);
+    box-shadow: var(--shadow-glass-hi), 0 10px 30px -8px var(--shade);
   }
 
   /* Línea fina de acento que se desvanece hacia los lados (bajo la cabecera). */

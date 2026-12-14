@@ -51,7 +51,7 @@ export function PathText({
   side?: TooltipSide
 }): React.JSX.Element {
   return (
-    <Tooltip content={<span className="font-mono text-[11px]">{path}</span>} side={side} maxWidth={480}>
+    <Tooltip content={<span className="font-mono text-[12px]">{path}</span>} side={side} maxWidth={480}>
       {/* `rtl` deja el «…» a la izquierda; el `<bdi>` mantiene la ruta de izquierda a derecha. */}
       <span dir="rtl" className={`block min-w-0 truncate text-left font-mono ${className}`}>
         <bdi dir="ltr">{children ?? path}</bdi>

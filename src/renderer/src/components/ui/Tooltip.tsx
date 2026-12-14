@@ -174,7 +174,7 @@ export function Tooltip({
             ref={tipRef}
             id={id}
             role="tooltip"
-            className="tooltip pointer-events-none fixed z-[100] rounded-md px-2.5 py-1.5 text-[12px] leading-[1.45] whitespace-pre-line [overflow-wrap:anywhere]"
+            className="tooltip pointer-events-none fixed z-[100] px-2.5 py-1.5 text-[12px] leading-[1.45] whitespace-pre-line [overflow-wrap:anywhere]"
             style={{
               top: position?.top ?? 0,
               left: position?.left ?? 0,
@@ -190,9 +190,9 @@ export function Tooltip({
   )
 }
 
-/** Icono «?» de `HelpTip`: 16 px, redondo y discreto. */
+/** Icono «?» de `HelpTip`: 18 px, redondo y discreto, con la cifra a 12 px. */
 const HELP_TIP_CLASS =
-  'inline-flex size-4 shrink-0 cursor-help items-center justify-center rounded-full border border-dim text-[10px] leading-none font-semibold text-muted hover:border-muted hover:text-fg'
+  'inline-flex size-[18px] shrink-0 cursor-help items-center justify-center rounded-full bg-fill text-[12px] leading-none font-semibold text-muted hover:bg-fill-hover hover:text-fg'
 
 /**
  * «?» pequeño con una explicación en tooltip (ratón, foco con Tab y Esc para cerrarlo). Para la ayuda que no hace
