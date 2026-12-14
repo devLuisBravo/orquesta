@@ -1,4 +1,4 @@
-// Iconos de Foco (trazo de 1,5 px a 16 px, como `icons.tsx`).
+// Iconos de Foco (trazo de 1,5 px a 16 px, como `icons.tsx`). Los de los componentes compartidos, en `ui/UiIcons.tsx`.
 
 interface IconProps {
   size?: number
@@ -15,14 +15,6 @@ const svg = (size: number): React.SVGProps<SVGSVGElement> => ({
   strokeLinejoin: 'round',
   'aria-hidden': true
 })
-
-export function CheckSmall({ size = 16 }: IconProps): React.JSX.Element {
-  return (
-    <svg {...svg(size)} strokeWidth={1.6}>
-      <path d="m3.5 8.4 3 3 6-6.6" />
-    </svg>
-  )
-}
 
 export function InfoIcon({ size = 16 }: IconProps): React.JSX.Element {
   return (
@@ -85,28 +77,11 @@ export function PlusSmall({ size = 16 }: IconProps): React.JSX.Element {
   )
 }
 
-export function CloseSmall({ size = 16 }: IconProps): React.JSX.Element {
-  return (
-    <svg {...svg(size)}>
-      <path d="m4 4 8 8M12 4l-8 8" />
-    </svg>
-  )
-}
-
 export function TermIcon({ size = 16 }: IconProps): React.JSX.Element {
   return (
     <svg {...svg(size)}>
       <rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2" />
       <path d="m4.8 6.4 2 1.6-2 1.6M8.6 10h2.6" />
-    </svg>
-  )
-}
-
-export function Chevron({ dir, size = 12 }: IconProps & { dir: 'up' | 'down' | 'right' }): React.JSX.Element {
-  const d = dir === 'up' ? 'm4 9.5 4-4 4 4' : dir === 'down' ? 'm4 6.5 4 4 4-4' : 'm6 4 4 4-4 4'
-  return (
-    <svg {...svg(size)}>
-      <path d={d} />
     </svg>
   )
 }

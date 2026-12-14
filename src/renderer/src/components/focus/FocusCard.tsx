@@ -22,14 +22,15 @@ import {
   askLabel,
   plural,
   SHAPE_WORD,
+  stateTone,
   waitText,
   type AskKind,
   type FocusSubject
 } from '@renderer/lib/focus'
 import { renderMarkdown } from '../settings/MarkdownPreview'
 import { useRequestResponder, type RequestPhase } from '../agentsView/useRequestResponder'
-import { AgentAvatar } from './AgentAvatar'
-import { FocusWhere } from './FocusWhere'
+import { AgentGlyph } from '../ui/AgentGlyph'
+import { Where } from '../ui/Where'
 import { StateShape } from './StateShape'
 import { DotsH, LaterIcon, TermIcon } from './FocusIcons'
 import { useAgentTurn } from './useAgentTurn'
@@ -37,6 +38,8 @@ import { TurnTimelineList } from './TurnTimelineList'
 import { turnTimelineOn } from './useTurnWatch'
 import { advance, noteInfo, noteOk, openTerminal, resumeSubject, sleepSubject } from './focusActions'
 import type { FocusModel } from './useFocusModel'
+import { Button, IconButton } from '../ui/Button'
+import { Chip } from '../ui/Chip'
 
 /** Lleva el foco a la caja (Rechazar con mensaje, Pedir cambios, Otra respuesta). */
 export function focusComposer(): void {
@@ -67,29 +70,25 @@ export function FocusCard({ subject, model }: { subject: FocusSubject; model: Fo
   return (
     <article aria-label={`Ficha de ${record.title}`} data-agent={subject.key}>
       <header className="fx-card-head">
-        <AgentAvatar record={record} size="lg" />
+        <AgentGlyph record={record} size="lg" />
         <div style={{ minWidth: 0 }}>
           <div className="fx-head-row">
             <h1 className="fx-name">{record.title}</h1>
-            <span className={`fx-tag fx-st-${shape}`}>
-              <StateShape shape={shape} />
+            <Chip tone={stateTone(shape) ?? 'neutral'} icon={<StateShape shape={shape} />} meta={tail && `· ${tail}`}>
               {SHAPE_WORD[shape]}
-              {tail && <span className="fx-t">· {tail}</span>}
-            </span>
+            </Chip>
             <span className="fx-head-tools">
               {model.multiProvider && <span className="fx-ia">{providerName(provider)}</span>}
-              <button
-                type="button"
-                className="fx-icon-btn"
-                title={`Opciones de ${record.title}`}
-                aria-label="Opciones del agente"
+              <IconButton
+                tip={`Opciones de ${record.title}`}
+                label="Opciones del agente"
                 onClick={() => setSheet({ kind: 'agent', key: subject.key })}
               >
                 <DotsH />
-              </button>
+              </IconButton>
             </span>
           </div>
-          <FocusWhere className="fx-addr" address={address} branch={record.branch} worktree={record.worktree !== null} />
+          <Where className="fx-addr" address={address} branch={record.branch} worktree={record.worktree !== null} />
         </div>
       </header>
 
@@ -161,9 +160,9 @@ export function FocusCard({ subject, model }: { subject: FocusSubject; model: Fo
       {showLater && (
         <footer className="fx-card-foot">
           <span className="fx-grow" />
-          <button type="button" className="fx-btn fx-quiet" onClick={() => deferCurrent(subject, model)}>
+          <Button variant="text" onClick={() => deferCurrent(subject, model)}>
             <LaterIcon /> Más tarde
-          </button>
+          </Button>
         </footer>
       )}
     </article>
@@ -189,9 +188,9 @@ export function deferCurrent(subject: FocusSubject, model: FocusModel): void {
 
 function TermButton({ subject, primary }: { subject: FocusSubject; primary?: boolean }): React.JSX.Element {
   return (
-    <button type="button" className={`fx-btn ${primary ? 'fx-primary' : 'fx-quiet'}`} onClick={() => void openTerminal(subject)}>
+    <Button variant={primary ? 'primary' : 'text'} onClick={() => void openTerminal(subject)}>
       <TermIcon /> {primary ? 'Responder en su terminal' : 'Abrir terminal'}
-    </button>
+    </Button>
   )
 }
 
@@ -244,9 +243,8 @@ function AskBlock({
             <pre className="fx-err">{failure?.detail || runtime?.lastMessage?.trim() || runtime?.errorMessage}</pre>
           )}
           <div className="fx-actions">
-            <button
-              type="button"
-              className="fx-btn fx-primary"
+            <Button
+              variant="primary"
               disabled={busy}
               onClick={() => {
                 setBusy(true)
@@ -259,7 +257,7 @@ function AskBlock({
               }}
             >
               Reintentar
-            </button>
+            </Button>
             <TermButton subject={subject} />
           </div>
         </>
@@ -269,9 +267,8 @@ function AskBlock({
         <>
           <p className="fx-q">Terminó. Revisa lo que hizo y dale otro encargo o márcalo como visto.</p>
           <div className="fx-actions">
-            <button
-              type="button"
-              className="fx-btn fx-primary"
+            <Button
+              variant="primary"
               onClick={() => {
                 markAgentSeen(subject.key)
                 noteOk('Visto:', subject, address)
@@ -279,7 +276,7 @@ function AskBlock({
               }}
             >
               Visto
-            </button>
+            </Button>
             <TermButton subject={subject} />
           </div>
         </>
@@ -291,9 +288,9 @@ function AskBlock({
           <p className="fx-note">Puedes escribirle aunque esté trabajando: lo leerá al acabar este paso.</p>
           <div className="fx-actions">
             <TermButton subject={subject} />
-            <button type="button" className="fx-btn fx-quiet" onClick={() => void sleepSubject(subject)}>
+            <Button variant="text" onClick={() => void sleepSubject(subject)}>
               Dormir
-            </button>
+            </Button>
           </div>
         </>
       )
@@ -303,9 +300,9 @@ function AskBlock({
           <p className="fx-q-s">Terminó y ya lo viste. Dale otro encargo abajo.</p>
           <div className="fx-actions">
             <TermButton subject={subject} />
-            <button type="button" className="fx-btn fx-quiet" onClick={() => void sleepSubject(subject)}>
+            <Button variant="text" onClick={() => void sleepSubject(subject)}>
               Dormir
-            </button>
+            </Button>
           </div>
         </>
       )
@@ -315,9 +312,8 @@ function AskBlock({
         <>
           <p className="fx-q-s">Dormido. Al escribirle se reanuda con su conversación.</p>
           <div className="fx-actions">
-            <button
-              type="button"
-              className="fx-btn fx-primary"
+            <Button
+              variant="primary"
               disabled={busy}
               onClick={() => {
                 setBusy(true)
@@ -328,7 +324,7 @@ function AskBlock({
               }}
             >
               {busy ? 'Reanudando…' : 'Reanudar'}
-            </button>
+            </Button>
             <TermButton subject={subject} />
           </div>
         </>
@@ -397,15 +393,15 @@ function RequestBlock({
           </pre>
         )}
         <div className="fx-actions">
-          <button type="button" className="fx-btn fx-primary" disabled={busy} onClick={() => answer({ decision: 'allow' }, 'Permitido a')}>
+          <Button variant="primary" disabled={busy} onClick={() => answer({ decision: 'allow' }, 'Permitido a')}>
             Permitir
-          </button>
-          <button type="button" className="fx-btn" disabled={busy} onClick={() => answer(denyResponse(null), 'Rechazado a')}>
+          </Button>
+          <Button disabled={busy} onClick={() => answer(denyResponse(null), 'Rechazado a')}>
             Rechazar
-          </button>
-          <button type="button" className="fx-btn fx-quiet" disabled={busy} onClick={focusComposer}>
+          </Button>
+          <Button variant="text" disabled={busy} onClick={focusComposer}>
             Rechazar con mensaje
-          </button>
+          </Button>
           <TermButton subject={subject} />
         </div>
         <PhaseStatus phase={phase} />
@@ -421,17 +417,16 @@ function RequestBlock({
         {note && <p className="fx-note">{note}</p>}
         <PlanMarkdown text={plan} />
         <div className="fx-actions">
-          <button
-            type="button"
-            className="fx-btn fx-primary"
+          <Button
+            variant="primary"
             disabled={busy}
             onClick={() => answer({ decision: 'allow' }, 'Plan aprobado a')}
           >
             Aprobar plan
-          </button>
-          <button type="button" className="fx-btn" disabled={busy} onClick={focusComposer}>
+          </Button>
+          <Button disabled={busy} onClick={focusComposer}>
             Pedir cambios
-          </button>
+          </Button>
           <TermButton subject={subject} />
         </div>
         <PhaseStatus phase={phase} />
@@ -498,20 +493,19 @@ function QuestionsBlock({
         <QuestionField key={i} question={q} draft={drafts[i]} single={single} disabled={busy} onChange={(d) => update(i, d)} />
       ))}
       <div className="fx-actions">
-        <button
-          type="button"
-          className="fx-btn fx-primary"
+        <Button
+          variant="primary"
           disabled={busy || response === null}
           onClick={() => {
             if (response?.decision === 'answer') onAnswer(response, 'Respondido a', answers)
           }}
         >
           Responder
-        </button>
+        </Button>
         {single && (
-          <button type="button" className="fx-btn" disabled={busy} onClick={focusComposer}>
+          <Button disabled={busy} onClick={focusComposer}>
             Otra respuesta
-          </button>
+          </Button>
         )}
         <TermButton subject={subject} />
       </div>

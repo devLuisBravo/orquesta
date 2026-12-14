@@ -1,9 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { edgeOption, stepOption, typeahead } from '@renderer/lib/fxSelect'
-import { CheckSmall, Chevron } from './FocusIcons'
+import { CheckSmall, Chevron } from './UiIcons'
 
-export interface FxOption {
+export interface SelectOption {
   value: string
   /** Texto (para leerlo y para «escribir para saltar»). */
   label: string
@@ -18,12 +18,13 @@ const MENU_GAP = 6
 const MENU_MAX = 300
 
 /**
- * Desplegable de Foco: una cápsula («Repo · orquesta ▾») que abre un menú flotante de cristal. Accesible como un
- * `combobox` con su `listbox`: Enter, Espacio o ↓ lo abren; ↑/↓, Inicio y Fin se mueven; Enter elige; Esc o Tab
- * cierran; escribir salta a la opción que empieza por ello. El menú va al lado de la raíz `.fx` (fuera del cristal de la
- * caja, que recortaría su posición) y se abre hacia arriba si abajo no cabe.
+ * Desplegable: una cápsula («Repo · orquesta ▾») que abre un menú flotante de cristal. Accesible como un `combobox` con
+ * su `listbox`: Enter, Espacio o ↓ lo abren; ↑/↓, Inicio y Fin se mueven; Enter elige; Esc o Tab cierran; escribir
+ * salta a la opción que empieza por ello. El menú se pinta en la raíz de la vista más cercana marcada con
+ * `data-ui-portal` (fuera de un cristal, que recortaría su posición) o en `body`, y se abre hacia arriba si abajo no
+ * cabe.
  */
-export function FxSelect({
+export function Select({
   label,
   value,
   options,
@@ -35,7 +36,7 @@ export function FxSelect({
   /** Nombre del campo (se ve dentro de la cápsula y es su etiqueta accesible). */
   label: string
   value: string
-  options: readonly FxOption[]
+  options: readonly SelectOption[]
   onChange: (value: string) => void
   disabled?: boolean
   /** Sin el nombre dentro de la cápsula (cuando ya va al lado, como en las filas de las hojas). */
@@ -56,7 +57,7 @@ export function FxSelect({
   const openMenu = (): void => {
     if (disabled) return
     setActive(selected >= 0 && !options[selected].disabled ? selected : edgeOption(options, 'first'))
-    setRoot(buttonRef.current?.closest('.fx') ?? null)
+    setRoot(buttonRef.current?.closest('[data-ui-portal]') ?? document.body)
     setOpen(true)
   }
   const close = (focusButton = true): void => {
@@ -152,7 +153,7 @@ export function FxSelect({
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
         disabled={disabled}
-        className={`fx-sel ${className}`}
+        className={className ? `ui-select ${className}` : "ui-select"}
         onClick={() => (open ? close() : openMenu())}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -161,8 +162,8 @@ export function FxSelect({
           }
         }}
       >
-        {showLabel && <span className="fx-sel-l">{label}</span>}
-        <span className="fx-sel-v">{current ? (current.node ?? current.label) : '—'}</span>
+        {showLabel && <span className="ui-select-l">{label}</span>}
+        <span className="ui-select-v">{current ? (current.node ?? current.label) : '—'}</span>
         <Chevron dir={open ? 'up' : 'down'} />
       </button>
       {open &&
@@ -175,7 +176,7 @@ export function FxSelect({
             aria-label={label}
             tabIndex={-1}
             aria-activedescendant={active >= 0 ? `${id}-o${active}` : undefined}
-            className="fx-menu"
+            className="ui-glass ui-menu"
             style={{
               left: place?.left ?? 0,
               top: place?.top,
@@ -194,13 +195,13 @@ export function FxSelect({
                 aria-selected={o.value === value}
                 data-active={i === active}
                 aria-disabled={o.disabled || undefined}
-                className="fx-menu-o"
+                className="ui-menu-o"
                 onMouseMove={() => !o.disabled && setActive(i)}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => choose(i)}
               >
-                <span className="fx-menu-c">{o.value === value && <CheckSmall size={14} />}</span>
-                <span className="fx-menu-t">{o.node ?? o.label}</span>
+                <span className="ui-menu-c">{o.value === value && <CheckSmall size={14} />}</span>
+                <span className="ui-menu-t">{o.node ?? o.label}</span>
               </div>
             ))}
           </div>,

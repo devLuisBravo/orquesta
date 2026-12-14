@@ -38,6 +38,11 @@ export function focusShape(state: VisibleState): FocusShape {
   return SHAPE_OF[state]
 }
 
+/** Color de un estado en cápsulas y tarjetas: solo Te necesita, Error y Listo lo llevan; los demás, null (neutros). */
+export function stateTone(shape: FocusShape): 'needs' | 'error' | 'done' | null {
+  return shape === 'needs' || shape === 'error' || shape === 'done' ? shape : null
+}
+
 /** Orden de los estados en el selector «Para»: lo urgente arriba. */
 export const SHAPE_ORDER: Record<FocusShape, number> = { needs: 0, error: 1, done: 2, working: 3, seen: 4, asleep: 5 }
 

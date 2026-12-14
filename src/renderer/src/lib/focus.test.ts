@@ -17,6 +17,7 @@ import {
   shortWhat,
   slashItems,
   slashQuery,
+  stateTone,
   titleFromTask,
   waitText,
   type ComposerTarget
@@ -72,6 +73,17 @@ describe('focusShape', () => {
     expect(focusShape('idle')).toBe('seen')
     expect(focusShape('closing')).toBe('asleep')
     expect(focusShape('closed')).toBe('asleep')
+  })
+})
+
+describe('stateTone', () => {
+  it('solo Te necesita, Error y Listo llevan color', () => {
+    expect(stateTone('needs')).toBe('needs')
+    expect(stateTone('error')).toBe('error')
+    expect(stateTone('done')).toBe('done')
+    expect(stateTone('working')).toBeNull()
+    expect(stateTone('seen')).toBeNull()
+    expect(stateTone('asleep')).toBeNull()
   })
 })
 

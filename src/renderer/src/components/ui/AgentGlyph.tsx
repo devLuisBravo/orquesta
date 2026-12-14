@@ -4,11 +4,11 @@ import { agentColor, agentColorVar } from '@renderer/lib/agentColors'
 import { agentGlyph } from '@renderer/lib/agentGlyph'
 
 /**
- * Identidad de un agente en todas las vistas de Foco: su glifo (constelación de 4–5 puntos en una rejilla 3×3, en el
- * orden que sale de su id: no cambia al renombrarlo), pintado en el color del agente. Sin fondo de color: en la ficha (`lg`, 44 px) va sobre
- * una baldosa neutra; en las filas (`sm`, 22 px), suelto. Es el único sitio que decide cómo se ve.
+ * Identidad de un agente en todas las vistas: su glifo (constelación de 4–5 puntos en una rejilla 3×3, en el orden que
+ * sale de su id: no cambia al renombrarlo), pintado en el color del agente y sin fondo. `lg` (32 px) en cabeceras y
+ * fichas; `sm` (22 px) en filas y menús. Es el único sitio que decide cómo se ve.
  */
-export function AgentAvatar({
+export function AgentGlyph({
   record,
   size
 }: {
@@ -19,7 +19,7 @@ export function AgentAvatar({
   return (
     <span
       aria-hidden
-      className={`fx-av ${size === 'lg' ? 'fx-lg' : 'fx-sm'}`}
+      className={`ui-glyph ${size === 'lg' ? 'ui-glyph--lg' : 'ui-glyph--sm'}`}
       style={{ color: agentColorVar(agentColor(record)) }}
     >
       <svg viewBox="0 0 24 24">

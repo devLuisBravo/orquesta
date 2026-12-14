@@ -1,15 +1,18 @@
 import { useStore } from '@renderer/state/store'
 import { useFocusStore, type FocusLogEntry } from '@renderer/state/focusStore'
 import { useNow } from '@renderer/lib/clock'
-import { askKind, clockText, plural, shortWhat, todayText, waitText } from '@renderer/lib/focus'
-import { AgentAvatar } from './AgentAvatar'
-import { FocusWhere } from './FocusWhere'
+import { askKind, clockText, plural, shortWhat, stateTone, todayText, waitText } from '@renderer/lib/focus'
+import { AgentGlyph } from '../ui/AgentGlyph'
+import { Where } from '../ui/Where'
 import { StateShape } from './StateShape'
-import { BackIcon, CheckSmall, Chevron, InfoIcon } from './FocusIcons'
+import { BackIcon, InfoIcon } from './FocusIcons'
+import { CheckSmall, Chevron } from '../ui/UiIcons'
 import { FocusCard } from './FocusCard'
 import { titleOf } from './focusActions'
 import { defaultProject } from './FocusComposer'
 import type { FocusModel } from './useFocusModel'
+import { Button } from '../ui/Button'
+import { surfaceClass } from '../ui/Surface'
 
 function LogText({ entry }: { entry: FocusLogEntry }): React.JSX.Element {
   return (
@@ -129,9 +132,9 @@ export function FocusThread({ model }: { model: FocusModel }): React.JSX.Element
                 </span>
               )}
               {queue.length > 0 && (
-                <button type="button" className="fx-btn fx-sm" onClick={backToQueue}>
+                <Button size="sm" onClick={backToQueue}>
                   <BackIcon /> {origin === 'picked' ? 'Volver a la cola' : 'Siguiente'} · {queue.length}
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -142,7 +145,7 @@ export function FocusThread({ model }: { model: FocusModel }): React.JSX.Element
             <span className="fx-node">
               <StateShape shape={model.shapeOf(current)} />
             </span>
-            <div className={`fx-block fx-st-${model.shapeOf(current)}`}>
+            <div className={`fx-block ${surfaceClass('card', stateTone(model.shapeOf(current)))}`}>
               <FocusCard key={current.key} subject={current} model={model} />
             </div>
           </div>
@@ -151,7 +154,7 @@ export function FocusThread({ model }: { model: FocusModel }): React.JSX.Element
             <span className="fx-node">
               <StateShape shape="done" />
             </span>
-            <div className="fx-block fx-empty-b">
+            <div className={`fx-block fx-empty-b ${surfaceClass('card')}`}>
               <EmptyState model={model} />
             </div>
           </div>
@@ -184,10 +187,10 @@ export function FocusThread({ model }: { model: FocusModel }): React.JSX.Element
                     .guard(() => useFocusStore.getState().pin(key, 'queue'), subject.record.title, titleOf(current?.key ?? null))
                 }
               >
-                <AgentAvatar record={subject.record} size="sm" />
+                <AgentGlyph record={subject.record} size="sm" />
                 <span className="fx-qname">{subject.record.title}</span>
                 <span className="fx-qwhat">{shortWhat(kind, subject.runtime?.request ?? null, subject.runtime?.summary ?? subject.runtime?.lastMessage ?? null)}</span>
-                <FocusWhere className="fx-qaddr" address={model.addressOf({ machineId: subject.machineId, path: subject.record.projectPath })} />
+                <Where className="fx-qaddr" address={model.addressOf({ machineId: subject.machineId, path: subject.record.projectPath })} />
                 <span className="fx-qtime">{subject.runtime ? waitText(subject.runtime.activitySince, now) : ''}</span>
               </button>
             </div>

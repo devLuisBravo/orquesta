@@ -3,8 +3,9 @@ import { useFocusStore } from '@renderer/state/focusStore'
 import type { FocusSubject } from '@renderer/lib/focus'
 import { SHAPE_WORD } from '@renderer/lib/focus'
 import { isSelectable, pickerRows, stepPicker, type SelectableRow } from '@renderer/lib/focusPicker'
-import { AgentAvatar } from './AgentAvatar'
-import { FocusWhere } from './FocusWhere'
+import { AgentGlyph } from '../ui/AgentGlyph'
+import { Where } from '../ui/Where'
+import { surfaceClass } from '../ui/Surface'
 import { MachineIcon } from '../ui/MachineIcon'
 import { StateShape } from './StateShape'
 import { AssistIcon, PlusSmall, SearchIcon } from './FocusIcons'
@@ -85,7 +86,7 @@ export function RecipientPicker({ model }: { model: FocusModel }): React.JSX.Ele
 
   let i = -1
   return (
-    <div className="fx-pop" role="dialog" aria-label="Elegir destinatario">
+    <div className={`fx-pop ${surfaceClass('glass')}`} role="dialog" aria-label="Elegir destinatario">
       <div className="fx-pop-search">
         <SearchIcon />
         <input
@@ -130,7 +131,7 @@ export function RecipientPicker({ model }: { model: FocusModel }): React.JSX.Ele
           if (row.type === 'repo') {
             return (
               <div key={`r${n}`} className="fx-pg-r">
-                <FocusWhere address={{ machine: null, machineIcon: null, space: row.repo.space, repo: row.repo.name, text: '' }} />
+                <Where address={{ machine: null, machineIcon: null, space: row.repo.space, repo: row.repo.name }} />
               </div>
             )
           }
@@ -196,7 +197,7 @@ export function RecipientPicker({ model }: { model: FocusModel }): React.JSX.Ele
               onMouseMove={() => setIndex(at)}
             >
               <StateShape shape={row.agent.shape} />
-              {look ? <AgentAvatar record={look} size="sm" /> : <span />}
+              {look ? <AgentGlyph record={look} size="sm" /> : <span />}
               <span className="fx-pn">
                 <b>{row.agent.title}</b>
                 {here ? ' · ahora en la ficha' : ''}

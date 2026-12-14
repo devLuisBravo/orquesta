@@ -24,13 +24,16 @@ import { hasInitialPrompt } from '@shared/protocol'
 import { VoiceButton } from '../VoiceButton'
 import { useNewAgentForm } from '../dialogs/useNewAgentForm'
 import { respondTo } from '../agentsView/useRequestResponder'
-import { AgentAvatar } from './AgentAvatar'
-import { FocusWhere } from './FocusWhere'
-import { FxSelect } from './FxSelect'
-import { AssistIcon, Chevron, MicSmall, PlusSmall } from './FocusIcons'
+import { AgentGlyph } from '../ui/AgentGlyph'
+import { Where } from '../ui/Where'
+import { Select } from '../ui/Select'
+import { AssistIcon, MicSmall, PlusSmall } from './FocusIcons'
+import { Chevron } from '../ui/UiIcons'
 import { RecipientPicker, recipientName } from './RecipientPicker'
 import { advance, noteOk, openTerminal, resumeSubject, sendWhenReady, sleepSubject, stayInFocus } from './focusActions'
 import type { FocusModel } from './useFocusModel'
+import { Button, IconButton } from '../ui/Button'
+import { surfaceClass } from '../ui/Surface'
 
 /** El repo por defecto de «Nuevo agente»: el del agente de la ficha, el seleccionado o el primero que haya. */
 export function defaultProject(model: FocusModel): ProjectRef | null {
@@ -129,7 +132,7 @@ function CardComposer({ model }: { model: FocusModel }): React.JSX.Element {
           aria-label={`Para: ${current.record.title}. Cambiar destinatario`}
           onClick={() => setPickerOpen(!pickerOpen)}
         >
-          <AgentAvatar record={current.record} size="sm" />
+          <AgentGlyph record={current.record} size="sm" />
           <span className="fx-pname">{current.record.title}</span>
           <span className="fx-chev">
             <Chevron dir="down" />
@@ -147,7 +150,7 @@ function CardComposer({ model }: { model: FocusModel }): React.JSX.Element {
         {targetKind === 'assist' ? (
           'todas tus máquinas y agentes'
         ) : address ? (
-          <FocusWhere address={address} branch={current?.record.branch ?? null} />
+          <Where address={address} branch={current?.record.branch ?? null} />
         ) : null}
       </span>
     </div>
@@ -171,9 +174,9 @@ function CardComposer({ model }: { model: FocusModel }): React.JSX.Element {
             <VoiceButton agentId={current.key} agentTitle={current.record.title} sizeClass="size-8" />
           </span>
         ) : (
-          <button type="button" className="fx-icon-btn" disabled title="Dictar" aria-label="Dictar (no disponible)">
+          <IconButton disabled label="Dictar (no disponible)">
             <MicSmall />
-          </button>
+          </IconButton>
         )
       }
     />
@@ -289,18 +292,18 @@ function NewAgentComposer({
         <div className="fx-newhead">
           <PlusSmall /> Nuevo agente
           <span className="fx-grow" />
-          <button type="button" className="fx-btn fx-quiet fx-sm" onClick={cancel}>
+          <Button variant="text" size="sm" onClick={cancel}>
             Cancelar
-          </button>
+          </Button>
         </div>
       )}
       <div className="fx-chips">
-        <FxSelect
+        <Select
           label="Repo"
           value={repoKey}
           options={repoOptions.map((r) => {
             const where = model.addressOf({ machineId: r.machineId, path: r.path })
-            return { value: `${r.machineId}|${r.path}`, label: where.repo, node: <FocusWhere address={where} /> }
+            return { value: `${r.machineId}|${r.path}`, label: where.repo, node: <Where address={where} /> }
           })}
           onChange={(key) => {
             const repo = repoOptions.find((r) => `${r.machineId}|${r.path}` === key)
@@ -308,7 +311,7 @@ function NewAgentComposer({
           }}
         />
         {form.showAccount && form.accountsState && (
-          <FxSelect
+          <Select
             label="Cuenta"
             value={form.accountValue}
             options={form.accountsState.accounts.map((account) => ({
@@ -319,7 +322,7 @@ function NewAgentComposer({
             onChange={form.setPickedAccount}
           />
         )}
-        <FxSelect
+        <Select
           label="Rama"
           value={form.worktree && form.canWorktree ? 'worktree' : 'actual'}
           options={[
@@ -334,7 +337,7 @@ function NewAgentComposer({
       </div>
       {details && (
         <div className="fx-chips">
-          <FxSelect
+          <Select
             label="Modelo"
             value={form.modelChoice}
             options={form.options
@@ -342,7 +345,7 @@ function NewAgentComposer({
               .map((o) => ({ value: o.value, label: o.label, disabled: o.value === '' && form.fixed('model') }))}
             onChange={form.setModelChoice}
           />
-          <FxSelect
+          <Select
             label="Esfuerzo"
             value={form.effort}
             options={[
@@ -378,9 +381,9 @@ function NewAgentComposer({
       showNewButton={false}
       onEscapeEmpty={implicit ? undefined : cancel}
       mic={
-        <button type="button" className="fx-icon-btn" disabled title="Dictar" aria-label="Dictar (no disponible)">
+        <IconButton disabled label="Dictar (no disponible)">
           <MicSmall />
-        </button>
+        </IconButton>
       }
     />
   )
@@ -468,7 +471,7 @@ function ComposerShell({
       <div className="fx-composer-in">
         {pickerOpen && <RecipientPicker model={model} />}
         {!pickerOpen && items.length > 0 && (
-          <div className="fx-pop fx-slash" role="listbox" aria-label="Comandos">
+          <div className={`fx-pop fx-slash ${surfaceClass('glass')}`} role="listbox" aria-label="Comandos">
             <div className="fx-pop-list">
               {items.map((item, i) => (
                 <div
@@ -500,7 +503,7 @@ function ComposerShell({
             </span>
           </div>
         )}
-        <div className="fx-composer">
+        <div className={`fx-composer ${surfaceClass('glass-thin')}`}>
           {head}
           <textarea
             id="fx-ta"
@@ -551,33 +554,33 @@ function ComposerShell({
           {confirm && (
             <div className="fx-confirm" role="alert">
               <span>{confirm.text}</span>
-              <button type="button" className="fx-btn fx-sm" onClick={() => useFocusStore.getState().confirmYes()}>
+              <Button size="sm" onClick={() => useFocusStore.getState().confirmYes()}>
                 {confirm.label}
-              </button>
-              <button
-                type="button"
-                className="fx-btn fx-quiet fx-sm"
+              </Button>
+              <Button
+                variant="text"
+                size="sm"
                 onClick={() => {
                   useFocusStore.getState().confirmNo()
                   ref.current?.focus()
                 }}
               >
                 Seguir escribiendo
-              </button>
+              </Button>
             </div>
           )}
           {warn && <div className="fx-warn">{warn}</div>}
           <div className="fx-comp-bar">
             {showNewButton && (
-              <button type="button" className="fx-btn fx-quiet" onClick={() => startNew(null, model)}>
+              <Button variant="text" onClick={() => startNew(null, model)}>
                 <PlusSmall /> Nuevo agente
-              </button>
+              </Button>
             )}
             <span className="fx-grow" />
             {mic}
-            <button type="button" className="fx-btn fx-primary" disabled={!sendable} onClick={onSend}>
+            <Button variant="primary" disabled={!sendable} onClick={onSend}>
               {label}
-            </button>
+            </Button>
           </div>
         </div>
       </div>

@@ -6,7 +6,7 @@ import { FocusSheet } from './FocusSheets'
 import { deferCurrent } from './FocusCard'
 import { useFocusModel } from './useFocusModel'
 import { useTurnWatch } from './useTurnWatch'
-import { FocusSky } from './FocusSky'
+import { Sky } from '../ui/Sky'
 import './focus.css'
 
 /**
@@ -77,9 +77,9 @@ export function FocusView(): React.JSX.Element {
   }, [])
 
   return (
-    <div className="fx" data-view="focus">
+    <div className="fx" data-view="focus" data-ui-portal>
       <div className="fx-page">
-        <FocusSky />
+        <Sky />
         <div className="fx-scroll">
           <div className="fx-col">
             <FocusThread model={model} />

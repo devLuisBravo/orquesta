@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import type { MachineIconId } from '@shared/types'
+import type { WhereAddress } from '../ui/Where'
 import { useStore } from '@renderer/state/store'
 import { useFocusStore } from '@renderer/state/focusStore'
 import { pendingQueue } from '@renderer/lib/pending'
@@ -18,12 +18,8 @@ import {
 import type { PickerAgent, PickerMachine, PickerRepo } from '@renderer/lib/focusPicker'
 
 /** Dónde vive un agente o un repo: máquina (si hay más de una) › space › repo, y su rama. */
-export interface FocusAddress {
-  machine: string | null
-  /** Icono de la máquina (solo con más de una). */
-  machineIcon: MachineIconId | null
-  space: string | null
-  repo: string
+/** Dirección de un repo para `Where`, con su texto plano (avisos y etiquetas accesibles). */
+export interface FocusAddress extends WhereAddress {
   text: string
 }
 

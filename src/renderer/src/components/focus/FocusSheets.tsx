@@ -20,37 +20,14 @@ import { samePath } from '@renderer/lib/paths'
 import { plural, type FocusSubject } from '@renderer/lib/focus'
 import { serverKey, type ProjectRef } from '@renderer/lib/machines'
 import { SERVER_STYLE, isServerActive } from '@renderer/lib/servers'
-import { AgentAvatar } from './AgentAvatar'
-import { FocusWhere } from './FocusWhere'
-import { FxSelect } from './FxSelect'
-import { CheckSmall, Chevron, CloseSmall } from './FocusIcons'
+import { AgentGlyph } from '../ui/AgentGlyph'
+import { Where } from '../ui/Where'
+import { Select } from '../ui/Select'
+import { CheckSmall, Chevron } from '../ui/UiIcons'
 import { openTerminal, resumeSubject, sleepSubject } from './focusActions'
 import type { FocusModel } from './useFocusModel'
-
-function Row({ k, children }: { k: React.ReactNode; children: React.ReactNode }): React.JSX.Element {
-  return (
-    <div className="fx-sh-row">
-      <span className="fx-k">{k}</span>
-      <span className="fx-v">{children}</span>
-    </div>
-  )
-}
-
-function SheetHead({ title, sub, avatar }: { title: string; sub: React.ReactNode; avatar?: React.ReactNode }): React.JSX.Element {
-  const setSheet = useFocusStore((s) => s.setSheet)
-  return (
-    <div className="fx-sh-head">
-      {avatar}
-      <div className="fx-grow">
-        <h2>{title}</h2>
-        <div className="fx-sub">{sub}</div>
-      </div>
-      <button type="button" className="fx-icon-btn" title="Cerrar" aria-label="Cerrar hoja" onClick={() => setSheet(null)}>
-        <CloseSmall />
-      </button>
-    </div>
-  )
-}
+import { Button } from '../ui/Button'
+import { Sheet, SheetActions, SheetMessage, SheetNote, SheetRow, SheetSection } from '../ui/Sheet'
 
 /** La hoja abierta («⋯» de la ficha o «Ajustes» del repo); null si ninguna. */
 export function FocusSheet({ model }: { model: FocusModel }): React.JSX.Element | null {
@@ -89,15 +66,15 @@ function AgentSheet({ subject, model }: { subject: FocusSubject; model: FocusMod
   }
 
   return (
-    <aside className="fx-sheet" aria-label={`Opciones de ${record.title}`}>
-      <SheetHead
-        title={record.title}
-        sub={<FocusWhere address={address} branch={record.branch} />}
-        avatar={<AgentAvatar record={record} size="sm" />}
-      />
-      <div className="fx-sh-body">
-        <section className="fx-sh-sec">
-          <Row k="Nombre">
+    <Sheet
+      label={`Opciones de ${record.title}`}
+      title={record.title}
+      sub={<Where address={address} branch={record.branch} />}
+      lead={<AgentGlyph record={record} size="sm" />}
+      onClose={() => setSheet(null)}
+    >
+        <SheetSection>
+          <SheetRow label="Nombre">
             <input
               type="text"
               value={name}
@@ -108,8 +85,8 @@ function AgentSheet({ subject, model }: { subject: FocusSubject; model: FocusMod
                 if (e.key === 'Enter') rename()
               }}
             />
-          </Row>
-          <Row k="Color">
+          </SheetRow>
+          <SheetRow label="Color">
             <span className="fx-swatches" role="radiogroup" aria-label="Color del agente">
               {AGENT_COLORS.map((c) => (
                 <button
@@ -125,13 +102,13 @@ function AgentSheet({ subject, model }: { subject: FocusSubject; model: FocusMod
                 />
               ))}
             </span>
-          </Row>
-          {model.multiProvider && <Row k="IA">{providerName(provider)}</Row>}
-          <Row k="Modelo">{runtime?.model ?? record.model ?? 'El de su CLI'}</Row>
-          <Row k="Esfuerzo">{effort ? AGENT_EFFORT_LABELS[effort] : 'El de su CLI'}</Row>
-          {account && <Row k="Cuenta">{account.name}</Row>}
-          <Row k="Permisos">{permission ? AGENT_PERMISSION_LABELS[permission].split(' (')[0] : 'Los del repo'}</Row>
-          <Row k="Rama">
+          </SheetRow>
+          {model.multiProvider && <SheetRow label="IA">{providerName(provider)}</SheetRow>}
+          <SheetRow label="Modelo">{runtime?.model ?? record.model ?? 'El de su CLI'}</SheetRow>
+          <SheetRow label="Esfuerzo">{effort ? AGENT_EFFORT_LABELS[effort] : 'El de su CLI'}</SheetRow>
+          {account && <SheetRow label="Cuenta">{account.name}</SheetRow>}
+          <SheetRow label="Permisos">{permission ? AGENT_PERMISSION_LABELS[permission].split(' (')[0] : 'Los del repo'}</SheetRow>
+          <SheetRow label="Rama">
             {record.branch ? (
               <>
                 <code>{record.branch}</code>
@@ -140,47 +117,46 @@ function AgentSheet({ subject, model }: { subject: FocusSubject; model: FocusMod
             ) : (
               'La del repo'
             )}
-          </Row>
-          <p className="fx-sh-note">Modelo y esfuerzo se cambian en su terminal (/model, /effort); el resto se eligió al crearlo.</p>
+          </SheetRow>
+          <SheetNote>Modelo y esfuerzo se cambian en su terminal (/model, /effort); el resto se eligió al crearlo.</SheetNote>
           {msg && (
-            <p className="fx-sh-msg">
+            <SheetMessage>
               <span className="fx-ok">
                 <CheckSmall />
               </span>
               {msg}
-            </p>
+            </SheetMessage>
           )}
-        </section>
-        <section className="fx-sh-sec">
-          <div className="fx-sh-actions">
-            <button type="button" className="fx-btn" disabled={renamedTitle(name, record.title) === null} onClick={rename}>
+        </SheetSection>
+        <SheetSection>
+          <SheetActions>
+            <Button disabled={renamedTitle(name, record.title) === null} onClick={rename}>
               Renombrar
-            </button>
+            </Button>
             {alive ? (
-              <button type="button" className="fx-btn" onClick={() => void sleepSubject(subject)}>
+              <Button onClick={() => void sleepSubject(subject)}>
                 Dormir
-              </button>
+              </Button>
             ) : (
-              <button type="button" className="fx-btn" onClick={() => void resumeSubject(subject)}>
+              <Button onClick={() => void resumeSubject(subject)}>
                 Reanudar
-              </button>
+              </Button>
             )}
-            <button type="button" className="fx-btn fx-quiet" onClick={() => void openTerminal(subject)}>
+            <Button variant="text" onClick={() => void openTerminal(subject)}>
               Abrir terminal
-            </button>
-            <button type="button" className="fx-btn fx-danger" disabled={runtime?.status === 'running'} onClick={() => requestDelete(subject.key)}>
+            </Button>
+            <Button danger disabled={runtime?.status === 'running'} onClick={() => requestDelete(subject.key)}>
               Eliminar…
-            </button>
-          </div>
-          {runtime?.status === 'running' && <p className="fx-sh-note">Para eliminarlo, duérmelo antes.</p>}
-        </section>
-        <section className="fx-sh-sec">
-          <button type="button" className="fx-link" onClick={() => setSheet({ kind: 'repo', project })}>
+            </Button>
+          </SheetActions>
+          {runtime?.status === 'running' && <SheetNote>Para eliminarlo, duérmelo antes.</SheetNote>}
+        </SheetSection>
+        <SheetSection>
+          <Button variant="link" onClick={() => setSheet({ kind: 'repo', project })}>
             Ajustes de {address.repo} <Chevron dir="right" />
-          </button>
-        </section>
-      </div>
-    </aside>
+          </Button>
+        </SheetSection>
+    </Sheet>
   )
 }
 
@@ -202,20 +178,20 @@ function RepoSheet({ project, model }: { project: ProjectRef; model: FocusModel 
     (s) => s.machineId === project.machineId && samePath(s.record.projectPath, project.path, model.windowsOf(project.machineId))
   ).length
   return (
-    <aside className="fx-sheet" aria-label={`Ajustes de ${address.repo}`}>
-      <SheetHead
-        title={address.repo}
-        sub={
-          <>
-            <FocusWhere address={address} /> · {plural(count, 'agente', 'agentes')}
-          </>
-        }
-      />
-      <div className="fx-sh-body">
+    <Sheet
+      label={`Ajustes de ${address.repo}`}
+      title={address.repo}
+      sub={
+        <>
+          <Where address={address} /> · {plural(count, 'agente', 'agentes')}
+        </>
+      }
+      onClose={() => useFocusStore.getState().setSheet(null)}
+    >
         <AgentsMdSection project={project} />
         <NewAgentsSection project={project} />
         <ServerSection project={project} />
-        <section className="fx-sh-sec">
+        <SheetSection>
           <button type="button" className="fx-disclose" aria-expanded={more} onClick={() => setMore((v) => !v)}>
             <Chevron dir={more ? 'up' : 'down'} /> Más ajustes
           </button>
@@ -223,21 +199,20 @@ function RepoSheet({ project, model }: { project: ProjectRef; model: FocusModel 
             <ul className="fx-more-list">
               {MORE_SECTIONS.map((section) => (
                 <li key={section}>
-                  <button type="button" className="fx-link" onClick={() => openFullSettings(project, section)}>
+                  <Button variant="link" onClick={() => openFullSettings(project, section)}>
                     {SECTION_LABELS[section]} <Chevron dir="right" />
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>
           )}
-        </section>
-        <section className="fx-sh-sec">
-          <button type="button" className="fx-link" onClick={() => openFullSettings(project)}>
+        </SheetSection>
+        <SheetSection>
+          <Button variant="link" onClick={() => openFullSettings(project)}>
             Ajustes completos de {address.repo} <Chevron dir="right" />
-          </button>
-        </section>
-      </div>
-    </aside>
+          </Button>
+        </SheetSection>
+    </Sheet>
   )
 }
 
@@ -277,9 +252,9 @@ function AgentsMdSection({ project }: { project: ProjectRef }): React.JSX.Elemen
   const changed = initial !== null && draft !== initial.text
 
   return (
-    <section className="fx-sh-sec">
+    <SheetSection>
       <h3>
-        Instrucciones <span className="fx-mono">AGENTS.md</span>
+        Instrucciones <code>AGENTS.md</code>
       </h3>
       {preview ? (
         <>
@@ -293,19 +268,18 @@ function AgentsMdSection({ project }: { project: ProjectRef }): React.JSX.Elemen
             </div>
           ))}
           {preview.errors.map((e) => (
-            <p key={e} className="fx-sh-msg fx-bad">
+            <SheetMessage key={e} error>
               {e}
-            </p>
+            </SheetMessage>
           ))}
           {preview.warnings.map((w) => (
-            <p key={w} className="fx-sh-note">
+            <SheetNote key={w}>
               {w}
-            </p>
+            </SheetNote>
           ))}
-          <div className="fx-sh-actions">
-            <button
-              type="button"
-              className="fx-btn fx-primary"
+          <SheetActions>
+            <Button
+              variant="primary"
               disabled={!edit || preview.errors.length > 0 || preview.changes.length === 0}
               onClick={() => {
                 if (!edit) return
@@ -320,11 +294,11 @@ function AgentsMdSection({ project }: { project: ProjectRef }): React.JSX.Elemen
               }}
             >
               Guardar
-            </button>
-            <button type="button" className="fx-btn fx-quiet" onClick={() => setPreview(null)}>
+            </Button>
+            <Button variant="text" onClick={() => setPreview(null)}>
               Seguir editando
-            </button>
-          </div>
+            </Button>
+          </SheetActions>
         </>
       ) : (
         <>
@@ -340,10 +314,8 @@ function AgentsMdSection({ project }: { project: ProjectRef }): React.JSX.Elemen
               setSaved(null)
             }}
           />
-          <div className="fx-sh-actions">
-            <button
-              type="button"
-              className="fx-btn"
+          <SheetActions>
+            <Button
               disabled={!changed || !edit}
               onClick={() => {
                 if (!edit) return
@@ -355,25 +327,25 @@ function AgentsMdSection({ project }: { project: ProjectRef }): React.JSX.Elemen
               }}
             >
               Revisar y guardar
-            </button>
-          </div>
+            </Button>
+          </SheetActions>
         </>
       )}
-      {error && <p className="fx-sh-msg fx-bad">{error}</p>}
+      {error && <SheetMessage error>{error}</SheetMessage>}
       {saved ? (
-        <p className="fx-sh-msg">
+        <SheetMessage>
           <span className="fx-ok">
             <CheckSmall />
           </span>
           {saved}
-        </p>
+        </SheetMessage>
       ) : (
-        <p className="fx-sh-note">
+        <SheetNote>
           La leen todos los agentes de este repo, de Claude y de Grok, al empezar.
           {snap && !snap.exists ? ' Aún no existe: se creará al guardar.' : ''}
-        </p>
+        </SheetNote>
       )}
-    </section>
+    </SheetSection>
   )
 }
 
@@ -411,19 +383,19 @@ function NewAgentsSection({ project }: { project: ProjectRef }): React.JSX.Eleme
 
   if (!levels) {
     return (
-      <section className="fx-sh-sec">
+      <SheetSection>
         <h3>Nuevos agentes</h3>
-        <p className="fx-sh-note">Esta máquina no tiene ajustes por repo: se eligen en Ajustes de la app.</p>
-      </section>
+        <SheetNote>Esta máquina no tiene ajustes por repo: se eligen en Ajustes de la app.</SheetNote>
+      </SheetSection>
     )
   }
   const resolved = view?.resolved
   const models = modelOptions('claude', null)
   return (
-    <section className="fx-sh-sec">
+    <SheetSection>
       <h3>Nuevos agentes</h3>
-      <Row k="Modelo">
-        <FxSelect
+      <SheetRow label="Modelo">
+        <Select
           label="Modelo de los agentes nuevos"
           showLabel={false}
           disabled={!resolved}
@@ -431,9 +403,9 @@ function NewAgentsSection({ project }: { project: ProjectRef }): React.JSX.Eleme
           options={models.filter((o) => o.value !== '__custom__').map((o) => ({ value: o.value, label: o.label }))}
           onChange={(v) => set({ model: v || null })}
         />
-      </Row>
-      <Row k="Permisos">
-        <FxSelect
+      </SheetRow>
+      <SheetRow label="Permisos">
+        <Select
           label="Permisos de los agentes nuevos"
           showLabel={false}
           disabled={!resolved}
@@ -447,8 +419,8 @@ function NewAgentsSection({ project }: { project: ProjectRef }): React.JSX.Eleme
           ]}
           onChange={(v) => set({ permissionMode: (v || null) as PermissionMode | null })}
         />
-      </Row>
-      <Row k="Cada uno en su worktree">
+      </SheetRow>
+      <SheetRow label="Cada uno en su worktree">
         <span className="fx-seg">
           {(['always', 'never', 'auto'] as const).map((mode) => (
             <button key={mode} type="button" aria-pressed={resolved?.isolation === mode} disabled={!resolved} onClick={() => set({ isolation: mode })}>
@@ -456,10 +428,10 @@ function NewAgentsSection({ project }: { project: ProjectRef }): React.JSX.Eleme
             </button>
           ))}
         </span>
-      </Row>
-      {error && <p className="fx-sh-msg fx-bad">{error}</p>}
-      <p className="fx-sh-note">Solo para este repo. Auto: en worktree si ya hay otro agente trabajando en él.</p>
-    </section>
+      </SheetRow>
+      {error && <SheetMessage error>{error}</SheetMessage>}
+      <SheetNote>Solo para este repo. Auto: en worktree si ya hay otro agente trabajando en él.</SheetNote>
+    </SheetSection>
   )
 }
 
@@ -477,15 +449,15 @@ function ServerSection({ project }: { project: ProjectRef }): React.JSX.Element 
   const openServer = useStore((s) => s.openServer)
   const showServerLogs = useStore((s) => s.showServerLogs)
   return (
-    <section className="fx-sh-sec">
+    <SheetSection>
       <h3>Servidor</h3>
       {servers.length === 0 && (
-        <p className="fx-sh-note">
+        <SheetNote>
           Este repo no tiene servidor de desarrollo.{' '}
-          <button type="button" className="fx-link" onClick={() => openFullSettings(project)}>
+          <Button variant="link" onClick={() => openFullSettings(project)}>
             Configurarlo en Terminales
-          </button>
-        </p>
+          </Button>
+        </SheetNote>
       )}
       {servers.map((server) => {
         const key = serverKey(server)
@@ -493,32 +465,32 @@ function ServerSection({ project }: { project: ProjectRef }): React.JSX.Element 
         const active = isServerActive(status)
         return (
           <div key={key}>
-            <Row k={<code>{server.config.command}</code>}>
+            <SheetRow label={<code>{server.config.command}</code>}>
               {SERVER_STYLE[status].label}
               {port !== null && status === 'up' ? ` · localhost:${port}` : ''}
-            </Row>
-            <div className="fx-sh-actions">
+            </SheetRow>
+            <SheetActions>
               {active ? (
-                <button type="button" className="fx-btn" disabled={status === 'stopping'} onClick={() => void stopServer(key)}>
+                <Button disabled={status === 'stopping'} onClick={() => void stopServer(key)}>
                   Parar
-                </button>
+                </Button>
               ) : (
-                <button type="button" className="fx-btn" onClick={() => void startServer(key)}>
+                <Button onClick={() => void startServer(key)}>
                   Arrancar
-                </button>
+                </Button>
               )}
               {port !== null && status === 'up' && (
-                <button type="button" className="fx-btn fx-quiet" onClick={() => void openServer(key)}>
+                <Button variant="text" onClick={() => void openServer(key)}>
                   Abrir
-                </button>
+                </Button>
               )}
-              <button type="button" className="fx-btn fx-quiet" onClick={() => showServerLogs(key)}>
+              <Button variant="text" onClick={() => showServerLogs(key)}>
                 Ver registro
-              </button>
-            </div>
+              </Button>
+            </SheetActions>
           </div>
         )
       })}
-    </section>
+    </SheetSection>
   )
 }

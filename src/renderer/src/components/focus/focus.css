@@ -1,4 +1,5 @@
-/* Vista Foco: el lenguaje visual nuevo (`docs/rediseno/01-principios.md` §6), solo dentro de `.fx` por ahora.
+/* Vista Foco: el lenguaje visual nuevo (`docs/rediseno/01-principios.md` §6), dentro de `.fx`. Tokens globales en
+   `styles.css` y componentes compartidos en `components/ui/` (`ui.css`).
    Segoe UI Variable, cuerpo de 13 px y nada por debajo de 12, base de 4 px, neutros grafito, acento solo para la
    selección y la acción principal, «Trabajando» sin color. Sin animaciones ni transiciones. Todas las clases llevan
    `fx-` para no chocar con las utilidades de Tailwind. */
@@ -22,13 +23,8 @@
   transition: none !important;
   animation: none !important;
 }
-:where(.fx) button,
-:where(.fx) textarea,
-:where(.fx) select,
-:where(.fx) input {
-  font: inherit;
-  color: inherit;
-}
+/* `font` y `color` heredados en los controles: ya lo hace la base de Tailwind, en su capa (una regla aquí, sin capa,
+   pisaría a los componentes de `ui/`). */
 :where(.fx) button {
   cursor: pointer;
 }
@@ -197,29 +193,11 @@
 }
 
 .fx-block {
-  border-radius: 12px;
-  background: var(--color-page);
-  border: 1px solid color-mix(in srgb, var(--fx-sc) 70%, var(--color-hairline));
-  box-shadow: 0 0 0 3px var(--fx-scs);
   padding: 24px 28px 16px;
   margin: 8px 0 28px;
-  --fx-sc: var(--color-hairline-strong);
-  --fx-scs: transparent;
 }
-.fx-block.fx-st-needs {
-  --fx-sc: var(--color-needs);
-  --fx-scs: var(--color-needs-soft);
-}
-.fx-block.fx-st-error {
-  --fx-sc: var(--color-error);
-  --fx-scs: var(--color-error-soft);
-}
-.fx-block.fx-st-done {
-  --fx-sc: var(--color-done);
-  --fx-scs: var(--color-done-soft);
-}
+
 .fx-block.fx-empty-b {
-  --fx-sc: var(--color-hairline);
   padding: 8px 28px 20px;
   margin: 8px 0 12px;
 }
@@ -291,25 +269,7 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.fx-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-  color: var(--color-muted);
-}
-.fx-tag.fx-st-needs {
-  color: var(--color-needs);
-}
-.fx-tag.fx-st-error {
-  color: var(--color-error);
-}
-.fx-tag.fx-st-done {
-  color: var(--color-done);
-}
-.fx-tag .fx-t {
-  color: var(--color-dim);
-}
+
 .fx-head-tools {
   margin-left: auto;
   display: flex;
@@ -635,71 +595,7 @@
   gap: 8px;
   align-items: center;
 }
-.fx-btn {
-  height: 32px;
-  padding: 0 14px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--color-hairline-strong);
-  background: var(--color-fill);
-  color: var(--color-fg);
-  font-weight: 600;
-  font-size: 13px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  white-space: nowrap;
-}
-.fx-btn:hover {
-  background: var(--color-fill-soft);
-}
-.fx-btn.fx-primary {
-  background: var(--color-accent-bg);
-  border-color: var(--color-accent-bg);
-  color: var(--color-accent-fg);
-}
-.fx-btn.fx-primary:hover {
-  filter: brightness(1.08);
-}
-.fx-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-  filter: none;
-}
-.fx-btn.fx-quiet {
-  background: transparent;
-  border-color: transparent;
-  color: var(--color-muted);
-  font-weight: 400;
-}
-.fx-btn.fx-quiet:hover:not(:disabled) {
-  background: var(--color-fill-soft);
-  color: var(--color-fg);
-}
-.fx-btn.fx-danger {
-  color: var(--color-error);
-}
-.fx-btn.fx-sm {
-  height: 28px;
-}
-.fx-icon-btn {
-  width: 32px;
-  height: 32px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--color-muted);
-  display: grid;
-  place-items: center;
-  flex: none;
-}
-.fx-icon-btn:hover:not(:disabled) {
-  background: var(--color-fill-soft);
-  color: var(--color-fg);
-}
-.fx-icon-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
+
 .fx-card-foot {
   display: flex;
   align-items: center;
@@ -712,35 +608,6 @@
 .fx-grow {
   flex: 1;
   min-width: 0;
-}
-
-/* ===== Icono del agente (variante B: aro de su color con el logo de su IA intacto) ===== */
-.fx-av {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-}
-.fx-av svg {
-  display: block;
-}
-.fx-av.fx-lg {
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  background: var(--color-tile);
-  box-shadow: inset 0 0 0 1px var(--color-hairline);
-}
-.fx-av.fx-lg svg {
-  width: 28px;
-  height: 28px;
-}
-.fx-av.fx-sm {
-  width: 22px;
-  height: 22px;
-}
-.fx-av.fx-sm svg {
-  width: 20px;
-  height: 20px;
 }
 
 /* ===== Vacío ===== */
@@ -818,10 +685,7 @@
   padding: 0 32px 0 64px;
 }
 .fx-composer {
-  border: 1px solid var(--color-hairline-strong);
   border-radius: 12px;
-  background: var(--color-page);
-  box-shadow: var(--shadow-edge);
 }
 .fx-composer:focus-within {
   border-color: var(--color-accent);
@@ -897,7 +761,7 @@
   gap: 8px;
   padding: 6px 8px 8px 10px;
 }
-.fx-comp-bar .fx-btn.fx-quiet {
+.fx-comp-bar .ui-btn.ui-btn--text {
   height: 30px;
   padding: 0 10px;
 }
@@ -969,10 +833,6 @@
   display: flex;
   flex-direction: column;
   max-height: min(560px, calc(100vh - 250px));
-  background: var(--color-page);
-  border: 1px solid var(--color-hairline-strong);
-  border-radius: 12px;
-  box-shadow: var(--shadow-pop);
 }
 .fx-pop-search {
   display: flex;
@@ -1178,130 +1038,7 @@
   color: var(--color-error);
 }
 
-/* ===== Hojas laterales ===== */
-.fx-sheet {
-  width: 384px;
-  border-left: 1px solid var(--color-hairline);
-  background: var(--color-well);
-  overflow: auto;
-  min-height: 0;
-}
-.fx-sh-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 12px 12px 16px;
-  border-bottom: 1px solid var(--color-hairline);
-  position: sticky;
-  top: 0;
-  background: var(--color-well);
-  z-index: 1;
-}
-.fx-sh-head h2 {
-  font-size: 14px;
-  line-height: 20px;
-  margin: 0;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fx-sh-head .fx-sub {
-  color: var(--color-dim);
-  font-size: 12px;
-  line-height: 16px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fx-sh-body {
-  padding: 4px 16px 24px;
-}
-.fx-sh-sec {
-  padding: 14px 0;
-  border-bottom: 1px solid var(--color-hairline);
-}
-.fx-sh-sec:last-child {
-  border-bottom: 0;
-}
-.fx-sh-sec h3 {
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 600;
-  margin: 0 0 6px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.fx-sh-sec h3 .fx-mono {
-  font-weight: 400;
-  color: var(--color-muted);
-  font-size: 12px;
-}
-.fx-sh-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 36px;
-}
-.fx-sh-row .fx-k {
-  color: var(--color-muted);
-  flex: none;
-}
-.fx-sh-row .fx-v {
-  text-align: right;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.fx-sh-row .fx-v code {
-  font-size: 12px;
-}
-.fx-sh-row select,
-.fx-sh-row input[type='text'] {
-  height: 30px;
-  border: 1px solid var(--color-hairline-strong);
-  border-radius: 6px;
-  background: var(--color-page);
-  padding: 0 8px;
-  min-width: 0;
-  width: 180px;
-  color: var(--color-fg);
-}
-.fx-sh-note {
-  color: var(--color-dim);
-  font-size: 12px;
-  line-height: 16px;
-  margin: 6px 0 0;
-}
-.fx-sh-msg {
-  color: var(--color-muted);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 8px 0 0;
-}
-.fx-sh-msg.fx-bad {
-  color: var(--color-error);
-}
-.fx-link {
-  border: 0;
-  background: none;
-  padding: 0;
-  color: var(--color-accent);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.fx-link:hover {
-  text-decoration: underline;
-}
-.fx-sh-actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-top: 8px;
-}
+/* ===== Hojas laterales (`ui/Sheet.tsx`): lo propio de Foco ===== */
 .fx-swatches {
   display: flex;
   gap: 6px;
@@ -1485,21 +1222,11 @@
 /* La ficha: superficie flotante */
 .fx-block {
   position: relative;
-  background: linear-gradient(180deg, var(--color-card-sheen), transparent 140px), var(--color-card);
-  border: 1px solid var(--color-hairline);
-  border-radius: 28px;
-  box-shadow: var(--shadow-card);
   padding: 32px 36px 22px;
   margin: 10px 0 30px;
 }
-.fx-block.fx-st-needs,
-.fx-block.fx-st-error,
-.fx-block.fx-st-done {
-  border-color: color-mix(in srgb, var(--fx-sc) 45%, var(--color-hairline));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--fx-sc) 18%, transparent), var(--shadow-card);
-}
+
 .fx-block.fx-empty-b {
-  border: 1px solid var(--color-hairline);
   padding: 18px 36px 26px;
 }
 .fx-card-head {
@@ -1517,33 +1244,8 @@
   line-height: 34px;
   letter-spacing: -0.022em;
 }
-.fx-tag {
-  height: 26px;
-  padding: 0 11px 0 7px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
-  background: var(--color-selected);
-  gap: 5px;
-}
-.fx-tag svg {
-  width: 14px;
-  height: 14px;
-}
-.fx-tag.fx-st-needs {
-  background: var(--color-needs-soft);
-}
-.fx-tag.fx-st-error {
-  background: var(--color-error-soft);
-}
-.fx-tag.fx-st-done {
-  background: var(--color-done-soft);
-}
-.fx-tag .fx-t {
-  font-weight: 400;
-  color: var(--color-muted);
-}
-.fx-head-tools .fx-icon-btn {
+
+.fx-head-tools .ui-icon-btn {
   background: var(--color-fill);
   border-radius: 999px;
 }
@@ -1647,51 +1349,6 @@
   margin-top: 0;
 }
 
-/* Botones en cápsula; la acción principal, blanca en oscuro y negra en claro */
-.fx-btn {
-  height: 34px;
-  padding: 0 16px;
-  border-radius: 999px;
-  border: 0;
-  background: var(--color-fill);
-  box-shadow: none;
-  font-weight: 500;
-}
-.fx-btn:hover {
-  background: var(--color-fill-hover);
-}
-.fx-btn.fx-primary {
-  background: var(--color-cta);
-  color: var(--color-cta-fg);
-  padding: 0 18px;
-  font-weight: 600;
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.04), 0 6px 20px -6px rgb(0 0 0 / 0.5);
-}
-:root[data-theme='light'] .fx .fx-btn.fx-primary {
-  box-shadow: 0 6px 18px -6px rgb(13 13 16 / 0.45);
-}
-.fx-btn.fx-primary:hover {
-  background: var(--color-cta);
-  filter: brightness(0.94);
-}
-.fx-btn.fx-quiet {
-  background: transparent;
-}
-.fx-btn.fx-quiet:hover:not(:disabled) {
-  background: var(--color-fill);
-}
-.fx-btn:disabled {
-  opacity: 0.32;
-}
-.fx-btn.fx-sm {
-  height: 30px;
-}
-.fx-icon-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 999px;
-}
-
 /* «Después»: filas flotantes sueltas */
 .fx-after {
   font-size: 13px;
@@ -1732,11 +1389,7 @@
   pointer-events: auto;
 }
 .fx-composer {
-  background: var(--color-glass);
-  border: 1px solid var(--color-glass-border);
   border-radius: 30px;
-  backdrop-filter: blur(26px) saturate(1.6);
-  box-shadow: var(--shadow-glass-hi), var(--shadow-float);
 }
 .fx-composer:focus-within {
   border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-glass-border));
@@ -1767,10 +1420,10 @@
 .fx-comp-bar {
   padding: 4px 10px 10px 12px;
 }
-.fx-comp-bar .fx-btn.fx-quiet {
+.fx-comp-bar .ui-btn.ui-btn--text {
   height: 34px;
 }
-.fx-comp-bar .fx-icon-btn,
+.fx-comp-bar .ui-icon-btn,
 .fx-mic button {
   background: var(--color-fill);
   border-radius: 999px;
@@ -1805,14 +1458,7 @@
   box-shadow: var(--shadow-float);
 }
 
-/* «Para» y comandos: cristal */
-.fx-pop {
-  background: var(--color-glass-solid);
-  border: 1px solid var(--color-glass-border);
-  border-radius: 26px;
-  backdrop-filter: blur(30px) saturate(1.6);
-  box-shadow: var(--shadow-glass-hi), var(--shadow-float);
-}
+/* «Para» y comandos: cristal (`ui-glass`) */
 .fx-pop-search {
   height: 60px;
   padding: 0 22px;
@@ -1841,57 +1487,7 @@
   border-radius: 999px;
 }
 
-/* Hojas: panel flotante de cristal */
-.fx-sheet {
-  margin: 4px 12px 12px 0;
-  border-radius: 26px;
-  border: 1px solid var(--color-glass-border);
-  background: var(--color-glass-solid);
-  backdrop-filter: blur(30px) saturate(1.5);
-  box-shadow: var(--shadow-glass-hi), var(--shadow-float);
-}
-.fx-sh-head {
-  background: var(--color-glass-solid);
-  border-bottom: 0;
-  padding: 16px 14px 10px 22px;
-  border-radius: 26px 26px 0 0;
-}
-.fx-sh-head h2 {
-  font-family: var(--font-display);
-  font-size: 18px;
-  line-height: 24px;
-  letter-spacing: -0.015em;
-}
-.fx-sh-sec {
-  background: var(--color-fill);
-  border: 0;
-  border-radius: 18px;
-  padding: 4px 14px;
-  margin: 12px 0 0;
-}
-.fx-sh-sec h3 {
-  margin: 10px 0 8px;
-}
-.fx-sh-row + .fx-sh-row {
-  box-shadow: 0 -1px 0 var(--color-hairline);
-}
-.fx-sh-row select,
-.fx-sh-row input[type='text'] {
-  border: 0;
-  border-radius: 999px;
-  background: var(--color-fill);
-  padding: 0 12px;
-}
-.fx-sh-row select option {
-  background: var(--color-card);
-}
-.fx-sh-note,
-.fx-sh-msg {
-  margin: 6px 0 10px;
-}
-.fx-sh-actions {
-  margin: 10px 0;
-}
+/* Segmentos y editor de las hojas */
 .fx-seg {
   border: 0;
   border-radius: 999px;
@@ -1970,9 +1566,6 @@
 
 /* Ficha */
 .fx-block {
-  background: linear-gradient(180deg, var(--color-card-sheen), transparent 120px), var(--color-card-glass);
-  backdrop-filter: blur(18px) saturate(1.4);
-  border-radius: 22px;
   padding: 20px 24px 14px;
   margin: 6px 0 22px;
 }
@@ -1995,11 +1588,8 @@
   line-height: 26px;
   letter-spacing: -0.015em;
 }
-.fx-tag {
-  height: 22px;
-  padding: 0 9px 0 6px;
-}
-.fx-head-tools .fx-icon-btn {
+
+.fx-head-tools .ui-icon-btn {
   width: 30px;
   height: 30px;
 }
@@ -2049,16 +1639,7 @@
 .fx-opt {
   padding: 9px 14px;
 }
-.fx-btn {
-  height: 30px;
-  padding: 0 14px;
-}
-.fx-btn.fx-primary {
-  padding: 0 16px;
-}
-.fx-btn.fx-sm {
-  height: 28px;
-}
+
 .fx-card-foot {
   padding-top: 0;
 }
@@ -2066,19 +1647,6 @@
 .fx-num b {
   font-size: 22px;
   line-height: 28px;
-}
-
-/* Glifo: sin baldosa, en la ficha como en las filas */
-.fx-av.fx-lg {
-  width: 32px;
-  height: 32px;
-  background: none;
-  box-shadow: none;
-  border-radius: 0;
-}
-.fx-av.fx-lg svg {
-  width: 30px;
-  height: 30px;
 }
 
 /* «Después»: cristal simulado (sin desenfoque) para que con muchas filas siga fluido */
@@ -2130,48 +1698,8 @@
   gap: 6px;
 }
 
-/* Dónde: cada nivel con su tratamiento */
-.fx-where {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  min-width: 0;
-  color: var(--color-dim);
-}
-.fx-w-m,
-.fx-w-s {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--color-dim);
-  white-space: nowrap;
-}
-.fx-w-i {
-  width: 12px;
-  height: 12px;
-  flex: none;
-}
-.fx-w-r {
-  color: var(--color-fg);
-  font-weight: 500;
-  white-space: nowrap;
-}
-.fx-w-b {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 18px;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: var(--color-chip);
-  color: var(--color-muted);
-  white-space: nowrap;
-}
-.fx-w-wt {
-  color: var(--color-dim);
-  font-size: 12px;
-}
-.fx-addr.fx-where {
+/* Dónde (`ui/Where.tsx`): ajustes de Foco */
+.fx-addr.ui-where {
   display: flex;
   margin-top: 2px;
 }
@@ -2180,95 +1708,11 @@
   flex-wrap: nowrap;
   overflow: hidden;
 }
-.fx-para-addr .fx-where {
+.fx-para-addr .ui-where {
   flex-wrap: nowrap;
 }
-.fx-pg-r .fx-w-r {
+.fx-pg-r .ui-where-r {
   font-weight: 600;
-}
-
-/* Selector propio: cápsula y menú flotante de cristal */
-.fx-sel {
-  height: 30px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--color-chip);
-  padding: 0 10px 0 12px;
-  color: var(--color-fg);
-  white-space: nowrap;
-  max-width: 320px;
-  min-width: 0;
-}
-.fx-sel:hover:not(:disabled) {
-  background: var(--color-chip-hover);
-}
-.fx-sel:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.fx-sel[aria-expanded='true'] {
-  background: var(--color-chip-hover);
-}
-.fx-sel-l {
-  color: var(--color-dim);
-}
-.fx-sel-v {
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-.fx-sel-v .fx-where {
-  flex-wrap: nowrap;
-  font-weight: 400;
-}
-.fx-sel svg {
-  flex: none;
-  color: var(--color-muted);
-}
-.fx-sh-row .fx-sel {
-  max-width: 200px;
-}
-.fx-menu {
-  position: fixed;
-  z-index: 50;
-  overflow: auto;
-  padding: 6px;
-  background: var(--color-glass-solid);
-  border: 1px solid var(--color-glass-border);
-  border-radius: 16px;
-  backdrop-filter: blur(30px) saturate(1.6);
-  box-shadow: var(--shadow-glass-hi), var(--shadow-float);
-  outline: none;
-}
-.fx-menu:focus-visible {
-  box-shadow: var(--shadow-glass-hi), 0 0 0 2px var(--color-accent), var(--shadow-float);
-}
-.fx-menu-o {
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr);
-  gap: 8px;
-  align-items: center;
-  min-height: 32px;
-  padding: 0 12px 0 8px;
-  border-radius: 10px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.fx-menu-o[data-active='true'] {
-  background: var(--color-selected);
-  box-shadow: inset 0 0 0 1px var(--color-hairline-strong);
-}
-.fx-menu-o[aria-disabled='true'] {
-  opacity: 0.4;
-  cursor: default;
-}
-.fx-menu-c {
-  display: inline-flex;
-  color: var(--color-accent);
 }
 
 /* Micrófono escuchando: alineado con su botón, sin mover el resto */
@@ -2297,26 +1741,7 @@
   height: 22px;
 }
 
-/* Cielo de fondo (FocusSky): detrás de todo, sin eventos */
-.fx-sky {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 0;
-}
-.fx-sky-field {
-  opacity: var(--sky-field);
-}
-.fx-sky-figures {
-  opacity: var(--sky-figures);
-}
-.fx-sky-lines line {
-  stroke: var(--sky-lines);
-  stroke-width: 0.8;
-  stroke-linecap: round;
-}
+/* Lo de Foco va encima del cielo (`ui/Sky.tsx`) */
 .fx-scroll {
   position: relative;
   z-index: 1;
