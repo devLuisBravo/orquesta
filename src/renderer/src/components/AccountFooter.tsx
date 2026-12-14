@@ -8,10 +8,11 @@ import { providerCliFound } from '@renderer/lib/providers'
 import { ProviderLogo } from './ui/ProviderLogo'
 import { Tooltip } from './ui/Tooltip'
 
-/** Logo, nombre y las dos columnas de límites (5 h y 7 d). */
-const GRID = 'grid grid-cols-[12px_minmax(0,1fr)_56px_56px] items-center gap-x-1.5'
+/** Logo, nombre y las dos columnas de límites (5 h y 7 d): `.sb-acc-grid` (`layout/terminals.css`). */
+const GRID = 'sb-acc-grid'
 
-const BAR_COLOR: Record<LimitLoad, string> = { ok: 'bg-accent/60', warm: 'bg-warn', hot: 'bg-danger' }
+/** Gris mientras va bien; el color, solo al acercarse al límite. */
+const BAR_COLOR: Record<LimitLoad, string> = { ok: 'bg-muted', warm: 'bg-warn', hot: 'bg-danger' }
 const TEXT_COLOR: Record<LimitLoad, string> = { ok: 'text-muted', warm: 'text-warn', hot: 'text-danger' }
 
 /** Los tooltips del bloque salen a la derecha (abajo no hay sitio). */
@@ -39,14 +40,12 @@ function LimitMini({
       <span
         role="img"
         aria-label={title}
-        className={`flex min-w-0 items-center gap-1 text-[10px] ${view.stale ? 'opacity-50' : ''}`}
+        className={`sb-meter ${view.stale ? 'opacity-50' : ''}`}
       >
-        <span className="h-[3px] min-w-0 flex-1 overflow-hidden rounded-full bg-line">
-          {view.percent !== null && (
-            <span className={`block h-full rounded-full ${BAR_COLOR[load]}`} style={{ width: `${view.percent}%` }} />
-          )}
+        <span className="sb-meter-bar">
+          {view.percent !== null && <span className={BAR_COLOR[load]} style={{ width: `${view.percent}%` }} />}
         </span>
-        <span className={`min-w-[26px] text-right tabular-nums ${TEXT_COLOR[load]}`}>
+        <span className={`min-w-[30px] text-right tabular-nums ${TEXT_COLOR[load]}`}>
           {view.percent === null ? '—' : `${view.percent}%`}
         </span>
       </span>
@@ -58,8 +57,8 @@ function AccountRow({ row, now }: { row: FooterRow; now: number }): React.JSX.El
   const updatedAt = row.limits?.updatedAt ?? null
   const dimmed = row.state !== 'on'
   return (
-    <li className={`${GRID} h-[22px]`} data-account-id={row.id}>
-      <ProviderLogo provider={row.provider} size={12} className={dimmed ? 'opacity-50' : 'text-muted'} />
+    <li className={`${GRID} sb-acc-row`} data-account-id={row.id}>
+      <ProviderLogo provider={row.provider} size={14} className={dimmed ? 'opacity-50' : 'text-muted'} />
       <Tooltip content={row.title} side={TIP_SIDE}>
         <span className={`min-w-0 truncate ${dimmed ? 'text-dim' : 'text-fg'}`}>{row.name}</span>
       </Tooltip>
@@ -85,7 +84,7 @@ function AccountRow({ row, now }: { row: FooterRow; now: number }): React.JSX.El
         </>
       ) : (
         <Tooltip content={row.title} side={TIP_SIDE}>
-          <span className="col-span-2 truncate text-right text-[10px] text-dim">
+          <span className="col-span-2 truncate text-right text-[12px] text-dim">
             {row.state === 'off' ? 'sin sesión' : 'comprobando…'}
           </span>
         </Tooltip>
@@ -146,18 +145,14 @@ export function AccountFooter(): React.JSX.Element {
       }
       side={TIP_SIDE}
     >
-      <button
-        type="button"
-        className="col-span-2 -ml-1 flex max-w-full min-w-0 items-center gap-1 justify-self-start rounded px-1 py-0.5 text-left text-[12px] hover:bg-hover [&:hover>span:first-child]:text-fg"
-        onClick={() => openAppSettings('accounts')}
-      >
-        <span className="shrink-0 text-muted">Cuentas</span>
+      <button type="button" className="sb-acc-title col-span-2" onClick={() => openAppSettings('accounts')}>
+        <span className="shrink-0">Cuentas</span>
         {machine && (
           <>
             <span className="shrink-0 text-dim" aria-hidden>
               ·
             </span>
-            <span className="min-w-0 truncate font-medium text-fg">{machine.name}</span>
+            <span className="min-w-0 truncate font-normal text-fg">{machine.name}</span>
           </>
         )}
       </button>
@@ -165,24 +160,24 @@ export function AccountFooter(): React.JSX.Element {
   )
 
   return (
-    <section aria-label={label} className="shrink-0 border-t border-line bg-panel px-3 pt-1.5 pb-2">
+    <section aria-label={label} className="sb-accounts">
       {/* Con varias máquinas, el título va en su línea (el nombre de la máquina no cabe junto a «5 h» y «7 d»). */}
       {machine && <div className="flex h-6 min-w-0 items-center">{title}</div>}
-      <div className={`${GRID} ${machine ? 'h-4' : 'h-6'}`}>
+      <div className={`${GRID} ${machine ? 'h-5' : 'h-6'}`}>
         {machine ? <span className="col-span-2" /> : title}
         <Tooltip content="Uso de las últimas 5 horas" side={TIP_SIDE}>
-          <span className="text-right text-[10px] text-dim">5 h</span>
+          <span className="sb-acc-col">5 h</span>
         </Tooltip>
         <Tooltip content="Uso de los últimos 7 días" side={TIP_SIDE}>
-          <span className="text-right text-[10px] text-dim">7 d</span>
+          <span className="sb-acc-col">7 d</span>
         </Tooltip>
       </div>
       {shown.kind === 'loading' ? (
-        <p className="flex h-[22px] items-center pl-[18px] text-dim">Cargando…</p>
+        <p className="flex h-[26px] items-center pl-[22px] text-[12px] text-dim">Cargando…</p>
       ) : shown.kind === 'offline' ? (
-        <p className="flex h-[22px] items-center pl-[18px] text-dim">Sin conexión.</p>
+        <p className="flex h-[26px] items-center pl-[22px] text-[12px] text-dim">Sin conexión.</p>
       ) : (
-        <ul className="max-h-[132px] overflow-y-auto">
+        <ul className="max-h-[156px] overflow-y-auto">
           {rows.map((row) => (
             <AccountRow key={row.id} row={row} now={now} />
           ))}

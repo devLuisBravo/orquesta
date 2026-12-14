@@ -5,10 +5,11 @@ import type { DevServerInfo, MachineInfo } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { useSettingsStore } from '@renderer/state/settingsStore'
 import { toggleMachineCollapsed } from '@renderer/state/remoteMachines'
-import { displayState, STATE_STYLE, type SeenDone, type VisibleState } from '@renderer/lib/agentState'
+import { displayState, type SeenDone } from '@renderer/lib/agentState'
+import type { FocusShape } from '@renderer/lib/focus'
 import { samePath, spaceOfProject } from '@renderer/lib/paths'
 import { sortProjectsByUse, sortSpacesByUse, type UsedAt } from '@renderer/lib/recent'
-import { projectServerState, SERVER_STYLE, type ProjectServerState } from '@renderer/lib/servers'
+import { projectServerState, type ProjectServerState } from '@renderer/lib/servers'
 import { useNow } from '@renderer/lib/clock'
 import {
   forAttention,
@@ -17,6 +18,7 @@ import {
   machineKey,
   orderMachines,
   PLATFORM_LABEL,
+  showMachineGroups,
   spaceKey,
   usedAtOf,
   visibleSpaces,
@@ -38,14 +40,18 @@ import {
   type Attention
 } from '@renderer/lib/sidebar'
 import type { TooltipSide } from '@renderer/lib/tooltip'
-import { ChevronIcon, CloseIcon, DotsIcon, FolderIcon, GearIcon, HomeIcon, PanelLeftIcon, PlusIcon } from '../icons'
+import { CloseIcon, DotsIcon, FolderIcon, GearIcon, HomeIcon, PanelLeftIcon, PlusIcon, ServerIcon } from '../icons'
+import { StateShape } from '../focus/StateShape'
+import { IconButton } from '../ui/Button'
 import { MachineIcon } from '../ui/MachineIcon'
 import { Tooltip } from '../ui/Tooltip'
+import { Chevron } from '../ui/UiIcons'
 import { Popover } from '../Popover'
 import { NewProjectDialog } from '../dialogs/NewProjectDialog'
 import { AccountFooter } from '../AccountFooter'
 import { SpaceMenu } from '../accounts/SpaceMenu'
 import { HealthIndicator } from '../health/HealthIndicator'
+import './terminals.css'
 
 /** Los avisos (texto texto, ver `attentionKey`) de un grupo de agentes. */
 function summarize(agents: MachineAgent[], seenDone: SeenDone): string {
@@ -114,7 +120,7 @@ function TipContent({ path, lines }: { path?: string; lines: (string | null | fa
   const shown = lines.filter((line): line is string => typeof line === 'string' && line !== '')
   return (
     <span className="flex flex-col gap-0.5">
-      {path && <span className="font-mono text-[11px]">{path}</span>}
+      {path && <span className="font-mono text-[12px]">{path}</span>}
       {shown.map((line) => (
         <span key={line}>{line}</span>
       ))}
@@ -122,94 +128,28 @@ function TipContent({ path, lines }: { path?: string; lines: (string | null | fa
   )
 }
 
-/** Texto en una línea con `…`; si no cabe entero, el completo en un tooltip. */
-function Truncated({ text, className = '' }: { text: string; className?: string }): React.JSX.Element {
-  const [cut, setCut] = useState(false)
-  return (
-    <Tooltip content={cut ? text : null} side={TIP_SIDE}>
-      <span
-        className={`min-w-0 truncate ${className}`}
-        onMouseEnter={(event) => setCut(event.currentTarget.scrollWidth > event.currentTarget.clientWidth + 1)}
-      >
-        {text}
-      </span>
-    </Tooltip>
-  )
-}
-
-/** Título de un bloque: «Máquinas · nombre» (el nombre en el color del texto) y su acción a la derecha. */
-function BlockHeader({
-  label,
-  parent,
-  name,
-  action
-}: {
-  label: string
-  /** Nombre del padre, pequeño y atenuado delante del título: «self / Repositorios». */
-  parent?: string | null
-  name?: string | null
-  action?: React.ReactNode
-}): React.JSX.Element {
-  return (
-    <div className="flex h-8 items-center gap-2 px-3">
-      <h2 className="flex min-w-0 flex-1 items-center gap-1 text-[12px] font-normal">
-        {parent && <Truncated text={`${parent} /`} className="max-w-24 shrink text-[11px] text-dim" />}
-        <span className="shrink-0 text-muted">{label}</span>
-        {name && (
-          <>
-            <span className="shrink-0 text-dim" aria-hidden>
-              ·
-            </span>
-            <Truncated text={name} className="font-medium text-fg" />
-          </>
-        )}
-      </h2>
-      {action}
-    </div>
-  )
-}
-
-// Mismas clases de punto que el resto de la app (`STATE_STYLE`).
-const DOT_STATE: Record<DotTone, VisibleState> = {
-  error: 'failed',
-  needs: 'needs-input',
+/** Forma del estado de un grupo de agentes (la del más urgente); sin agentes, nada. Color solo en te necesita, error y listo. */
+const DOT_SHAPE: Record<DotTone, FocusShape> = {
+  error: 'error',
+  needs: 'needs',
   done: 'done',
   work: 'working',
-  wait: 'waiting'
+  wait: 'working'
 }
 
-/**
- * Punto de un grupo de agentes: rojo (error), naranja (te necesita), verde (listo sin ver), azul (trabajando; aro
- * hueco si esperan). Apagado: aro gris en un repositorio; en un space o una máquina plegada, nada (`hideOff`).
- */
-function AttentionDot({ attention, hideOff = false }: { attention: Attention; hideOff?: boolean }): React.JSX.Element | null {
-  if (!attention.dot && hideOff) return null
-  const dot = attention.dot ? STATE_STYLE[DOT_STATE[attention.dot]].dot : 'border border-status-closed'
-  return <span aria-hidden className={`inline-block size-2 shrink-0 rounded-full ${dot}`} />
-}
-
-const BADGE_CLASS: Record<'needs' | 'error', string> = {
-  needs: 'bg-status-needs-input/15 text-status-needs-input',
-  error: 'bg-status-error/15 text-status-error'
+function AttentionShape({ attention }: { attention: Attention }): React.JSX.Element {
+  return (
+    <span className="sb-shape" aria-hidden>
+      {attention.dot && <StateShape shape={DOT_SHAPE[attention.dot]} size={14} />}
+    </span>
+  )
 }
 
 /** Contador de avisos (te necesitan + errores), del color del más urgente; nada si no hay ninguno. */
-function AttentionBadge({
-  attention,
-  className = ''
-}: {
-  attention: Attention
-  className?: string
-}): React.JSX.Element | null {
+function AttentionBadge({ attention }: { attention: Attention }): React.JSX.Element | null {
   const tone = attentionTone(attention)
   if (!tone) return null
-  return (
-    <span
-      className={`shrink-0 rounded-full px-1.5 text-[10px] leading-4 tabular-nums ${BADGE_CLASS[tone]} ${className}`}
-    >
-      {attentionCount(attention)}
-    </span>
-  )
+  return <span className={`sb-badge sb-badge--${tone}`}>{attentionCount(attention)}</span>
 }
 
 const SERVER_TEXT: Record<ProjectServerState, string> = {
@@ -218,14 +158,13 @@ const SERVER_TEXT: Record<ProjectServerState, string> = {
   error: 'Servidor con error'
 }
 
-function ServerDot({ state }: { state: ProjectServerState | null }): React.JSX.Element | null {
+/** Su servidor de desarrollo, si está en marcha: el icono (rojo si falló). */
+function ServerMark({ state }: { state: ProjectServerState | null }): React.JSX.Element | null {
   if (!state) return null
   return (
-    <span
-      className={`inline-block size-1.5 shrink-0 rounded-full ${SERVER_STYLE[state].dot}`}
-      aria-label={SERVER_TEXT[state]}
-      role="img"
-    />
+    <span className={`sb-server${state === 'error' ? ' is-error' : ''}`} aria-label={SERVER_TEXT[state]} role="img">
+      <ServerIcon className="size-3.5" />
+    </span>
   )
 }
 
@@ -236,15 +175,76 @@ function withTip(button: React.JSX.Element, disabled: boolean, wrapperClass = 'b
 
 // ── Máquinas y spaces ─────────────────────────────────────────────────────────────────────────────────────
 
-/**
- * Fila de una máquina: flecha de plegar, icono del color de la conexión (el estado, en el tooltip), nombre y una casita
- * en la de esta ventana; plegada, la suma de los avisos de sus spaces. Pulso: su salud (CPU, GPU, RAM, disco y red), si
- * la manda. «⋯»: añadir un space en esa máquina (en otra, con el explorador de carpetas de su
- * anfitrión; sin conexión, desactivado) y, si su anfitrión tiene ajustes por nivel, los ajustes de la máquina.
- */
-const MACHINE_MENU_ITEM =
-  'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-muted hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted'
+const MENU_ITEM =
+  'flex w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-fill-hover disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent'
 
+/**
+ * «⋯» de una máquina: añadir un space en ella (en otra, con el explorador de carpetas de su anfitrión; sin conexión,
+ * desactivado) y, si su anfitrión tiene ajustes por nivel, los ajustes de la máquina. Con una sola máquina va en la
+ * cabecera de la columna.
+ */
+function MachineMenu({
+  machine,
+  onAddSpace,
+  onOpenSettings
+}: {
+  machine: MachineInfo
+  onAddSpace(): void
+  onOpenSettings?: () => void
+}): React.JSX.Element {
+  const offline = isMachineOffline(machine)
+  const menuLabel = `Opciones de la máquina ${machine.name}`
+  return (
+    <Popover
+      label={menuLabel}
+      triggerTitle="Añadir space y ajustes de la máquina"
+      triggerAriaLabel={menuLabel}
+      side="right"
+      rootClassName="flex shrink-0"
+      triggerClassName="sb-icon-btn"
+      panelClassName="w-52"
+      trigger={<DotsIcon className="size-3.5" />}
+    >
+      {(close) => (
+        <div role="menu" aria-label={menuLabel} className="flex flex-col p-1.5">
+          <button
+            type="button"
+            role="menuitem"
+            disabled={offline}
+            className={MENU_ITEM}
+            onClick={() => {
+              close()
+              onAddSpace()
+            }}
+          >
+            <PlusIcon className="size-3.5 shrink-0" />
+            Añadir space
+          </button>
+          {onOpenSettings && (
+            <button
+              type="button"
+              role="menuitem"
+              className={MENU_ITEM}
+              onClick={() => {
+                close()
+                onOpenSettings()
+              }}
+            >
+              <GearIcon className="size-3.5 shrink-0" />
+              Ajustes de la máquina
+            </button>
+          )}
+        </div>
+      )}
+    </Popover>
+  )
+}
+
+/**
+ * Fila de una máquina (solo con varias): flecha de plegar, su icono del color de la conexión (el estado, en el
+ * tooltip), nombre y una casita en la de esta ventana; plegada, la suma de los avisos de sus spaces. A la derecha, su
+ * salud (si la manda) y su «⋯».
+ */
 function MachineRow({
   machine,
   collapsed,
@@ -275,21 +275,20 @@ function MachineRow({
       ]}
     />
   )
-  const menuLabel = `Opciones de la máquina ${machine.name}`
   return (
-    <div className="group/machine flex h-7 items-center gap-1 rounded-md pr-1 hover:bg-hover">
+    <div className="sb-row sb-machine">
       <Tooltip content={tip} side={TIP_SIDE}>
         <button
           type="button"
           aria-expanded={!collapsed}
           onClick={onToggle}
-          className={`flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md pl-1.5 text-left ${
-            offline ? 'text-dim' : 'text-fg'
-          }`}
+          className={`sb-hit${offline ? ' is-offline' : ''}`}
         >
-          <ChevronIcon className={`size-3 shrink-0 text-dim ${collapsed ? '' : 'rotate-90'}`} />
-          <MachineIcon icon={machine.icon} tone={tone} />
-          <span className="min-w-0 truncate font-medium">{machine.name}</span>
+          <span className="sb-chev" aria-hidden>
+            <Chevron dir={collapsed ? 'right' : 'down'} size={12} />
+          </span>
+          <MachineIcon icon={machine.icon} tone={tone} size={15} />
+          <span className="sb-label">{machine.name}</span>
           <span className="sr-only">, {MACHINE_TONE_LABEL[tone]}</span>
           {machine.isLocal && (
             <>
@@ -298,63 +297,21 @@ function MachineRow({
             </>
           )}
           {collapsed && (
-            <span className="ml-auto flex shrink-0 items-center gap-1.5">
+            <span className="sb-end">
               <AttentionBadge attention={attention} />
-              <AttentionDot attention={attention} hideOff />
             </span>
           )}
         </button>
       </Tooltip>
       <HealthIndicator machine={machine} />
-      <Popover
-        label={menuLabel}
-        triggerTitle="Añadir space y ajustes de la máquina"
-        triggerAriaLabel={menuLabel}
-        side="right"
-        rootClassName="flex shrink-0"
-        triggerClassName="flex size-5 items-center justify-center rounded text-dim hover:bg-raised hover:text-fg aria-expanded:bg-raised aria-expanded:text-fg"
-        panelClassName="w-52"
-        trigger={<DotsIcon className="size-3" />}
-      >
-        {(close) => (
-          <div role="menu" aria-label={menuLabel} className="flex flex-col p-1.5">
-            <button
-              type="button"
-              role="menuitem"
-              disabled={offline}
-              className={MACHINE_MENU_ITEM}
-              onClick={() => {
-                close()
-                onAddSpace()
-              }}
-            >
-              <PlusIcon className="size-3.5 shrink-0" />
-              Añadir space
-            </button>
-            {onOpenSettings && (
-              <button
-                type="button"
-                role="menuitem"
-                className={MACHINE_MENU_ITEM}
-                onClick={() => {
-                  close()
-                  onOpenSettings()
-                }}
-              >
-                <GearIcon className="size-3.5 shrink-0" />
-                Ajustes de la máquina
-              </button>
-            )}
-          </div>
-        )}
-      </Popover>
+      <MachineMenu machine={machine} onAddSpace={onAddSpace} onOpenSettings={onOpenSettings} />
     </div>
   )
 }
 
 /**
- * Un space bajo su máquina: carpeta (de acento si es el activo), nombre y avisos; su «⋯» al pasar el ratón. Sin
- * conexión, atenuado y sin acciones.
+ * Un space: carpeta, nombre y avisos (el activo, con sus repos debajo); su «⋯» a la derecha.
+ * Sin conexión, atenuado y sin acciones.
  */
 function SpaceRow({
   space,
@@ -362,7 +319,8 @@ function SpaceRow({
   active,
   offline,
   attention,
-  onSelect
+  onSelect,
+  children
 }: {
   space: MachineSpace
   machine: MachineInfo | undefined
@@ -370,6 +328,8 @@ function SpaceRow({
   offline: boolean
   attention: Attention
   onSelect(): void
+  /** Los repos del space activo, debajo. */
+  children?: React.ReactNode
 }): React.JSX.Element {
   const elsewhere = machine && !machine.isLocal ? `En ${machine.name}` : null
   const tip = (
@@ -380,37 +340,30 @@ function SpaceRow({
       type="button"
       disabled={offline}
       onClick={onSelect}
-      className={`flex w-full items-center gap-2 rounded-md py-1.5 pr-8 pl-6 text-left ${
-        offline
-          ? 'cursor-default text-dim'
-          : active
-            ? 'select-bar edge-lit bg-raised text-fg'
-            : 'text-muted hover:bg-hover hover:text-fg'
-      }`}
+      className={`sb-hit sb-space-hit${offline ? ' is-offline' : ''}${active ? ' is-open' : ''}`}
       aria-current={active ? 'true' : undefined}
     >
-      <FolderIcon className={`size-3.5 shrink-0 ${active && !offline ? 'text-accent' : ''}`} />
-      <span className={`min-w-0 truncate ${active ? 'font-semibold' : ''}`}>{space.name}</span>
-      {/* El `pr-8` del botón deja sitio al ⋯ del space: no se solapan. */}
-      <span className="ml-auto flex shrink-0 items-center gap-1.5">
-        <AttentionBadge attention={attention} />
-        <AttentionDot attention={attention} hideOff />
+      <FolderIcon className="size-3.5 shrink-0" />
+      <span className="sb-label">{space.name}</span>
+      <span className="sb-end">
+        {!active && <AttentionBadge attention={attention} />}
       </span>
     </button>
   )
   return (
-    <li className="group relative">
-      <Tooltip content={tip} side={TIP_SIDE}>
-        {withTip(button, offline)}
-      </Tooltip>
-      {!offline && <SpaceMenu space={space} />}
+    <li>
+      <div className="sb-row sb-space group relative">
+        <Tooltip content={tip} side={TIP_SIDE}>
+          {withTip(button, offline, 'flex min-w-0 flex-1')}
+        </Tooltip>
+        {!offline && <SpaceMenu space={space} />}
+      </div>
+      {children}
     </li>
   )
 }
 
-const MENU_ITEM = 'block w-full rounded-md px-2.5 py-1.5 text-left text-muted hover:bg-hover hover:text-fg'
-
-/** «+» de Repositorios: crear uno nuevo o añadir una carpeta existente al space activo. */
+/** «Añadir repo» al final de los repos del space activo: crear uno nuevo o añadir una carpeta existente. */
 function AddProjectMenu(): React.JSX.Element {
   const addExistingProject = useStore((s) => s.addExistingProject)
   const [creating, setCreating] = useState(false)
@@ -418,11 +371,18 @@ function AddProjectMenu(): React.JSX.Element {
     <>
       <Popover
         label="Añadir repositorio"
-        triggerTitle="Añadir repositorio al space"
+        triggerTitle="Crear un repo o añadir una carpeta al space"
         triggerAriaLabel="Añadir repositorio"
-        triggerClassName="rounded p-0.5 text-dim hover:bg-hover hover:text-fg"
-        panelClassName="w-52 p-1.5"
-        trigger={<PlusIcon />}
+        side="right"
+        rootClassName="flex"
+        triggerClassName="sb-add"
+        panelClassName="w-56 p-1.5"
+        trigger={
+          <>
+            <PlusIcon className="size-3.5 shrink-0" />
+            Añadir repo
+          </>
+        }
       >
         {(close) => (
           <div role="menu">
@@ -456,7 +416,7 @@ function AddProjectMenu(): React.JSX.Element {
   )
 }
 
-/** Un repositorio del space activo: punto de estado, nombre, contador y su servidor; si es externo, «×» para quitarlo. */
+/** Un repo del space activo: forma del estado de sus agentes, nombre, contador y su servidor; si es externo, «×». */
 function ProjectRow({
   project,
   selected,
@@ -478,45 +438,32 @@ function ProjectRow({
   const tip = (
     <TipContent
       path={project.path}
-      lines={[
-        project.isExternal ? 'Externo' : null,
-        attentionText(attention),
-        server ? SERVER_TEXT[server] : null
-      ]}
+      lines={[project.isExternal ? 'Externo' : null, attentionText(attention), server ? SERVER_TEXT[server] : null]}
     />
   )
   return (
-    <li className="group relative">
+    <li className="sb-row sb-repo">
       <Tooltip content={tip} side={TIP_SIDE}>
         <button
           type="button"
           onClick={onSelect}
-          className={`flex w-full items-center gap-2 rounded-md py-1.5 pl-2.5 text-left ${
-            project.isExternal ? 'pr-8' : 'pr-2'
-          } ${selected ? 'select-bar edge-lit bg-raised text-fg' : 'text-muted hover:bg-hover hover:text-fg'}`}
+          className={`sb-hit sb-repo-hit${selected ? ' is-selected' : ''}`}
           aria-current={selected ? 'true' : undefined}
         >
-          <AttentionDot attention={attention} />
-          <span className={`min-w-0 truncate ${selected ? 'font-semibold' : ''}`}>{project.name}</span>
-          {project.isSpaceRoot && <span className="shrink-0 text-[10px] text-dim">raíz</span>}
-          {project.isExternal && <span className="shrink-0 text-[10px] text-dim">externo</span>}
-          <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          <AttentionShape attention={attention} />
+          <span className="sb-label sb-repo-name">{project.name}</span>
+          {project.isSpaceRoot && <span className="sb-tag">raíz</span>}
+          {project.isExternal && <span className="sb-tag">externo</span>}
+          <span className="sb-end">
             <AttentionBadge attention={attention} />
-            <ServerDot state={server} />
+            <ServerMark state={server} />
           </span>
         </button>
       </Tooltip>
       {canRemove && (
-        <Tooltip content="Quitar del space" side={TIP_SIDE}>
-          <button
-            type="button"
-            onClick={onRemove}
-            className="absolute top-1/2 right-2 hidden -translate-y-1/2 rounded p-0.5 text-dim group-hover:block hover:bg-hover hover:text-danger"
-            aria-label={`Quitar ${project.name} del space`}
-          >
-            <CloseIcon className="size-3" />
-          </button>
-        </Tooltip>
+        <IconButton label={`Quitar ${project.name} del space`} tip="Quitar del space" onClick={onRemove} className="sb-icon-btn">
+          <CloseIcon className="size-3" />
+        </IconButton>
       )}
     </li>
   )
@@ -524,6 +471,11 @@ function ProjectRow({
 
 // ── Columna ───────────────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Columna del «dónde» (Terminales y Agentes): árbol máquina › space › repo. La máquina, solo con varias (con una, su
+ * salud y su «⋯» van en la cabecera); el space con su carpeta; los repos del space activo debajo de él, cada uno con la
+ * forma del estado de sus agentes. Abajo, las cuentas y sus límites de 5 h y 7 d.
+ */
 export function LeftSidebar(): React.JSX.Element {
   const allSpaces = useStore((s) => s.spaces)
   const activeSpaceKey = useStore((s) => s.activeSpaceKey)
@@ -574,48 +526,90 @@ export function LeftSidebar(): React.JSX.Element {
 
   const attentionOfSpace = (space: MachineSpace): Attention => parseAttentionKey(summaries[`s:${spaceKey(space)}`])
 
+  const machineSettings = (machine: MachineInfo): (() => void) | undefined =>
+    hasConfigLevels(machine.hostCaps) && !isMachineOffline(machine)
+      ? () =>
+          useSettingsStore.getState().open({
+            machineId: machine.machineId,
+            level: { kind: 'machine' },
+            levels: true,
+            context: selected
+          })
+      : undefined
+
+  /** Los repos del space activo, debajo de su fila. */
+  const repoList = (
+    <ul aria-label="Repositorios" className="sb-repos">
+      {projectsLoading && projects.length === 0 ? (
+        <li className="sb-note">Buscando repositorios…</li>
+      ) : projectsError ? (
+        <li className="sb-note is-error">{projectsError}</li>
+      ) : projects.length === 0 ? (
+        <li className="sb-note">No hay repositorios git en este space.</li>
+      ) : (
+        sortedProjects.map((project) => {
+          const key = machineKey(project.machineId, project.path)
+          return (
+            <ProjectRow
+              key={key}
+              project={project}
+              selected={selected?.machineId === project.machineId && project.path === selected.path}
+              attention={parseAttentionKey(summaries[`p:${key}`])}
+              servers={servers.filter(
+                (s) => s.machineId === project.machineId && samePath(s.config.projectPath, project.path, windows)
+              )}
+              canRemove={project.isExternal && !projectsOffline}
+              onSelect={() => selectProject({ machineId: project.machineId, path: project.path })}
+              onRemove={() => void removeExternalProject(project)}
+            />
+          )
+        })
+      )}
+      {!projectsOffline && (
+        <li className="sb-row">
+          <AddProjectMenu />
+        </li>
+      )}
+    </ul>
+  )
+
   const spaceRow = (space: MachineSpace, machine: MachineInfo | undefined, offline: boolean): React.JSX.Element => {
     const key = spaceKey(space)
+    const active = key === activeSpaceKey
     return (
       <SpaceRow
         key={key}
         space={space}
         machine={machine}
-        active={key === activeSpaceKey}
+        active={active}
         offline={offline}
         attention={attentionOfSpace(space)}
         onSelect={() => void setActiveSpace(key)}
-      />
+      >
+        {active && repoList}
+      </SpaceRow>
     )
   }
 
   const emptySpaces = (
-    <button
-      type="button"
-      onClick={() => void addSpace()}
-      className="mt-1 mb-1 ml-6 w-[calc(100%-1.5rem)] rounded-md border border-dashed border-line px-2.5 py-2 text-left text-muted hover:border-accent/50 hover:bg-accent/5 hover:text-fg"
-    >
+    <button type="button" onClick={() => void addSpace()} className="sb-empty">
       Añade una carpeta con tus repositorios
     </button>
   )
 
-  // Siempre el árbol máquina → spaces, también con una sola. Mientras llega la lista de máquinas, los spaces solos.
-  const groups = groupByMachine(sortedSpaces, (s) => s.machineId, machines, true)
+  // Con varias máquinas, el árbol máquina → spaces; con una, los spaces directamente. Mientras llega la lista de
+  // máquinas, los spaces solos.
+  const grouped = showMachineGroups(machines)
+  const groups = grouped ? groupByMachine(sortedSpaces, (s) => s.machineId, machines, true) : []
+  const onlyMachine = !grouped ? (machines[0] ?? null) : null
 
   if (collapsed) {
     // Plegada: una franja con el botón de desplegar y la salud de cada máquina.
     return (
-      <aside className="surface flex w-10 shrink-0 flex-col items-center border-r border-line bg-panel pt-1.5">
-        <Tooltip content="Desplegar panel" side={TIP_SIDE}>
-          <button
-            type="button"
-            aria-label="Desplegar panel izquierdo"
-            onClick={() => setCollapsed(false)}
-            className="flex size-7 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg"
-          >
-            <PanelLeftIcon className="size-3.5" />
-          </button>
-        </Tooltip>
+      <aside className="sb sb--folded">
+        <IconButton label="Desplegar panel izquierdo" tip="Desplegar panel" onClick={() => setCollapsed(false)}>
+          <PanelLeftIcon className="size-4" />
+        </IconButton>
         <div className="mt-2 flex flex-col items-center gap-1.5">
           {orderMachines(machines).map((machine) => (
             <HealthIndicator key={machine.machineId} machine={machine} />
@@ -626,33 +620,34 @@ export function LeftSidebar(): React.JSX.Element {
   }
 
   return (
-    <aside className="surface flex w-60 shrink-0 flex-col overflow-hidden border-r border-line bg-panel">
-      <BlockHeader
-        label="Spaces"
-        action={
-          <Tooltip content="Plegar panel" side={TIP_SIDE}>
-            <button
-              type="button"
-              aria-label="Plegar panel izquierdo"
-              onClick={() => setCollapsed(true)}
-              className="-mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg"
-            >
-              <PanelLeftIcon className="size-3.5" />
-            </button>
-          </Tooltip>
-        }
-      />
-      <nav aria-label="Máquinas y spaces" className="max-h-[42%] shrink-0 overflow-y-auto pb-2">
-        {groups.length === 0 ? (
+    <aside className="sb">
+      <div className="sb-head">
+        <h2>Spaces</h2>
+        {onlyMachine && (
+          <>
+            <HealthIndicator machine={onlyMachine} />
+            <MachineMenu
+              machine={onlyMachine}
+              onAddSpace={() => void addSpace(onlyMachine.machineId)}
+              onOpenSettings={machineSettings(onlyMachine)}
+            />
+          </>
+        )}
+        <IconButton label="Plegar panel izquierdo" tip="Plegar panel" onClick={() => setCollapsed(true)}>
+          <PanelLeftIcon className="size-4" />
+        </IconButton>
+      </div>
+      <nav aria-label="Máquinas y spaces" className="sb-tree">
+        {!grouped ? (
           sortedSpaces.length === 0 ? (
-            <div className="px-1.5">{emptySpaces}</div>
+            emptySpaces
           ) : (
-            <ul className="flex flex-col gap-px px-1.5">
-              {sortedSpaces.map((space) => spaceRow(space, undefined, false))}
+            <ul aria-label={onlyMachine ? `Spaces de ${onlyMachine.name}` : 'Spaces'} className="sb-list">
+              {sortedSpaces.map((space) => spaceRow(space, onlyMachine ?? undefined, false))}
             </ul>
           )
         ) : (
-          <ul className="flex flex-col gap-1.5 px-1.5">
+          <ul className="sb-list sb-machines">
             {groups.map(({ machine, items }) => {
               // Plegada o no se guarda en `machines.json` (la de esta ventana, en su `localCollapsed`).
               const folded = machine.collapsed
@@ -665,24 +660,10 @@ export function LeftSidebar(): React.JSX.Element {
                     attention={folded ? sumAttention(items.map(attentionOfSpace)) : NO_ATTENTION}
                     onToggle={() => void toggleMachineCollapsed(machine)}
                     onAddSpace={() => void addSpace(machine.machineId)}
-                    onOpenSettings={
-                      hasConfigLevels(machine.hostCaps) && !offline
-                        ? () =>
-                            useSettingsStore.getState().open({
-                              machineId: machine.machineId,
-                              level: { kind: 'machine' },
-                              levels: true,
-                              context: selected
-                            })
-                        : undefined
-                    }
+                    onOpenSettings={machineSettings(machine)}
                   />
                   {!folded && items.length > 0 && (
-                    <ul
-                      aria-label={`Spaces de ${machine.name}`}
-                      // Guía vertical bajo la flecha; la fila seleccionada o con el ratón encima la tapa.
-                      className="relative mt-px flex flex-col gap-px before:absolute before:inset-y-0 before:left-3 before:w-px before:bg-line"
-                    >
+                    <ul aria-label={`Spaces de ${machine.name}`} className="sb-list sb-nested">
                       {items.map((space) => spaceRow(space, machine, offline))}
                     </ul>
                   )}
@@ -692,56 +673,11 @@ export function LeftSidebar(): React.JSX.Element {
             })}
           </ul>
         )}
-        <div className="px-1.5 pt-1">
-          <Tooltip content="Conectar otra máquina" side={TIP_SIDE}>
-            <button
-              type="button"
-              onClick={() => openAppSettings('machines')}
-              className="flex h-6 w-full items-center gap-1.5 rounded-md pr-3 pl-1.5 text-left text-[11px] text-dim hover:bg-hover hover:text-fg"
-            >
-              <PlusIcon className="size-3 shrink-0" />
-              Conectar máquina
-            </button>
-          </Tooltip>
-        </div>
+        <button type="button" onClick={() => openAppSettings('machines')} className="sb-add sb-connect">
+          <PlusIcon className="size-3.5 shrink-0" />
+          Conectar máquina
+        </button>
       </nav>
-
-      <section aria-label="Repositorios" className="min-h-0 flex-1 overflow-y-auto border-t border-line pt-1.5 pb-3">
-        <BlockHeader
-          label="Repositorios"
-          parent={activeSpace?.name}
-          action={activeSpaceKey && !projectsOffline ? <AddProjectMenu /> : undefined}
-        />
-        {!activeSpaceKey ? (
-          <p className="px-3 text-dim">Sin space activo.</p>
-        ) : projectsLoading && projects.length === 0 ? (
-          <p className="px-3 text-dim">Buscando repositorios…</p>
-        ) : projectsError ? (
-          <p className="px-3 text-danger">{projectsError}</p>
-        ) : projects.length === 0 ? (
-          <p className="px-3 text-dim">No hay repositorios git en este space.</p>
-        ) : (
-          <ul className="flex flex-col gap-px px-1.5">
-            {sortedProjects.map((project) => {
-              const key = machineKey(project.machineId, project.path)
-              return (
-                <ProjectRow
-                  key={key}
-                  project={project}
-                  selected={selected?.machineId === project.machineId && project.path === selected.path}
-                  attention={parseAttentionKey(summaries[`p:${key}`])}
-                  servers={servers.filter(
-                    (s) => s.machineId === project.machineId && samePath(s.config.projectPath, project.path, windows)
-                  )}
-                  canRemove={project.isExternal && !projectsOffline}
-                  onSelect={() => selectProject({ machineId: project.machineId, path: project.path })}
-                  onRemove={() => void removeExternalProject(project)}
-                />
-              )
-            })}
-          </ul>
-        )}
-      </section>
 
       <AccountFooter />
     </aside>
