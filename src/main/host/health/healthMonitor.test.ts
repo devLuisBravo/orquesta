@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HEALTH_WATCH_LEASE_MS } from '@shared/health'
 import type { HealthReading, MachineHealth } from '@shared/health'
-import { HEALTH_FAST_MS, HEALTH_IDLE_RELEASE_MS, HEALTH_SLOW_MS, HealthMonitor } from './healthMonitor'
+import { HEALTH_FAST_MS, HEALTH_PROBE_RELEASE_MS, HEALTH_SLOW_MS, HealthMonitor } from './healthMonitor'
 import type { HealthSource } from './systemHealth'
 
 function fakeSource(temp: () => number | null = () => 50): HealthSource & { reads: boolean[]; released: number } {
@@ -103,16 +103,40 @@ describe('HealthMonitor', () => {
     monitor.stop()
   })
 
-  it('sin visores no mide y, pasado un rato, suelta el PowerShell', async () => {
+  it('sin visores no mide; al volver uno, sí (sin el PowerShell, que nadie abrió)', async () => {
     const source = fakeSource()
     const { monitor, emitted, setViewers } = create(source, false)
     monitor.start()
-    await vi.advanceTimersByTimeAsync(HEALTH_IDLE_RELEASE_MS + HEALTH_SLOW_MS * 2)
+    await vi.advanceTimersByTimeAsync(HEALTH_SLOW_MS * 5)
     expect(emitted).toHaveLength(0)
-    expect(source.released).toBeGreaterThan(0)
+    expect(source.released).toBe(0)
     setViewers(true)
     await vi.advanceTimersByTimeAsync(HEALTH_SLOW_MS)
     expect(emitted).toHaveLength(1)
+    expect(source.reads).toEqual([false])
+    monitor.stop()
+  })
+
+  it('el PowerShell se suelta un minuto después de dejar de mirar, no antes; mirar otra vez antes lo conserva', async () => {
+    const source = fakeSource()
+    const { monitor } = create(source)
+    monitor.start()
+    monitor.watch()
+    await vi.advanceTimersByTimeAsync(HEALTH_FAST_MS)
+    // Se deja de mirar (el alquiler vence) y se vuelve a mirar a los 40 s: sigue abierto.
+    await vi.advanceTimersByTimeAsync(40_000)
+    expect(source.released).toBe(0)
+    monitor.watch()
+    await vi.advanceTimersByTimeAsync(HEALTH_FAST_MS)
+    const lastWatched = Date.now()
+    // Ahora nadie mira: las vueltas lentas solo leen lo barato y, pasado el margen, lo sueltan una vez.
+    await vi.advanceTimersByTimeAsync(HEALTH_PROBE_RELEASE_MS - 1 - (Date.now() - lastWatched))
+    expect(source.released).toBe(0)
+    await vi.advanceTimersByTimeAsync(HEALTH_SLOW_MS * 2)
+    expect(source.released).toBe(1)
+    await vi.advanceTimersByTimeAsync(HEALTH_SLOW_MS * 4)
+    expect(source.released).toBe(1)
+    expect(source.reads.at(-1)).toBe(false)
     monitor.stop()
   })
 

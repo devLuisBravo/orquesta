@@ -2,8 +2,8 @@
 // escucha desde que aparece; al conectarse, se pide lo que ya tiene (`health:get`: última muestra y gráfica). Una
 // máquina con una versión antigua no tiene el canal: no se guarda nada y la interfaz no enseña el indicador.
 //
-// Las muestras llegan cada 30 s; mientras la tarjeta o el detalle de una máquina están abiertos (`useHealthWatch`),
-// cada pocos segundos.
+// Las muestras llegan cada 30 s, solo con CPU, RAM y discos (temperaturas, GPU y red quedan «sin dato»); mientras la
+// tarjeta o el detalle de una máquina están abiertos (`useHealthWatch`), cada pocos segundos y con todo.
 
 import { useEffect } from 'react'
 import { create } from 'zustand'
@@ -108,17 +108,39 @@ export function connectHealth(): () => void {
   }
 }
 
-/** Mientras `active`, muestras rápidas de esa máquina (renueva el alquiler de `health:watch`). */
+/** Vistas de la salud abiertas por máquina y el alquiler que renuevan entre todas (uno por máquina). */
+const watchers = new Map<string, { count: number; timer: ReturnType<typeof setInterval> }>()
+
+function renewWatch(machineId: string): void {
+  machineApi(machineId)
+    .health.watch()
+    .catch(() => undefined)
+}
+
+/**
+ * Una vista más de la salud de esa máquina: mientras haya alguna, se renueva el alquiler de `health:watch` (muestras
+ * rápidas y con el PowerShell en esa máquina). Devuelve la baja; con la última, se deja de renovar y el alquiler vence
+ * solo.
+ */
+function watchHealth(machineId: string): () => void {
+  const current = watchers.get(machineId)
+  if (current) current.count++
+  else {
+    renewWatch(machineId)
+    watchers.set(machineId, { count: 1, timer: setInterval(() => renewWatch(machineId), HEALTH_WATCH_RENEW_MS) })
+  }
+  let done = false
+  return () => {
+    if (done) return
+    done = true
+    const watcher = watchers.get(machineId)
+    if (!watcher || --watcher.count > 0) return
+    clearInterval(watcher.timer)
+    watchers.delete(machineId)
+  }
+}
+
+/** Mientras `active`, muestras rápidas de esa máquina (cuenta como una vista abierta de su salud). */
 export function useHealthWatch(machineId: string, active: boolean): void {
-  useEffect(() => {
-    if (!active) return
-    const watch = (): void => {
-      machineApi(machineId)
-        .health.watch()
-        .catch(() => undefined)
-    }
-    watch()
-    const timer = setInterval(watch, HEALTH_WATCH_RENEW_MS)
-    return () => clearInterval(timer)
-  }, [machineId, active])
+  useEffect(() => (active ? watchHealth(machineId) : undefined), [machineId, active])
 }

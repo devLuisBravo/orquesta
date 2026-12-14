@@ -1,10 +1,12 @@
 // Salud de esta máquina para sus visores: cuándo se mide, las alertas (con su histéresis, `@shared/health`), la gráfica
 // de los últimos minutos y el evento `machine:health`.
 //
-// - Despacio (`HEALTH_SLOW_MS`) siempre que haya algún visor, para poder avisar; deprisa (`HEALTH_FAST_MS`) mientras
+// - Despacio (`HEALTH_SLOW_MS`) siempre que haya algún visor, para poder avisar, y solo con lo barato (CPU, RAM y
+//   discos con Node: `systemHealth.ts`); deprisa (`HEALTH_FAST_MS`) y con todo (PowerShell y `nvidia-smi`) mientras
 //   alguno mire esta máquina (`watch()`, que la interfaz renueva mientras la tarjeta o el detalle están abiertos: es un
 //   alquiler que vence solo, así un visor que se va no deja el muestreo rápido puesto).
-// - Sin visores no se mide nada y, pasado `HEALTH_IDLE_RELEASE_MS`, se suelta el PowerShell.
+// - El PowerShell se suelta `HEALTH_PROBE_RELEASE_MS` después de dejar de mirar (si se vuelve a mirar antes, no hay que
+//   arrancarlo otra vez: unos 2 s de CPU). Sin visores no se mide nada.
 // - `snapshot()` (`health:get`) da lo último y, si es viejo, pide una muestra ya (llega por el evento).
 
 import { HEALTH_HISTORY_MS, HEALTH_WATCH_LEASE_MS, HealthAlertTracker, healthPointOf } from '@shared/health'
@@ -13,7 +15,8 @@ import type { HealthSource } from './systemHealth'
 
 export const HEALTH_SLOW_MS = 30_000
 export const HEALTH_FAST_MS = 2_500
-export const HEALTH_IDLE_RELEASE_MS = 2 * 60_000
+/** Tras la última muestra con alguien mirando, cuándo se suelta el PowerShell (en la siguiente vuelta lenta). */
+export const HEALTH_PROBE_RELEASE_MS = 60_000
 /** Tope de puntos de la gráfica (a `HEALTH_FAST_MS`, 10 min son 240). */
 const MAX_POINTS = 600
 
@@ -35,7 +38,8 @@ export class HealthMonitor {
   private history: HealthPoint[] = []
   private lastSampleAt = Number.NEGATIVE_INFINITY
   private watchUntil = 0
-  private idleSince: number | null = null
+  /** Última muestra con alguien mirando (con el PowerShell abierto); null si está suelto. */
+  private probeUsedAt: number | null = null
 
   constructor(private readonly options: HealthMonitorOptions) {
     this.now = options.now ?? Date.now
@@ -88,13 +92,14 @@ export class HealthMonitor {
   private async tick(): Promise<void> {
     this.timer = null
     if (!this.running) return
+    if (this.probeUsedAt !== null && !this.watching() && this.now() - this.probeUsedAt >= HEALTH_PROBE_RELEASE_MS) {
+      this.probeUsedAt = null
+      this.options.source.release()
+    }
     if (!this.options.hasViewers()) {
-      this.idleSince ??= this.now()
-      if (this.now() - this.idleSince >= HEALTH_IDLE_RELEASE_MS) this.options.source.release()
       this.schedule(HEALTH_SLOW_MS)
       return
     }
-    this.idleSince = null
     this.sampling = true
     try {
       await this.sample()
@@ -105,7 +110,9 @@ export class HealthMonitor {
   }
 
   private async sample(): Promise<void> {
-    const reading = await this.options.source.read(this.watching())
+    const watching = this.watching()
+    const reading = await this.options.source.read(watching)
+    if (watching) this.probeUsedAt = this.now()
     if (!this.running) return
     const health: MachineHealth = { ...reading, alerts: this.tracker.update(reading) }
     this.current = health

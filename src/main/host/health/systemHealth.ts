@@ -1,6 +1,10 @@
-// Lo que mide esta máquina para `machine:health`: CPU y RAM con Node (`os`) en todos los sistemas; en Windows, el resto
-// con el PowerShell de larga vida (`windowsProbe.ts`) y `nvidia-smi` (solo con la NVIDIA despierta: preguntarle a una
-// dormida la despierta). En otros sistemas, los discos con `fs.statfs` y lo demás en null.
+// Lo que mide esta máquina para `machine:health`. Dos niveles:
+//
+// - En segundo plano (nadie mira la salud), solo lo barato con Node: CPU y RAM con `os` y los discos con `fs.statfs`.
+//   Basta para las alertas de RAM y disco. Temperaturas, GPU y red quedan en null («sin dato»).
+// - Mientras alguien mira esta máquina (`watching`), además, en Windows, el PowerShell de larga vida
+//   (`windowsProbe.ts`: temperaturas, GPU, red, discos con su nombre y energía) y `nvidia-smi` (solo con la NVIDIA
+//   despierta: preguntarle a una dormida la despierta). El monitor suelta el PowerShell cuando se deja de mirar.
 //
 // La latencia (conexión TCP a 1.1.1.1:443) solo se mide mientras alguien mira la máquina y como mucho una vez por
 // minuto: nada sale a la red en segundo plano.
@@ -27,7 +31,10 @@ import type { CpuTimes, NvidiaGpu, ProbeSample } from './parse'
 import { WindowsProbe } from './windowsProbe'
 
 export interface HealthSource {
-  /** Una lectura. `watching`: alguien mira esta máquina (latencia y, sin contadores, `nvidia-smi`). Nunca lanza. */
+  /**
+   * Una lectura. `watching`: alguien mira esta máquina; sin eso, solo CPU, RAM y discos con Node (sin PowerShell ni
+   * `nvidia-smi`). Nunca lanza.
+   */
   read(watching: boolean): Promise<HealthReading>
   /** Suelta lo que tenga abierto (el PowerShell); la siguiente lectura lo vuelve a abrir. */
   release(): void
@@ -194,7 +201,9 @@ export function createSystemHealth(options: SystemHealthOptions): HealthSource {
   }
 
   async function read(watching: boolean): Promise<HealthReading> {
-    const sample = probe ? await probe.sample() : null
+    const sample = probe && watching ? await probe.sample() : null
+    // La red se calcula entre dos muestras seguidas del PowerShell: tras un rato sin él, se empieza de cero.
+    if (!sample) previousSample = null
     const cpuNow = readCpus()
     const usage = cpuUsage(
       previousCpu.map((c) => c.times),
@@ -205,7 +214,7 @@ export function createSystemHealth(options: SystemHealthOptions): HealthSource {
 
     const gpuUsage = sample ? gpuUsageByLuid(sample.engines, sample.engineMs) : new Map<string, number>()
     let nvidia: NvidiaGpu[] | null = null
-    if (windows && shouldAskNvidia(sample, gpuUsage, watching)) {
+    if (windows && watching && shouldAskNvidia(sample, gpuUsage, watching)) {
       const output = await runNvidiaSmi().catch(() => null)
       nvidia = output === null ? null : parseNvidiaSmi(output)
     }
