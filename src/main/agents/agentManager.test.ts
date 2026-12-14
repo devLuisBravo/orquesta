@@ -1722,3 +1722,87 @@ describe('AgentManager: resumen del turno', () => {
     expect(manager.get(id).runtime.turn).toMatchObject({ phase: 'needs-input', pendingPermission: 'Bash echo 1' })
   })
 })
+
+describe('AgentManager: línea de tiempo bajo demanda', () => {
+  let dir: string
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(join(tmpdir(), 'orq-tl-'))
+  })
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+  const hook = (event: AgentHookEvent['event'], extra: Partial<AgentHookEvent> = {}): AgentHookEvent => ({
+    event,
+    sessionId: null,
+    agentId: null,
+    notificationType: null,
+    toolName: null,
+    reason: null,
+    ...extra
+  })
+  const line = (o: Record<string, unknown>) => JSON.stringify({ isSidechain: false, cwd: 'C:\\dev\\a', timestamp: '2026-12-14T10:00:00.000Z', ...o })
+
+  async function transcript(): Promise<string> {
+    const folder = join(dir, 'projects', 'C--dev-a')
+    await fs.mkdir(folder, { recursive: true })
+    const file = join(folder, 's.jsonl')
+    await fs.writeFile(
+      file,
+      [
+        line({ type: 'user', promptId: 'p1', message: { role: 'user', content: 'Haz la tarea' } }),
+        line({ type: 'assistant', promptId: 'p1', message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'npm run build' } }] } })
+      ].join('\n') + '\n'
+    )
+    return file
+  }
+
+  it('sin archivo: vacía desde los hooks', async () => {
+    const { manager } = setup()
+    const id = manager.launch(PLAN).record.id
+    const t = await manager.turnTimeline(id, { turn: 'current' })
+    expect(t).toMatchObject({ agentId: id, source: 'hooks', entries: [] })
+  })
+
+  it('lee el transcript de la cuenta, rehace un digest vacío y suelta el lector a los 60 s', async () => {
+    const file = await transcript()
+    const { manager } = setup()
+    const id = manager.launch({ ...PLAN, env: { ...PLAN.env, CLAUDE_CONFIG_DIR: dir } }).record.id
+    // Solo llega el transcript (p. ej. anfitrión reiniciado a mitad de turno): el digest sigue vacío.
+    manager.applyHook(id, hook('Notification', { notificationType: 'idle_prompt', transcriptPath: file }))
+    expect(manager.get(id).runtime.turn).toBeNull()
+    const t = await manager.turnTimeline(id, { turn: 'current' })
+    expect(t.source).toBe('transcript')
+    expect(t.entries.map((e) => e.action)).toEqual(['prompt', 'run'])
+    const turn = manager.get(id).runtime.turn
+    expect(turn).toMatchObject({ turn: 1, partial: false, asked: { text: 'Haz la tarea' }, commands: { total: 1 } })
+    // Sin más peticiones, el lector se suelta; la siguiente lo vuelve a abrir.
+    vi.advanceTimersByTime(60_000)
+    const again = await manager.turnTimeline(id, { turn: 'current' })
+    expect(again.epoch).not.toBe(t.epoch)
+  })
+
+  it('un transcript fuera de la cuenta no se lee', async () => {
+    const outside = join(dir, 'fuera.jsonl')
+    await fs.writeFile(outside, '{}\n')
+    const { manager } = setup()
+    const id = manager.launch({ ...PLAN, env: { ...PLAN.env, CLAUDE_CONFIG_DIR: join(dir, 'cuenta') } }).record.id
+    manager.applyHook(id, hook('UserPromptSubmit', { transcriptPath: outside, turn: { type: 'prompt', promptId: 'p', text: 'x' } }))
+    expect((await manager.turnTimeline(id, { turn: 'current' })).source).toBe('hooks')
+  })
+
+  it('tras Stop, con «Más» abierto y mirando, un agent:turn nuevo a los 1,5 s', async () => {
+    const file = await transcript()
+    const turns: number[] = []
+    const { manager } = setup({ emitTurn: (e) => turns.push(e.digest.rev) })
+    const id = manager.launch({ ...PLAN, env: { ...PLAN.env, CLAUDE_CONFIG_DIR: dir } }).record.id
+    manager.applyHook(id, hook('UserPromptSubmit', { transcriptPath: file, turn: { type: 'prompt', promptId: 'p1', text: 'Haz la tarea' } }))
+    manager.watchTurns([id])
+    await manager.turnTimeline(id, { turn: 'current' })
+    vi.advanceTimersByTime(2000)
+    const before = turns.length
+    manager.applyHook(id, hook('Stop'))
+    vi.advanceTimersByTime(1000)
+    vi.advanceTimersByTime(1600)
+    expect(turns.length).toBe(before + 2)
+  })
+})

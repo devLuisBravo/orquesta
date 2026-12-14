@@ -158,6 +158,28 @@ describe('dispatch', () => {
     expect(await dispatch(HOST_INVOKE.setupRun, ['gh-login', 80, 24], 'view')).toEqual({ ok: false, error: SCOPE_DENIED_MESSAGE })
   })
 
+  it('Foco: concesión y línea de tiempo con ámbito `full`; argumentos validados (nunca rutas); el digest, a `view`', async () => {
+    const { dispatch, invokeMocks: invoke } = setup()
+    const id = '00000000-0000-4000-8000-000000000001'
+    expect(await dispatch(HOST_INVOKE.agentTurnWatch, [[id]], 'full')).toMatchObject({ ok: true })
+    expect(await dispatch(HOST_INVOKE.agentTurnWatch, [[]], 'full')).toMatchObject({ ok: true })
+    expect(await dispatch(HOST_INVOKE.agentTurnTimeline, [id, { turn: 'current' }], 'full')).toMatchObject({ ok: true })
+    expect(await dispatch(HOST_INVOKE.agentTurnTimeline, [id, { turn: 'previous', afterSeq: 3, epoch: 'e' }], 'full')).toMatchObject({ ok: true })
+    for (const scope of ['respond', 'view'] as const) {
+      expect(await dispatch(HOST_INVOKE.agentTurnWatch, [[id]], scope)).toEqual({ ok: false, error: SCOPE_DENIED_MESSAGE })
+      expect(await dispatch(HOST_INVOKE.agentTurnTimeline, [id, { turn: 'current' }], scope)).toEqual({ ok: false, error: SCOPE_DENIED_MESSAGE })
+    }
+    for (const args of [[['C:/x']], [Array.from({ length: 21 }, () => id)], [id]]) {
+      expect(await dispatch(HOST_INVOKE.agentTurnWatch, args, 'full')).toMatchObject({ ok: false })
+    }
+    for (const args of [[id, { turn: 'current', path: 'C:/x.jsonl' }], [id, { turn: 'next' }], ['C:/x', { turn: 'current' }], [id]]) {
+      expect(await dispatch(HOST_INVOKE.agentTurnTimeline, args, 'full')).toMatchObject({ ok: false })
+    }
+    expect(invoke[HOST_INVOKE.agentTurnWatch]).toHaveBeenCalledTimes(2)
+    expect(invoke[HOST_INVOKE.agentTurnTimeline]).toHaveBeenCalledTimes(2)
+    expect(EVENT_SCOPES[HOST_EVENT.agentTurn]).toBe('view')
+  })
+
   it('`local` incluye a `full`; `respond` y `view` aún no llegan a ningún canal', async () => {
     const { dispatch } = setup()
     expect(await dispatch(HOST_INVOKE.agentsList, [], 'full')).toMatchObject({ ok: true })

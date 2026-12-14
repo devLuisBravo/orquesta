@@ -54,6 +54,8 @@ import { SubagentTracker } from './subagents'
 import { batchDelay, OUTPUT_BATCH_MS, OUTPUT_QUIET_BATCH_MS } from '../pty/outputBatch'
 import type { SubagentFiles, SubagentHookInput } from './subagents'
 import { initialTurnState, isTurnOpen, reduceTurn } from './turnDigest'
+import { hooksTimeline, rebuildTurn, TURN_READER_IDLE_MS } from './turnTimeline'
+import type { TurnFileReader } from './turnTimeline'
 import type { TurnContext, TurnEvent, TurnState } from './turnDigest'
 
 // Se movió a `./ptyEnv` (lo usan también las tareas, los servidores y los adaptadores); se reexporta para no romper.
@@ -315,6 +317,12 @@ interface AgentEntry {
   lastTurnEmit: number
   /** `rev` del último `agent:turn` mandado. */
   turnEmittedRev: number
+  /** Entorno de la cuenta con que se lanzó (para abrir su transcript o su sesión); null antes de lanzar. */
+  env: Env | null
+  /** `transcript_path` del último hook del principal. */
+  transcriptPath: string | null
+  /** Lector de la línea de tiempo («Más»): vive mientras se pide y se suelta a los `TURN_READER_IDLE_MS`. */
+  turnReader: { reader: TurnFileReader | null; idle: NodeJS.Timeout | null; reread: NodeJS.Timeout | null } | null
 }
 
 /** Archivos y variables que se añaden a un lanzamiento o una reanudación (con o sin cascada). */
@@ -336,6 +344,10 @@ function launchFiles(extras: LaunchExtras): ProviderLaunchFiles {
     instructionsPath: extras.promptPath
   }
 }
+
+/** Relectura de la línea de tiempo tras `Stop` (el transcript puede ir por detrás). */
+export const TURN_REREAD_MS = 1500
+const OPEN_TURN_PHASES = new Set(['working', 'needs-input'])
 
 /** Eventos tras los que no queda nada que responder en ese agente: 204 a todo lo retenido. */
 const RELEASE_ALL_EVENTS = new Set<HookEventName>(['UserPromptSubmit', 'Stop', 'StopFailure', 'SessionEnd'])
@@ -720,7 +732,10 @@ export class AgentManager {
       turnWatchUntil: 0,
       turnTimer: null,
       lastTurnEmit: Number.NEGATIVE_INFINITY,
-      turnEmittedRev: -1
+      turnEmittedRev: -1,
+      env: null,
+      transcriptPath: null,
+      turnReader: null
     }
     return entry
   }
@@ -728,6 +743,7 @@ export class AgentManager {
   /** Lanza el PTY en `record.projectPath`, persiste y avisa. Si falla, el agente queda en `error`. */
   private start(entry: AgentEntry, spec: SpawnSpec, worktree: AgentWorktree | null): AgentInfo {
     const { record } = entry
+    entry.env = spec.env
     const command = buildSpawnCommand(
       spec.cliPath,
       spec.launch.args,
@@ -849,6 +865,7 @@ export class AgentManager {
     this.stopWorktreeWatch(e)
     this.stopSubagentEmit(e)
     this.stopTurnEmit(e)
+    this.releaseTurnReader(e)
     this.stopMissingCheck(e)
     e.interrupts?.stop()
     e.requests.releaseAll()
@@ -1148,8 +1165,12 @@ export class AgentManager {
       })
     }
     if (hook.agentId) return
+    if (hook.transcriptPath) e.transcriptPath = hook.transcriptPath
     if (hook.turn) this.feedTurn(e, hook.turn)
-    if (hook.event === 'Stop') this.feedTurn(e, { type: 'stop' })
+    if (hook.event === 'Stop') {
+      this.feedTurn(e, { type: 'stop' })
+      this.scheduleTurnReread(e)
+    }
     else if (hook.event === 'StopFailure' && !hook.turn) {
       this.feedTurn(e, { type: 'failure', failure: { kind: 'api', text: 'unknown', detail: null } })
     } else if (activity === 'needs-input' && e.turn.digest.phase !== 'needs-input') {
@@ -1183,10 +1204,98 @@ export class AgentManager {
   }
 
   /** `agent:turn-timeline`: la línea de tiempo del turno, leída bajo demanda. */
+  /**
+   * `agent:turn-timeline`: lee bajo demanda el transcript de Claude o la sesión de Grok (solo lo nuevo tras la primera
+   * vez). Sin archivo que leer o si falla, `source: 'hooks'` vacío (la ficha se queda con el digest). Con el digest vacío
+   * (anfitrión reiniciado o agente reanudado), lo rehace con el turno leído.
+   */
   async turnTimeline(id: string, request: TurnTimelineRequest): Promise<TurnTimeline> {
-    this.require(id)
-    void request
-    return { agentId: id, promptId: null, source: 'hooks', entries: [], truncated: false, lastSeq: 0, epoch: 'hooks', tokens: null }
+    const e = this.require(id)
+    const slot = this.turnReaderSlot(e)
+    const digest = e.turn.digest
+    const promptId = digest.turn > 0 ? digest.promptId : null
+    if (!slot.reader) slot.reader = await this.openTurnReader(e)
+    const reader = slot.reader
+    if (!reader || this.agents.get(id) !== e) return hooksTimeline(id, promptId)
+    try {
+      if (digest.turn === 0) await this.rebuildFromFile(e, reader)
+      return await reader.timeline(id, e.turn.digest.turn > 0 ? e.turn.digest.promptId : null, request)
+    } catch {
+      console.error(`[turn] No se pudo leer la línea de tiempo de ${id}`)
+      slot.reader = null
+      return hooksTimeline(id, promptId)
+    }
+  }
+
+  /** El lector de «Más» del agente; cada petición alarga su vida `TURN_READER_IDLE_MS`. */
+  private turnReaderSlot(e: AgentEntry): NonNullable<AgentEntry['turnReader']> {
+    const slot = e.turnReader ?? { reader: null, idle: null, reread: null }
+    e.turnReader = slot
+    if (slot.idle) clearTimeout(slot.idle)
+    slot.idle = setTimeout(() => this.releaseTurnReader(e), TURN_READER_IDLE_MS)
+    slot.idle.unref?.()
+    return slot
+  }
+
+  private releaseTurnReader(e: AgentEntry): void {
+    const slot = e.turnReader
+    if (!slot) return
+    if (slot.idle) clearTimeout(slot.idle)
+    if (slot.reread) clearTimeout(slot.reread)
+    e.turnReader = null
+  }
+
+  private async openTurnReader(e: AgentEntry): Promise<TurnFileReader | null> {
+    let adapter: ProviderAdapter
+    try {
+      adapter = this.adapterOf(e.record)
+    } catch {
+      return null
+    }
+    if (!adapter.turnReader || !e.env) return null
+    try {
+      return await adapter.turnReader({
+        env: e.env,
+        sessionId: e.runtime.sessionId,
+        transcriptPath: e.transcriptPath,
+        cwd: e.record.worktree?.path ?? e.record.projectPath,
+        platform: this.deps.platform
+      })
+    } catch {
+      return null
+    }
+  }
+
+  /** Digest vacío: se rehace con el último turno del archivo (marcado `partial` si no se llegó a su prompt). */
+  private async rebuildFromFile(e: AgentEntry, reader: TurnFileReader): Promise<void> {
+    const segments = await reader.segments(null, false)
+    const last = segments[segments.length - 1]
+    if (!last || e.turn.digest.turn > 0) return
+    const rebuilt = rebuildTurn(last, this.turnContext(e), 1)
+    // Un turno sin acabar en el archivo y el agente en reposo: se dio por terminado sin que lo viéramos.
+    const activity = e.runtime.activity
+    if (OPEN_TURN_PHASES.has(rebuilt.digest.phase) && activity !== 'working' && activity !== 'needs-input') {
+      rebuilt.digest = { ...rebuilt.digest, phase: 'done', current: null }
+    }
+    e.turn = { ...rebuilt, tokensNow: null, tokensAtStart: null }
+    if (this.turnWatched(e)) this.scheduleTurnEmit(e)
+  }
+
+  /**
+   * El transcript puede ir por detrás del hook `Stop`: con «Más» abierto, un `agent:turn` con `rev` nuevo a los
+   * `TURN_REREAD_MS` hace que el visor vuelva a pedir la línea de tiempo.
+   */
+  private scheduleTurnReread(e: AgentEntry): void {
+    const slot = e.turnReader
+    if (!slot?.reader || !this.turnWatched(e)) return
+    if (slot.reread) clearTimeout(slot.reread)
+    slot.reread = setTimeout(() => {
+      slot.reread = null
+      if (this.agents.get(e.record.id) !== e) return
+      e.turn = { ...e.turn, digest: { ...e.turn.digest, rev: e.turn.digest.rev + 1 } }
+      this.scheduleTurnEmit(e)
+    }, TURN_REREAD_MS)
+    slot.reread.unref?.()
   }
 
   /** Parte estimada del límite de 5 h (ver `stats/limitShare.ts`). */
