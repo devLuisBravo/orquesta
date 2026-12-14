@@ -2,12 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { EFFORT_LEVELS } from '@shared/types'
 import {
   EFFORT_BAR_COUNT,
-  EFFORT_COLOR,
   EFFORT_NO_DATA,
-  EFFORT_RAINBOW,
   effortBars,
   effortFilledCount,
-  effortLabelColor,
   effortTooltip
 } from './effort'
 
@@ -17,7 +14,7 @@ describe('effortBars', () => {
     for (const level of EFFORT_LEVELS) {
       const bars = effortBars(level)
       expect(bars).toHaveLength(EFFORT_BAR_COUNT)
-      expect(bars.filter((b) => b.filled)).toHaveLength(effortFilledCount(level))
+      expect(bars.filter(Boolean)).toHaveLength(effortFilledCount(level))
     }
   })
 
@@ -27,26 +24,14 @@ describe('effortBars', () => {
     expect(effortTooltip('none')).toContain('Esfuerzo: none')
   })
 
-  it('las rellenas van primero y con el color del nivel', () => {
-    expect(effortBars('high')).toEqual([
-      { filled: true, color: EFFORT_COLOR.high },
-      { filled: true, color: EFFORT_COLOR.high },
-      { filled: true, color: EFFORT_COLOR.high },
-      { filled: false, color: null },
-      { filled: false, color: null }
-    ])
-    expect(effortBars('low')[0]).toEqual({ filled: true, color: EFFORT_COLOR.low })
-  })
-
-  it('max: una barra de cada color del arcoíris', () => {
-    expect(effortBars('max').map((b) => b.color)).toEqual([...EFFORT_RAINBOW])
-    expect(effortLabelColor('max')).toBeNull()
-    expect(effortLabelColor('medium')).toBe(EFFORT_COLOR.medium)
+  it('las rellenas van primero', () => {
+    expect(effortBars('high')).toEqual([true, true, true, false, false])
+    expect(effortBars('max')).toEqual([true, true, true, true, true])
   })
 
   it('null: 5 barras tenues', () => {
     expect(effortFilledCount(null)).toBe(0)
-    expect(effortBars(null).every((b) => !b.filled && b.color === null)).toBe(true)
+    expect(effortBars(null).every((b) => !b)).toBe(true)
     expect(effortTooltip(null)).toBe(EFFORT_NO_DATA)
   })
 
