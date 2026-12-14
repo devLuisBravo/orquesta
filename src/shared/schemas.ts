@@ -92,6 +92,7 @@ import {
 } from './types'
 
 import { TurnTimelineRequestSchema, TurnWatchIdsSchema } from './turnSchemas'
+import { DocsFontSchema } from './docsSchemas'
 
 // Resumen y línea de tiempo de los turnos (`./turnSchemas`).
 export {
@@ -320,7 +321,8 @@ const clientPrefsShape = {
   soundEnabled: z.boolean(),
   volume: z.number().min(0).max(1),
   theme: z.enum(APP_THEMES),
-  checkUpdates: z.boolean()
+  checkUpdates: z.boolean(),
+  docsFont: DocsFontSchema.optional()
 }
 
 const hostSettingsShape = {

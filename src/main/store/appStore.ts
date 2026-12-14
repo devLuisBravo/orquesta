@@ -58,6 +58,7 @@ import {
   DEFAULT_HOST_SETTINGS,
   PRIMARY_ACCOUNT_NAME
 } from '@shared/types'
+import { DocsFontSchema } from '@shared/docsSchemas'
 import { samePath } from '../spaces/scanRepos'
 import { LEGACY_AGENT_DEFAULTS, migrateOrchestratorInstructions } from './legacyDefaults'
 
@@ -392,7 +393,11 @@ function pickValid<T extends object>(
 /** Preferencias del visor guardadas en `settings`; lo que no valga se queda con el valor por defecto. */
 export function normalizeClientPrefs(raw: unknown): ClientPrefs {
   const keys = Object.keys(DEFAULT_CLIENT_PREFS) as (keyof ClientPrefs)[]
-  return pickValid(asRecord(raw), DEFAULT_CLIENT_PREFS, ClientPrefsSchema, keys)
+  const src = asRecord(raw)
+  const prefs = pickValid(src, DEFAULT_CLIENT_PREFS, ClientPrefsSchema, keys)
+  // Opcional (sin valor por defecto en el archivo): solo si el guardado vale.
+  const docsFont = DocsFontSchema.safeParse(src['docsFont'])
+  return docsFont.success ? { ...prefs, docsFont: docsFont.data } : prefs
 }
 
 /**

@@ -1,5 +1,6 @@
 // Tipos del dominio. Sin Node ni DOM: los usan main, preload y renderer.
 
+import type { DocsFont } from './docs'
 import { GITHUB_SETUP_TASKS } from './github'
 import { PROVIDERS } from './providers'
 import type {
@@ -199,6 +200,8 @@ export interface ClientPrefs {
   theme: AppTheme
   /** Buscar versiones nuevas en GitHub Releases al arrancar y cada 6 h. */
   checkUpdates: boolean
+  /** Tipo de letra de la vista Docs (leer, editar y PDF). Opcional: los `client.json` antiguos no lo tienen. */
+  docsFont?: DocsFont
 }
 
 /** Ajustes del anfitrión (cada máquina los suyos): cómo nacen sus agentes. */
