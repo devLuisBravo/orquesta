@@ -23,7 +23,7 @@ import { CenterView } from '@renderer/components/layout/CenterView'
 import { RightPanel } from '@renderer/components/layout/RightPanel'
 import { NewAgentDialog } from '@renderer/components/dialogs/NewAgentDialog'
 import { ConfirmDialog } from '@renderer/components/dialogs/ConfirmDialog'
-import { ClaudeBanners } from '@renderer/components/ClaudeBanners'
+import { ProviderBanners } from '@renderer/components/ProviderBanners'
 import { WelcomeScreen } from '@renderer/components/WelcomeScreen'
 import { LastSessionBanner } from '@renderer/components/LastSessionBanner'
 import { UpdateBanner } from '@renderer/components/UpdateBanner'
@@ -73,7 +73,7 @@ export default function App(): React.JSX.Element {
       {/* La cabecera, siempre arriba: en Windows es la barra de título (los botones nativos van encima). */}
       <TopBar />
       <HostOfflineBanner />
-      {initialized && !welcome && <ClaudeBanners />}
+      {initialized && !welcome && <ProviderBanners />}
       {initialized && !welcome && <LastSessionBanner />}
       {initialized && <UpdateBanner />}
       {initialized && !welcome && <AutostartOfferBanner />}
