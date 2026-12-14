@@ -25,18 +25,17 @@ import {
 import { renderMarkdown } from '../settings/MarkdownPreview'
 import { openAgentTerminal } from './openTerminal'
 import { HelpTip, Tooltip } from '../ui/Tooltip'
+import { buttonClass } from '../ui/Button'
 import { useRequestResponder, type RequestPhase as Phase } from './useRequestResponder'
 
 type Respond = (response: AgentRequestResponse) => void
 
-const BTN =
-  'inline-flex h-[26px] shrink-0 items-center rounded px-2.5 whitespace-nowrap disabled:cursor-default disabled:opacity-40'
-/** La acción principal (Permitir, Aprobar plan, Responder): el acento, como «Enviar». */
-const BTN_PRIMARY = `${BTN} bg-accent/20 text-accent shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-accent)_45%,transparent)] enabled:hover:bg-accent/30`
-const BTN_DEFAULT = `${BTN} bg-raised text-fg enabled:hover:bg-hover`
-const BTN_QUIET = `${BTN} text-muted enabled:hover:bg-hover enabled:hover:text-fg`
+/** La acción principal (Permitir, Aprobar plan, Responder): la del sistema (`cta`), una por bloque. */
+const BTN_PRIMARY = buttonClass('primary', { size: 'sm' })
+const BTN_DEFAULT = buttonClass('secondary', { size: 'sm' })
+const BTN_QUIET = buttonClass('text', { size: 'sm' })
 /** Abre el campo del mensaje («Rechazar con mensaje…», «Pedir cambios…»): marcado mientras está abierto. */
-const BTN_TOGGLE = `${BTN_QUIET} aria-expanded:bg-hover aria-expanded:text-fg`
+const BTN_TOGGLE = `${BTN_QUIET} aria-expanded:bg-fill aria-expanded:text-fg`
 
 /**
  * Lo que pide el agente (permiso, pregunta o plan) con sus botones, arriba del minimodal. Va por el id de la
@@ -66,9 +65,9 @@ function TerminalAnswerPanel({ agentId }: { agentId: string }): React.JSX.Elemen
     <section
       aria-label="Te necesita"
       data-request="terminal"
-      className="flex shrink-0 items-center gap-2 border-b border-line bg-status-needs-input/5 px-3 py-2.5"
+      className="av-req flex shrink-0 items-center gap-2"
     >
-      <h3 className="min-w-0 flex-1 truncate text-[10px] font-semibold tracking-[0.16em] text-status-needs-input uppercase">
+      <h3 className="av-req-h min-w-0 flex-1 truncate">
         Te necesita
       </h3>
       <Tooltip content="Se responde en su terminal">
@@ -95,15 +94,15 @@ function RequestPanel({ agentId, request }: { agentId: string; request: AgentReq
       aria-label={heading}
       data-request={request.kind}
       data-request-state={expired ? 'expired' : 'pending'}
-      className="shrink-0 border-b border-line bg-status-needs-input/5 px-3 pt-2.5 pb-3"
+      className="av-req shrink-0"
     >
-      <div className="mb-1.5 flex min-w-0 items-baseline gap-2">
-        <h3 className="shrink-0 text-[10px] font-semibold tracking-[0.16em] text-status-needs-input uppercase">
+      <div className="mb-2 flex min-w-0 items-baseline gap-2">
+        <h3 className="av-req-h shrink-0">
           {heading}
         </h3>
         {note && (
           <Tooltip content={note}>
-            <span className="min-w-0 truncate text-[11px] text-muted">{note}</span>
+            <span className="min-w-0 truncate text-caption text-muted">{note}</span>
           </Tooltip>
         )}
       </div>
@@ -119,12 +118,12 @@ function RequestPanel({ agentId, request }: { agentId: string; request: AgentReq
       )}
 
       {expired && (
-        <div className="mt-2.5 flex items-center gap-2 rounded border border-line bg-bg py-1.5 pr-1.5 pl-2.5">
-          <p role="status" className="min-w-0 flex-1 text-[11.5px] leading-snug text-muted">
+        <div className="mt-3 flex items-center gap-2 rounded-row bg-fill py-1.5 pr-1.5 pl-3">
+          <p role="status" className="min-w-0 flex-1 text-caption text-muted">
             {phase.kind === 'stale' ? REQUEST_STALE_TEXT : REQUEST_EXPIRED_TEXT}
           </p>
           <button type="button" className={BTN_DEFAULT} onClick={() => openAgentTerminal(agentId)}>
-            Abrir terminal ↗
+            Abrir terminal
           </button>
         </div>
       )}
@@ -132,18 +131,18 @@ function RequestPanel({ agentId, request }: { agentId: string; request: AgentReq
   )
 }
 
-/** «Enviando…», «Respuesta enviada ✓» o el error de main (en español). */
+/** «Enviando…», «Respuesta enviada» o el error de main (en español). */
 function RequestStatus({ phase }: { phase: Phase }): React.JSX.Element {
   return (
     <>
       <p
         role="status"
-        className={`mt-1.5 text-[11px] empty:hidden ${phase.kind === 'sent' ? 'text-status-done' : 'text-dim'}`}
+        className={`mt-2 text-caption empty:hidden ${phase.kind === 'sent' ? 'text-done' : 'text-dim'}`}
       >
-        {phase.kind === 'sending' ? 'Enviando…' : phase.kind === 'sent' ? 'Respuesta enviada ✓' : ''}
+        {phase.kind === 'sending' ? 'Enviando…' : phase.kind === 'sent' ? 'Respuesta enviada' : ''}
       </p>
       {phase.kind === 'error' && (
-        <p role="alert" className="mt-1.5 text-[11px] leading-snug text-status-error select-text">
+        <p role="alert" className="mt-2 text-caption text-error select-text">
           {phase.message}
         </p>
       )}
@@ -157,7 +156,7 @@ function RequestStatus({ phase }: { phase: Phase }): React.JSX.Element {
  */
 function ActionBar({ children, status }: { children: React.ReactNode; status: React.ReactNode }): React.JSX.Element {
   return (
-    <div className="sticky bottom-0 -mx-3 -mb-3 bg-[color-mix(in_srgb,var(--color-status-needs-input)_5%,var(--color-panel))] px-3 pt-2.5 pb-3">
+    <div className="av-req-bar sticky bottom-0">
       {children}
       {status}
     </div>
@@ -183,13 +182,13 @@ function PermissionBody({ request, expired, disabled, respond, status }: BodyPro
 
   return (
     <>
-      <p className="text-[12.5px] leading-snug wrap-anywhere text-fg select-text">{request.title}</p>
+      <p className="text-base wrap-anywhere text-fg select-text">{request.title}</p>
       {request.detail && (
         <pre
           tabIndex={0}
           role="region"
           aria-label="Detalle"
-          className="mt-1.5 max-h-40 overflow-auto rounded bg-bg px-2.5 py-1.5 text-[11.5px] leading-relaxed whitespace-pre-wrap wrap-anywhere text-fg select-text"
+          className="mt-2 max-h-40 overflow-auto rounded-control bg-code-bg px-3 py-2 font-mono text-caption whitespace-pre-wrap wrap-anywhere text-fg select-text"
         >
           {request.toolName === 'Bash' && <span className="text-dim">$ </span>}
           {request.detail}
@@ -197,7 +196,7 @@ function PermissionBody({ request, expired, disabled, respond, status }: BodyPro
       )}
       {!expired && (
         <ActionBar status={status}>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               className={BTN_PRIMARY}
@@ -252,13 +251,13 @@ function PlanBody({ request, expired, disabled, respond, status }: BodyProps): R
         tabIndex={0}
         role="region"
         aria-label="Plan"
-        className="max-h-[min(40vh,320px)] overflow-y-auto rounded border border-line bg-bg px-3 py-2"
+        className="max-h-[min(40vh,320px)] overflow-y-auto rounded-row bg-fill px-3.5 py-2.5"
       >
         {plan ? <PlanMarkdown text={plan} /> : <p className="text-dim">El plan llegó vacío.</p>}
       </div>
       {!expired && (
         <ActionBar status={status}>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               className={BTN_PRIMARY}
@@ -302,16 +301,16 @@ function PlanBody({ request, expired, disabled, respond, status }: BodyProps): R
 
 /** Markdown compacto para el minimodal: `marked` + `dompurify` como en Ajustes. Los enlaces se abren fuera. */
 const PLAN_PROSE = [
-  'text-[12px] leading-relaxed wrap-anywhere text-fg select-text',
+  'text-body wrap-anywhere text-fg select-text',
   '[&>:first-child]:mt-0 [&>:last-child]:mb-0',
-  '[&_h1]:mt-3 [&_h1]:mb-1.5 [&_h1]:text-[13px] [&_h1]:font-semibold',
-  '[&_h2]:mt-3 [&_h2]:mb-1.5 [&_h2]:text-[12.5px] [&_h2]:font-semibold',
+  '[&_h1]:mt-3 [&_h1]:mb-1.5 [&_h1]:text-base [&_h1]:font-semibold',
+  '[&_h2]:mt-3 [&_h2]:mb-1.5 [&_h2]:text-body [&_h2]:font-semibold',
   '[&_h3]:mt-2.5 [&_h3]:mb-1 [&_h3]:font-semibold [&_h4]:mt-2 [&_h4]:mb-1 [&_h4]:font-semibold',
   '[&_p]:my-1.5 [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-4',
   '[&_li]:my-0.5 [&_li::marker]:text-dim',
   '[&_a]:text-accent [&_a]:underline [&_a]:cursor-pointer',
-  '[&_code]:rounded [&_code]:bg-raised [&_code]:px-1 [&_code]:text-[11.5px]',
-  '[&_pre]:my-1.5 [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-raised [&_pre]:p-2 [&_pre_code]:bg-transparent [&_pre_code]:p-0',
+  '[&_code]:rounded [&_code]:bg-code-bg [&_code]:px-1 [&_code]:text-caption',
+  '[&_pre]:my-1.5 [&_pre]:overflow-x-auto [&_pre]:rounded-control [&_pre]:bg-code-bg [&_pre]:p-2 [&_pre_code]:bg-transparent [&_pre_code]:p-0',
   '[&_blockquote]:my-1.5 [&_blockquote]:border-l-2 [&_blockquote]:border-line [&_blockquote]:pl-2.5 [&_blockquote]:text-muted',
   '[&_hr]:my-3 [&_hr]:border-line',
   '[&_table]:my-1.5 [&_table]:border-collapse [&_td]:border [&_td]:border-line [&_td]:px-1.5 [&_td]:py-0.5 [&_th]:border [&_th]:border-line [&_th]:px-1.5 [&_th]:py-0.5'
@@ -341,10 +340,10 @@ function QuestionBody({ request, expired, disabled, respond, status }: BodyProps
     return (
       <ol className="flex flex-col gap-1.5">
         {request.questions.map((q, i) => (
-          <li key={i} className="text-[12.5px] leading-snug text-fg select-text">
+          <li key={i} className="text-body text-fg select-text">
             {q.question}
             {q.options.length > 0 && (
-              <span className="mt-0.5 block text-[11px] text-dim">{q.options.map((o) => o.label).join(' · ')}</span>
+              <span className="mt-0.5 block text-caption text-dim">{q.options.map((o) => o.label).join(' · ')}</span>
             )}
           </li>
         ))}
@@ -379,7 +378,7 @@ function QuestionBody({ request, expired, disabled, respond, status }: BodyProps
             Responder
           </button>
           {missing > 0 && (
-            <span className="min-w-0 truncate text-[11px] text-dim">
+            <span className="min-w-0 truncate text-caption text-dim">
               {total === 1
                 ? 'Elige una opción o escribe otra'
                 : missing === 1
@@ -395,7 +394,7 @@ function QuestionBody({ request, expired, disabled, respond, status }: BodyProps
 
 /** Fila de una opción: fondo de la página; elegida, en relieve y con un filo de acento. */
 const OPTION_ROW =
-  'grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 rounded bg-bg px-2 py-1 hover:bg-hover has-checked:bg-raised has-checked:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-accent)_40%,transparent)] has-disabled:hover:bg-bg'
+  'grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 rounded-control bg-fill px-2.5 py-1.5 hover:bg-fill-hover has-checked:bg-selected has-checked:shadow-[inset_0_0_0_1px_var(--color-accent)] has-disabled:hover:bg-fill'
 
 function QuestionField({
   name,
@@ -415,16 +414,16 @@ function QuestionField({
 
   return (
     <fieldset disabled={disabled} className="min-w-0">
-      <legend className="mb-1.5 text-[12.5px] leading-snug text-fg select-text">
+      <legend className="mb-2 text-body text-fg select-text">
         {question.header && (
-          <span className="mr-1.5 inline-block rounded bg-raised px-1.5 text-[10.5px] leading-[18px] text-muted">
+          <span className="mr-1.5 inline-block rounded-pill bg-chip px-2 text-caption text-muted">
             {question.header}
           </span>
         )}
         {question.question}
       </legend>
-      {question.multiSelect && <p className="-mt-0.5 mb-1.5 text-[11px] text-dim">Puedes elegir varias.</p>}
-      <div className="flex flex-col gap-[3px]">
+      {question.multiSelect && <p className="-mt-0.5 mb-2 text-caption text-dim">Puedes elegir varias.</p>}
+      <div className="flex flex-col gap-1">
         {question.options.map((option, i) => (
           <label key={i} className={`${OPTION_ROW} cursor-pointer has-disabled:cursor-default`}>
             <input
@@ -437,7 +436,7 @@ function QuestionField({
             <span className="min-w-0">
               <span className="block font-semibold wrap-anywhere text-fg">{option.label}</span>
               {option.description && (
-                <span className="mt-px block text-[11px] leading-snug wrap-anywhere text-dim">
+                <span className="mt-px block text-caption wrap-anywhere text-muted">
                   {option.description}
                 </span>
               )}
@@ -461,7 +460,7 @@ function QuestionField({
             aria-label={`${otherLabel} (texto)`}
             placeholder="Otra respuesta…"
             onChange={(e) => onChange(setOtherText(question, draft, e.target.value))}
-            className="min-w-0 rounded border border-line bg-panel px-2 py-1 text-fg placeholder:text-dim disabled:opacity-50"
+            className="min-w-0 rounded-control border border-hairline bg-well px-2.5 py-1 text-fg placeholder:text-dim disabled:opacity-50"
           />
         </div>
       </div>
@@ -524,9 +523,9 @@ function MessageField({
             submit()
           }
         }}
-        className="block max-h-[120px] min-h-[52px] w-full resize-y rounded-md border border-line bg-bg px-2.5 py-1.5 leading-normal text-fg placeholder:text-dim disabled:opacity-50"
+        className="block max-h-[120px] min-h-[52px] w-full resize-y rounded-row border border-hairline bg-well px-3 py-2 text-body text-fg placeholder:text-dim disabled:opacity-50"
       />
-      <div className="mt-1.5 flex items-center gap-1.5">
+      <div className="mt-2 flex items-center gap-2">
         <HelpTip label="Cómo se envía el mensaje" side="top">
           {'Enter envía · Mayús+Enter, salto de línea.\nEsc cierra el campo.'}
         </HelpTip>

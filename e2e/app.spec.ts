@@ -391,36 +391,38 @@ test('13. vista Agentes: tarjeta con su estado, minimodal, responder con texto y
   await agents.click()
   await expect(agents).toHaveAttribute('aria-checked', 'true')
 
-  // Una tarjeta por agente vivo, agrupada por space, con su estado y su repo.
+  // Uno por agente vivo, agrupado por space › repo, con su estado (forma y palabra; «Visto · en espera») y su dirección.
   const field = page.locator('[data-center="agents"]')
   await expect(field.getByRole('region', { name: 'space-e2e', exact: true })).toBeVisible()
   const card = field.locator('[data-card]').filter({ hasText: 'Agente 1' })
   await expect(card).toHaveCount(1)
-  await expect(card).toContainText('En espera')
+  await expect(card).toContainText('en espera')
   await expect(card).toContainText('repo-e2e')
   // `data-card` es la clave de la tarjeta, `machineId|id`: a la API de la máquina va solo el id.
   const agentId = (await card.getAttribute('data-card'))!.split('|').pop()!
 
-  // Clic: minimodal de ese agente. Borrador: se queda al cerrar (✎ en la tarjeta) y vuelve al abrir.
+  // Clic: minimodal de ese agente. Borrador: se queda al cerrar («Borrador» en el agente) y vuelve al abrir.
   await card.click()
   const pop = page.getByRole('dialog', { name: 'Agente Agente 1' })
   await expect(pop).toBeVisible()
-  await expect(pop).toContainText('repo-e2e · space-e2e')
+  await expect(pop).toContainText('space-e2e')
+  await expect(pop).toContainText('repo-e2e')
   const input = pop.getByRole('textbox', { name: 'Mensaje para Agente 1' })
   await input.fill('hola desde la vista Agentes')
   await page.keyboard.press('Escape')
   await expect(pop).toHaveCount(0)
-  await expect(card).toContainText('✎')
+  await expect(card).toContainText('Borrador')
   await card.click()
   await expect(input).toHaveValue('hola desde la vista Agentes')
 
-  // Enviar: el texto se teclea en su terminal con Enter (el `claude` falso lo recibe como una línea).
-  await pop.getByRole('button', { name: 'Enviar' }).click()
+  // Enviar (el botón nombra al agente): el texto se teclea en su terminal con Enter (el `claude` falso lo recibe como
+  // una línea).
+  await pop.getByRole('button', { name: 'Enviar a Agente 1' }).click()
   await expect.poll(() => claudeInputs(env), { timeout: 15_000 }).toContain('hola desde la vista Agentes')
   await expect(input).toHaveValue('')
-  await expect(pop.getByText('Enviado ✓')).toBeVisible()
+  await expect(pop.getByRole('status').filter({ hasText: 'Enviado' })).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(card).not.toContainText('✎')
+  await expect(card).not.toContainText('Borrador')
 
   // Errores: cuentan como «te necesitan» en la cabecera y en el resumen.
   type Bridge = { orquesta: { agents: { write(id: string, data: string): void } } }
