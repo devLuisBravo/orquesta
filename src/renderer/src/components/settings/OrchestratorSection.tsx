@@ -74,14 +74,14 @@ export function OrchestratorSection({
       />
       {exists ? (
         <>
-          <div className="flex items-center gap-3 px-6 pt-4">
+          <div className="flex items-center gap-3 px-8 pt-4">
             <Tooltip content={MINE_HELP}>
               <button type="button" className={`${smallButton} shrink-0`} onClick={() => void fillWithMine()}>
                 {mineLabel}
               </button>
             </Tooltip>
             {mine && (
-              <span className="text-[11px] text-dim">Formulario rellenado con tu orquestador: revisa y guarda.</span>
+              <span className="text-[12px] text-dim">Formulario rellenado con tu orquestador: revisa y guarda.</span>
             )}
           </div>
           <AgentEditor
@@ -114,7 +114,7 @@ export function OrchestratorSection({
               onCopied={clearMine}
             />
           )}
-          <div className={`max-w-xl px-6 ${shownInherited ? 'pb-6' : 'py-6'}`}>
+          <div className={`max-w-xl px-8 ${shownInherited ? 'pb-6' : 'py-6'}`}>
             <Block
               title="Plantilla"
               help={shownInherited ? 'O crea uno propio para este nivel.' : none}

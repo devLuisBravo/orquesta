@@ -21,10 +21,10 @@ export function BackupCloudButton({ project, levels }: { project: ProjectRef; le
         type="button"
         aria-label={`Copia en GitHub: ${text}`}
         onClick={() => open(repoTarget(project, levels), 'backup')}
-        className={`relative flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-hover ${BACKUP_TONE_CLASS[tone]}`}
+        className={`relative flex size-7 shrink-0 items-center justify-center rounded-control hover:bg-fill ${BACKUP_TONE_CLASS[tone]}`}
       >
         <CloudIcon className="size-3.5" />
-        {tone === 'busy' && <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-accent" />}
+        {tone === 'busy' && <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-muted" />}
       </button>
     </Tooltip>
   )

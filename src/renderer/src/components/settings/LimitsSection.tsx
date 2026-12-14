@@ -133,7 +133,7 @@ function LimitsForm({
 
   if (!parsed.ok) {
     return (
-      <div className="px-6 py-5">
+      <div className="px-8 py-5">
         <Notice tone="error">
           <code>{snap.relPath}</code>: {parsed.error} Corrígelo en la vista «Archivo».
         </Notice>
@@ -159,7 +159,7 @@ function LimitsForm({
 
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+      <div className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
         <div className="flex max-w-2xl flex-col gap-4">
           {!snap.exists && (
             <Notice>

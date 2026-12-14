@@ -14,7 +14,8 @@ import type { ProjectRef } from '@renderer/lib/machines'
 import { levelEntry, useSettingsStore } from '@renderer/state/settingsStore'
 import { useStore } from '@renderer/state/store'
 import { ChevronIcon } from '../icons'
-import { ProviderChips, SectionGroupTitle } from './ProviderChips'
+import { Fragment } from 'react'
+import { AdvancedLabel, ProviderChips, SectionGroupTitle, splitAdvanced } from './ProviderChips'
 import { useLevelAccountText, useSectionOptions } from './SettingsView'
 import { useBackupSectionStatus } from '../backup/useBackupStatus'
 import { navItemClass } from './ui'
@@ -23,7 +24,7 @@ export interface SettingsSectionListProps {
   project: ProjectRef
 }
 
-const TONE_CLASS = { ok: 'text-status-done', empty: 'text-dim', error: 'text-danger' } as const
+const TONE_CLASS = { ok: 'text-muted', empty: 'text-dim', error: 'text-error' } as const
 
 export function SettingsSectionList({ project }: SettingsSectionListProps): React.JSX.Element {
   const { machineId, path: projectPath } = project
@@ -54,18 +55,20 @@ export function SettingsSectionList({ project }: SettingsSectionListProps): Reac
 
   return (
     <div className="flex flex-col px-2 py-3">
-      {overviewEntry?.error && !overview && <p className="px-2 pb-2 text-[11px] text-danger">{overviewEntry.error}</p>}
+      {overviewEntry?.error && !overview && <p className="px-3 pb-2 text-[12px] text-error">{overviewEntry.error}</p>}
       {groups.map((group) => (
         <div key={group.id ?? 'all'} className="flex flex-col">
           <SectionGroupTitle id={group.id} />
-          <ul aria-label={sectionGroupTitle(group.id) ?? undefined} className="flex flex-col gap-1">
-            {group.sections.map((id) => {
+          <ul aria-label={sectionGroupTitle(group.id) ?? undefined} className="flex flex-col gap-0.5">
+            {splitAdvanced(group.sections).sections.map((id, i, list) => {
               const status = levelSectionStatus(id, overview, cascade, accountText, backupStatus)
               const active = id === activeSection
               // Sin estado: cargando, salvo en las que el índice no resume (los «Nuevos agentes» de Grok).
               const statusText = status ? status.text : overview ? null : '…'
               return (
-                <li key={id}>
+                <Fragment key={id}>
+                {i === splitAdvanced(list).advancedFrom && <AdvancedLabel />}
+                <li>
                   <button
                     type="button"
                     aria-current={active ? 'true' : undefined}
@@ -78,14 +81,15 @@ export function SettingsSectionList({ project }: SettingsSectionListProps): Reac
                         <ProviderChips readers={sectionReaders(id, options.providers)} decorative />
                       </span>
                       {statusText !== null && (
-                        <span className={`truncate text-[11px] ${status ? TONE_CLASS[status.tone] : 'text-dim'}`}>
+                        <span className={`truncate text-[12px] leading-4 font-normal ${status ? TONE_CLASS[status.tone] : 'text-dim'}`}>
                           {statusText}
                         </span>
                       )}
                     </span>
-                    <ChevronIcon className="h-3 w-3 shrink-0 text-dim group-hover:translate-x-0.5 group-hover:text-muted" />
+                    <ChevronIcon className="h-3 w-3 shrink-0 text-dim group-hover:text-muted" />
                   </button>
                 </li>
+                </Fragment>
               )
             })}
           </ul>

@@ -18,9 +18,9 @@ const PROSE = [
   '[&_a]:text-accent [&_a]:underline [&_a]:cursor-pointer',
   '[&_code]:rounded [&_code]:bg-raised [&_code]:px-1 [&_code]:text-[12px]',
   '[&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-raised [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0',
-  '[&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-line [&_blockquote]:pl-3 [&_blockquote]:text-muted',
-  '[&_hr]:my-4 [&_hr]:border-line',
-  '[&_table]:my-2 [&_table]:border-collapse [&_td]:border [&_td]:border-line [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-line [&_th]:px-2 [&_th]:py-1'
+  '[&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-hairline [&_blockquote]:pl-3 [&_blockquote]:text-muted',
+  '[&_hr]:my-4 [&_hr]:border-hairline',
+  '[&_table]:my-2 [&_table]:border-collapse [&_td]:border [&_td]:border-hairline [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-hairline [&_th]:px-2 [&_th]:py-1'
 ].join(' ')
 
 export function renderMarkdown(text: string): string {

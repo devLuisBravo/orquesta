@@ -76,7 +76,7 @@ export function GrokAgentsSection({
                 onDeleted={() => setSelected(null)}
               />
             ) : (
-              <p className="px-6 py-6 text-dim">Elige un subagente o crea uno.</p>
+              <p className="px-8 py-6 text-dim">Elige un subagente o crea uno.</p>
             )}
           </div>
         </div>

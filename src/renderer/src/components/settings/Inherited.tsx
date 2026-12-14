@@ -41,7 +41,7 @@ export function InheritedNote({ item, level }: { item: InheritedItem; level: Con
   const text = pending ? 'pendiente de aprobar' : state === 'optedOut' ? 'no se usa aquí' : inheritedLabel(item)
   return (
     <Tooltip content={inheritedTip(item, level.kind)}>
-      <span className={`shrink-0 truncate text-[11px] ${pending ? 'text-warn' : 'text-dim'}`}>{text}</span>
+      <span className={`shrink-0 truncate text-[12px] ${pending ? 'text-needs' : 'text-dim'}`}>{text}</span>
     </Tooltip>
   )
 }
@@ -158,7 +158,7 @@ export function InheritedFilePanel({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-5">
       <div className="flex max-w-3xl flex-col gap-4">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h3 className={`text-[13px] font-medium text-fg ${state === 'used' ? '' : 'line-through decoration-dim'}`}>
@@ -199,7 +199,7 @@ export function InheritedFilePanel({
         {summary.description && <p className="text-muted">{summary.description}</p>}
         {file.snap ? (
           <section aria-label={`Contenido de ${file.snap.relPath}`} className={`overflow-hidden ${cardClass}`}>
-            <div className="border-b border-line/70 px-4 py-2 font-mono text-[11px] text-dim select-text">
+            <div className="border-b border-hairline px-4 py-2 font-mono text-[12px] text-dim select-text">
               {file.snap.relPath} · solo lectura
             </div>
             <pre className="max-h-[60vh] overflow-auto px-4 py-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-muted select-text">
@@ -234,11 +234,11 @@ function InheritedClaudeMdPreview({
   const file = useLevelFile(info.from, instructionsRef(fileName))
   return (
     <section aria-label={`${fileName} ${fromText(info.from, info.fromName)}`} className={`overflow-hidden ${cardClass}`}>
-      <div className="flex items-center gap-2 border-b border-line/70 px-4 py-1.5 text-[11px] text-dim">
+      <div className="flex items-center gap-2 border-b border-hairline px-4 py-1.5 text-[12px] text-dim">
         <span className="min-w-0 flex-1 truncate">
           {fileName} {fromText(info.from, info.fromName)}
         </span>
-        <button type="button" className="text-accent hover:underline" onClick={() => openLevel(info.from)}>
+        <button type="button" className="ui-link" onClick={() => openLevel(info.from)}>
           Abrir
         </button>
       </div>
@@ -250,7 +250,7 @@ function InheritedClaudeMdPreview({
             <p className="py-1 text-dim">Vacío.</p>
           )
         ) : file.error ? (
-          <p className="py-1 text-danger">{file.error}</p>
+          <p className="py-1 text-error">{file.error}</p>
         ) : (
           <p className="py-1 text-dim">Cargando…</p>
         )}
@@ -280,13 +280,13 @@ export function InheritedClaudeMd({
   const items = (file === 'AGENTS.md' ? cascade?.agentsMd : cascade?.claudeMd) ?? []
   if (items.length === 0) return null
   return (
-    <div className="flex flex-col gap-2 px-6 pt-3">
+    <div className="flex flex-col gap-2 px-8 pt-3">
       <Tooltip content="Mandan estos si dicen otra cosa.">
         <button
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
-          className="flex items-center gap-1.5 self-start text-[11px] text-dim hover:text-fg"
+          className="flex items-center gap-1.5 self-start text-[12px] text-dim hover:text-fg"
         >
           <ChevronIcon className={`size-3 ${open ? 'rotate-90' : ''}`} />
           Antes se lee: {items.map((info, i) => claudeMdPart(info, i === 0)).join(' · ')}

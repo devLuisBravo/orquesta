@@ -92,7 +92,7 @@ export function ClaudeMdSection({
         <LayoutSegmented value={layout} onChange={setLayout} />
       </SectionHeader>
       {current === 'main' && bridge && file === 'CLAUDE.md' && (
-        <p className="px-6 pt-3 text-[11px] text-dim">
+        <p className="px-8 pt-3 text-[12px] text-dim">
           Remite a <span className="font-mono">AGENTS.md</span> con <span className="font-mono">@AGENTS.md</span>.
         </p>
       )}
@@ -160,11 +160,11 @@ function ClaudeMdInner({
 
   return (
     <>
-      <div className="px-6 pt-4 text-[11px] text-dim select-text">
+      <div className="px-8 pt-4 text-[12px] text-dim select-text">
         <span className="font-mono">{snap.relPath}</span>
         {!snap.exists && ' · no existe: se creará al guardar'}
       </div>
-      <div className={`grid min-h-0 flex-1 gap-4 px-6 pt-2 pb-5 ${layout === 'split' ? 'grid-cols-2' : 'grid-cols-1'}`}>
+      <div className={`grid min-h-0 flex-1 gap-4 px-8 pt-2 pb-5 ${layout === 'split' ? 'grid-cols-2' : 'grid-cols-1'}`}>
         {layout !== 'preview' && (
           <CodeTextarea
             ariaLabel={`Contenido de ${snap.relPath}`}

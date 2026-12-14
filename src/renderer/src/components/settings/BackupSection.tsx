@@ -67,14 +67,14 @@ export function BackupSection({ machineId, projectPath }: { machineId: string; p
           onChange: (enabled) => void act('set', () => api.backup.set(projectPath, { enabled }))
         }}
         actions={
-          <span className={`text-[11px] ${BACKUP_TONE_CLASS[summary.tone]}`} data-testid="backup-state">
+          <span className={`text-[12px] ${BACKUP_TONE_CLASS[summary.tone]}`} data-testid="backup-state">
             {summary.text}
           </span>
         }
       >
         <SettingRow title="Remoto">
           {remote ? (
-            <span className="font-mono text-[11.5px]">
+            <span className="font-mono text-[12px]">
               {remote.nameWithOwner}
               {remote.visibility && <span className="text-dim"> · {remote.visibility === 'PRIVATE' ? 'privado' : remote.visibility === 'PUBLIC' ? 'público' : 'interno'}</span>}
             </span>
@@ -125,7 +125,7 @@ export function BackupSection({ machineId, projectPath }: { machineId: string; p
 
         {status.targets.length > 0 && (
           <SettingRow title="Ramas">
-            <ul className="flex flex-col gap-0.5 text-[11.5px]">
+            <ul className="flex flex-col gap-0.5 text-[12px]">
               {status.targets.map((t) => (
                 <li key={t.label} className="truncate">
                   {targetLine(t, now)}
@@ -137,7 +137,7 @@ export function BackupSection({ machineId, projectPath }: { machineId: string; p
 
         {excluded.length > 0 && (
           <SettingRow title="Excluidos">
-            <details className="text-[11.5px]">
+            <details className="text-[12px]">
               <summary className="cursor-pointer text-muted">
                 {excluded.length === 1 ? '1 archivo' : `${excluded.length} archivos`}
               </summary>
@@ -171,7 +171,7 @@ export function BackupSection({ machineId, projectPath }: { machineId: string; p
           </button>
         </div>
         {error && (
-          <p role="alert" className="text-[11px] text-danger">
+          <p role="alert" className="text-[12px] text-error">
             {error}
           </p>
         )}
@@ -219,7 +219,7 @@ function RecoverList({
     <ul className="flex flex-col gap-3" aria-label="Copias">
       {groups.map((group) => (
         <li key={group.machineKey} className="flex flex-col gap-1">
-          <span className="text-[11px] text-muted">{group.name}</span>
+          <span className="text-[12px] text-muted">{group.name}</span>
           <ul className="flex flex-col gap-1">
             {group.branches.map((branch) => {
               const [latest, ...older] = branch.copies
@@ -228,7 +228,7 @@ function RecoverList({
                   <CopyRow copy={latest!} now={now} busy={busy} onRestore={onRestore} />
                   {older.length > 0 && (
                     <details>
-                      <summary className="cursor-pointer text-[11px] text-dim">Anteriores ({older.length})</summary>
+                      <summary className="cursor-pointer text-[12px] text-dim">Anteriores ({older.length})</summary>
                       <ul className="mt-1 flex flex-col gap-1 pl-3">
                         {older.map((c) => (
                           <li key={c.ref}>
@@ -261,7 +261,7 @@ function CopyRow({
 }): React.JSX.Element {
   const when = new Date(copy.date)
   return (
-    <span className="flex items-center gap-2 text-[11.5px]">
+    <span className="flex items-center gap-2 text-[12px]">
       <span className="min-w-0 flex-1 truncate">
         {copy.branch} <span className="text-dim">· {agoText(now - when.getTime())}</span>
       </span>

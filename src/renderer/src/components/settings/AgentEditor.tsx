@@ -34,6 +34,7 @@ import {
   VIEW_MODES,
   type ViewMode
 } from './ui'
+import { Select } from '../ui/Select'
 
 export interface AgentTemplate {
   frontmatter: Readonly<Record<string, JsonValue>>
@@ -103,7 +104,7 @@ export function AgentEditor(props: AgentEditorProps): React.JSX.Element {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center justify-end gap-2 px-6 pt-4">
+      <div className="flex flex-wrap items-center justify-end gap-2 px-8 pt-4">
         <Segmented label="Vista" value={mode} onChange={setMode} options={VIEW_MODES} />
       </div>
       <div className={mode === 'form' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
@@ -138,7 +139,7 @@ function ParsedAgentForm(
   const [doc] = useState(() => parseMarkdownDoc(props.snap.content))
   if (!props.snap.exists) {
     return (
-      <div className="px-6 py-5">
+      <div className="px-8 py-5">
         <Notice tone="warn">
           <code>{props.snap.relPath}</code> ya no existe.
         </Notice>
@@ -147,7 +148,7 @@ function ParsedAgentForm(
   }
   if (!doc.ok) {
     return (
-      <div className="px-6 py-5">
+      <div className="px-8 py-5">
         <Notice tone="error">
           {doc.error} Corrígelo en la vista «Archivo» para usar el formulario.
         </Notice>
@@ -253,7 +254,7 @@ function AgentForm({
   return (
     <>
       {/* `@container`: en un hueco estrecho (p. ej. a 1100 px), los campos van uno debajo de otro. */}
-      <div className="@container min-h-0 flex-1 overflow-y-auto px-6 py-5">
+      <div className="@container min-h-0 flex-1 overflow-y-auto px-8 py-5">
         <div className="flex max-w-3xl flex-col gap-4">
           {isNew && <Notice>Agente nuevo: revisa los campos y guarda para crearlo.</Notice>}
           <Block title="Identidad" tip="Cómo se llama, dónde vive y cuándo se usa.">
@@ -360,24 +361,22 @@ function AgentForm({
               </FieldGroup>
               <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2 @3xl:grid-cols-3">
                 <Field label="Memoria">
-                  <select className={inputClass} value={values.memory} onChange={(e) => update({ memory: e.target.value })}>
-                    <option value="">Sin memoria</option>
-                    {SUBAGENT_MEMORY_SCOPES.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
+                  <Select
+                    label="Memoria"
+                    showLabel={false}
+                    value={values.memory}
+                    options={[{ value: '', label: 'Sin memoria' }, ...SUBAGENT_MEMORY_SCOPES.map((m) => ({ value: m, label: m }))]}
+                    onChange={(memory) => update({ memory })}
+                  />
                 </Field>
                 <Field label="Color">
-                  <select className={inputClass} value={values.color} onChange={(e) => update({ color: e.target.value })}>
-                    <option value="">Sin color</option>
-                    {SUBAGENT_FRONTMATTER_COLORS.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+                  <Select
+                    label="Color"
+                    showLabel={false}
+                    value={values.color}
+                    options={[{ value: '', label: 'Sin color' }, ...SUBAGENT_FRONTMATTER_COLORS.map((c) => ({ value: c, label: c }))]}
+                    onChange={(color) => update({ color })}
+                  />
                 </Field>
                 <FieldGroup label="Opciones">
                   <div className="flex flex-col gap-2 py-0.5">

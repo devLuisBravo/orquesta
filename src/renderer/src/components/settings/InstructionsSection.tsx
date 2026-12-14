@@ -55,7 +55,7 @@ export function InstructionsSection({
       {showMigrateNotice(overview) && (
         <div
           role="status"
-          className="mx-6 mt-3 flex items-center gap-3 rounded-md border border-l-2 border-warn/40 bg-warn/10 px-3.5 py-2 text-warn"
+          className="mx-6 mt-3 flex items-center gap-3 rounded-control border border-l-2 bg-needs-soft px-3.5 py-2 text-needs"
         >
           <span className="min-w-0 flex-1 truncate">
             {WHO[level.kind]} tiene sus instrucciones en <span className="font-mono">CLAUDE.md</span>, que solo lee Claude

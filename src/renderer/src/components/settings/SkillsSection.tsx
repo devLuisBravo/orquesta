@@ -136,7 +136,7 @@ export function SkillsSection({
                 onCopied={(dir) => setSelected({ kind: 'dir', dir })}
               />
             ) : (
-              <p className="px-6 py-6 text-dim">Elige una skill de la lista o crea una nueva.</p>
+              <p className="px-8 py-6 text-dim">Elige una skill de la lista o crea una nueva.</p>
             )}
           </div>
         </div>
@@ -158,7 +158,7 @@ function SkillEditor(props: SkillEditorProps): React.JSX.Element {
   const { level, skill } = props
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center justify-end gap-2 px-6 pt-4">
+      <div className="flex flex-wrap items-center justify-end gap-2 px-8 pt-4">
         <Segmented label="Vista" value={mode} onChange={setMode} options={VIEW_MODES} />
       </div>
       <div className={mode === 'form' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
@@ -188,7 +188,7 @@ function ParsedSkillForm(
   const [doc] = useState(() => parseMarkdownDoc(props.snap.content))
   if (!props.snap.exists) {
     return (
-      <div className="px-6 py-5">
+      <div className="px-8 py-5">
         <Notice tone="warn">
           <code>{props.snap.relPath}</code> ya no existe.
         </Notice>
@@ -197,7 +197,7 @@ function ParsedSkillForm(
   }
   if (!doc.ok) {
     return (
-      <div className="px-6 py-5">
+      <div className="px-8 py-5">
         <Notice tone="error">{doc.error} Corrígelo en la vista «Archivo» para usar el formulario.</Notice>
       </div>
     )
@@ -284,7 +284,7 @@ function SkillForm({
 
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+      <div className="min-h-0 flex-1 overflow-y-auto px-8 py-5">
         <div className="flex max-w-3xl flex-col gap-4">
           {isNew && <Notice>Skill nueva: el nombre es también la carpeta. Guarda para crearla.</Notice>}
           <Block title="Skill" tip="Nombre, carpeta y cuándo la carga la IA.">

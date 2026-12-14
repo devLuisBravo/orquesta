@@ -41,13 +41,15 @@ import { InstructionsSection } from './InstructionsSection'
 import { LimitsSection } from './LimitsSection'
 import { McpSection } from './McpSection'
 import { OrchestratorSection } from './OrchestratorSection'
-import { ProviderChips, SectionGroupTitle } from './ProviderChips'
+import { AdvancedLabel, ProviderChips, SectionGroupTitle, splitAdvanced } from './ProviderChips'
+import { Fragment } from 'react'
 import { ProviderDefaultsSection } from './ProviderDefaultsSection'
 import { SavePreviewDialog } from './SavePreviewDialog'
 import { SkillsSection } from './SkillsSection'
 import { BackupSection } from './BackupSection'
 import { useBackupSectionStatus, useHasBackup } from '../backup/useBackupStatus'
-import { headerGradient, iconButton, Loading, navItemClass, Segmented } from './ui'
+import { iconButton, Loading, navItemClass, Segmented } from './ui'
+import { Button } from '../ui/Button'
 
 const LEVEL_TIP =
   'Se heredan de la máquina al space y al repo; manda el nivel más bajo.'
@@ -144,19 +146,15 @@ export function SettingsView({ target, onClose }: SettingsViewProps): React.JSX.
     )
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-bg">
-      <header className={`flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-2.5 ${headerGradient}`}>
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex items-center gap-1.5 rounded-md border border-transparent px-2.5 py-1 text-muted hover:border-line hover:bg-hover hover:text-fg"
-        >
+    <div data-ui-portal className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-page text-[13px] leading-[18px]">
+      <header className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-2 border-b border-hairline px-3 py-2">
+        <Button variant="text" size="sm" onClick={onClose}>
           <ArrowLeftIcon />
           Volver a las terminales
-        </button>
+        </Button>
         <Tooltip content={titleTip} maxWidth={480}>
-          <span className="min-w-0 truncate text-dim">
-            Ajustes de <span className="text-fg">{name}</span>
+          <span className="min-w-0 truncate text-muted">
+            Ajustes de <span className="font-semibold text-fg">{name}</span>
           </span>
         </Tooltip>
         {choices.length > 1 && (
@@ -175,7 +173,7 @@ export function SettingsView({ target, onClose }: SettingsViewProps): React.JSX.
         )}
       </header>
       {actionError && (
-        <div role="alert" className="flex items-center gap-3 border-b border-danger/40 bg-danger/10 px-6 py-2 text-danger">
+        <div role="alert" className="flex items-center gap-3 bg-error-soft px-8 py-2 text-error">
           <span className="min-w-0 flex-1">{actionError}</span>
           <Tooltip content="Cerrar">
             <button type="button" aria-label="Cerrar el aviso" className={iconButton} onClick={clearActionError}>
@@ -188,17 +186,19 @@ export function SettingsView({ target, onClose }: SettingsViewProps): React.JSX.
         {!listOnRight && (
           <nav
             aria-label="Secciones de ajustes"
-            className="w-52 shrink-0 overflow-y-auto border-r border-line bg-panel/40 px-2 py-3"
+            className="w-[236px] shrink-0 overflow-y-auto border-r border-hairline bg-panel px-2.5 py-2"
           >
             {groups.map((group) => (
               <div key={group.id ?? 'all'} className="flex flex-col">
                 <SectionGroupTitle id={group.id} />
-                <ul aria-label={sectionGroupTitle(group.id) ?? undefined} className="flex flex-col gap-1">
-                  {group.sections.map((id) => {
+                <ul aria-label={sectionGroupTitle(group.id) ?? undefined} className="flex flex-col gap-0.5">
+                  {splitAdvanced(group.sections).sections.map((id, i, list) => {
                     const active = id === section
                     const status = levelSectionStatus(id, overview, cascade, accountText, backupStatus)
                     return (
-                      <li key={id}>
+                      <Fragment key={id}>
+                      {i === splitAdvanced(list).advancedFrom && <AdvancedLabel />}
+                      <li>
                         <button
                           type="button"
                           aria-current={active ? 'page' : undefined}
@@ -211,13 +211,14 @@ export function SettingsView({ target, onClose }: SettingsViewProps): React.JSX.
                           </span>
                           {status && (
                             <span
-                              className={`w-full truncate text-[11px] ${status.tone === 'error' ? 'text-danger' : 'text-dim'}`}
+                              className={`w-full truncate text-[12px] leading-4 font-normal ${status.tone === 'error' ? 'text-error' : 'text-dim'}`}
                             >
                               {status.text}
                             </span>
                           )}
                         </button>
                       </li>
+                      </Fragment>
                     )
                   })}
                 </ul>

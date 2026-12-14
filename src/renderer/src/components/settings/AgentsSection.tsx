@@ -148,7 +148,7 @@ export function AgentsSection({
                 onCopied={(file) => setSelected({ kind: 'file', file })}
               />
             ) : (
-              <p className="px-6 py-6 text-dim">Elige un agente de la lista o crea uno nuevo.</p>
+              <p className="px-8 py-6 text-dim">Elige un agente de la lista o crea uno nuevo.</p>
             )}
           </div>
         </div>

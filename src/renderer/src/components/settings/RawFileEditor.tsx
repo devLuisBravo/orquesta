@@ -69,8 +69,8 @@ function RawInner({
 
   return (
     <>
-      <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-6 py-5">
-        <div className="text-[11px] text-dim select-text">
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-8 py-5">
+        <div className="text-[12px] text-dim select-text">
           <span className="font-mono">{snap.relPath}</span>
           {!snap.exists && ' · no existe: se creará al guardar'}
         </div>

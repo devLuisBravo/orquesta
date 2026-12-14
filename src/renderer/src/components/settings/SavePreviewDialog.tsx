@@ -2,13 +2,13 @@ import type { ConfigFileChange } from '@shared/config'
 import { changeActionLabel, diffRows, diffStats } from '@renderer/lib/settings/diff'
 import { useSettingsStore } from '@renderer/state/settingsStore'
 import { Modal } from '../dialogs/Modal'
-import { buttonClass, cardClass, ErrorList, headerGradient, Notice } from './ui'
+import { buttonClass, cardClass, ErrorList, Notice } from './ui'
 
 const ROW_CLASS = {
   context: 'text-muted',
-  add: 'bg-status-done/10 text-status-done',
-  remove: 'bg-danger/10 text-danger',
-  skip: 'text-dim italic'
+  add: 'bg-done-soft text-done',
+  remove: 'bg-error-soft text-error',
+  skip: 'text-dim'
 } as const
 
 function ChangeDiff({ change }: { change: ConfigFileChange }): React.JSX.Element {
@@ -16,16 +16,16 @@ function ChangeDiff({ change }: { change: ConfigFileChange }): React.JSX.Element
   const rows = diffRows(change.diff)
   return (
     <section className={`overflow-hidden ${cardClass}`}>
-      <header className={`flex items-center gap-2 border-b border-line/70 px-3.5 py-2 ${headerGradient}`}>
+      <header className="flex items-center gap-2 border-b border-hairline px-4 py-2.5">
         <span className="min-w-0 flex-1 truncate font-mono text-fg select-text">{change.relPath}</span>
-        <span className="text-[11px] text-dim">{changeActionLabel(change.action)}</span>
-        <span className="text-[11px] text-status-done">+{stats.added}</span>
-        <span className="text-[11px] text-danger">−{stats.removed}</span>
+        <span className="text-[12px] text-dim">{changeActionLabel(change.action)}</span>
+        <span className="text-[12px] text-done">+{stats.added}</span>
+        <span className="text-[12px] text-error">−{stats.removed}</span>
       </header>
       {rows.length === 0 ? (
         <p className="px-3 py-2 text-dim">Archivo vacío.</p>
       ) : (
-        <div className="overflow-x-auto font-mono text-[11.5px] leading-[1.55] select-text">
+        <div className="overflow-x-auto bg-well font-mono text-[13px] leading-[20px] select-text">
           {rows.map((row, i) =>
             row.kind === 'skip' ? (
               <div key={i} className={`px-3 py-0.5 ${ROW_CLASS.skip}`}>
@@ -109,7 +109,7 @@ export function SavePreviewDialog(): React.JSX.Element | null {
           </>
         )}
       </div>
-      <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3.5">
+      <div className="flex items-center justify-end gap-2 border-t border-hairline px-5 py-3.5">
         {save.phase === 'failed' && (
           <>
             <button type="button" className={buttonClass.ghost} onClick={() => finishSave('reload')}>

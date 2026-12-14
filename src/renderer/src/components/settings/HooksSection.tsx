@@ -27,7 +27,6 @@ import { RawFileEditor } from './RawFileEditor'
 import {
   buttonClass,
   cardClass,
-  headerGradient,
   ErrorList,
   Field,
   GroupTitle,
@@ -40,6 +39,7 @@ import {
   VIEW_MODES,
   type ViewMode
 } from './ui'
+import { Select } from '../ui/Select'
 
 const HOOKS_HELP =
   'Comandos que la IA ejecuta en momentos concretos de la sesión.'
@@ -88,7 +88,7 @@ export function HooksSection({
         {scopeOptions.length > 1 && <Segmented label="Ámbito" value={scope} onChange={setScope} options={scopeOptions} />}
         <Segmented label="Vista" value={mode} onChange={setMode} options={VIEW_MODES} />
       </SectionHeader>
-      <div className={mode === 'form' ? 'min-h-0 flex-1 overflow-y-auto px-6 py-6' : 'hidden'}>
+      <div className={mode === 'form' ? 'min-h-0 flex-1 overflow-y-auto px-8 py-6' : 'hidden'}>
         <div className="flex max-w-4xl flex-col gap-5">
           {settingsError && (
             <Notice tone="error">
@@ -117,18 +117,18 @@ export function HooksSection({
           {groups.length === 0 && <p className="text-dim">No hay hooks en este ámbito.</p>}
           {groups.map((group) => (
             <section key={group.event} aria-label={group.event} className={`overflow-hidden ${cardClass}`}>
-              <h3 className={`border-b border-line/70 px-4 py-2 font-mono text-fg ${headerGradient}`}>{group.event}</h3>
+              <h3 className="border-b border-hairline px-4 py-2.5 font-mono text-fg">{group.event}</h3>
               <ul>
                 {group.items.map((entry) => {
                   const command = isCommandHook(entry.hook)
                   return (
                     <li
                       key={`${entry.groupIndex}-${entry.hookIndex}`}
-                      className="flex items-center gap-3 border-b border-line/70 px-4 py-2 last:border-b-0 hover:bg-hover/50"
+                      className="flex items-center gap-3 border-b border-hairline px-4 py-2 last:border-b-0 hover:bg-fill-soft"
                     >
                       <Tooltip content={entry.matcher ? `Matcher: ${entry.matcher}` : 'Matcher vacío: todas las herramientas'}>
                         <span
-                          className={`w-24 shrink-0 truncate text-[11px] text-dim ${entry.matcher ? 'font-mono' : ''}`}
+                          className={`w-24 shrink-0 truncate text-[12px] text-dim ${entry.matcher ? 'font-mono' : ''}`}
                         >
                           {entry.matcher || 'todos'}
                         </span>
@@ -171,7 +171,7 @@ export function HooksSection({
                             <button
                               type="button"
                               aria-label="Borrar hook"
-                              className={`${iconButton} hover:text-danger`}
+                              className={`${iconButton} hover:text-error`}
                               onClick={() =>
                                 void requestSave(
                                   level,
@@ -186,7 +186,7 @@ export function HooksSection({
                         </span>
                       ) : (
                         <Tooltip content="Se edita en «Archivo»">
-                          <span className="shrink-0 text-[11px] text-dim">solo lectura</span>
+                          <span className="shrink-0 text-[12px] text-dim">solo lectura</span>
                         </Tooltip>
                       )}
                     </li>
@@ -210,17 +210,17 @@ export function HooksSection({
                   aria-label={`${group.event} (heredados)`}
                   className={`overflow-hidden opacity-80 ${cardClass}`}
                 >
-                  <h3 className={`border-b border-line/70 px-4 py-2 font-mono text-muted ${headerGradient}`}>{group.event}</h3>
+                  <h3 className="border-b border-hairline px-4 py-2.5 font-mono text-muted">{group.event}</h3>
                   <ul>
                     {group.items.map(({ item }) => {
                       const struck = inheritedState(item) !== 'used'
                       return (
                         <li
                           key={inheritedKey(item)}
-                          className="flex items-center gap-3 border-b border-line/70 px-4 py-2 last:border-b-0 hover:bg-hover/50"
+                          className="flex items-center gap-3 border-b border-hairline px-4 py-2 last:border-b-0 hover:bg-fill-soft"
                         >
                           <span
-                            className={`w-24 shrink-0 truncate text-[11px] text-dim ${item.hook.matcher ? 'font-mono' : ''}`}
+                            className={`w-24 shrink-0 truncate text-[12px] text-dim ${item.hook.matcher ? 'font-mono' : ''}`}
                           >
                             {item.hook.matcher || 'todos'}
                           </span>
@@ -257,11 +257,11 @@ export function HooksSection({
           ) : (
             <ul className={`overflow-hidden ${cardClass}`}>
               {disabled.map((d) => (
-                <li key={d.id} className="flex items-center gap-3 border-b border-line/70 px-4 py-2 last:border-b-0 hover:bg-hover/50">
-                  <span className="w-36 shrink-0 truncate text-[11px] text-dim">
+                <li key={d.id} className="flex items-center gap-3 border-b border-hairline px-4 py-2 last:border-b-0 hover:bg-fill-soft">
+                  <span className="w-36 shrink-0 truncate text-[12px] text-dim">
                     <span className="font-mono">{d.event}</span> · {d.scope === 'shared' ? 'compartido' : 'solo yo'}
                   </span>
-                  <span className={`w-24 shrink-0 truncate text-[11px] text-dim ${d.matcher ? 'font-mono' : ''}`}>
+                  <span className={`w-24 shrink-0 truncate text-[12px] text-dim ${d.matcher ? 'font-mono' : ''}`}>
                     {d.matcher || 'todos'}
                   </span>
                   <Tooltip content={<span className="font-mono">{hookSummary(d.hook)}</span>} maxWidth={420}>
@@ -309,7 +309,7 @@ function HookFlags({ hook }: { hook: Record<string, unknown> }): React.JSX.Eleme
   if (typeof hook.timeout === 'number') flags.push(`${hook.timeout} s`)
   if (hook.async === true) flags.push('async')
   if (hook.shell === 'powershell' || hook.shell === 'bash') flags.push(hook.shell)
-  return <span className="shrink-0 font-mono text-[11px] text-dim">{flags.join(' · ')}</span>
+  return <span className="shrink-0 font-mono text-[12px] text-dim">{flags.join(' · ')}</span>
 }
 
 function HookFormDialog({
@@ -380,18 +380,15 @@ function HookFormDialog({
         <div className={`flex flex-col gap-4 px-5 py-5 ${modalBody}`}>
           <div className="grid grid-cols-2 gap-4">
             <Field label="Evento">
-              <select
-                className={`${inputClass} font-mono`}
+              <Select
+                label="Evento"
+                showLabel={false}
+                className="font-mono"
                 value={values.event}
                 disabled={editing !== null}
-                onChange={(e) => update({ event: e.target.value })}
-              >
-                {HOOK_EVENT_NAMES.map((ev) => (
-                  <option key={ev} value={ev}>
-                    {ev}
-                  </option>
-                ))}
-              </select>
+                options={HOOK_EVENT_NAMES.map((ev) => ({ value: ev, label: ev }))}
+                onChange={(event) => update({ event })}
+              />
             </Field>
             <Field
               label="Matcher"
@@ -438,7 +435,7 @@ function HookFormDialog({
           </div>
           <ErrorList errors={errors} />
         </div>
-        <div className="flex justify-end gap-2 border-t border-line px-5 py-3.5">
+        <div className="flex justify-end gap-2 border-t border-hairline px-5 py-3.5">
           <button type="button" className={buttonClass.ghost} onClick={onClose}>
             Cancelar
           </button>

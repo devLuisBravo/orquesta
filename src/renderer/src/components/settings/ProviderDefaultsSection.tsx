@@ -20,6 +20,7 @@ import { RestartIcon } from '../icons'
 import { Block, SectionFrame, SettingRow } from '../appSettings/parts'
 import { Tooltip } from '../ui/Tooltip'
 import { buttonClass, ErrorList, iconButton, inputBase, Loading } from './ui'
+import { Select } from '../ui/Select'
 
 const FIELD = 'w-80 max-w-full'
 
@@ -114,19 +115,19 @@ export function ProviderDefaultsSection({
         </Tooltip>
       )
     }
-    return state.origin ? <span className="text-[11px] text-dim">{state.origin}</span> : null
+    return state.origin ? <span className="text-[12px] text-dim">{state.origin}</span> : null
   }
 
   const [hint, hintTone] =
     errors.length > 0
-      ? [errors[0], 'text-danger']
+      ? [errors[0], 'text-error']
       : dirty
-        ? ['Cambios sin guardar', 'text-warn']
+        ? ['Cambios sin guardar', 'text-needs']
         : [saved ? 'Guardado' : 'Sin cambios', 'text-dim']
 
   const footer = (
-    <div className="flex items-center gap-2 border-t border-line bg-panel px-6 py-3 shadow-[inset_0_1px_0_0_rgb(255_255_255/0.04)]">
-      <span className={`min-w-0 flex-1 truncate text-[11px] ${hintTone}`} aria-live="polite">
+    <div className="flex items-center gap-2 border-t border-hairline bg-page px-8 py-3">
+      <span className={`min-w-0 flex-1 truncate text-[12px] ${hintTone}`} aria-live="polite">
         {hint}
       </span>
       <button
@@ -163,35 +164,26 @@ export function ProviderDefaultsSection({
           {origin('model')}
         </SettingRow>
         <SettingRow title="Esfuerzo" tip="Cuánto piensa antes de responder.">
-          <select
-            aria-label="Esfuerzo"
-            className={`${inputBase} ${FIELD}`}
+          <Select
+            label="Esfuerzo"
+            showLabel={false}
             value={form.effort}
-            onChange={(e) => update({ effort: e.target.value as AgentEffort | '' })}
-          >
-            <option value="">{cli}</option>
-            {info.efforts.map((effort) => (
-              <option key={effort} value={effort}>
-                {AGENT_EFFORT_LABELS[effort]}
-              </option>
-            ))}
-          </select>
+            options={[{ value: '', label: cli }, ...info.efforts.map((effort) => ({ value: effort, label: AGENT_EFFORT_LABELS[effort] }))]}
+            onChange={(effort) => update({ effort: effort as AgentEffort | '' })}
+          />
           {origin('effort')}
         </SettingRow>
         <SettingRow title="Permisos" tip="Cómo pide permiso antes de actuar.">
-          <select
-            aria-label="Permisos"
-            className={`${inputBase} ${FIELD}`}
+          <Select
+            label="Permisos"
+            showLabel={false}
             value={form.permissionMode}
-            onChange={(e) => update({ permissionMode: e.target.value as AgentPermissionMode | '' })}
-          >
-            <option value="">{cli}</option>
-            {info.permissionModes.map((mode) => (
-              <option key={mode} value={mode}>
-                {AGENT_PERMISSION_LABELS[mode]}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: cli },
+              ...info.permissionModes.map((mode) => ({ value: mode, label: AGENT_PERMISSION_LABELS[mode] }))
+            ]}
+            onChange={(mode) => update({ permissionMode: mode as AgentPermissionMode | '' })}
+          />
           {origin('permissionMode')}
         </SettingRow>
       </Block>

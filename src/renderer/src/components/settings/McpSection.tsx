@@ -33,6 +33,7 @@ import {
   VIEW_MODES,
   type ViewMode
 } from './ui'
+import { Select } from '../ui/Select'
 
 type FormTarget = { kind: 'add' } | { kind: 'edit'; server: McpServerSummary; values: McpFormValues }
 
@@ -92,7 +93,7 @@ export function McpSection({
       >
         <Segmented label="Vista" value={mode} onChange={setMode} options={VIEW_MODES} />
       </SectionHeader>
-      <div className={mode === 'form' ? 'min-h-0 flex-1 overflow-y-auto px-6 py-6' : 'hidden'}>
+      <div className={mode === 'form' ? 'min-h-0 flex-1 overflow-y-auto px-8 py-6' : 'hidden'}>
         <div className="flex max-w-4xl flex-col gap-5">
           {mcp.error && (
             <Notice tone="error">
@@ -129,10 +130,10 @@ export function McpSection({
                 return (
                   <li
                     key={server.name}
-                    className="flex items-center gap-3 border-b border-line/70 px-4 py-2 last:border-b-0 hover:bg-hover/50"
+                    className="flex items-center gap-3 border-b border-hairline px-4 py-2 last:border-b-0 hover:bg-fill-soft"
                   >
                     <span className="w-36 shrink-0 truncate font-mono text-fg">{server.name}</span>
-                    <span className="w-24 shrink-0 text-[11px] text-dim">{KIND_LABEL[server.kind]}</span>
+                    <span className="w-24 shrink-0 text-[12px] text-dim">{KIND_LABEL[server.kind]}</span>
                     <Tooltip content={<span className="font-mono">{server.summary}</span>} maxWidth={420}>
                       <span className="min-w-0 flex-1 truncate font-mono text-muted select-text">{server.summary}</span>
                     </Tooltip>
@@ -141,7 +142,7 @@ export function McpSection({
                         <button
                           type="button"
                           aria-label={`Aprobar ${server.name}`}
-                          className={`${smallButton} shrink-0 text-warn`}
+                          className={`${smallButton} shrink-0 text-needs`}
                           onClick={() => void approveMcp(level, server.name, own.fingerprint)}
                         >
                           <span className="flex items-center gap-1">
@@ -163,14 +164,14 @@ export function McpSection({
                       </Tooltip>
                     ) : (
                       <Tooltip content="Se edita en «Archivo»">
-                        <span className="shrink-0 text-[11px] text-dim">vista cruda</span>
+                        <span className="shrink-0 text-[12px] text-dim">vista cruda</span>
                       </Tooltip>
                     )}
                     <Tooltip content="Borrar">
                       <button
                         type="button"
                         aria-label={`Borrar ${server.name}`}
-                        className={`${iconButton} hover:text-danger`}
+                        className={`${iconButton} hover:text-error`}
                         onClick={() =>
                           void requestSave(
                             level,
@@ -190,14 +191,14 @@ export function McpSection({
                 return (
                   <li
                     key={inheritedKey(item)}
-                    className="flex items-center gap-3 border-b border-line/70 px-4 py-2 opacity-80 last:border-b-0 hover:bg-hover/50"
+                    className="flex items-center gap-3 border-b border-hairline px-4 py-2 opacity-80 last:border-b-0 hover:bg-fill-soft"
                   >
                     <span
                       className={`w-36 shrink-0 truncate font-mono text-muted ${struck ? 'line-through decoration-dim' : ''}`}
                     >
                       {item.server.name}
                     </span>
-                    <span className="w-24 shrink-0 text-[11px] text-dim">{KIND_LABEL[item.server.kind]}</span>
+                    <span className="w-24 shrink-0 text-[12px] text-dim">{KIND_LABEL[item.server.kind]}</span>
                     <Tooltip content={<span className="font-mono">{item.server.summary}</span>} maxWidth={420}>
                       <span className="min-w-0 flex-1 truncate font-mono text-dim select-text">{item.server.summary}</span>
                     </Tooltip>
@@ -285,14 +286,16 @@ function McpFormDialog({
               />
             </Field>
             <Field label="Tipo">
-              <select
-                className={inputClass}
+              <Select
+                label="Tipo"
+                showLabel={false}
                 value={values.type}
-                onChange={(e) => update({ type: e.target.value === 'http' ? 'http' : 'stdio' })}
-              >
-                <option value="stdio">stdio (comando local)</option>
-                <option value="http">http (remoto)</option>
-              </select>
+                options={[
+                  { value: 'stdio', label: 'stdio (comando local)' },
+                  { value: 'http', label: 'http (remoto)' }
+                ]}
+                onChange={(type) => update({ type: type === 'http' ? 'http' : 'stdio' })}
+              />
             </Field>
           </div>
           {values.type === 'stdio' ? (
@@ -373,7 +376,7 @@ function McpFormDialog({
           )}
           <ErrorList errors={errors} />
         </div>
-        <div className="flex justify-end gap-2 border-t border-line px-5 py-3.5">
+        <div className="flex justify-end gap-2 border-t border-hairline px-5 py-3.5">
           <button type="button" className={buttonClass.ghost} onClick={onClose}>
             Cancelar
           </button>

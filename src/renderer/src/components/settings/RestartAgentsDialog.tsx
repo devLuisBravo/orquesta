@@ -69,7 +69,7 @@ function RestartAgentsContent({ machineId, level }: { machineId: string; level: 
           })}
         </ul>
       </div>
-      <div className="flex justify-end gap-2 border-t border-line px-5 py-3.5">
+      <div className="flex justify-end gap-2 border-t border-hairline px-5 py-3.5">
         <button type="button" className={buttonClass.ghost} disabled={busy} onClick={close}>
           Ahora no
         </button>
