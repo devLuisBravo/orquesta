@@ -58,7 +58,9 @@ import {
   DEFAULT_HOST_SETTINGS,
   PRIMARY_ACCOUNT_NAME
 } from '@shared/types'
-import { DocsFontSchema } from '@shared/docsSchemas'
+import { DEFAULT_DOCS_LEVEL_SETTINGS } from '@shared/docs'
+import type { DocsLevelSettings } from '@shared/docs'
+import { DocsFontSchema, DocsOwnDirSchema } from '@shared/docsSchemas'
 import { samePath } from '../spaces/scanRepos'
 import { LEGACY_AGENT_DEFAULTS, migrateOrchestratorInstructions } from './legacyDefaults'
 
@@ -96,7 +98,9 @@ const StoreFileSchema = z.object({
   cascadeOptOuts: z.unknown().optional(),
   mcpApprovals: z.unknown().optional(),
   // «Nuevos agentes» de los proveedores que no son Claude, por nivel. Opcional y laxo, como lo anterior.
-  providerAgentDefaults: z.unknown().optional()
+  providerAgentDefaults: z.unknown().optional(),
+  // Docs por nivel (`@shared/docs`): carpeta y lo que se dice a los agentes. Opcional y laxo, como lo anterior.
+  docsLevels: z.unknown().optional()
 })
 
 type NormalizedKeys =
@@ -115,6 +119,7 @@ type NormalizedKeys =
   | 'cascadeOptOuts'
   | 'mcpApprovals'
   | 'providerAgentDefaults'
+  | 'docsLevels'
 
 /**
  * `settings` de `orquesta.json`: las preferencias del visor y los ajustes del anfitrión en un solo objeto plano
@@ -155,6 +160,11 @@ export type StoreData = Omit<z.infer<typeof StoreFileSchema>, NormalizedKeys> & 
    * Los de Claude nunca van aquí. Sin ninguno, `{}`.
    */
   providerAgentDefaults: Record<string, Record<string, ProviderAgentDefaultsPatch>>
+  /**
+   * Docs de cada nivel (`levelKey` → carpeta y casillas). Solo los que cambian algo de `DEFAULT_DOCS_LEVEL_SETTINGS`.
+   * La carpeta del equipo es absoluta (elegida en un diálogo o con un handle); las demás, relativas.
+   */
+  docsLevels: Record<string, DocsLevelSettings>
 }
 
 /** La cuenta 1: el entorno heredado (`configDir: null`). */
@@ -181,7 +191,8 @@ export function emptyStoreData(): StoreData {
     agentDefaultsByRepo: {},
     cascadeOptOuts: {},
     mcpApprovals: {},
-    providerAgentDefaults: {}
+    providerAgentDefaults: {},
+    docsLevels: {}
   }
 }
 
@@ -501,6 +512,32 @@ export function normalizeMcpApprovals(raw: unknown, spaceIds: ReadonlySet<string
   return out
 }
 
+/** Como mucho, tantos niveles con docs propios (lo de más se descarta). */
+export const MAX_DOCS_LEVELS = 2000
+
+/** Docs por nivel guardados: lo que no valga se descarta (el nivel entero si su clave o su carpeta no valen). */
+export function normalizeDocsLevels(raw: unknown, spaceIds: ReadonlySet<string>): Record<string, DocsLevelSettings> {
+  const out: Record<string, DocsLevelSettings> = {}
+  for (const [key, value] of Object.entries(plainObject(raw) ?? {}).slice(0, MAX_DOCS_LEVELS)) {
+    const level = parseLevelKey(key)
+    const src = plainObject(value)
+    if (!level || !src || (level.kind === 'space' && !spaceIds.has(level.spaceId))) continue
+    if (level.kind === 'repo' && !PathSchema.safeParse(level.projectPath).success) continue
+    const dir = src['dir']
+    const dirOk =
+      dir === null ||
+      dir === undefined ||
+      (level.kind === 'machine' ? PathSchema.safeParse(dir).success : DocsOwnDirSchema.safeParse(dir).success)
+    if (!dirOk) continue
+    out[key] = {
+      dir: typeof dir === 'string' ? dir : null,
+      tellAgents: src['tellAgents'] === true,
+      grantAccess: src['grantAccess'] === true
+    }
+  }
+  return out
+}
+
 /** Como mucho, tantos niveles con «Nuevos agentes» propios por proveedor (lo de más se descarta). */
 export const MAX_PROVIDER_DEFAULTS_LEVELS = 2000
 
@@ -639,7 +676,8 @@ export class AppStore {
         ),
         cascadeOptOuts: normalizeCascadeOptOuts(parsed.cascadeOptOuts, spaceIds),
         mcpApprovals: normalizeMcpApprovals(parsed.mcpApprovals, spaceIds),
-        providerAgentDefaults: normalizeProviderAgentDefaults(parsed.providerAgentDefaults, spaceIds)
+        providerAgentDefaults: normalizeProviderAgentDefaults(parsed.providerAgentDefaults, spaceIds),
+        docsLevels: normalizeDocsLevels(parsed.docsLevels, spaceIds)
       }
     } catch (error) {
       const backup = `${this.file}.corrupt-${timestampForFile(new Date())}`
@@ -691,6 +729,7 @@ export class AppStore {
     delete this.data.cascadeOptOuts[key]
     delete this.data.mcpApprovals[key]
     for (const byLevel of Object.values(this.data.providerAgentDefaults)) delete byLevel[key]
+    delete this.data.docsLevels[key]
     this.scheduleSave()
   }
 
@@ -993,6 +1032,33 @@ export class AppStore {
     if (CASCADE_SECTIONS.some((s) => optOuts[s].length > 0)) this.data.cascadeOptOuts[levelKey(level)] = optOuts
     this.scheduleSave()
     return this.getCascadeOptOuts(level)
+  }
+
+  /** Docs de un nivel (copia; sin nada guardado, los valores por defecto). */
+  getDocsLevel(level: ConfigLevel): DocsLevelSettings {
+    return { ...DEFAULT_DOCS_LEVEL_SETTINGS, ...this.data.docsLevels[levelKey(level)] }
+  }
+
+  /** Todos los niveles con docs propios (`levelKey` → ajustes; copia). */
+  getDocsLevels(): Record<string, DocsLevelSettings> {
+    return structuredClone(this.data.docsLevels)
+  }
+
+  /** Cambia los docs de un nivel (ya validado; el repo, con su ruta canónica). Devuelve lo guardado. */
+  setDocsLevel(level: ConfigLevel, patch: Partial<DocsLevelSettings>): DocsLevelSettings {
+    if (level.kind === 'space' && !this.getSpace(level.spaceId)) throw new Error('Ese space no existe.')
+    const key = levelKey(level)
+    const next = { ...this.getDocsLevel(level), ...patch }
+    const isDefault = next.dir === null && !next.tellAgents && !next.grantAccess
+    if (isDefault) delete this.data.docsLevels[key]
+    else {
+      if (!Object.hasOwn(this.data.docsLevels, key) && Object.keys(this.data.docsLevels).length >= MAX_DOCS_LEVELS) {
+        throw new Error('Demasiados niveles con docs propios.')
+      }
+      this.data.docsLevels[key] = next
+    }
+    this.scheduleSave()
+    return { ...next }
   }
 
   /** MCP aprobados del equipo o de un space (nombre → huella; copia). */
