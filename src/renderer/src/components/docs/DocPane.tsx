@@ -83,7 +83,8 @@ function FontPopover(): React.JSX.Element {
 /** Ruta de la cabecera: dueño › carpeta › subcarpetas › archivo. */
 function DocPath({ root, rel, machineName }: { root: DocsRootInfo; rel: string | null; machineName: string | null }): React.JSX.Element {
   const parts = rel ? rel.split('/') : []
-  const owner = root.level.kind === 'repo' || root.level.kind === 'space' ? root.name : root.name
+  // La carpeta del equipo va tras el nombre de su máquina (no «Este equipo»).
+  const owner = root.level.kind === 'machine' ? 'Carpeta del equipo' : root.name
   return (
     <nav className="dx-path" aria-label="Ruta">
       {machineName && (
@@ -339,7 +340,7 @@ export function DocPane(): React.JSX.Element {
     )
   }
 
-  const machineName = machines.length > 1 && machine ? machine.name : null
+  const machineName = machine?.name ?? null
   const local = machine?.isLocal ?? false
 
   if (!open || !editor) {

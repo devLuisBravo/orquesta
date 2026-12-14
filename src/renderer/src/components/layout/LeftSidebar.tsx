@@ -18,7 +18,6 @@ import {
   machineKey,
   orderMachines,
   PLATFORM_LABEL,
-  showMachineGroups,
   spaceKey,
   usedAtOf,
   visibleSpaces,
@@ -241,7 +240,7 @@ function MachineMenu({
 }
 
 /**
- * Fila de una máquina (solo con varias): flecha de plegar, su icono del color de la conexión (el estado, en el
+ * Fila de una máquina: flecha de plegar, su icono del color de la conexión (el estado, en el
  * tooltip), nombre y una casita en la de esta ventana; plegada, la suma de los avisos de sus spaces. A la derecha, su
  * salud (si la manda) y su «⋯».
  */
@@ -596,11 +595,8 @@ export function LeftSidebar(): React.JSX.Element {
     </button>
   )
 
-  // Con varias máquinas, el árbol máquina → spaces; con una, los spaces directamente. Mientras llega la lista de
-  // máquinas, los spaces solos.
-  const grouped = showMachineGroups(machines)
-  const groups = grouped ? groupByMachine(sortedSpaces, (s) => s.machineId, machines, true) : []
-  const onlyMachine = !grouped ? (machines[0] ?? null) : null
+  // El árbol máquina → spaces, también con una sola máquina.
+  const groups = groupByMachine(sortedSpaces, (s) => s.machineId, machines, true)
 
   if (collapsed) {
     // Plegada: una franja con el botón de desplegar y la salud de cada máquina.
@@ -622,56 +618,36 @@ export function LeftSidebar(): React.JSX.Element {
     <aside className="sb">
       <div className="sb-head">
         <h2>Spaces</h2>
-        {onlyMachine && (
-          <>
-            <HealthIndicator machine={onlyMachine} />
-            <MachineMenu
-              machine={onlyMachine}
-              onAddSpace={() => void addSpace(onlyMachine.machineId)}
-              onOpenSettings={machineSettings(onlyMachine)}
-            />
-          </>
-        )}
         <IconButton label="Plegar panel izquierdo" tip="Plegar panel" onClick={() => setCollapsed(true)}>
           <PanelLeftIcon className="size-4" />
         </IconButton>
       </div>
       <nav aria-label="Máquinas y spaces" className="sb-tree">
-        {!grouped ? (
-          sortedSpaces.length === 0 ? (
-            emptySpaces
-          ) : (
-            <ul aria-label={onlyMachine ? `Spaces de ${onlyMachine.name}` : 'Spaces'} className="sb-list">
-              {sortedSpaces.map((space) => spaceRow(space, onlyMachine ?? undefined, false))}
-            </ul>
-          )
-        ) : (
-          <ul className="sb-list sb-machines">
-            {groups.map(({ machine, items }) => {
-              // Plegada o no se guarda en `machines.json` (la de esta ventana, en su `localCollapsed`).
-              const folded = machine.collapsed
-              const offline = isMachineOffline(machine)
-              return (
-                <li key={machine.machineId}>
-                  <MachineRow
-                    machine={machine}
-                    collapsed={folded}
-                    attention={folded ? sumAttention(items.map(attentionOfSpace)) : NO_ATTENTION}
-                    onToggle={() => void toggleMachineCollapsed(machine)}
-                    onAddSpace={() => void addSpace(machine.machineId)}
-                    onOpenSettings={machineSettings(machine)}
-                  />
-                  {!folded && items.length > 0 && (
-                    <ul aria-label={`Spaces de ${machine.name}`} className="sb-list sb-nested">
-                      {items.map((space) => spaceRow(space, machine, offline))}
-                    </ul>
-                  )}
-                  {!folded && items.length === 0 && machine.isLocal && emptySpaces}
-                </li>
-              )
-            })}
-          </ul>
-        )}
+        <ul className="sb-list sb-machines">
+          {groups.map(({ machine, items }) => {
+            // Plegada o no se guarda en `machines.json` (la de esta ventana, en su `localCollapsed`).
+            const folded = machine.collapsed
+            const offline = isMachineOffline(machine)
+            return (
+              <li key={machine.machineId}>
+                <MachineRow
+                  machine={machine}
+                  collapsed={folded}
+                  attention={folded ? sumAttention(items.map(attentionOfSpace)) : NO_ATTENTION}
+                  onToggle={() => void toggleMachineCollapsed(machine)}
+                  onAddSpace={() => void addSpace(machine.machineId)}
+                  onOpenSettings={machineSettings(machine)}
+                />
+                {!folded && items.length > 0 && (
+                  <ul aria-label={`Spaces de ${machine.name}`} className="sb-list sb-nested">
+                    {items.map((space) => spaceRow(space, machine, offline))}
+                  </ul>
+                )}
+                {!folded && items.length === 0 && machine.isLocal && emptySpaces}
+              </li>
+            )
+          })}
+        </ul>
         <button type="button" onClick={() => openAppSettings('machines')} className="sb-add sb-connect">
           <PlusIcon className="size-3.5 shrink-0" />
           Conectar máquina

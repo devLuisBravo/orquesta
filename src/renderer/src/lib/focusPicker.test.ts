@@ -54,9 +54,11 @@ describe('pickerRows', () => {
     ])
   })
 
-  it('con una sola máquina no hay cabeceras de máquina', () => {
+  it('con una sola máquina también sale su cabecera', () => {
     const rows = pickerRows(input({ machines: [{ machineId: 'm1', name: 'portátil', isLocal: true }] }))
-    expect(rows.some((r) => r.type === 'machine')).toBe(false)
+    expect(rows.filter((r) => r.type === 'machine').map((r) => (r.type === 'machine' ? r.machine.name : ''))).toEqual([
+      'portátil'
+    ])
     expect(rows.some((r) => r.type === 'agent' && r.agent.key === 'm2|c')).toBe(false)
   })
 

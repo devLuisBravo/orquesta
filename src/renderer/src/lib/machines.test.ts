@@ -19,7 +19,6 @@ import {
   restoreSnapshot,
   sameProject,
   serverKey,
-  showMachineGroups,
   snapshotOf,
   spaceKey,
   usedAtOf,
@@ -108,12 +107,6 @@ describe('máquinas', () => {
 
   it('esta primero y las demás en su orden', () => {
     expect(orderMachines(machines).map((m) => m.machineId)).toEqual([LOCAL, REMOTE])
-  })
-
-  it('solo se agrupa con más de una', () => {
-    expect(showMachineGroups([])).toBe(false)
-    expect(showMachineGroups([machine(LOCAL)])).toBe(false)
-    expect(showMachineGroups(machines)).toBe(true)
   })
 
   it('sin conexión: solo las que no son esta y no están conectadas', () => {

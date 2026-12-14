@@ -222,7 +222,7 @@ function EmptyState({ model }: { model: FocusModel }): React.JSX.Element {
   const log = useFocusStore((s) => s.log)
   const { working } = model.counts
   const machines = new Set([...model.subjects.values()].filter((s) => s.runtime?.status === 'running').map((s) => s.machineId)).size
-  const where = model.multiMachine && machines > 1 ? ` en ${machines} máquinas` : ''
+  const where = machines > 1 ? ` en ${machines} máquinas` : ''
   // Día 1: aún no hay ningún agente. La caja de abajo lanza el primero en el repo por defecto.
   if (model.subjects.size === 0) {
     const project = defaultProject(model)

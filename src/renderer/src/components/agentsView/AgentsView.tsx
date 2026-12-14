@@ -30,13 +30,13 @@ import {
 import { seenState } from '@renderer/lib/agentState'
 import { focusShape, SHAPE_WORD, type FocusShape } from '@renderer/lib/focus'
 import { useNow } from '@renderer/lib/clock'
-import { agentKey, forAttention, machineKey, spaceKey, groupByMachine, isMachineOffline, PLATFORM_LABEL, showMachineGroups } from '@renderer/lib/machines'
+import { agentKey, forAttention, machineKey, spaceKey, groupByMachine, isMachineOffline, PLATFORM_LABEL } from '@renderer/lib/machines'
 import { MACHINE_TONE_LABEL, machineStatusText, machineTone } from '@renderer/lib/machineIcons'
 import { spaceOfProject } from '@renderer/lib/paths'
 import { baseName } from '@renderer/lib/format'
 import { parentKeyOf } from '@renderer/lib/agentLinks'
 import { agentProviderOf, providerName } from '@renderer/lib/providers'
-import { FolderIcon } from '../icons'
+import { FolderIcon, HomeIcon } from '../icons'
 import { MachineIcon } from '../ui/MachineIcon'
 import { Tooltip } from '../ui/Tooltip'
 import { Select, type SelectOption } from '../ui/Select'
@@ -79,8 +79,7 @@ function SummaryLine({ counts }: { counts: SummaryCounts }): React.JSX.Element {
 }
 
 /**
- * Cabecera de una máquina (solo con más de una): su icono del color de la conexión, su nombre («Este equipo» en la de
- * esta ventana); el estado (y, sin conexión, cuándo se vio), en el tooltip.
+ * Cabecera de una máquina: su icono del color de la conexión, su nombre y una casita en la de esta ventana; el estado (y, sin conexión, cuándo se vio), en el tooltip.
  */
 function MachineHeader({ machine, count }: { machine: MachineInfo; count: number }): React.JSX.Element {
   const now = useNow()
@@ -98,8 +97,14 @@ function MachineHeader({ machine, count }: { machine: MachineInfo; count: number
       <Tooltip content={tip} side="right">
         <span className="av-machine-in">
           <MachineIcon icon={machine.icon} tone={tone} />
-          <span className="truncate">{machine.isLocal ? 'Este equipo' : machine.name}</span>
+          <span className="truncate">{machine.name}</span>
           <span className="sr-only">, {MACHINE_TONE_LABEL[tone]}</span>
+          {machine.isLocal && (
+            <>
+              <HomeIcon className="size-3 shrink-0 text-dim" />
+              <span className="sr-only">, este equipo</span>
+            </>
+          )}
         </span>
       </Tooltip>
       <span className="av-n">{count}</span>
@@ -287,7 +292,7 @@ export function AgentsView(): React.JSX.Element {
     const ids = options.machineIds.split('\n')
     return machines
       .filter((m) => ids.includes(m.machineId))
-      .map((m) => ({ value: m.machineId, label: m.isLocal ? 'Este equipo' : m.name }))
+      .map((m) => ({ value: m.machineId, label: m.name }))
   }, [machines, options.machineIds])
   const spaceOptions = useMemo<SelectOption[]>(() => tree.map((g) => ({ value: g.key, label: g.name })), [tree])
   const providerOptions = useMemo<SelectOption[]>(
@@ -307,7 +312,6 @@ export function AgentsView(): React.JSX.Element {
   const filtering = filterActive(filter)
   const kept = useStore((s) => {
     if (!filtering) return ''
-    const multi = showMachineGroups(s.machines)
     return s.agents
       .filter((a) => {
         const key = agentKey(a)
@@ -325,7 +329,7 @@ export function AgentsView(): React.JSX.Element {
               baseName(a.record.projectPath),
               space?.name,
               a.record.branch,
-              multi ? (machine?.isLocal ? 'Este equipo' : machine?.name) : null
+              machine?.name
             ]
           },
           filter
@@ -340,9 +344,10 @@ export function AgentsView(): React.JSX.Element {
   )
   const shown = shownTree.reduce((n, g) => n + g.ids.length, 0)
 
-  // Con más de una máquina, los grupos van bajo la suya (y el orden del campo es el de la pantalla).
+  // Los grupos van bajo su máquina (y el orden del campo es el de la pantalla). Mientras llega la lista de máquinas,
+  // sueltos.
   const byMachine = useMemo(
-    () => (showMachineGroups(machines) ? groupByMachine(shownTree, (g) => g.machineId, machines) : null),
+    () => (machines.length > 0 ? groupByMachine(shownTree, (g) => g.machineId, machines) : null),
     [shownTree, machines]
   )
   const order = useMemo(

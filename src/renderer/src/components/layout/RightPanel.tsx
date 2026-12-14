@@ -5,7 +5,7 @@ import { baseName } from '@renderer/lib/format'
 import { spaceOfProject } from '@renderer/lib/paths'
 import { useNow } from '@renderer/lib/clock'
 import { conversationGone } from '@renderer/lib/history'
-import { agentKey, findAgent, isMachineOffline, machineKey, showMachineGroups } from '@renderer/lib/machines'
+import { agentKey, findAgent, isMachineOffline, machineKey } from '@renderer/lib/machines'
 import type { RightTab } from '@renderer/lib/uiMemory'
 import { GearIcon, PanelRightIcon, RobotIcon, ServerIcon } from '../icons'
 import { NewAgentButton } from '../NewAgentButton'
@@ -118,11 +118,8 @@ export function RightPanel(): React.JSX.Element {
         windows
       )
     : null
-  // La máquina del repo, solo si no es este equipo (y hay más de una).
-  const machine =
-    selected && selected.machineId !== localMachineId && showMachineGroups(machines)
-      ? (machines.find((m) => m.machineId === selected.machineId) ?? null)
-      : null
+  // La máquina del repo.
+  const machine = selected ? (machines.find((m) => m.machineId === selected.machineId) ?? null) : null
   const offline = isMachineOffline(machine ?? undefined)
   const local = selected?.machineId === localMachineId
   // Con ajustes por nivel, la cuenta del repo va en su sección «Cuenta» (no encima de la lista).

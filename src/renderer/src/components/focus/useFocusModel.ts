@@ -17,7 +17,6 @@ import {
 } from '@renderer/lib/focus'
 import type { PickerAgent, PickerMachine, PickerRepo } from '@renderer/lib/focusPicker'
 
-/** Dónde vive un agente o un repo: máquina (si hay más de una) › space › repo, y su rama. */
 /** Dirección de un repo para `Where`, con su texto plano (avisos y etiquetas accesibles). */
 export interface FocusAddress extends WhereAddress {
   text: string
@@ -34,7 +33,6 @@ export interface FocusModel {
   inQueue: boolean
   counts: { working: number; seen: number; asleep: number }
   machines: PickerMachine[]
-  multiMachine: boolean
   multiProvider: boolean
   repos: PickerRepo[]
   pickerAgents: PickerAgent[]
@@ -62,18 +60,17 @@ export function useFocusModel(): FocusModel {
       machinesInfo.length > 0
         ? orderMachines(machinesInfo).map((m) => ({
             machineId: m.machineId,
-            name: m.isLocal ? 'Este equipo' : m.name,
+            name: m.name,
             isLocal: m.isLocal,
             icon: m.icon
           }))
         : [{ machineId: localMachineId, name: 'Este equipo', isLocal: true, icon: 'desktop' as const }]
-    const multiMachine = machines.length > 1
     const shownSpaces = visibleSpaces(spaces, machinesInfo)
 
     const addressOf = (ref: ProjectRef): FocusAddress => {
       const own = shownSpaces.filter((s) => s.machineId === ref.machineId)
       const space = spaceOfProject(own, ref.path, windowsOf(ref.machineId))
-      const info = multiMachine ? machines.find((m) => m.machineId === ref.machineId) : undefined
+      const info = machines.find((m) => m.machineId === ref.machineId)
       const parts = { machine: info?.name ?? null, space: space?.name ?? null, repo: baseName(ref.path) }
       return { ...parts, machineIcon: info?.icon ?? null, text: addressText(parts) }
     }
@@ -132,7 +129,6 @@ export function useFocusModel(): FocusModel {
       inQueue: current !== null && queue.includes(current.key),
       counts,
       machines,
-      multiMachine,
       multiProvider: providers.size > 1,
       repos,
       pickerAgents,

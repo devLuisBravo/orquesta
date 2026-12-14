@@ -3,7 +3,7 @@ import { useStore } from '@renderer/state/store'
 import { useNow } from '@renderer/lib/clock'
 import { footerRows, type FooterRow } from '@renderer/lib/account'
 import { limitLoad, limitTooltip, limitView, type LimitLoad } from '@renderer/lib/limits'
-import { isMachineOffline, parseMachineKey, showMachineGroups } from '@renderer/lib/machines'
+import { isMachineOffline, parseMachineKey } from '@renderer/lib/machines'
 import { providerCliFound } from '@renderer/lib/providers'
 import { ProviderLogo } from './ui/ProviderLogo'
 import { Tooltip } from './ui/Tooltip'
@@ -120,9 +120,8 @@ export function AccountFooter(): React.JSX.Element {
   const openAppSettings = useStore((s) => s.openAppSettings)
   const now = useNow()
 
-  const grouped = showMachineGroups(machines)
-  const machineId = grouped ? (selectedMachineId ?? activeSpaceMachineId ?? localMachineId) : localMachineId
-  const machine = grouped ? machines.find((m) => m.machineId === machineId) : undefined
+  const machineId = selectedMachineId ?? activeSpaceMachineId ?? localMachineId
+  const machine = machines.find((m) => m.machineId === machineId)
   const local = !machine || machine.isLocal
 
   let shown: Shown
@@ -161,7 +160,7 @@ export function AccountFooter(): React.JSX.Element {
 
   return (
     <section aria-label={label} className="sb-accounts">
-      {/* Con varias máquinas, el título va en su línea (el nombre de la máquina no cabe junto a «5 h» y «7 d»). */}
+      {/* Con la máquina, el título va en su línea (el nombre de la máquina no cabe junto a «5 h» y «7 d»). */}
       {machine && <div className="flex h-6 min-w-0 items-center">{title}</div>}
       <div className={`${GRID} ${machine ? 'h-5' : 'h-6'}`}>
         {machine ? <span className="col-span-2" /> : title}

@@ -94,11 +94,6 @@ export function orderMachines(machines: readonly MachineInfo[]): MachineInfo[] {
   return [...machines.filter((m) => m.isLocal), ...machines.filter((m) => !m.isLocal)]
 }
 
-/** Con una sola máquina la interfaz no agrupa nada (queda como siempre). */
-export function showMachineGroups(machines: readonly MachineInfo[]): boolean {
-  return machines.length > 1
-}
-
 /**
  * Una máquina que no es esta y no está conectada: se ve su última foto, atenuada y sin acciones. La de esta ventana
  * nunca (si se cae, la franja «Sin conexión…» y main recarga al volver).

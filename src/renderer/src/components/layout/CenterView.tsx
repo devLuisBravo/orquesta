@@ -8,7 +8,6 @@ import {
   agentKey,
   findAgent,
   serverKey,
-  showMachineGroups,
   type MachineAgent,
   type MachineServer
 } from '@renderer/lib/machines'
@@ -129,11 +128,9 @@ function PaneControls({ index, maximized, closable, title }: PaneControlsProps):
   )
 }
 
-/** Máquina (solo con varias) y repo del agente, para su cabecera; la rama va aparte (`Where`). */
+/** Máquina y repo del agente, para su cabecera; la rama va aparte (`Where`). */
 function useAgentWhere(agent: MachineAgent): { machine: string | null; machineIcon: MachineIconId | null; repo: string } {
-  const machine = useStore((s) =>
-    showMachineGroups(s.machines) ? (s.machines.find((m) => m.machineId === agent.machineId) ?? null) : null
-  )
+  const machine = useStore((s) => s.machines.find((m) => m.machineId === agent.machineId) ?? null)
   const repo = useStore(
     (s) =>
       s.projects.find((p) => p.machineId === agent.machineId && p.path === agent.record.projectPath)?.name ??

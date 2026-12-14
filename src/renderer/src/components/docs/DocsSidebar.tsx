@@ -11,6 +11,7 @@ import { useStore } from '@renderer/state/store'
 import { rootId, useDocsStore } from '@renderer/state/docsStore'
 import { Chevron } from '../ui/UiIcons'
 import { MachineIcon } from '../ui/MachineIcon'
+import { HomeIcon } from '../icons'
 
 /** Máquinas con docs (su anfitrión los anuncia y está conectada). */
 export function useDocsMachines(): MachineInfo[] {
@@ -324,9 +325,8 @@ function RootBlock({ machineId, root, label, onMenu, naming, setNaming }: {
   )
 }
 
-function MachineRoots({ machine, showName, ...rest }: {
+function MachineRoots({ machine, ...rest }: {
   machine: MachineInfo
-  showName: boolean
   naming: NamingTarget | null
   setNaming(target: NamingTarget | null): void
   onMenu(e: React.MouseEvent, machineId: string, level: DocsLevel, rel: string | null, kind: MenuState['kind']): void
@@ -339,13 +339,17 @@ function MachineRoots({ machine, showName, ...rest }: {
   const id = machine.machineId
   const common = { machineId: id, ...rest }
   return (
-    <section aria-label={showName ? machine.name : 'Docs'}>
-      {showName && (
-        <div className="dx-machine">
-          <MachineIcon icon={machine.icon} size={12} />
-          {machine.name}
-        </div>
-      )}
+    <section aria-label={machine.name}>
+      <div className="dx-machine">
+        <MachineIcon icon={machine.icon} size={12} />
+        {machine.name}
+        {machine.isLocal && (
+          <>
+            <HomeIcon className="size-3 shrink-0 text-dim" />
+            <span className="sr-only">, este equipo</span>
+          </>
+        )}
+      </div>
       {error && <p className="dx-note">{error}</p>}
       {!roots && !error && <p className="dx-note">Buscando docs…</p>}
       <ul className="dx-tree">
@@ -371,7 +375,7 @@ function MachineRoots({ machine, showName, ...rest }: {
             </li>
           )
         })}
-        {groups.machine && <RootBlock {...common} root={groups.machine} label={showName ? 'Carpeta del equipo' : 'Este equipo'} />}
+        {groups.machine && <RootBlock {...common} root={groups.machine} label="Carpeta del equipo" />}
         {groups.assist && <RootBlock {...common} root={groups.assist} label="Assist" />}
       </ul>
     </section>
@@ -383,7 +387,6 @@ export function DocsSidebar(): React.JSX.Element {
   const machines = useDocsMachines()
   const [naming, setNaming] = useState<NamingTarget | null>(null)
   const [menu, setMenu] = useState<MenuState | null>(null)
-  const showNames = machines.length > 1
 
   function onMenu(e: React.MouseEvent, machineId: string, level: DocsLevel, rel: string | null, kind: MenuState['kind']): void {
     e.preventDefault()
@@ -396,7 +399,7 @@ export function DocsSidebar(): React.JSX.Element {
       <div className="dx-side-body">
         {machines.length === 0 && <p className="dx-note">Ninguna máquina conectada tiene docs.</p>}
         {machines.map((m) => (
-          <MachineRoots key={m.machineId} machine={m} showName={showNames} naming={naming} setNaming={setNaming} onMenu={onMenu} />
+          <MachineRoots key={m.machineId} machine={m} naming={naming} setNaming={setNaming} onMenu={onMenu} />
         ))}
       </div>
       {menu && (

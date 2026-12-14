@@ -82,7 +82,6 @@ export function pickerRows(input: PickerInput): PickerRow[] {
     else agentsByRepo.set(key, [agent])
   }
 
-  const showMachines = input.machines.length > 1
   for (const machine of input.machines) {
     const own = [...repos.entries()]
       .filter(([, r]) => r.machineId === machine.machineId)
@@ -102,7 +101,7 @@ export function pickerRows(input: PickerInput): PickerRow[] {
       block.push({ type: 'new', repo })
     }
     if (block.length === 0) continue
-    if (showMachines) rows.push({ type: 'machine', machine, count })
+    rows.push({ type: 'machine', machine, count })
     rows.push(...block)
   }
   return rows
