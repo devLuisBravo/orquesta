@@ -489,6 +489,114 @@
     stroke-width: 0.8;
     stroke-linecap: round;
   }
+
+  /* ===== Campo: etiqueta encima (12 px, gris) y el control. El texto, en una caja opaca de esquinas suaves. ===== */
+  .ui-field {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .ui-field-l {
+    display: flex;
+    min-width: 0;
+    align-items: baseline;
+    gap: 6px;
+    color: var(--color-muted);
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .ui-field-hint {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--color-dim);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ui-input {
+    width: 100%;
+    min-width: 0;
+    height: 34px;
+    padding: 0 12px;
+    border: 1px solid var(--color-hairline-strong);
+    border-radius: 10px;
+    background: var(--color-fill-soft);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .ui-input::placeholder {
+    color: var(--color-dim);
+  }
+  .ui-input:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--color-fg) 22%, transparent);
+  }
+  .ui-input:focus,
+  .ui-input:focus-visible {
+    border-color: var(--color-accent);
+    outline: none;
+    box-shadow: 0 0 0 3px var(--color-accent-soft);
+  }
+  .ui-input:disabled {
+    opacity: 0.5;
+  }
+  .ui-input.ui-input--mono {
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+
+  /* ===== Aviso: franja a lo ancho bajo la barra de título. Neutro, o con el tono de Te necesita o Error (forma y
+     palabra delante). ===== */
+  .ui-banner {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    min-height: 44px;
+    padding: 6px 10px 6px 16px;
+    border-bottom: 1px solid var(--color-hairline);
+    background: var(--color-panel);
+    color: var(--color-fg);
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .ui-banner.ui-banner--needs {
+    background: linear-gradient(var(--color-needs-soft), var(--color-needs-soft)), var(--color-panel);
+  }
+  .ui-banner.ui-banner--error {
+    background: linear-gradient(var(--color-error-soft), var(--color-error-soft)), var(--color-panel);
+  }
+  .ui-banner-icon {
+    display: inline-flex;
+    flex: none;
+    color: var(--color-muted);
+  }
+  .ui-banner-text {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+  }
+  .ui-banner-note {
+    color: var(--color-muted);
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .ui-banner-note.ui-banner-note--error {
+    color: var(--color-error);
+  }
+  .ui-banner-actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+  }
+  .ui-banner .ui-icon-btn {
+    width: 30px;
+    height: 30px;
+  }
 }
 
 /* Fuera de la capa: el menú recibe el foco al abrirse y tiene que ganar a las reglas generales de `:focus-visible` (sin
