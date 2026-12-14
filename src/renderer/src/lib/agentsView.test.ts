@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentActivity, AgentInfo, AgentStatus, Space } from '@shared/types'
 import {
-  cardStatus,
   currentSelection,
   fieldGroups,
   fieldOrder,
@@ -15,7 +14,6 @@ import {
   verticalNeighbor,
   withDraft
 } from './agentsView'
-import type { VisibleState } from './agentState'
 
 interface AgentOpts {
   activity?: AgentActivity
@@ -56,23 +54,6 @@ const spaces: MachineSpace[] = [
   }
 ]
 const posix = (): boolean => false
-
-describe('cardStatus', () => {
-  it('etiqueta (la del vocabulario único) y tono de cada estado', () => {
-    const cases: [VisibleState, string, string][] = [
-      ['needs-input', 'Te necesita', 'needs'],
-      ['failed', 'Error', 'error'],
-      ['done', 'Listo', 'done'],
-      ['working', 'Trabajando', 'work'],
-      ['waiting', 'Esperando', 'wait'],
-      ['seen', 'Visto', 'seen'],
-      ['idle', 'En espera', 'idle'],
-      ['closing', 'Cerrando…', 'closed'],
-      ['closed', 'Cerrado', 'closed']
-    ]
-    for (const [state, label, tone] of cases) expect(cardStatus(state)).toEqual({ label, tone })
-  })
-})
 
 describe('fieldGroups', () => {
   it('por space (en el orden de los spaces) y por creación; los de fuera, al final', () => {

@@ -1,32 +1,13 @@
 // Vista «Agentes» del centro: un único campo de tarjetas con todos los agentes vivos, agrupadas por space y
 // en orden fijo (el estado nunca mueve una tarjeta: se ve por su estilo). Lógica pura: grupos y orden,
-// resumen, etiqueta y tono por estado, borradores y navegación con el teclado. Cada agente y cada space es de
+// resumen, borradores y navegación con el teclado. Cada agente y cada space es de
 // una máquina: las tarjetas se identifican por la clave del agente (`agentKey`).
 import type { AgentInfo, Space } from '@shared/types'
 import { isAlive } from './format'
 import { spaceOfProject } from './paths'
-import { displayState, STATE_STYLE, type SeenDone, type StateTone, type VisibleState } from './agentState'
+import { displayState, type SeenDone, type VisibleState } from './agentState'
 import { agentKey, machineKey, spaceKey } from './machineKey'
 import type { Rect } from './peek'
-
-// ── Etiqueta y tono ───────────────────────────────────────────────────────────────────────────────
-
-/**
- * Tono de la tarjeta (el de `STATE_STYLE`): te necesita, error y listo con contorno de su color; trabajando y
- * esperando, sin contorno; visto, en espera y cerrado, atenuados.
- */
-export type CardTone = StateTone
-
-export interface CardStatus {
-  label: string
-  tone: CardTone
-}
-
-/** Palabra (la del vocabulario único) y tono de la tarjeta para un estado. */
-export function cardStatus(state: VisibleState): CardStatus {
-  const { label, tone } = STATE_STYLE[state]
-  return { label, tone }
-}
 
 // ── Grupos y orden ────────────────────────────────────────────────────────────────────────────────
 
@@ -161,15 +142,6 @@ const SUMMARY_LABEL: Record<SummaryKey, [singular: string, plural: string]> = {
 }
 
 const SUMMARY_ORDER: SummaryKey[] = ['needs', 'working', 'done', 'seen', 'idle']
-
-/** Estado cuyo punto acompaña a cada grupo del resumen. */
-export const SUMMARY_STATE: Record<SummaryKey, VisibleState> = {
-  needs: 'needs-input',
-  working: 'working',
-  done: 'done',
-  seen: 'seen',
-  idle: 'idle'
-}
 
 /** «7 te necesitan · 6 trabajando · 2 listos · 3 vistos · 1 en espera»: las partes que no son 0, en ese orden. */
 export function summaryParts(counts: SummaryCounts): SummaryPart[] {
