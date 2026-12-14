@@ -4,14 +4,14 @@ import { needsYouCount } from '@renderer/lib/agentsView'
 import { forAttention } from '@renderer/lib/machines'
 import { isMacPlatform, VIEW_ORDER, viewKeys } from '@renderer/lib/shortcuts'
 import type { CenterMode } from '@renderer/lib/uiMemory'
-import { CardsIcon, FocusIcon, GearIcon, TerminalIcon } from '../icons'
+import { GearIcon } from '../icons'
 import logoUrl from '@renderer/assets/logo.png'
 import { Tooltip } from '../ui/Tooltip'
 
-const MODES: { mode: CenterMode; label: string; Icon: typeof GearIcon }[] = [
-  { mode: 'focus', label: 'Foco', Icon: FocusIcon },
-  { mode: 'agents', label: 'Agentes', Icon: CardsIcon },
-  { mode: 'terminals', label: 'Terminales', Icon: TerminalIcon }
+const MODES: { mode: CenterMode; label: string }[] = [
+  { mode: 'focus', label: 'Foco' },
+  { mode: 'agents', label: 'Agentes' },
+  { mode: 'terminals', label: 'Terminales' }
 ]
 
 /**
@@ -39,9 +39,9 @@ function CenterSwitch(): React.JSX.Element {
       role="radiogroup"
       aria-label="Vista del centro"
       onKeyDown={onKeyDown}
-      className="flex items-center gap-0.5 rounded border border-line p-px"
+      className="flex items-center gap-0.5 rounded-full bg-fg/[0.06] p-[3px]"
     >
-      {MODES.map(({ mode, label, Icon }) => {
+      {MODES.map(({ mode, label }) => {
         const checked = centerMode === mode
         const count = mode === 'focus' && needs > 0 ? needs : 0
         const keys = viewKeys(mode, mac)
@@ -56,16 +56,13 @@ function CenterSwitch(): React.JSX.Element {
               tabIndex={checked ? 0 : -1}
               data-center-mode={mode}
               onClick={() => setCenterMode(mode)}
-              className={`flex items-center gap-1.5 rounded-[3px] border px-2 leading-[18px] ${
-                checked
-                  ? 'border-accent/50 bg-accent/15 text-accent'
-                  : 'border-transparent text-muted hover:bg-hover hover:text-fg'
+              className={`flex h-[26px] items-center gap-1.5 rounded-full px-3.5 text-[12px] ${
+                checked ? 'bg-fg/[0.13] font-semibold text-fg' : 'text-muted hover:bg-fg/[0.06] hover:text-fg'
               }`}
             >
-              <Icon className="size-3" />
               {label}
               {count > 0 && (
-                <span className="shrink-0 rounded-full bg-status-needs-input/15 px-1.5 text-[10px] leading-[14px] text-status-needs-input tabular-nums">
+                <span className="min-w-[18px] shrink-0 rounded-full bg-status-needs-input px-1.5 text-center text-[12px] leading-4 font-semibold text-bg tabular-nums">
                   {count}
                 </span>
               )}
@@ -89,13 +86,14 @@ export function TopBar(): React.JSX.Element {
   const welcome = useWelcomeVisible()
 
   return (
-    <header className="titlebar flex h-9 shrink-0 items-center gap-6 border-b border-line bg-panel pl-4">
+    <header className="titlebar grid h-9 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-line bg-panel pl-4">
       <div className="flex items-center gap-2">
         <img src={logoUrl} alt="" className="size-5 rounded" draggable={false} />
         <span className="font-semibold tracking-wide text-fg">Orquesta</span>
       </div>
 
-      {!welcome && <CenterSwitch />}
+      {/* Control segmentado, centrado en la barra. */}
+      {welcome ? <span /> : <CenterSwitch />}
 
       <button
         type="button"
@@ -104,7 +102,7 @@ export function TopBar(): React.JSX.Element {
         aria-expanded={settingsOpen}
         title="Ajustes de la app"
         onClick={() => openAppSettings()}
-        className={`ml-auto flex items-center rounded-md px-2 py-1 text-muted hover:bg-hover hover:text-fg ${
+        className={`flex items-center justify-self-end rounded-md px-2 py-1 text-muted hover:bg-hover hover:text-fg ${
           settingsOpen ? 'edge-lit bg-hover text-fg' : ''
         }`}
       >
