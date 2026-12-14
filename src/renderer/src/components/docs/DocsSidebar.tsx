@@ -362,7 +362,7 @@ function MachineRoots({ machine, showName, ...rest }: {
               </button>
               {isOpen && (
                 <ul>
-                  <RootBlock {...common} root={space} label={space.dirLabel ?? 'docs/'} />
+                  <RootBlock {...common} root={space} label="Docs del space" />
                   {repos.map((repo) => (
                     <RootBlock key={repo.key} {...common} root={repo} label={repo.name} />
                   ))}
