@@ -7,7 +7,7 @@ import {
   emptySnapshot,
   hookFingerprint,
   hooksObject,
-  KEEP_AGENTS_MD_SETTINGS,
+  levelInstructionsText,
   launchFlags,
   mcpFingerprint,
   mergeSettings,
@@ -153,7 +153,7 @@ describe('resolveCascade: sin nada heredado', () => {
       agents: [],
       skills: [],
       instructions: [],
-      keepAgentsMd: false,
+      upperInstructions: [],
       orchestratorAgent: null
     })
     expect(view.inherited).toEqual([])
@@ -296,31 +296,30 @@ describe('resolveCascade: equipo, space y repo', () => {
     expect(outside.launch.instructions.map((i) => i.from.kind)).toEqual(['machine', 'space'])
   })
 
-  it('AGENTS.md: se pide leerlo solo con CLAUDE.md por encima, AGENTS.md en el repo y sin CLAUDE.md propio', () => {
-    const withAgents = { ...base, repo: { ...repo, hasAgentsMd: true } }
-    const keep = resolveCascade(withAgents).launch
-    expect(keep.keepAgentsMd).toBe(true)
-    expect(keep.settings['pluginConfigs']).toEqual(KEEP_AGENTS_MD_SETTINGS['pluginConfigs'])
-    expect(resolveCascade({ ...base, repo: { ...repo, hasAgentsMd: true, hasClaudeMd: true } }).launch.keepAgentsMd).toBe(false)
-    expect(resolveCascade(base).launch.keepAgentsMd).toBe(false)
-    const noUpperClaudeMd = {
-      ...withAgents,
-      machine: { ...machine, claudeMd: null },
-      space: { ...base.space!, files: { ...space, claudeMd: null } }
+  it('AGENTS.md: el pluginConfigs ya no lo añade la cascada (va siempre en el settings de sesión)', () => {
+    const { launch } = resolveCascade({ ...base, repo: { ...repo, settings: [] } })
+    expect(launch.settings).not.toHaveProperty('pluginConfigs')
+  })
+
+  it('instrucciones de encima: CLAUDE.md y AGENTS.md de cada nivel; el puente @AGENTS.md no se repite', () => {
+    const withAgents = {
+      ...base,
+      machine: { ...machine, claudeMd: '@AGENTS.md\n', agentsMd: 'Común del equipo.\n' },
+      space: { ...base.space!, files: { ...space, agentsMd: 'Común del space.' } }
     }
-    expect(resolveCascade(noUpperClaudeMd).launch.keepAgentsMd).toBe(false)
-    // Solo con el del space (el equipo sin CLAUDE.md) también.
-    expect(resolveCascade({ ...withAgents, machine: { ...machine, claudeMd: null } }).launch.keepAgentsMd).toBe(true)
-    // Si el repo ya lo fija, manda el repo.
-    const repoSets = {
-      ...withAgents,
-      repo: {
-        ...repo,
-        hasAgentsMd: true,
-        settings: [{ pluginConfigs: { 'cc-plugin-agents-md@builtin': { options: { instructionFiles: 'claude-md' } } } }]
-      }
-    }
-    expect(resolveCascade(repoSets).launch.keepAgentsMd).toBe(false)
+    const { launch, view } = resolveCascade(withAgents)
+    // Claude lee solo las del space (el repo está dentro): en el prompt, solo las del equipo, sin el puente.
+    expect(launch.instructions).toEqual([{ from: { kind: 'machine' }, fromName: null, text: 'Común del equipo.' }])
+    // Grok no sube por encima del repo: le llegan todas.
+    expect(launch.upperInstructions).toEqual([
+      { from: { kind: 'machine' }, fromName: null, text: 'Común del equipo.' },
+      { from: SPACE, fromName: 'self', text: 'Commits en inglés.\n\nComún del space.' }
+    ])
+    expect(view.agentsMd).toEqual([
+      { from: { kind: 'machine' }, fromName: null, lines: 1 },
+      { from: SPACE, fromName: 'self', lines: 1 }
+    ])
+    expect(levelInstructionsText({ claudeMd: null, agentsMd: null })).toBe('')
   })
 
   it('un space sin carpeta propia (la del repo): solo hereda del equipo, pero cuentan su nombre y sus «No usar aquí»', () => {

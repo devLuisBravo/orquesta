@@ -85,17 +85,17 @@ describe('composeSystemPrompt', () => {
     expect(text).toBe(
       [
         '# Instrucciones del equipo',
-        '> Vienen de los ajustes del equipo en Orquesta. Si el CLAUDE.md del repo o del space dice otra cosa, manda ese.',
+        '> Vienen de los ajustes del equipo en Orquesta. Si las instrucciones del repo o del space (AGENTS.md o CLAUDE.md) dicen otra cosa, mandan esas.',
         'Usa pnpm.',
         '# Instrucciones del space self',
-        '> Vienen de los ajustes del space en Orquesta. Si el CLAUDE.md del repo dice otra cosa, manda ese.',
+        '> Vienen de los ajustes del space en Orquesta. Si las instrucciones del repo (AGENTS.md o CLAUDE.md) dicen otra cosa, mandan esas.',
         'Commits en inglés.',
         '---',
         'Reparte.'
       ].join('\n\n')
     )
     expect(composeSystemPrompt([MACHINE], '')).toBe(
-      '# Instrucciones del equipo\n\n> Vienen de los ajustes del equipo en Orquesta. Si el CLAUDE.md del repo o del space dice otra cosa, manda ese.\n\nUsa pnpm.'
+      '# Instrucciones del equipo\n\n> Vienen de los ajustes del equipo en Orquesta. Si las instrucciones del repo o del space (AGENTS.md o CLAUDE.md) dicen otra cosa, mandan esas.\n\nUsa pnpm.'
     )
   })
 })

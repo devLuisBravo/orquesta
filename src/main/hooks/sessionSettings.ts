@@ -1,4 +1,5 @@
-// Archivos de sesión que se pasan a cada agente con `--settings`: hooks http, status line y dictado por voz.
+// Archivos de sesión que se pasan a cada agente con `--settings`: hooks http, status line, dictado por voz y que lea
+// siempre `AGENTS.md` (`AGENTS_MD_SETTINGS`).
 // Se regeneran en cada arranque (el puerto cambia) y al cambiar el idioma del dictado. No contienen
 // secretos: el token va por el entorno. Solo para nuestros agentes: nunca en `~/.claude` ni en los repos.
 
@@ -24,6 +25,18 @@ export const PORT_ENV = 'ORQUESTA_PORT'
 export const AGENT_ENV = 'ORQUESTA_AGENT_ID'
 
 export const STATUSLINE_SOURCE: string = statuslineSource
+
+/**
+ * Plugin integrado de Claude Code que lee `AGENTS.md` y su opción para leerlo siempre junto a `CLAUDE.md` (por defecto,
+ * solo si no hay ningún `CLAUDE.md` en la carpeta ni encima). Claude Code lo ignora en los settings del repo: va en el
+ * `--settings` de cada agente de Orquesta. Un `AGENTS.md` ya importado con `@AGENTS.md` no se lee dos veces.
+ * https://code.claude.com/docs/en/memory#choose-which-instruction-files-load
+ */
+export const AGENTS_MD_PLUGIN = 'cc-plugin-agents-md@builtin'
+export const AGENTS_MD_INSTRUCTION_FILES = 'claude-md-and-agents-md'
+export const AGENTS_MD_SETTINGS: Readonly<Record<string, unknown>> = {
+  pluginConfigs: { [AGENTS_MD_PLUGIN]: { options: { instructionFiles: AGENTS_MD_INSTRUCTION_FILES } } }
+}
 
 /**
  * Ruta entrecomillada para el `command` de la status line. En Windows, barras `/` y comillas dobles
@@ -63,6 +76,7 @@ export function buildSessionSettings(input: SessionSettingsInput): Record<string
     ]
   }
   const settings: Record<string, unknown> = {
+    ...structuredClone(AGENTS_MD_SETTINGS),
     hooks,
     statusLine: { type: 'command', command: input.statusLineCommand },
     // Dictado en modo `tap`: con el cuadro vacío, un toque de Espacio graba y otro para y envía.

@@ -41,6 +41,12 @@ describe('buildSessionSettings', () => {
     statusLine: { type: string; command: string }
   }
 
+  it('Claude lee siempre AGENTS.md junto a CLAUDE.md (pluginConfigs del plugin integrado)', () => {
+    expect((settings as Record<string, unknown>)['pluginConfigs']).toEqual({
+      'cc-plugin-agents-md@builtin': { options: { instructionFiles: 'claude-md-and-agents-md' } }
+    })
+  })
+
   it('dictado por voz en modo tap; sin idioma si no se pide', () => {
     expect((settings as Record<string, unknown>)['voice']).toEqual({ enabled: true, mode: 'tap' })
     expect('language' in settings).toBe(false)

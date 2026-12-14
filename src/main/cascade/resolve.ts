@@ -8,8 +8,10 @@
 //   variable a variable. Los hooks se suman: solo se quitan los «No usar aquí» y los que repite un nivel de abajo.
 // - agentes, skills y MCP: por nombre. Lo que un nivel de abajo define no se hereda; los MCP, además, solo si están
 //   aprobados en Orquesta con la huella actual.
-// - CLAUDE.md: el del space lo lee Claude Code solo (está en una carpeta de encima); el del equipo (y el del space para
-//   un repo de fuera de su carpeta) va en el prompt añadido, con una cabecera que da prioridad al repo.
+// - instrucciones (CLAUDE.md y AGENTS.md): las del space las lee Claude Code solo (están en una carpeta de encima y sus
+//   agentes leen los dos archivos); las del equipo (y las del space para un repo de fuera de su carpeta) van en el
+//   prompt añadido, con una cabecera que da prioridad al repo. Los proveedores que no suben por encima del repo (Grok)
+//   las reciben todas (`upperInstructions`).
 
 import { createHash } from 'node:crypto'
 import {
@@ -35,7 +37,7 @@ import {
   type ResolvedAgentDefaults,
   type UpperLevel
 } from '@shared/cascade'
-import { ORCHESTRATOR_FILE, SUBAGENT_ENV } from '@shared/config'
+import { isAgentsMdBridge, ORCHESTRATOR_FILE, SUBAGENT_ENV } from '@shared/config'
 import type { AgentFileSummary, HookEntry, JsonValue, McpServerSummary, SkillSummary } from '@shared/config'
 import { isEffortLevel, isPermissionMode } from '@shared/providers'
 import type {
@@ -190,13 +192,6 @@ export function hooksObject(entries: readonly Pick<HookEntry, 'event' | 'matcher
   return out
 }
 
-/** `pluginConfigs` que hace que se siga leyendo el `AGENTS.md` del repo con un `CLAUDE.md` por encima (§1.1). */
-export const AGENTS_MD_PLUGIN = 'cc-plugin-agents-md@builtin'
-export const KEEP_AGENTS_MD_PATH = ['pluginConfigs', AGENTS_MD_PLUGIN, 'options', 'instructionFiles'] as const
-export const KEEP_AGENTS_MD_SETTINGS: JsonObject = {
-  pluginConfigs: { [AGENTS_MD_PLUGIN]: { options: { instructionFiles: 'claude-md-and-agents-md' } } }
-}
-
 // ── Entrada ──
 
 /** Lo leído de un nivel (sus archivos en formato real de Claude Code). */
@@ -205,10 +200,8 @@ export interface LevelSnapshot {
   root: string
   /** Texto de su `CLAUDE.md`; null si no existe. Solo cuenta en el equipo y el space. */
   claudeMd: string | null
-  /** Repo: ¿tiene `CLAUDE.md` o `.claude/CLAUDE.md` propios? */
-  hasClaudeMd: boolean
-  /** Repo: ¿tiene `AGENTS.md`? */
-  hasAgentsMd: boolean
+  /** Texto de su `AGENTS.md`; null u omitido si no existe. Solo cuenta en el equipo y el space. */
+  agentsMd?: string | null
   /** Settings ya parseados, de menos a más prioridad (repo: compartido y local; arriba, solo el compartido). */
   settings: (JsonObject | null)[]
   /** Todos sus agentes, también el `orquestador.md`. */
@@ -220,7 +213,7 @@ export interface LevelSnapshot {
 }
 
 export function emptySnapshot(root: string): LevelSnapshot {
-  return { root, claudeMd: null, hasClaudeMd: false, hasAgentsMd: false, settings: [], agents: [], skills: [], mcp: [], hooks: [] }
+  return { root, claudeMd: null, agentsMd: null, settings: [], agents: [], skills: [], mcp: [], hooks: [] }
 }
 
 export interface CascadeInput {
@@ -260,7 +253,7 @@ export interface OverlayItem {
   relPath: string
 }
 
-/** Un `CLAUDE.md` de encima que va en el prompt añadido (Claude Code no lo lee solo). */
+/** Las instrucciones de un nivel de encima (su `CLAUDE.md` y su `AGENTS.md`) que van en el prompt añadido. */
 export interface InheritedInstructions {
   from: UpperLevel
   fromName: string | null
@@ -275,10 +268,10 @@ export interface CascadeLaunch {
   mcpServers: Record<string, JsonObject>
   agents: OverlayItem[]
   skills: OverlayItem[]
-  /** De arriba abajo. */
+  /** De arriba abajo: las que Claude Code no lee solo (el equipo y, con el repo fuera de su carpeta, el space). */
   instructions: InheritedInstructions[]
-  /** Se añadió `KEEP_AGENTS_MD_SETTINGS` a `settings`. */
-  keepAgentsMd: boolean
+  /** De arriba abajo: todas las de encima, para los proveedores que no suben por encima del repo (Grok, `--rules`). */
+  upperInstructions: InheritedInstructions[]
   /** Nombre (`--agent`) del `orquestador.md` heredado que se usa; null si no hay o lo sustituye uno de abajo. */
   orchestratorAgent: string | null
 }
@@ -321,6 +314,16 @@ function namesOf(files: LevelSnapshot | null, section: CascadeSection): Set<stri
 }
 
 const lineCount = (text: string): number => text.replace(/\r?\n$/, '').split(/\r?\n/).length
+
+/**
+ * Las instrucciones de un nivel de encima: su `CLAUDE.md` (salvo si solo importa `AGENTS.md`: es el puente) y después
+ * su `AGENTS.md`, como los lee Claude Code en cada carpeta. '' si no hay nada.
+ */
+export function levelInstructionsText(files: Pick<LevelSnapshot, 'claudeMd' | 'agentsMd'>): string {
+  const claude = files.claudeMd !== null && !isAgentsMdBridge(files.claudeMd) ? files.claudeMd.trim() : ''
+  const agents = files.agentsMd?.trim() ?? ''
+  return [claude, agents].filter((t) => t !== '').join('\n\n')
+}
 
 /** Los settings de un nivel fundidos (en el repo, el compartido y después el local). */
 function mergedSettings(files: LevelSnapshot | null): JsonObject {
@@ -415,24 +418,15 @@ export function resolveCascade(input: CascadeInput): ResolvedCascade {
   const settings = withoutRepoDefined(withoutUnsafeModes(upperSettings), repoSettings)
   if (usedHooks.length > 0) settings['hooks'] = hooksObject(usedHooks)
 
-  // Un `CLAUDE.md` por encima (o en el prompt) apaga el `AGENTS.md` del repo: se pide que se lean los dos (§1.1).
-  const upperClaudeMd = uppers.some((u) => u.files.claudeMd !== null)
-  const keepAgentsMd =
-    repoFiles !== null &&
-    repoFiles.hasAgentsMd &&
-    !repoFiles.hasClaudeMd &&
-    upperClaudeMd &&
-    !definesPath(repoSettings, KEEP_AGENTS_MD_PATH)
-  const launchSettings = keepAgentsMd ? mergeSettings(settings, KEEP_AGENTS_MD_SETTINGS) : settings
-
-  // Instrucciones de encima que Claude Code no lee solo: el equipo siempre; el space, si el repo está fuera de su carpeta.
-  const instructions: InheritedInstructions[] = []
+  // Instrucciones de encima. Claude Code no lee solas las del equipo ni las del space si el repo está fuera de su
+  // carpeta. Que lea también el `AGENTS.md` del repo con un `CLAUDE.md` por encima lo pide siempre el settings de sesión
+  // (`AGENTS_MD_SETTINGS`).
+  const upperInstructions: InheritedInstructions[] = []
   for (const u of uppers) {
-    const text = u.files.claudeMd?.trim() ?? ''
-    if (text === '') continue
-    if (u.from.kind === 'space' && input.space?.containsRepo) continue
-    instructions.push({ from: u.from, fromName: u.fromName, text })
+    const text = levelInstructionsText(u.files)
+    if (text !== '') upperInstructions.push({ from: u.from, fromName: u.fromName, text })
   }
+  const instructions = upperInstructions.filter((i) => !(i.from.kind === 'space' && input.space?.containsRepo))
 
   // «Nuevos agentes»: cada nivel con su settings justo encima (equipo < su settings < space < su settings < repo < su
   // settings) y el diálogo por encima de todo.
@@ -458,6 +452,9 @@ export function resolveCascade(input: CascadeInput): ResolvedCascade {
     claudeMd: uppers
       .filter((u) => u.files.claudeMd !== null)
       .map((u) => ({ from: u.from, fromName: u.fromName, lines: lineCount(u.files.claudeMd as string) })),
+    agentsMd: uppers
+      .filter((u) => u.files.agentsMd != null)
+      .map((u) => ({ from: u.from, fromName: u.fromName, lines: lineCount(u.files.agentsMd as string) })),
     settings: uppers
       .filter((u) => u.files.settings[0])
       .map((u) => ({ from: u.from, fromName: u.fromName, keys: Object.keys(u.files.settings[0] as JsonObject) })),
@@ -472,12 +469,12 @@ export function resolveCascade(input: CascadeInput): ResolvedCascade {
   return {
     view,
     launch: {
-      settings: launchSettings,
+      settings,
       mcpServers: used.mcp,
       agents: used.agents,
       skills: used.skills,
       instructions,
-      keepAgentsMd,
+      upperInstructions,
       orchestratorAgent
     },
     agentDefaults: resolveAgentDefaults(layers)

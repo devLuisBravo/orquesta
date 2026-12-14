@@ -42,7 +42,7 @@ export function appendedSystemPrompt(kind: AgentKind, orchestrate: boolean, defa
   return parts.join('\n\n')
 }
 
-/** Un `CLAUDE.md` de encima que Claude Code no lee solo y va en el prompt añadido (ver `cascade/resolve.ts`). */
+/** Instrucciones de encima (`CLAUDE.md` y `AGENTS.md`) que van en el prompt añadido (ver `cascade/resolve.ts`). */
 export interface PromptInstructions {
   from: { kind: 'machine' } | { kind: 'space'; spaceId: string }
   /** Nombre del space; null en el equipo. */
@@ -50,13 +50,13 @@ export interface PromptInstructions {
   text: string
 }
 
-/** Cabecera de cada bloque heredado: de dónde viene y que manda lo de abajo (en CLAUDE.md, es texto: no se sustituye). */
+/** Cabecera de cada bloque heredado: de dónde viene y que manda lo de abajo (es texto: no se sustituye). */
 export function inheritedPromptSection(item: PromptInstructions): string {
   const title = item.from.kind === 'machine' ? 'Instrucciones del equipo' : `Instrucciones del space ${item.fromName ?? ''}`.trim()
   const note =
     item.from.kind === 'machine'
-      ? 'Vienen de los ajustes del equipo en Orquesta. Si el CLAUDE.md del repo o del space dice otra cosa, manda ese.'
-      : 'Vienen de los ajustes del space en Orquesta. Si el CLAUDE.md del repo dice otra cosa, manda ese.'
+      ? 'Vienen de los ajustes del equipo en Orquesta. Si las instrucciones del repo o del space (AGENTS.md o CLAUDE.md) dicen otra cosa, mandan esas.'
+      : 'Vienen de los ajustes del space en Orquesta. Si las instrucciones del repo (AGENTS.md o CLAUDE.md) dicen otra cosa, mandan esas.'
   return `# ${title}\n\n> ${note}\n\n${item.text.trim()}`
 }
 

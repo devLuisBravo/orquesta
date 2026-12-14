@@ -31,14 +31,16 @@ export const NO_SPACE_MESSAGE = 'Ese space no existe.'
 export const SPACE_FOLDER_MISSING_MESSAGE = 'La carpeta de ese space ya no existe.'
 
 /**
- * Aviso al guardar el CLAUDE.md de un space: con `claude` lanzado a mano, un CLAUDE.md por encima hace que el repo deje
- * de leer su AGENTS.md (los agentes de Orquesta lo siguen leyendo: la cascada añade el `pluginConfigs` que lo activa).
+ * Aviso al guardar el CLAUDE.md de un space: con `claude` lanzado a mano (la opción por defecto de Claude Code), un
+ * CLAUDE.md por encima hace que el repo deje de leer su AGENTS.md. Los agentes de Orquesta lo leen siempre (su
+ * `--settings` lleva `AGENTS_MD_SETTINGS`); a mano, lo arregla un CLAUDE.md con `@AGENTS.md` en el repo.
  */
 export function agentsMdWarning(repoNames: readonly string[]): string {
   const list = repoNames.join(', ')
+  const fix = 'Los agentes de Orquesta sí lo leen; para claude a mano, añade en el repo un CLAUDE.md con @AGENTS.md.'
   return repoNames.length === 1
-    ? `Con claude lanzado a mano, ${list} dejará de leer su AGENTS.md por este CLAUDE.md. Los agentes de Orquesta sí lo leen.`
-    : `Con claude lanzado a mano, ${list} dejarán de leer su AGENTS.md por este CLAUDE.md. Los agentes de Orquesta sí lo leen.`
+    ? `Con claude lanzado a mano, ${list} dejará de leer su AGENTS.md por este CLAUDE.md. ${fix}`
+    : `Con claude lanzado a mano, ${list} dejarán de leer su AGENTS.md por este CLAUDE.md. ${fix}`
 }
 
 const SPACE_CLAUDE_MD = configRelPath({ kind: 'claudeMd', file: 'CLAUDE.md' })
