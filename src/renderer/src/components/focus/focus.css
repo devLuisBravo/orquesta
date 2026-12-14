@@ -1454,3 +1454,12 @@
   color: var(--fx-muted);
   margin-bottom: 10px;
 }
+
+.fx-facts {
+  margin: 8px 0 4px;
+  padding-left: 18px;
+  list-style: disc;
+}
+.fx-facts li {
+  margin: 2px 0;
+}

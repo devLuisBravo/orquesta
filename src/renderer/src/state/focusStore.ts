@@ -2,6 +2,7 @@
 // registro de lo resuelto hoy y las hojas laterales. Solo en memoria: se pierde al cerrar la app.
 import { create } from 'zustand'
 import type { ProjectRef } from '@renderer/lib/machines'
+import type { TurnDigest } from '@shared/turn'
 import { deferKey, draftBlocks, pruneLater, sameDay } from '@renderer/lib/focus'
 
 /** Una línea del hilo: algo que hiciste desde Foco («Permitido a api-auth») o un aviso («pasa al final de la cola»). */
@@ -49,6 +50,8 @@ export interface FocusState {
   log: FocusLogEntry[]
   /** «Pediste» de cada agente: lo último que le mandaste desde Foco (o su encargo al lanzarlo). */
   asked: Record<string, string>
+  /** Resumen del turno más fresco de cada agente mirado (`agent:turn`), por clave. */
+  digests: Record<string, TurnDigest>
   sheet: FocusSheet
   foldOpen: boolean
   /** Para el parte de «Todo al día»: desde cuándo cuenta y qué pasó (terminados y errores de los agentes). */
@@ -70,6 +73,7 @@ export interface FocusState {
   /** Apunta una acción: arriba de la ficha y, si es `ok`, en los resueltos de hoy. */
   note(entry: Omit<FocusLogEntry, 'id' | 'at'>): void
   rememberAsked(key: string, text: string): void
+  setDigest(key: string, digest: TurnDigest): void
   setSheet(sheet: FocusSheet): void
   toggleFold(): void
   countTurn(kind: 'finished' | 'failed'): void
@@ -88,6 +92,7 @@ export const useFocusStore = create<FocusState>((set, get) => ({
   sent: null,
   log: [],
   asked: {},
+  digests: {},
   sheet: null,
   foldOpen: false,
   since: Date.now(),
@@ -136,6 +141,13 @@ export const useFocusStore = create<FocusState>((set, get) => ({
   },
 
   rememberAsked: (key, text) => set((s) => ({ asked: { ...s.asked, [key]: text } })),
+
+  setDigest: (key, digest) =>
+    set((s) => {
+      const prev = s.digests[key]
+      const newer = !prev || digest.turn > prev.turn || (digest.turn === prev.turn && digest.rev > prev.rev)
+      return newer ? { digests: { ...s.digests, [key]: digest } } : {}
+    }),
 
   setSheet: (sheet) => set({ sheet }),
 

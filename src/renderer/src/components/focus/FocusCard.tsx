@@ -33,6 +33,7 @@ import { AgentAvatar } from './AgentAvatar'
 import { StateShape } from './StateShape'
 import { DotsH, LaterIcon, TermIcon } from './FocusIcons'
 import { useAgentTurn } from './useAgentTurn'
+import { TurnTimelineList } from './TurnTimelineList'
 import { advance, noteInfo, noteOk, openTerminal, resumeSubject, sleepSubject } from './focusActions'
 import type { FocusModel } from './useFocusModel'
 
@@ -56,7 +57,9 @@ export function FocusCard({ subject, model }: { subject: FocusSubject; model: Fo
   const address = model.addressOf({ machineId: subject.machineId, path: record.projectPath })
   const waited = runtime && model.inQueue ? waitText(runtime.activitySince, now) : null
   const tail = waited ?? (turn.runningSubagents > 0 ? plural(turn.runningSubagents, 'subagente', 'subagentes') : null)
-  const longAsk = (turn.asked?.length ?? 0) > 190 || (turn.asked?.split('\n').length ?? 0) > 3
+  const longAsk =
+    (turn.asked?.length ?? 0) > 190 || (turn.asked?.split('\n').length ?? 0) > 3 || turn.followUps.length > 0
+  const moreDidAvailable = turn.facts.length > 0 || turn.didFull !== null
   const showLater = model.inQueue && model.queue.length > 1
 
   return (
@@ -109,6 +112,16 @@ export function FocusCard({ subject, model }: { subject: FocusSubject; model: Fo
             {turn.asked ? (
               <>
                 <p className={`fx-pre-wrap ${longAsk && !moreAsked ? 'fx-clamp' : ''}`}>{turn.asked}</p>
+                {moreAsked && turn.followUps.length > 0 && (
+                  <ol className="fx-timeline">
+                    {turn.followUps.map((text, i) => (
+                      <li key={i}>
+                        <span className="fx-tm">Después</span>
+                        {text}
+                      </li>
+                    ))}
+                  </ol>
+                )}
                 {longAsk && (
                   <button type="button" className="fx-more" onClick={() => setMoreAsked((v) => !v)}>
                     {moreAsked ? 'Menos' : 'Más'}
@@ -124,18 +137,16 @@ export function FocusCard({ subject, model }: { subject: FocusSubject; model: Fo
           <div className="fx-lab">Hizo</div>
           <div className="fx-bd">
             {turn.did ? <p>{turn.did}</p> : <p className="fx-none">—</p>}
-            {moreDid && turn.didFull && <div className="fx-full">{turn.didFull}</div>}
-            {moreDid && turn.timeline.length > 0 && (
-              <ol className="fx-timeline">
-                {turn.timeline.map((item, i) => (
-                  <li key={i}>
-                    <span className="fx-tm">{item.at}</span>
-                    {item.text}
-                  </li>
+            {moreDid && turn.facts.length > 0 && (
+              <ul className="fx-facts">
+                {turn.facts.map((fact, i) => (
+                  <li key={i}>{fact}</li>
                 ))}
-              </ol>
+              </ul>
             )}
-            {(turn.didFull || turn.timeline.length > 0) && (
+            {moreDid && turn.didFull && <div className="fx-full">{turn.didFull}</div>}
+            {moreDid && <TurnTimelineList subject={subject} />}
+            {moreDidAvailable && (
               <button type="button" className="fx-more" onClick={() => setMoreDid((v) => !v)}>
                 {moreDid ? 'Menos' : 'Más'}
               </button>
@@ -145,7 +156,14 @@ export function FocusCard({ subject, model }: { subject: FocusSubject; model: Fo
         <section className="fx-sec fx-ask">
           <div className="fx-lab">{askLabel(kind)}</div>
           <div className="fx-bd">
-            <AskBlock subject={subject} kind={kind} model={model} now={turn.now} provider={providerName(provider)} />
+            <AskBlock
+              subject={subject}
+              kind={kind}
+              model={model}
+              now={turn.now}
+              failure={turn.failure}
+              provider={providerName(provider)}
+            />
           </div>
         </section>
       </div>
@@ -192,12 +210,14 @@ function AskBlock({
   kind,
   model,
   now,
+  failure,
   provider
 }: {
   subject: FocusSubject
   kind: AskKind
   model: FocusModel
   now: string
+  failure: { text: string; detail: string | null } | null
   provider: string
 }): React.JSX.Element {
   const markAgentSeen = useStore((s) => s.markAgentSeen)
@@ -229,8 +249,10 @@ function AskBlock({
     case 'error':
       return (
         <>
-          <p className="fx-q">Su último paso falló y se detuvo.</p>
-          <pre className="fx-err">{runtime?.lastMessage?.trim() || runtime?.errorMessage || 'Sin detalle del error.'}</pre>
+          <p className="fx-q">{failure ? `${failure.text}.` : 'Su último paso falló y se detuvo.'}</p>
+          <pre className="fx-err">
+            {failure?.detail || runtime?.lastMessage?.trim() || runtime?.errorMessage || 'Sin detalle del error.'}
+          </pre>
           <div className="fx-actions">
             <button
               type="button"
