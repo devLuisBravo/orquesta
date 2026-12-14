@@ -22,8 +22,8 @@ import {
   askLabel,
   plural,
   SHAPE_WORD,
+  sinceText,
   stateTone,
-  waitText,
   type AskKind,
   type FocusSubject
 } from '@renderer/lib/focus'
@@ -59,7 +59,7 @@ export function FocusCard({ subject, model }: { subject: FocusSubject; model: Fo
   const { record, runtime } = subject
   const provider = agentProviderOf(record) ?? 'claude'
   const address = model.addressOf({ machineId: subject.machineId, path: record.projectPath })
-  const waited = runtime && model.inQueue ? waitText(runtime.activitySince, now) : null
+  const waited = runtime && model.inQueue ? sinceText(shape, runtime.activitySince, now) : null
   const tail = waited ?? (turn.runningSubagents > 0 ? plural(turn.runningSubagents, 'subagente', 'subagentes') : null)
   const longAsk =
     (turn.asked?.length ?? 0) > 190 || (turn.asked?.split('\n').length ?? 0) > 3 || turn.followUps.length > 0

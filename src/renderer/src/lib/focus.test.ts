@@ -19,6 +19,7 @@ import {
   slashQuery,
   stateTone,
   titleFromTask,
+  sinceText,
   waitText,
   type ComposerTarget
 } from './focus'
@@ -222,6 +223,19 @@ describe('textos', () => {
     expect(waitText(since, at(7))).toBe('7 min')
     expect(waitText(since, at(65))).toBe('1 h 05 min')
     expect(waitText('x', at(1))).toBeNull()
+  })
+
+  it('sinceText dice qué es el tiempo según el estado', () => {
+    const since = '2026-12-14T10:00:00.000Z'
+    const at = (min: number): number => Date.parse(since) + min * 60_000
+    expect(sinceText('needs', since, at(5))).toBe('espera 5 min')
+    expect(sinceText('needs', since, at(0.5))).toBe('espera <1 min')
+    expect(sinceText('error', since, at(5))).toBe('falló hace 5 min')
+    expect(sinceText('error', since, at(0.5))).toBe('falló ahora')
+    expect(sinceText('done', since, at(65))).toBe('terminó hace 1 h 05 min')
+    expect(sinceText('done', since, at(0.5))).toBe('terminó ahora')
+    expect(sinceText('working', since, at(5))).toBe('5 min')
+    expect(sinceText('needs', 'x', at(5))).toBeNull()
   })
 
   it('addressText omite lo que no aplica', () => {

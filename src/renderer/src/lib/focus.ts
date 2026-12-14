@@ -327,6 +327,21 @@ export function waitText(since: string, now: number): string | null {
   return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`
 }
 
+/**
+ * El tiempo de un agente dicho según su estado, para que no se confunda con el que lleva trabajando: «espera 5 min»
+ * (Te necesita), «falló hace 5 min» (Error), «terminó hace 5 min» (Listo); con menos de un minuto, «espera <1 min»,
+ * «falló ahora», «terminó ahora». En los demás estados, solo el tiempo. Null si `since` no se puede leer.
+ */
+export function sinceText(shape: FocusShape, since: string, now: number): string | null {
+  const time = waitText(since, now)
+  if (time === null) return null
+  const fresh = time === '<1 min'
+  if (shape === 'needs') return `espera ${time}`
+  if (shape === 'error') return fresh ? 'falló ahora' : `falló hace ${time}`
+  if (shape === 'done') return fresh ? 'terminó ahora' : `terminó hace ${time}`
+  return time
+}
+
 /** «14:05» en hora local. */
 export function clockText(ms: number): string {
   const d = new Date(ms)

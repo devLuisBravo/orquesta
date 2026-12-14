@@ -1,7 +1,7 @@
 import { useStore } from '@renderer/state/store'
 import { useFocusStore, type FocusLogEntry } from '@renderer/state/focusStore'
 import { useNow } from '@renderer/lib/clock'
-import { askKind, clockText, plural, shortWhat, stateTone, todayText, waitText } from '@renderer/lib/focus'
+import { askKind, clockText, plural, shortWhat, sinceText, stateTone, todayText } from '@renderer/lib/focus'
 import { AgentGlyph } from '../ui/AgentGlyph'
 import { Where } from '../ui/Where'
 import { StateShape } from './StateShape'
@@ -191,7 +191,7 @@ export function FocusThread({ model }: { model: FocusModel }): React.JSX.Element
                 <span className="fx-qname">{subject.record.title}</span>
                 <span className="fx-qwhat">{shortWhat(kind, subject.runtime?.request ?? null, subject.runtime?.summary ?? subject.runtime?.lastMessage ?? null)}</span>
                 <Where className="fx-qaddr" address={model.addressOf({ machineId: subject.machineId, path: subject.record.projectPath })} />
-                <span className="fx-qtime">{subject.runtime ? waitText(subject.runtime.activitySince, now) : ''}</span>
+                <span className="fx-qtime">{subject.runtime ? sinceText(shape, subject.runtime.activitySince, now) : ''}</span>
               </button>
             </div>
           )
