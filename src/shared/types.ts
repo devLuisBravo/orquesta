@@ -928,7 +928,15 @@ export interface LaunchRequest {
    * está lista. Nunca la teclea el renderer.
    */
   initialPrompt?: string
+  /**
+   * El título lo puso la app (p. ej. el sacado de la tarea en Foco), no el usuario: el anfitrión puede cambiarlo por el
+   * tema de la sesión. Un «Agente N» ya cuenta como automático. Un anfitrión antiguo lo ignora.
+   */
+  autoTitle?: boolean
 }
+
+/** Origen del nombre de un agente: `auto` lo cambia el autotítulo; `user` nunca. */
+export type AgentTitleSource = 'auto' | 'user'
 
 export interface AgentWorktree {
   slug: string
@@ -943,6 +951,13 @@ export interface AgentRecord {
   /** UUID; también es el `--session-id` de Claude Code. */
   id: string
   title: string
+  /**
+   * Origen de `title`. Falta en los registros anteriores al autotítulo: ver `titleSourceOf` (automático solo si sigue
+   * siendo «Agente N»). Renombrarlo desde la app lo deja en `user`.
+   */
+  titleSource?: AgentTitleSource
+  /** Cambios automáticos de título hechos (como mucho `AUTO_TITLE_MAX_UPDATES`); falta = 0. */
+  autoTitleCount?: number
   projectPath: string
   kind: AgentKind
   /** Valor de `--agent`, si se lanzó como orquestador. */

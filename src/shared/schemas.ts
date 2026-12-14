@@ -2,6 +2,7 @@
 // No importar desde el preload (arrastraría zod al bundle con sandbox).
 
 import { z } from 'zod'
+import { AUTO_TITLE_MAX_UPDATES } from './agentTitle'
 import { POWER_SETTING_IDS, POWER_VALUE_MAX } from './availability'
 import { isBackupRef, type BackupSettingsPatch } from './backup'
 import {
@@ -184,7 +185,8 @@ export const LaunchRequestSchema: z.ZodType<LaunchRequest> = z.object({
     .string()
     .max(INITIAL_PROMPT_MAX, 'La tarea es demasiado larga.')
     .refine((s) => s.trim() !== '', 'La tarea está vacía.')
-    .optional()
+    .optional(),
+  autoTitle: z.boolean().optional()
 })
   // Cada proveedor, con sus propios catálogos (Claude no admite `bypassPermissions` ni `none`/`minimal`).
   .superRefine((request, ctx) => {
@@ -240,6 +242,9 @@ export const AgentWorktreeSchema: z.ZodType<AgentWorktree> = z.object({
 export const AgentRecordSchema: z.ZodType<AgentRecord> = z.object({
   id: IdSchema,
   title: z.string(),
+  // Opcionales: los registros anteriores al autotítulo no los tienen (ver `titleSourceOf`).
+  titleSource: z.enum(['auto', 'user']).optional(),
+  autoTitleCount: z.int().min(0).max(AUTO_TITLE_MAX_UPDATES).optional(),
   projectPath: PathSchema,
   kind: AgentKindSchema,
   agentName: z.string().nullable(),

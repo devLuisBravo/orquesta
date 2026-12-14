@@ -104,6 +104,11 @@ export interface ProviderCapabilities {
    */
   dynamicModels: boolean
   /**
+   * De dónde sale el autotítulo (2-3 palabras, sin tokens): `transcript`, el `ai-title` que la CLI escribe en su
+   * transcript; `prompt`, el primer prompt del usuario.
+   */
+  autoTitle: 'transcript' | 'prompt'
+  /**
    * Lo que da para la ficha de Foco (`@shared/turn`): resumen del turno y línea de tiempo. Lo que falte se marca «no
    * disponible».
    */
@@ -182,6 +187,7 @@ export const PROVIDER_INFO: Readonly<Record<ProviderId, ProviderInfo>> = {
       login: 'browser',
       mouseCapture: false,
       dynamicModels: false,
+      autoTitle: 'transcript',
       turn: TURN_FIELDS
     },
     models: MODEL_ALIASES,
@@ -223,6 +229,7 @@ export const PROVIDER_INFO: Readonly<Record<ProviderId, ProviderInfo>> = {
       login: 'device-code',
       mouseCapture: true,
       dynamicModels: true,
+      autoTitle: 'prompt',
       // Los permisos se responden en su terminal. Las líneas +/− solo salen de su sesión: en el resumen en vivo, el
       // digest las marca no disponibles (`TurnDigest.unavailable`).
       turn: TURN_FIELDS.filter((f) => f !== 'answerInApp')

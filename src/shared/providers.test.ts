@@ -80,6 +80,7 @@ describe('providers', () => {
       login: 'browser',
       mouseCapture: false,
       dynamicModels: false,
+      autoTitle: 'transcript',
       turn: TURN_FIELDS
     })
     expect(claude.models).toBe(MODEL_ALIASES)
@@ -108,6 +109,7 @@ describe('providers', () => {
       login: 'device-code',
       mouseCapture: true,
       dynamicModels: true,
+      autoTitle: 'prompt',
       turn: TURN_FIELDS.filter((f) => f !== 'answerInApp')
     })
     expect(grok.models).toEqual([])
