@@ -10,15 +10,35 @@
 import { randomUUID } from 'node:crypto'
 import type { AgentBufferSnapshot, BufferDelta } from '@shared/types'
 
+/**
+ * Varias salidas seguidas en un solo string (hasta `MERGE_MAX_CHARS`): la salida de `seq0 + i` termina en `ends[i]`.
+ * Así no hay un objeto por salida (con lotes de ~30 ms, miles en un buffer lleno) y recortar el principio no mueve el
+ * array entero.
+ */
 interface Chunk {
-  seq: number
+  seq0: number
+  ends: number[]
   data: string
+}
+
+/** Tamaño hasta el que se juntan salidas en un mismo trozo. */
+export const MERGE_MAX_CHARS = 16 * 1024
+
+/** Un string hecho a base de `+=` es un árbol de trozos: lo aplana (V8 lo hace en su sitio) al cerrar el trozo. */
+function flatten(data: string): string {
+  // eslint-disable-next-line @typescript-eslint/no-unused-expressions
+  ;(data as unknown as number) | 0
+  return data
 }
 
 export class ReplayBuffer {
   private chunks: Chunk[] = []
+  /** Índice del primer trozo vivo (los de antes ya salieron del buffer; se compactan de vez en cuando). */
+  private head = 0
+  /** Caracteres ya recortados del principio del primer trozo vivo. */
+  private headOffset = 0
   private chars = 0
-  /** ¿Se recortó el principio del primer trozo para respetar el tope? Entonces ese trozo ya no está entero. */
+  /** ¿Se recortó el principio de la primera salida que queda? Entonces esa salida ya no está entera. */
   private headTrimmed = false
   private lastSeq = 0
 
@@ -27,7 +47,9 @@ export class ReplayBuffer {
 
   constructor(
     private readonly maxChars: number,
-    epoch: string = randomUUID()
+    epoch: string = randomUUID(),
+    /** Solo tests: hasta cuánto se juntan salidas en un trozo. */
+    private readonly mergeMaxChars: number = MERGE_MAX_CHARS
   ) {
     this.epoch = epoch
   }
@@ -43,32 +65,74 @@ export class ReplayBuffer {
     const seq = this.lastSeq
     const max = this.maxChars
     if (data.length >= max) {
-      this.chunks = [{ seq, data: data.slice(data.length - max) }]
+      const kept = data.slice(data.length - max)
+      this.chunks = [{ seq0: seq, ends: [kept.length], data: kept }]
+      this.head = 0
+      this.headOffset = 0
       this.chars = max
       this.headTrimmed = data.length > max
       return seq
     }
-    this.chunks.push({ seq, data })
+    const last = this.chunks.length > this.head ? (this.chunks[this.chunks.length - 1] as Chunk) : null
+    if (last && last.data.length + data.length <= this.mergeMaxChars) {
+      last.data += data
+      last.ends.push(last.data.length)
+    } else {
+      if (last) last.data = flatten(last.data)
+      this.chunks.push({ seq0: seq, ends: [data.length], data })
+    }
     this.chars += data.length
-    while (this.chars > max && this.chunks.length > 0) {
-      const first = this.chunks[0] as Chunk
+    this.trim()
+    return seq
+  }
+
+  /** Quita del principio lo que pase del tope. */
+  private trim(): void {
+    const max = this.maxChars
+    while (this.chars > max && this.head < this.chunks.length) {
+      const first = this.chunks[this.head] as Chunk
+      const live = first.data.length - this.headOffset
       const excess = this.chars - max
-      if (first.data.length <= excess) {
-        this.chunks.shift()
-        this.chars -= first.data.length
+      if (live <= excess) {
+        this.chunks[this.head] = undefined as unknown as Chunk
+        this.head += 1
+        this.headOffset = 0
+        this.chars -= live
         this.headTrimmed = false
       } else {
-        this.chunks[0] = { seq: first.seq, data: first.data.slice(excess) }
+        this.headOffset += excess
         this.chars -= excess
-        this.headTrimmed = true
+        // Recortado si el corte no cae justo al final de una salida.
+        this.headTrimmed = !first.ends.includes(this.headOffset)
       }
     }
-    return seq
+    if (this.head > 32 && this.head * 2 > this.chunks.length) {
+      this.chunks = this.chunks.slice(this.head)
+      this.head = 0
+    }
+  }
+
+  /** Primera salida que queda (entera o recortada); null sin salida. */
+  private firstLiveSeq(): number | null {
+    const first = this.chunks[this.head]
+    if (!first) return null
+    const i = first.ends.findIndex((end) => end > this.headOffset)
+    return i === -1 ? null : first.seq0 + i
   }
 
   /** Todo el buffer. */
   snapshot(): AgentBufferSnapshot & { epoch: string } {
-    return { data: this.chunks.map((c) => c.data).join(''), seq: this.lastSeq, epoch: this.epoch }
+    return { data: this.dataFrom(this.head, this.headOffset), seq: this.lastSeq, epoch: this.epoch }
+  }
+
+  /** Lo que hay desde el trozo `index` (desde `offset` en ese trozo) hasta el final. */
+  private dataFrom(index: number, offset: number): string {
+    const parts: string[] = []
+    for (let i = index; i < this.chunks.length; i++) {
+      const chunk = this.chunks[i] as Chunk
+      parts.push(i === index && offset > 0 ? chunk.data.slice(offset) : chunk.data)
+    }
+    return parts.join('')
   }
 
   /**
@@ -81,16 +145,19 @@ export class ReplayBuffer {
     if (epoch !== undefined && epoch !== this.epoch) return this.full()
     if (!Number.isSafeInteger(afterSeq) || afterSeq < 0 || afterSeq > this.lastSeq) return this.full()
     if (afterSeq === this.lastSeq) return { data: '', seq: this.lastSeq, epoch: this.epoch, reset: false }
-    const first = this.chunks[0]
-    if (!first) return this.full()
+    const firstSeq = this.firstLiveSeq()
+    if (firstSeq === null) return this.full()
     const next = afterSeq + 1
-    const complete = next > first.seq || (next === first.seq && !this.headTrimmed)
+    const complete = next > firstSeq || (next === firstSeq && !this.headTrimmed)
     if (!complete) return this.full()
-    const data = this.chunks
-      .slice(next - first.seq)
-      .map((c) => c.data)
-      .join('')
-    return { data, seq: this.lastSeq, epoch: this.epoch, reset: false }
+    // El trozo que contiene `next`, buscando desde el final (lo normal es que falte poco).
+    let index = this.chunks.length - 1
+    while (index > this.head && (this.chunks[index] as Chunk).seq0 > next) index -= 1
+    const chunk = this.chunks[index] as Chunk
+    const i = next - chunk.seq0
+    const start = i === 0 ? 0 : (chunk.ends[i - 1] as number)
+    const offset = index === this.head ? Math.max(start, this.headOffset) : start
+    return { data: this.dataFrom(index, offset), seq: this.lastSeq, epoch: this.epoch, reset: false }
   }
 
   private full(): BufferDelta {

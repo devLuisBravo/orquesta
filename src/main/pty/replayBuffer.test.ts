@@ -73,3 +73,58 @@ describe('ReplayBuffer', () => {
     expect(buffer.since(1)).toEqual({ data: 'cd', seq: 2, epoch: 'actual', reset: false })
   })
 })
+
+describe('ReplayBuffer con salidas juntas en trozos', () => {
+  /** Lo que debe salir, calculado a lo bruto con todas las salidas. */
+  function model(max: number, parts: string[]) {
+    const all = parts.join('')
+    const data = all.slice(Math.max(0, all.length - max))
+    const cut = all.length - data.length
+    let start = 0
+    /** Primera salida entera que queda (1-based) o, si ninguna, la siguiente a la última. */
+    let firstWhole = parts.length + 1
+    for (let i = 0; i < parts.length; i++) {
+      if (start >= cut) {
+        firstWhole = i + 1
+        break
+      }
+      start += (parts[i] as string).length
+    }
+    const since = (after: number): { data: string; reset: boolean } => {
+      if (after === parts.length) return { data: '', reset: false }
+      if (after + 1 < firstWhole) return { data, reset: true }
+      return { data: parts.slice(after).join(''), reset: false }
+    }
+    return { data, since }
+  }
+
+  it('snapshot y since como sin juntar, con trozos pequeños, recortes en medio y salidas grandes', () => {
+    let state = 12345
+    const random = (n: number): number => {
+      state = (state * 1103515245 + 12345) % 2147483648
+      return state % n
+    }
+    for (const [max, merge] of [
+      [50, 8],
+      [100, 30],
+      [64, 64],
+      [200, 1000]
+    ] as const) {
+      const buffer = new ReplayBuffer(max, 'e', merge)
+      const parts: string[] = []
+      for (let step = 0; step < 400; step++) {
+        const len = random(10) === 0 ? random(3 * max) + 1 : random(12) + 1
+        const part = String.fromCharCode(97 + (step % 26)).repeat(len)
+        parts.push(part)
+        expect(buffer.append(part)).toBe(parts.length)
+        const m = model(max, parts)
+        expect(buffer.snapshot().data).toBe(m.data)
+        for (const after of [0, parts.length - 1, parts.length - 2, parts.length - 5, random(parts.length + 1)]) {
+          if (after < 0) continue
+          const expected = m.since(after)
+          expect(buffer.since(after, 'e')).toEqual({ ...expected, seq: parts.length, epoch: 'e' })
+        }
+      }
+    }
+  })
+})
