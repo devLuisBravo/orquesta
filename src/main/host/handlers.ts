@@ -27,6 +27,7 @@ import type {
 } from '@shared/types'
 import { WORKTREE_NO_COMMITS_MESSAGE } from '@shared/types'
 import type { AccountService } from '../accounts/accountService'
+import type { BackupService } from '../backup/backupService'
 import type { AgentHistory } from '../agents/agentHistory'
 import type { AgentManager, AgentSessionHooks } from '../agents/agentManager'
 import { inspectProject, worktreePath } from '../agents/worktree'
@@ -139,7 +140,11 @@ export interface HostHandlerDeps {
   availability: Pick<AvailabilityMonitor, 'get' | 'applyOffice' | 'restore'>
   /** Dictado con el micro de esta máquina (`voice/dictation.ts`), solo para su visor local. */
   dictation: Pick<DictationService, 'status' | 'prepare' | 'tap' | 'cancel'>
+  /** Copia continua en GitHub (`backup/backupService.ts`). Sin ella, `backup:*` responde que no está disponible. */
+  backup?: Pick<BackupService, 'status' | 'set' | 'runNow' | 'list' | 'restore' | 'deleteCopies' | 'createRepo'> | null
 }
+
+export const BACKUP_UNAVAILABLE_MESSAGE = 'La copia en GitHub no está disponible en este equipo.'
 
 export const HOST_STOP_UNAVAILABLE_MESSAGE = 'Este equipo no se puede parar desde aquí.'
 export const AUTOSTART_UNAVAILABLE_MESSAGE = 'El arranque con el sistema no está disponible en este anfitrión.'
@@ -188,6 +193,10 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     const net = deps.network?.() ?? null
     if (!net) throw new Error(NETWORK_UNAVAILABLE_MESSAGE)
     return net
+  }
+  const backup = (): NonNullable<HostHandlerDeps['backup']> => {
+    if (!deps.backup) throw new Error(BACKUP_UNAVAILABLE_MESSAGE)
+    return deps.backup
   }
   const autostart = (): HostAutostartApi => {
     const flag = deps.autostart?.() ?? null
@@ -547,6 +556,16 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
     [HOST_INVOKE.availabilityGet]: () => deps.availability.get(),
     [HOST_INVOKE.powerApply]: (plan) => deps.availability.applyOffice(plan),
     [HOST_INVOKE.powerRestore]: (plan) => deps.availability.restore(plan),
+
+    // Copia en GitHub (ámbito `full`): solo repos de los spaces; el ref ya viene validado (`BackupRefSchema`).
+    [HOST_INVOKE.backupStatus]: async (projectPath) => backup().status(await requireRepo(store, projectPath)),
+    [HOST_INVOKE.backupSet]: async (projectPath, patch) => backup().set(await requireRepo(store, projectPath), patch),
+    [HOST_INVOKE.backupRunNow]: async (projectPath) => backup().runNow(await requireRepo(store, projectPath)),
+    [HOST_INVOKE.backupList]: async (projectPath) => backup().list(await requireRepo(store, projectPath)),
+    [HOST_INVOKE.backupRestore]: async (projectPath, ref) => backup().restore(await requireRepo(store, projectPath), ref),
+    [HOST_INVOKE.backupDelete]: async (projectPath, scope) =>
+      backup().deleteCopies(await requireRepo(store, projectPath), scope),
+    [HOST_INVOKE.backupCreateRepo]: async (projectPath) => backup().createRepo(await requireRepo(store, projectPath)),
 
     // Ámbito `local`: solo el visor de esta máquina (la carpeta de su diálogo nativo y «Parar este equipo»).
     [HOST_LOCAL_INVOKE.spacesAddPath]: (path) => addSpacePath(requireAbsolute(path)),

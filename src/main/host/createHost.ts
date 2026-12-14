@@ -38,6 +38,10 @@ import type {
 import { inheritedConfigDir } from '../accounts/accountEnv'
 import { AccountService } from '../accounts/accountService'
 import { AgentHistory } from '../agents/agentHistory'
+import { BackupService, FINAL_PASS_MS } from '../backup/backupService'
+import type { BackupIdentity } from '../backup/backupService'
+import { createGhRepoClient } from '../backup/ghRepo'
+import { createBackupGit } from '../backup/git'
 import { AgentManager, buildPtyEnv } from '../agents/agentManager'
 import type { AgentSessionHooks } from '../agents/agentManager'
 import { PROMPTS_DIR } from '../agents/orchestrator'
@@ -213,6 +217,11 @@ export interface HostOptions {
    * que escribe en él (`availability/fakeAvailability.ts`). Nunca el PowerShell ni el plan de energía de verdad.
    */
   availabilityFake?: string
+  /**
+   * `machineId` y nombre de esta máquina (`host.json`), para las refs y los commits de la copia en GitHub. Lo da el
+   * anfitrión aparte cuando ya escucha; omitido o null, la copia no hace nada.
+   */
+  identity?: () => BackupIdentity | null
   /** Solo tests: sustituye partes del sistema. */
   system?: Partial<HostSystem>
   /** Solo tests: esperas entre lecturas de los tokens de un turno (omitido = `TOKEN_RETRY_DELAYS_MS`). */
@@ -489,8 +498,11 @@ export function createHost(options: HostOptions): Host {
     emitSize: (event) => emit(HOST_EVENT.agentSize, event),
     emitUpdate: (info) => emit(HOST_EVENT.agentUpdate, info),
     emitTurn: (event) => emit(HOST_EVENT.agentTurn, event),
-    // Cada visor suena y notifica con sus preferencias al recibir el evento.
-    emitAlert: (alert) => emit(HOST_EVENT.agentAlert, alert),
+    // Cada visor suena y notifica con sus preferencias al recibir el evento. «Listo» también pide una copia del repo.
+    emitAlert: (alert) => {
+      emit(HOST_EVENT.agentAlert, alert)
+      if (alert.kind === 'done' && manager.has(alert.agentId)) backup.onAgentDone(manager.get(alert.agentId).record.projectPath)
+    },
     onRemoved: (id) => {
       usage.forget(id)
       limits.forgetAgent(id)
@@ -552,13 +564,15 @@ export function createHost(options: HostOptions): Host {
   })
 
   // GitHub con el `gh` de esta máquina: estado, instalar e iniciar sesión (en las terminales de `setup`).
+  // El mismo cliente sirve a la copia en GitHub (`backup`): localiza la misma `gh`.
+  const githubClient = sys.createGithub({
+    cliPath: options.githubCli,
+    wingetPath: options.wingetCli,
+    getEnv: () => envPromise,
+    platform
+  })
   const github = new GithubService({
-    client: sys.createGithub({
-      cliPath: options.githubCli,
-      wingetPath: options.wingetCli,
-      getEnv: () => envPromise,
-      platform
-    }),
+    client: githubClient,
     setup,
     getEnv: () => envPromise,
     refreshPath,
@@ -967,6 +981,19 @@ export function createHost(options: HostOptions): Host {
       }
     : undefined
 
+  // Copia continua en GitHub (`backup/`): con el git y la `gh` de esta máquina, sin guardar credenciales.
+  const backup = new BackupService({
+    git: createBackupGit({ getEnv: () => envPromise }),
+    gh: createGhRepoClient({ findCli: () => githubClient.findCli(), getEnv: () => envPromise }),
+    githubLogin: async () => {
+      const status = await github.status()
+      return status.loggedIn && status.login ? status.login : null
+    },
+    identity: () => options.identity?.() ?? null,
+    dataDir: join(paths.userDataDir, 'backup'),
+    emit: (status) => emit(HOST_EVENT.backupChanged, status)
+  })
+
   const { dispatch, send } = createDispatcher(
     createHostHandlers({
       store,
@@ -999,6 +1026,7 @@ export function createHost(options: HostOptions): Host {
       health,
       availability,
       dictation,
+      backup,
       // Nunca la carpeta de datos (cuentas, tokens) ni la de ninguna cuenta de Claude.
       folders: new FolderBrowser({
         platform,
@@ -1026,6 +1054,7 @@ export function createHost(options: HostOptions): Host {
     accounts.start()
     health.start()
     availability.start()
+    void backup.start().catch((error) => console.error('[backup] No se pudo arrancar la copia:', error))
     // Dentro de `start()`: el primer `agentsList` de un visor ya los ve en marcha.
     await resumeAfterUpdate()
   }
@@ -1038,6 +1067,8 @@ export function createHost(options: HostOptions): Host {
       accounts.stop()
       health.stop()
       availability.stop()
+      // Una última pasada de la copia (20 s como mucho) antes de cerrar los agentes.
+      await backup.stop({ finalPassMs: FINAL_PASS_MS }).catch((error) => console.error('[backup] Error al parar la copia:', error))
       const stopping = Promise.allSettled([hookServer.stop(), configWatcher.close(), dictation.shutdown()])
       // Si se sale sin pasar por la confirmación de la ventana, no pueden quedar agentes ni servidores vivos.
       await (hasLiveWork() ? closeAll() : setup.killAll()).catch((error) =>

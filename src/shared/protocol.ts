@@ -67,6 +67,17 @@ export const CAP_TURN_TIMELINE = 'turn-timeline'
  */
 export const CAP_INITIAL_PROMPT = 'initial-prompt'
 
+/**
+ * Capacidad `backup` (`welcome.caps`): copia continua en GitHub (`@shared/backup`, canales `backup:*` y evento
+ * `backup:changed`). Sin ella, la interfaz no enseña nada de la copia.
+ */
+export const CAP_BACKUP = 'backup'
+
+/** ¿Tiene ese anfitrión la copia continua en GitHub? */
+export function hasBackup(caps: readonly string[] | null | undefined): boolean {
+  return caps?.includes(CAP_BACKUP) ?? false
+}
+
 /** ¿Acepta ese anfitrión la primera tarea al lanzar? */
 export function hasInitialPrompt(caps: readonly string[] | null | undefined): boolean {
   return caps?.includes(CAP_INITIAL_PROMPT) ?? false

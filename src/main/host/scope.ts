@@ -89,7 +89,9 @@ export const EVENT_SCOPES: Record<HostEventChannel, HostScope> = {
   [HOST_EVENT.machineAvailability]: 'full',
   // El micro de esta máquina: su estado y lo dictado solo van al visor local (nunca a otra máquina).
   [HOST_EVENT.dictationState]: 'local',
-  [HOST_EVENT.dictationTranscript]: 'local'
+  [HOST_EVENT.dictationTranscript]: 'local',
+  // Copia en GitHub de los repos (rutas, ramas y archivos excluidos): como la config de los repos.
+  [HOST_EVENT.backupChanged]: 'full'
 }
 
 /** Ámbito de un evento; uno desconocido, el más exigente. */
