@@ -3,6 +3,7 @@ import type { WhereAddress } from '../ui/Where'
 import { useStore } from '@renderer/state/store'
 import { useFocusStore } from '@renderer/state/focusStore'
 import { pendingQueue } from '@renderer/lib/pending'
+import { withoutAssist, withoutAssistRecords } from '@renderer/lib/assist'
 import { agentKey, forAttention, orderMachines, recordKey, visibleSpaces, type ProjectRef } from '@renderer/lib/machines'
 import { spaceOfProject } from '@renderer/lib/paths'
 import { baseName } from '@renderer/lib/format'
@@ -79,10 +80,11 @@ export function useFocusModel(): FocusModel {
     }
 
     const subjects = new Map<string, FocusSubject>()
-    for (const a of agents) {
+    // Assist no es una ficha más: tiene su bloque propio.
+    for (const a of withoutAssist(agents)) {
       subjects.set(agentKey(a), { key: agentKey(a), machineId: a.machineId, record: a.record, runtime: a.runtime })
     }
-    for (const r of history) {
+    for (const r of withoutAssistRecords(history)) {
       const key = recordKey(r)
       if (r.archivedAt || subjects.has(key)) continue
       subjects.set(key, { key, machineId: r.machineId, record: r, runtime: null })

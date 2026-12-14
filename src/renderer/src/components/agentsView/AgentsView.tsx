@@ -1,3 +1,4 @@
+import { withoutAssist } from '@renderer/lib/assist'
 import { useEffect, useMemo, useRef } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { MachineInfo } from '@shared/types'
@@ -259,9 +260,10 @@ function FilterBar({
 export function AgentsView(): React.JSX.Element {
   // La forma del campo como texto: solo cambia si entra o sale un agente, o cambia un space.
   const signature = useStore((s) => {
-    const groups = fieldGroups(s.agents, s.spaces, s.windowsOf)
-    const paths = new Map(s.agents.map((a) => [agentKey(a), a.record.projectPath]))
-    const parents = new Map(s.agents.map((a) => [agentKey(a), parentKeyOf(a.record)]))
+    const agents = withoutAssist(s.agents)
+    const groups = fieldGroups(agents, s.spaces, s.windowsOf)
+    const paths = new Map(agents.map((a) => [agentKey(a), a.record.projectPath]))
+    const parents = new Map(agents.map((a) => [agentKey(a), parentKeyOf(a.record)]))
     return JSON.stringify(splitByRepo(groups, (id) => paths.get(id), (id) => parents.get(id) ?? null))
   })
   const tree = useMemo(() => JSON.parse(signature) as SpaceGroup[], [signature])
@@ -276,7 +278,7 @@ export function AgentsView(): React.JSX.Element {
     useShallow((s) => {
       const machineIds = new Set<string>()
       const providers = new Set<string>()
-      for (const a of s.agents) {
+      for (const a of withoutAssist(s.agents)) {
         machineIds.add(a.machineId)
         providers.add(agentProviderOf(a.record) ?? 'claude')
       }
@@ -308,7 +310,7 @@ export function AgentsView(): React.JSX.Element {
   const kept = useStore((s) => {
     if (!filtering) return ''
     const multi = showMachineGroups(s.machines)
-    return s.agents
+    return withoutAssist(s.agents)
       .filter((a) => {
         const key = agentKey(a)
         const own = s.spaces.filter((sp) => sp.machineId === a.machineId)

@@ -2,6 +2,7 @@
 // color del hilo de «Agentes que se coordinan»: un agente creó otro o dejó un aviso (`runtime.linkNote`).
 import { agentKey, recordKey } from '@renderer/lib/machines'
 import { baseName } from '@renderer/lib/format'
+import { withoutAssist } from '@renderer/lib/assist'
 import { EMPTY_LINK_SEEN, linkThreadLines, type LinkSeen } from '@renderer/lib/agentLinks'
 import type { AgentActivity } from '@shared/types'
 import { useStore } from './store'
@@ -24,7 +25,7 @@ export function connectFocusReport(): () => void {
 function connectFocusLinks(): () => void {
   const since = Date.now()
   const view = (state: ReturnType<typeof useStore.getState>) =>
-    state.agents.map((a) => ({ key: agentKey(a), record: a.record, runtime: a.runtime }))
+    withoutAssist(state.agents).map((a) => ({ key: agentKey(a), record: a.record, runtime: a.runtime }))
   const titleOf = (key: string): string | null => {
     const state = useStore.getState()
     return (
@@ -59,7 +60,7 @@ function connectTurnCounts(): () => void {
   seed()
   return useStore.subscribe((state, prev) => {
     if (state.agents === prev.agents) return
-    for (const agent of state.agents) {
+    for (const agent of withoutAssist(state.agents)) {
       const key = agentKey(agent)
       const before = last.get(key)
       const now = agent.runtime.activity
