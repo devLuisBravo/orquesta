@@ -11,6 +11,7 @@ import { StateShape } from './StateShape'
 import { AssistIcon, PlusSmall, SearchIcon } from './FocusIcons'
 import { titleOf } from './focusActions'
 import type { FocusModel } from './useFocusModel'
+import { PickerDocsButton } from './FocusDocs'
 
 /** Nombre del destinatario actual, para «Tienes un borrador para …». */
 export function recipientName(): string {
@@ -130,8 +131,9 @@ export function RecipientPicker({ model }: { model: FocusModel }): React.JSX.Ele
           }
           if (row.type === 'repo') {
             return (
-              <div key={`r${n}`} className="fx-pg-r">
+              <div key={`r${n}`} className="fx-pg-r flex items-center">
                 <Where address={{ machine: null, machineIcon: null, space: row.repo.space, repo: row.repo.name }} />
+                <PickerDocsButton machineId={row.repo.machineId} path={row.repo.path} name={row.repo.name} />
               </div>
             )
           }
