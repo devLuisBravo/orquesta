@@ -1,5 +1,6 @@
 // Estado de un worktree antes de borrarlo y borrado seguro con `git worktree remove` (nunca `rm`).
-// La rama se conserva siempre: lo único que se puede perder son los cambios sin commitear.
+// La rama se conserva siempre: lo único que se puede perder son los cambios sin commitear. Sin rama (HEAD desacoplado,
+// como los worktrees de Grok), también los commits que solo están en ese HEAD.
 
 import { execFile } from 'node:child_process'
 import { promises as fs, realpath } from 'node:fs'
@@ -77,23 +78,30 @@ export interface WorktreeInspection {
   hasRemotes: boolean | null
   /** Sin remotos: rama (o `HEAD`) de la raíz del repo con la que se comparan los commits. */
   rootBranch: string | null
+  /** HEAD desacoplado: `unpushed` son los commits que no están en ninguna rama, remoto ni tag (se perderían). */
+  detached?: boolean
 }
 
 /**
  * `unpushed`: con remotos, commits de la rama que no están en ninguno (`rev-list --count HEAD --not --remotes`);
- * sin remotos, los que no están en lo que tiene la raíz del repo. null si falla.
+ * sin remotos, los que no están en lo que tiene la raíz del repo. Con HEAD desacoplado, los que no están en ninguna
+ * rama, remoto ni tag: lo único que se perdería (un worktree de Grok recién creado da 0 aunque la rama de la que sale
+ * tenga commits sin subir). null si falla.
  */
 async function countUnpushed(
   repo: string,
   dir: string,
-  env?: Env
+  env?: Env,
+  detached = false
 ): Promise<{ unpushed: number | null; hasRemotes: boolean | null; rootBranch: string | null }> {
   const remotes = await git(repo, ['remote'], env)
   if (!remotes.ok) return { unpushed: null, hasRemotes: null, rootBranch: null }
   const hasRemotes = remotes.stdout.trim() !== ''
   let args: string[]
   let rootBranch: string | null = null
-  if (hasRemotes) {
+  if (detached) {
+    args = ['rev-list', '--count', 'HEAD', '--not', '--branches', '--remotes', '--tags']
+  } else if (hasRemotes) {
     args = ['rev-list', '--count', 'HEAD', '--not', '--remotes']
   } else {
     const [rootHead, rootName] = await Promise.all([
@@ -161,24 +169,27 @@ export async function inspectWorktree(repo: string, worktree: AgentWorktree | nu
     // La carpeta existe pero no es un worktree (Claude no lo llegó a crear o se rompió).
     return { status: { ...base, exists: true, checked: false }, hasRemotes: null, rootBranch: null }
   }
-  const [branchRun, statusRun, counted] = await Promise.all([
-    git(worktree.path, ['rev-parse', '--abbrev-ref', 'HEAD'], env),
+  const branchRun = await git(worktree.path, ['rev-parse', '--abbrev-ref', 'HEAD'], env)
+  const branch = branchRun.ok ? branchRun.stdout.trim() || null : null
+  const detached = branch === 'HEAD'
+  const [statusRun, counted] = await Promise.all([
     git(worktree.path, ['status', '--porcelain', '--ignored=matching', '--untracked-files=all'], env),
-    countUnpushed(repo, worktree.path, env)
+    countUnpushed(repo, worktree.path, env, detached)
   ])
   const lists = statusRun.ok ? parseStatusLines(statusRun.stdout) : { uncommitted: [], ignored: [] }
   return {
     status: {
       exists: true,
       path: worktree.path,
-      branch: branchRun.ok ? branchRun.stdout.trim() || null : null,
+      branch,
       uncommitted: lists.uncommitted,
       unpushed: counted.unpushed,
       checked: statusRun.ok,
       ignored: lists.ignored
     },
     hasRemotes: counted.hasRemotes,
-    rootBranch: counted.rootBranch
+    rootBranch: counted.rootBranch,
+    ...(detached ? { detached: true } : {})
   }
 }
 
@@ -207,7 +218,9 @@ export function removalBlocker(inspection: WorktreeInspection): string | null {
   }
   if (status.unpushed !== null && status.unpushed > 0) {
     const commits = plural(status.unpushed, 'commit', 'commits')
-    if (inspection.hasRemotes === false) {
+    if (inspection.detached) {
+      reasons.push(`${commits} que no ${status.unpushed === 1 ? 'está' : 'están'} en ninguna rama`)
+    } else if (inspection.hasRemotes === false) {
       const where = inspection.rootBranch && inspection.rootBranch !== 'HEAD' ? `la rama ${inspection.rootBranch}` : 'la raíz'
       reasons.push(`${commits} que no ${status.unpushed === 1 ? 'está' : 'están'} en ${where} del repo`)
     } else {
@@ -222,7 +235,10 @@ export function removalBlocker(inspection: WorktreeInspection): string | null {
     )
   }
   if (reasons.length === 0) return null
-  return `El worktree tiene ${reasons.join('; ')}. La rama se conserva, pero lo que no está commiteado en ella se pierde. Confirma el borrado forzado si aun así quieres borrarlo.`
+  const loses = inspection.detached
+    ? 'No está en ninguna rama (HEAD desacoplado): se pierde lo que no esté commiteado y los commits que solo estén aquí.'
+    : 'La rama se conserva, pero lo que no está commiteado en ella se pierde.'
+  return `El worktree tiene ${reasons.join('; ')}. ${loses} Confirma el borrado forzado si aun así quieres borrarlo.`
 }
 
 /** Bloqueo de `git worktree lock`: null si no está bloqueado; `reason` '' si se bloqueó sin motivo. */
@@ -310,22 +326,28 @@ function checkLock(lock: WorktreeLock | null, pidAlive: (pid: number) => boolean
 }
 
 /**
- * `git worktree remove [--force] <ruta>` desde la raíz del repo. Solo dentro de `<repo>/.claude/worktrees/`
- * (comprobado con realpath) y, sin `force`, solo si no hay cambios sin commitear ni commits sin subir.
- * Un bloqueo de una sesión de Claude ya terminada se quita antes; cualquier otro bloqueo se respeta
- * (nunca `-f -f`). Nunca borra a mano ni toca la rama. Devuelve el estado nuevo.
+ * `git worktree remove [--force] <ruta>` desde la raíz del repo. Solo dentro de `root` (por defecto
+ * `<repo>/.claude/worktrees/`; los de Grok, `<GROK_HOME>/worktrees/` de su cuenta), comprobado con realpath, y, sin
+ * `force`, solo si no hay cambios sin commitear ni commits sin subir. Un bloqueo de una sesión de Claude ya terminada
+ * se quita antes; cualquier otro bloqueo se respeta (nunca `-f -f`). Nunca borra a mano ni toca la rama. Devuelve el
+ * estado nuevo.
  */
 export async function removeWorktree(
   repo: string,
   worktree: AgentWorktree,
   force: boolean,
   env?: Env,
-  pidAlive: (pid: number) => boolean = isPidAlive
+  pidAlive: (pid: number) => boolean = isPidAlive,
+  root: string = worktreesDir(repo)
 ): Promise<WorktreeStatus> {
-  const [root, target] = await Promise.all([realpathOrNull(worktreesDir(repo)), realpathOrNull(worktree.path)])
+  const [realRoot, target] = await Promise.all([realpathOrNull(root), realpathOrNull(worktree.path)])
   if (!target) throw new Error('La carpeta del worktree ya no existe.')
-  if (!root || !isStrictlyInside(root, target)) {
-    throw new Error('Solo se borran worktrees de la carpeta .claude/worktrees del repo.')
+  if (!realRoot || !isStrictlyInside(realRoot, target)) {
+    throw new Error(
+      root === worktreesDir(repo)
+        ? 'Solo se borran worktrees de la carpeta .claude/worktrees del repo.'
+        : 'Solo se borran worktrees de la carpeta de worktrees de la cuenta del agente.'
+    )
   }
   const inspection = await inspectWorktree(repo, worktree, env)
   if (!(await isCheckoutRoot(target, env))) throw new Error('Esa carpeta no es un worktree de git.')

@@ -281,3 +281,46 @@ describe('worktree: archivos ignorados, comprobación y HEAD desacoplado', () =>
     expect(parseStatusLines(out)).toEqual({ uncommitted: [' M a.txt', '?? b.txt'], ignored: ['.env', 'señal.key'] })
   })
 })
+
+describe('removeWorktree: worktrees de Grok (HEAD desacoplado y fuera del repo)', () => {
+  /** Como `grok -w`: `git worktree add --detach` en `<GROK_HOME>/worktrees/<clave>/<nombre>`. */
+  function addGrokWorktree(base: string, home: string, slug: string): AgentWorktree {
+    const dir = join(home, 'worktrees', 'clave', slug)
+    git(base, 'worktree', 'add', '-q', '--detach', dir)
+    return { slug, path: dir, baseRef: null }
+  }
+
+  it('dentro de la carpeta dada se borra; sin ella, se niega', async () => {
+    const home = join(root, 'grok-home')
+    // La rama de la que sale tiene un commit sin subir (va al final: los tests de arriba no lo ven).
+    git(withRemote, 'commit', '-q', '--allow-empty', '-m', 'local')
+    const wt = addGrokWorktree(withRemote, home, 'limpio')
+    await expect(removeWorktree(withRemote, wt, true)).rejects.toThrow('Solo se borran worktrees')
+    // Recién creado desde una rama con commits sin subir: no se pierde nada (no cuenta como bloqueo).
+    expect((await getWorktreeStatus(withRemote, wt)).unpushed).toBe(0)
+    await removeWorktree(withRemote, wt, false, undefined, undefined, join(home, 'worktrees'))
+    expect(await exists(wt.path)).toBe(false)
+    // Otra cuenta (otra carpeta) no vale.
+    const again = addGrokWorktree(withRemote, home, 'otra')
+    await expect(
+      removeWorktree(withRemote, again, true, undefined, undefined, join(root, 'otra-home', 'worktrees'))
+    ).rejects.toThrow('carpeta de worktrees de la cuenta')
+    expect(await exists(again.path)).toBe(true)
+  })
+
+  it('un commit que solo está en el HEAD desacoplado bloquea; si una rama lo tiene, ya no', async () => {
+    const home = join(root, 'grok-home-2')
+    const wt = addGrokWorktree(repo, home, 'suelto')
+    await fs.writeFile(join(wt.path, 'g.txt'), 'g', 'utf8')
+    git(wt.path, 'add', '.')
+    git(wt.path, 'commit', '-q', '-m', 'g')
+    const error = await removeWorktree(repo, wt, false, undefined, undefined, join(home, 'worktrees')).catch((e: Error) => e)
+    expect((error as Error).message).toContain('1 commit que no está en ninguna rama')
+    expect((error as Error).message).toContain('No está en ninguna rama (HEAD desacoplado)')
+    expect(await exists(wt.path)).toBe(true)
+    git(wt.path, 'branch', 'rescate')
+    await removeWorktree(repo, wt, false, undefined, undefined, join(home, 'worktrees'))
+    expect(await exists(wt.path)).toBe(false)
+    expect(git(repo, 'log', '-1', '--format=%s', 'rescate')).toBe('g')
+  })
+})
