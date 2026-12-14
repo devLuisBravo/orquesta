@@ -25,6 +25,7 @@ import {
 } from './grokCli'
 import type { GrokModelsOutput } from './grokCli'
 import { ensureStatusLine, GROK_CONFIG_FILE } from './grokConfig'
+import { createGrokTurnReader, resolveGrokUpdates } from './grokTurnReader'
 import { GROK_HOOKS_FILE, hooksFileContent, mapGrokHook } from './grokHooks'
 import {
   expectedGrokWorktreePath,
@@ -253,6 +254,13 @@ export function createGrokAdapter(system: Partial<GrokSystem> = {}): ProviderAda
 
     mapHook: (event, body, mainSessionId) => mapGrokHook(event, body, mainSessionId),
 
-    sessionUsage: (cliPath, env, sessionId) => sys.sessionUsage(cliPath, buildPtyEnv(env), sessionId)
+    sessionUsage: (cliPath, env, sessionId) => sys.sessionUsage(cliPath, buildPtyEnv(env), sessionId),
+    // Solo `updates.jsonl` de `<GROK_HOME de la cuenta>/sessions`: nunca `~/.grok` ni otro archivo.
+    turnReader: async ({ env, sessionId, cwd, platform }) => {
+      const home = env[GROK_HOME_VAR]?.trim()
+      if (!home) return null
+      const real = await resolveGrokUpdates(home, sessionId, platform)
+      return real ? createGrokTurnReader(real, cwd, platform) : null
+    }
   }
 }

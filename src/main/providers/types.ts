@@ -5,6 +5,7 @@ import type { AgentEffort, AgentPermissionMode, ProviderId, ProviderInfo, Provid
 import type { ProviderDeviceLogin } from '@shared/providers'
 import type { TokenUsage } from '@shared/types'
 import type { AgentHookEvent } from '../agents/agentManager'
+import type { TurnFileReader } from '../agents/turnTimeline'
 import type { Env } from '../env/shellEnv'
 import type { UsageWindows } from '../stats/usageProbe'
 
@@ -221,4 +222,21 @@ export interface ProviderAdapter {
   readUsage?(line: string): { id: string; usage: TokenUsage } | null
   /** Límites de uso de la cuenta del entorno `env`, sin modelo; null si no se pudo. */
   rateLimits?(cliPath: string, env: Env, cwd: string): Promise<UsageWindows | null>
+  /**
+   * Lector de la línea de tiempo de los turnos («Más»): el transcript de Claude o `updates.jsonl` de la sesión de Grok,
+   * siempre confinado a la carpeta de la cuenta. null si no hay archivo (o sale de ahí).
+   */
+  turnReader?(input: ProviderTurnReaderInput): Promise<TurnFileReader | null>
+}
+
+/** Lo que necesita un adaptador para abrir el archivo de los turnos de un agente. */
+export interface ProviderTurnReaderInput {
+  /** Entorno de la cuenta del agente (`CLAUDE_CONFIG_DIR`, `GROK_HOME`). */
+  env: Env
+  sessionId: string
+  /** `transcript_path` del último hook del principal (Claude); null si aún no llegó. */
+  transcriptPath: string | null
+  /** Carpeta de trabajo del agente (rutas relativas). */
+  cwd: string | null
+  platform: NodeJS.Platform
 }

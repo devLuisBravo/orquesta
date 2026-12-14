@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseTurnTimeline } from '@shared/turnSchemas'
 import { findTurnStart, rebuildTurn } from '../agents/turnTimeline'
 import type { TurnContext } from '../agents/turnDigest'
+import { createClaudeAdapter } from '../providers/claude/claudeAdapter'
 import { ClaudeTurnParser, claudePromptMarker, createClaudeTurnReader } from './claudeTurnReader'
 
 const AGENT = '00000000-0000-4000-8000-0000000000aa'
@@ -184,5 +185,19 @@ describe('ClaudeTurnReader', () => {
     expect(partial.digest).toMatchObject({ turn: 3, phase: 'working', partial: true, asked: null })
     expect(partial.digest.unavailable).toContain('asked')
     expect(partial.digest.files).toHaveLength(1)
+  })
+
+  it('el adaptador solo abre un transcript dentro de projects de la cuenta', async () => {
+    const projects = join(dir, 'projects', 'C--repo')
+    await fs.mkdir(projects, { recursive: true })
+    const inside = join(projects, 's.jsonl')
+    await fs.writeFile(inside, `${prompt('p1', 'x')}\n`)
+    await write([prompt('p1', 'x')])
+    const adapter = createClaudeAdapter()
+    const env = { CLAUDE_CONFIG_DIR: dir }
+    const ok = await adapter.turnReader?.({ env, sessionId: 's', transcriptPath: inside, cwd: CWD, platform: process.platform })
+    expect(ok?.file).toBe(await fs.realpath(inside))
+    expect(await adapter.turnReader?.({ env, sessionId: 's', transcriptPath: file, cwd: CWD, platform: process.platform })).toBeNull()
+    expect(await adapter.turnReader?.({ env, sessionId: 's', transcriptPath: null, cwd: CWD, platform: process.platform })).toBeNull()
   })
 })

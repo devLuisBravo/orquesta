@@ -12,7 +12,8 @@ import { claudeVersion, findClaude } from '../../env/claudeBin'
 import type { Env } from '../../env/shellEnv'
 import { AGENT_ENV, PORT_ENV, TOKEN_ENV, writeSessionFiles } from '../../hooks/sessionSettings'
 import { setupCommand } from '../../procs/setupTasks'
-import { parseUsageLine } from '../../stats/transcriptUsage'
+import { createClaudeTurnReader } from '../../stats/claudeTurnReader'
+import { claudeProjectsDir, parseUsageLine, resolveTranscript } from '../../stats/transcriptUsage'
 import { probeUsage } from '../../stats/usageProbe'
 import type { UsageWindows } from '../../stats/usageProbe'
 import type { ProviderAdapter, ProviderEnvInput, ProviderLaunchFiles } from '../types'
@@ -129,6 +130,12 @@ export function createClaudeAdapter(system: Partial<ClaudeSystem> = {}): Provide
     },
 
     readUsage: (line) => parseUsageLine(line),
+    // Solo un `.jsonl` dentro de `projects` de la cuenta del agente.
+    turnReader: async ({ env, transcriptPath, platform }) => {
+      if (!transcriptPath) return null
+      const real = await resolveTranscript(transcriptPath, claudeProjectsDir(env), platform)
+      return real ? createClaudeTurnReader(real, platform) : null
+    },
 
     rateLimits: (cliPath, env, cwd) => sys.probeUsage(cliPath, buildPtyEnv(env), cwd)
   }
