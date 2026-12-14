@@ -112,7 +112,14 @@ describe('energía en español', () => {
         { id: 'lid', from: 0, to: 1 }
       ]
     })
-    expect(powerProfileState(availability({}, { settings: null })).applied).toBeNull()
+    // Puesto a mano (sin copia): aplicado, sin ofrecer aplicarlo ni restaurar.
+    expect(powerProfileState(availability())).toEqual({ applied: true, apply: [], restore: [] })
+    // Sin leer la energía: no se sabe y no se ofrece nada, aunque haya copia.
+    expect(powerProfileState(availability({}, { settings: null, backup: { lid: 1 } }))).toEqual({
+      applied: null,
+      apply: [],
+      restore: []
+    })
   })
 
   it('la lista con corriente y con batería', () => {
@@ -201,6 +208,8 @@ describe('esperas', () => {
       '3 esperas · 2 h 10 min (inactividad 2, tapa 1)'
     )
     expect(standbyDayTip({ day: '2026-12-14', count: 1, ms: 5 * 60_000, reasons: {} })).toBe('1 espera · 5 min')
+    // Sin entradas ese día, pero con tiempo: una espera que venía de antes.
+    expect(standbyDayTip({ day: '2026-12-09', count: 0, ms: DAY, reasons: {} })).toBe('En espera 24 h')
     expect(standbySummary([])).toBe('Sin esperas en 7 días')
     expect(
       standbySummary([
@@ -223,9 +232,15 @@ describe('comprobaciones y tonos', () => {
     expect(worstAvailabilityTone(availabilityChecks(a, NOW))).toBe('ok')
   })
 
-  it('vuelta tras reiniciar: ARSO, arranque con Windows y el último reinicio', () => {
+  it('vuelta tras reiniciar: ARSO, BitLocker en pausa, arranque con Windows y el último reinicio', () => {
     expect(checkOf(availability({ arso: 'policy-off' }), 'return')).toMatchObject({ tone: 'warn', label: 'ARSO quitado por directiva' })
     expect(checkOf(availability({ arso: 'opted-out' }), 'return')?.label).toBe('ARSO desactivado')
+    // Con BitLocker en pausa, ARSO no entra: no volverá solo (aunque ARSO esté activo y arranque con Windows).
+    expect(checkOf(availability({ bitlocker: 'suspended' }), 'return')).toMatchObject({ tone: 'warn', label: 'BitLocker en pausa' })
+    expect(checkOf(availability({ arso: 'opted-out', bitlocker: 'suspended' }), 'return')?.label).toBe('ARSO desactivado')
+    const noAutostart = { enabled: false, runKey: true, approved: true }
+    expect(checkOf(availability({ bitlocker: 'suspended', autostart: noAutostart }), 'return')?.label).toBe('BitLocker en pausa')
+    expect(checkOf(availability({ bitlocker: 'off' }), 'return')?.label).toBe('Vuelve solo tras reiniciar')
     for (const autostart of [
       { enabled: false, runKey: true, approved: true },
       { enabled: true, runKey: false, approved: true },
@@ -240,10 +255,11 @@ describe('comprobaciones y tonos', () => {
     expect(checkOf(availability({ arso: null }), 'return')?.tone).toBe('unknown')
   })
 
-  it('si se dormirá', () => {
-    expect(checkOf(availability({}, { settings: LAPTOP }), 'sleep')).toEqual({ id: 'sleep', tone: 'warn', label: 'Se dormirá a los 30 min' })
+  it('si se dormirá: sin el perfil, «puede», sin decir cuándo (lo primero que lo duerme depende del equipo)', () => {
+    expect(checkOf(availability({}, { settings: LAPTOP }), 'sleep')).toMatchObject({ tone: 'warn', label: 'Puede dormirse con corriente' })
+    // Suspender en «nunca» pero la pantalla se apaga: con espera moderna, eso ya lo duerme.
     expect(checkOf(availability({}, { settings: { ...OFFICE, display: { ac: 600, dc: 600 } } }), 'sleep')?.label).toBe(
-      'Se puede dormir con corriente'
+      'Puede dormirse con corriente'
     )
     expect(checkOf(availability({}, { source: 'battery' }), 'sleep')).toMatchObject({ tone: 'warn', label: 'Con batería: se dormirá' })
     expect(checkOf(availability({}, { settings: null }), 'sleep')?.tone).toBe('unknown')
@@ -270,6 +286,34 @@ describe('comprobaciones y tonos', () => {
     expect(worstAvailabilityTone(availabilityChecks(ts({ keyExpiry: NOW - 1 }), NOW))).toBe('critical')
   })
 
+  it('cada comprobación, de 2 a 6 palabras (el tooltip del icono)', () => {
+    const ts = (t: Partial<NonNullable<MachineAvailability['tailscale']>>): MachineAvailability['tailscale'] => ({
+      unattended: true,
+      keyExpiry: null,
+      keyExpiryDisabled: null,
+      ...t
+    })
+    const cases = [
+      availability({ tailscale: ts({ keyExpiryDisabled: true }) }),
+      availability({ arso: 'opted-out', rebootPending: true, tailscale: ts({ unattended: false }) }),
+      availability({ arso: 'policy-off', rebootPending: null }, { source: 'battery' }),
+      availability({ bitlocker: 'suspended', tailscale: ts({ keyExpiry: NOW + 3 * DAY }) }),
+      availability(
+        { autostart: { enabled: true, runKey: false, approved: true }, tailscale: ts({ keyExpiry: NOW - 1 }) },
+        { settings: LAPTOP }
+      ),
+      availability({ boots: [boot(NOW - DAY, { sessionAt: null })] }, { settings: null }),
+      availability({ arso: null, rebootPending: true, activeHours: null })
+    ]
+    for (const value of cases) {
+      for (const check of availabilityChecks(value, NOW)) {
+        const words = check.label.split(/\s+/).length
+        expect(words, check.label).toBeGreaterThanOrEqual(2)
+        expect(words, check.label).toBeLessThanOrEqual(6)
+      }
+    }
+  })
+
   it('el peor tono', () => {
     expect(worstAvailabilityTone([])).toBe('unknown')
     expect(worstAvailabilityTone([{ id: 'reboot', tone: 'unknown', label: '' }])).toBe('unknown')
@@ -292,6 +336,7 @@ describe('datos del equipo', () => {
   it('BitLocker, ARSO y arranque con Windows', () => {
     expect(bitlockerText('on')).toBe('Activo')
     expect(bitlockerText('suspended')).toBe('En pausa')
+    expect(bitlockerText('changing')).toBe('Cifrando o descifrando')
     expect(bitlockerText(null)).toBe(NO_VALUE)
     expect(arsoText('policy-off')).toBe('Quitado por directiva')
     expect(arsoText(null)).toBe(NO_VALUE)

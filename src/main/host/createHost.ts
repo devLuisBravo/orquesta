@@ -89,6 +89,7 @@ import type { GithubClient, GithubOptions } from './github'
 import { GithubService } from './githubService'
 import { AvailabilityMonitor } from './availability/availabilityMonitor'
 import { createAvailabilitySource } from './availability/availabilitySource'
+import { createFakeAvailability } from './availability/fakeAvailability'
 import type { AvailabilitySource, AvailabilitySourceOptions } from './availability/availabilitySource'
 import { HealthMonitor } from './health/healthMonitor'
 import { createSystemHealth } from './health/systemHealth'
@@ -204,6 +205,11 @@ export interface HostOptions {
   githubCli?: string
   /** Solo pruebas (`ORQUESTA_WINGET_CLI`): el winget con el que se instala GitHub CLI. */
   wingetCli?: string
+  /**
+   * Solo pruebas (`ORQUESTA_FAKE_AVAILABILITY`): la disponibilidad sale de ese archivo JSON, con un `powercfg` falso
+   * que escribe en él (`availability/fakeAvailability.ts`). Nunca el PowerShell ni el plan de energía de verdad.
+   */
+  availabilityFake?: string
   /** Solo tests: sustituye partes del sistema. */
   system?: Partial<HostSystem>
   /** Solo tests: esperas entre lecturas de los tokens de un turno (omitido = `TOKEN_RETRY_DELAYS_MS`). */
@@ -874,13 +880,15 @@ export function createHost(options: HostOptions): Host {
   })
 
   // Disponibilidad (`machine:availability`): se lee poco (cada 15 min con algún visor) y solo en Windows.
+  const fakeAvailability = options.availabilityFake ? createFakeAvailability(options.availabilityFake) : null
   const availability = new AvailabilityMonitor({
     source: sys.createAvailabilitySource({
       platform,
       userDataDir: paths.userDataDir,
       tailscale: async () => (await options.network?.()?.tailscaleAvailability()) ?? null,
       autostartEnabled: () => options.autostart?.()?.get().enabled ?? null,
-      audit: (event) => options.network?.()?.recordAudit(event)
+      audit: (event) => options.network?.()?.recordAudit(event),
+      ...(fakeAvailability ?? {})
     }),
     emit: (value) => emit(HOST_EVENT.machineAvailability, value),
     hasViewers: () => processStatus.viewers() > 0

@@ -9,6 +9,7 @@ import {
   officeProfileChanges,
   parseMachineAvailability,
   POWER_SETTING_IDS,
+  POWER_SETTINGS,
   POWER_VALUE_MAX,
   restoreChanges,
   samePowerPlan,
@@ -64,6 +65,8 @@ describe('perfil oficina', () => {
     expect(officeProfileChanges({ ...OFFICE, sleep: { ac: 600, dc: 0 } })).toEqual([{ id: 'sleep', from: 600, to: 0 }])
     // Todo a 0: ni la pantalla ni la suspensión ni la tapa (0 = no hacer nada).
     expect(Object.values(OFFICE_PROFILE).every((v) => v === 0)).toBe(true)
+    // Los alias de `powercfg` de cada ajuste (los argumentos fijos de `/qh` y `/setacvalueindex`).
+    expect(POWER_SETTINGS.map((d) => d.setting)).toEqual(['VIDEOIDLE', 'VIDEOCONLOCK', 'STANDBYIDLE', 'UNATTENDSLEEP', 'LIDACTION'])
   })
 
   it('lo que no se pudo leer no cuenta (un sobremesa sin tapa)', () => {
@@ -191,6 +194,19 @@ describe('parseMachineAvailability', () => {
       tailscale: null,
       autostart: { enabled: null, runKey: null, approved: null }
     })
+  })
+
+  it('BitLocker en pausa pasa; Tailscale con campos raros, cada uno en null; sin ajustes de energía, null', () => {
+    const parsed = parseMachineAvailability({
+      ...sample(),
+      bitlocker: 'suspended',
+      tailscale: { unattended: 'yes', keyExpiry: 'mañana' },
+      power: { ...sample().power, settings: undefined }
+    })
+    expect(parsed?.bitlocker).toBe('suspended')
+    expect(parsed?.tailscale).toEqual({ unattended: null, keyExpiry: null, keyExpiryDisabled: null })
+    expect(parsed?.power.settings).toBeNull()
+    expect(parsed?.power.backup).toEqual({ lid: 1 })
   })
 
   it('recorta listas y textos largos', () => {

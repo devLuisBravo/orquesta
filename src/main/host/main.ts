@@ -11,7 +11,8 @@
 //   (emparejar, revocar, tokens rechazados) va aparte, a `logs/audit.log` (`network.ts`).
 // - Variables de entorno solo de pruebas, que se leen y se quitan (no las heredan los agentes):
 //   `ORQUESTA_HOST_IDLE_MS`, `ORQUESTA_TAILSCALE_CLI` (la CLI de Tailscale falsa; un `.mjs` se ejecuta en modo Node),
-//   `ORQUESTA_GH_CLI` y `ORQUESTA_WINGET_CLI` (la CLI de GitHub y el winget falsos; igual).
+//   `ORQUESTA_GH_CLI` y `ORQUESTA_WINGET_CLI` (la CLI de GitHub y el winget falsos; igual) y
+//   `ORQUESTA_FAKE_AVAILABILITY` (la disponibilidad de un archivo, con un `powercfg` falso).
 // - Parada ordenada con `SIGINT`, `SIGTERM`, `SIGBREAK` y `SIGHUP`, con el canal `host:stop` («Parar este equipo»
 //   o, con `forUpdate`, para actualizar), sola sin visores ni trabajo (`ORQUESTA_HOST_IDLE_MS`, 10 min por defecto)
 //   y, con código 1, ante un error no capturado. En Windows, `process.kill(pid)` es `TerminateProcess`: mata sin
@@ -21,6 +22,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BUILD_ID } from '../buildInfo'
+import { FAKE_AVAILABILITY_ENV } from './availability/fakeAvailability'
 import { AutostartFlag } from './autostart/hostFlag'
 import { createHost } from './createHost'
 import { GH_CLI_ENV, WINGET_CLI_ENV } from './github'
@@ -61,6 +63,9 @@ async function main(): Promise<void> {
   delete process.env[GH_CLI_ENV]
   const wingetCli = process.env[WINGET_CLI_ENV]?.trim() || undefined
   delete process.env[WINGET_CLI_ENV]
+  // Solo pruebas: la disponibilidad (energía, arranques, esperas) de un archivo, sin PowerShell ni `powercfg`.
+  const availabilityFake = process.env[FAKE_AVAILABILITY_ENV]?.trim() || undefined
+  delete process.env[FAKE_AVAILABILITY_ENV]
 
   let log: HostLog | null = null
   try {
@@ -85,7 +90,8 @@ async function main(): Promise<void> {
       idleShutdownMs,
       tailscaleCli,
       githubCli,
-      wingetCli
+      wingetCli,
+      availabilityFake
     },
     {
       createHost,

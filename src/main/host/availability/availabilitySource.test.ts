@@ -2,10 +2,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { POWER_SETTINGS } from '@shared/availability'
+import { officeProfileChanges, POWER_SETTINGS, restoreChanges } from '@shared/availability'
+import type { AuditEvent } from '../audit'
 import { WINDOWS_RUN_NAME } from '../autostart/windows'
 import { AVAILABILITY_UNSUPPORTED_MESSAGE, createAvailabilitySource } from './availabilitySource'
 import { bootLogPath, readHostStarts, recordHostStart } from './bootLog'
+import { createFakeAvailability } from './fakeAvailability'
+import type { FakeAvailabilityState } from './fakeAvailability'
 import type { PowercfgRun } from './powerActions'
 import { probeScriptContent } from './probe'
 
@@ -105,6 +108,53 @@ describe('createAvailabilitySource', () => {
       }
     }).read()
     expect(none).toBeNull()
+  })
+})
+
+describe('disponibilidad falsa de los e2e (`ORQUESTA_FAKE_AVAILABILITY`)', () => {
+  it('lee el archivo y el powercfg falso escribe en él: aplicar y restaurar dejan los valores exactos y se anotan', async () => {
+    const file = join(dir, 'availability.json')
+    const state: FakeAvailabilityState = {
+      probe: { reboot: [1, 0, 0], hours: [9, 0], arso: [-1, -1], bitlocker: 1, run: [1, -1], pwr: [1, 0.9, 9], ev: [] },
+      scheme: SCHEME,
+      ac: { display: 1800, lockDisplay: 30, sleep: 10800, unattendedSleep: 120, lid: 1 },
+      dc: { display: 300, lockDisplay: 30, sleep: 7200, unattendedSleep: 120, lid: 1 },
+      tailscale: { unattended: false, keyExpiry: null, keyExpiryDisabled: true }
+    }
+    writeFileSync(file, JSON.stringify(state))
+    writeFileSync(join(dir, 'host.json'), JSON.stringify({ machineId: 'm-1' }))
+    const audit: AuditEvent[] = []
+    const source = createAvailabilitySource({
+      platform: 'win32',
+      userDataDir: dir,
+      autostartEnabled: () => true,
+      audit: (event) => audit.push(event),
+      skipBootLog: true,
+      // El PowerShell, `powercfg` y Tailscale, del archivo.
+      ...createFakeAvailability(file)
+    })
+    const before = await source.read()
+    expect(before).toMatchObject({ rebootPending: true, tailscale: { unattended: false }, power: { backup: null } })
+    expect(before?.power.settings?.lockDisplay).toEqual({ ac: 30, dc: 30 })
+
+    const plan = officeProfileChanges(before?.power.settings ?? null)
+    expect(plan).toHaveLength(5)
+    await source.applyOffice(plan)
+    const applied = JSON.parse(readFileSync(file, 'utf8')) as FakeAvailabilityState
+    expect(applied.ac).toEqual({ display: 0, lockDisplay: 0, sleep: 0, unattendedSleep: 0, lid: 0 })
+    expect(applied.dc).toEqual(state.dc)
+    const after = await source.read()
+    expect(after?.power.backup).toEqual(state.ac)
+
+    await source.restore(restoreChanges(after?.power.settings ?? null, after?.power.backup ?? null))
+    const restored = JSON.parse(readFileSync(file, 'utf8')) as FakeAvailabilityState
+    expect(restored.ac).toEqual(state.ac)
+    expect(restored.dc).toEqual(state.dc)
+    expect((await source.read())?.power.backup).toBeNull()
+    expect(audit.map((e) => e.event === 'power-profile' && [e.action, Object.keys(e.changes).length, e.deviceId])).toEqual([
+      ['apply', 5, null],
+      ['restore', 5, null]
+    ])
   })
 })
 

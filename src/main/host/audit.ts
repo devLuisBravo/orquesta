@@ -4,7 +4,8 @@
 // - código creado o anulado (por el usuario, por otro nuevo, por fallos o caducado);
 // - intento de emparejar fallido (origen y motivo; nunca el código);
 // - emparejado (dispositivo y origen) y revocado;
-// - conexión rechazada por token (origen; nunca el token).
+// - conexión rechazada por token (origen; nunca el token);
+// - perfil de energía aplicado o restaurado (qué cambió y qué dispositivo lo pidió).
 //
 // - Sin secretos: cada evento tiene su lista cerrada de campos y solo esos se escriben, aunque quien llama pase un
 //   objeto con más (p. ej. el mensaje `pair` entero). Los textos se recortan y pierden los caracteres de control.
@@ -66,6 +67,8 @@ export type AuditEvent =
       action: 'apply' | 'restore'
       /** Por ajuste, «antes→después» (con corriente): `{ display: '1800→0' }`. */
       changes: Record<string, string>
+      /** El dispositivo emparejado que lo pidió; null, el visor de esta máquina. */
+      deviceId: string | null
     }
 
 export type AuditEventName = AuditEvent['event']
@@ -83,7 +86,7 @@ const FIELDS: { [E in AuditEvent as E['event']]: ReadonlyArray<Exclude<keyof E, 
   paired: ['deviceId', 'deviceName', 'kind', 'scope', 'origin', 'replaced', 'tailscale'],
   'device-revoked': ['deviceId', 'deviceName'],
   'auth-rejected': ['origin'],
-  'power-profile': ['action', 'changes']
+  'power-profile': ['action', 'changes', 'deviceId']
 }
 
 /** Eventos que puede provocar cualquiera desde la red: con límite de líneas por origen. */

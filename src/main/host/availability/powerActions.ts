@@ -11,7 +11,8 @@
 //   `/setactive SCHEME_CURRENT` para que el plan activo los use ya, y vuelve a leer para comprobarlo.
 // - «Restaurar» también exige el plan que se enseñó (de qué valor a cuál); los valores salen de la copia, nunca del
 //   visor. Un ajuste de la copia que hoy no se puede leer se queda en la copia para la próxima vez.
-// - Lo anota en `logs/audit.log` (si hay registro) y en el log del anfitrión, también si solo cambió una parte.
+// - Lo anota en `logs/audit.log` (si hay registro), con el dispositivo que lo pidió (`requestOrigin`), y en el log del
+//   anfitrión, también si solo cambió una parte.
 // - De uno en uno.
 
 import { execFile } from 'node:child_process'
@@ -21,6 +22,7 @@ import type { PowerChange, PowerSettingId, PowerSettings } from '@shared/availab
 import type { AuditEvent } from '../audit'
 import { readPowerBackup, updatePowerBackup } from '../hostLock'
 import type { PowerBackup } from '../hostLock'
+import { requestOrigin } from '../requestOrigin'
 import { emptyPowerSettings, parseActiveScheme, parsePowercfgSetting } from './parse'
 
 /** Ejecuta `powercfg` con esos argumentos y da su salida; lanza si sale con error. Los tests lo sustituyen. */
@@ -83,6 +85,11 @@ interface WriteResult {
   failed: PowerChange[]
 }
 
+/** Quién lo pidió, para el log del anfitrión. */
+function who(deviceId: string | null): string {
+  return deviceId === null ? 'desde este equipo' : `desde el dispositivo ${deviceId}`
+}
+
 function failedMessage(failed: readonly PowerChange[]): string {
   return `No se pudieron cambiar todos los ajustes de energía (${failed.map((c) => c.id).join(', ')}).`
 }
@@ -109,6 +116,7 @@ export class PowerActions {
 
   /** Aplica el perfil oficina si lo que hay que cambiar es justo `expected` (lo que se enseñó). */
   applyOffice(expected: readonly PowerChange[]): Promise<void> {
+    const deviceId = requestOrigin()?.deviceId ?? null
     return this.enqueue(async () => {
       const { run, userDataDir } = this.options
       const scheme = await readActiveScheme(run)
@@ -127,14 +135,16 @@ export class PowerActions {
         ac
       })
 
-      const { failed } = await this.write(scheme, plan, 'apply')
+      const { failed } = await this.write(scheme, plan, 'apply', deviceId)
       if (failed.length > 0) throw new Error(failedMessage(failed))
-      console.info(`[disponibilidad] Perfil de energía «oficina» aplicado (con corriente): ${plan.map((c) => c.id).join(', ')}.`)
+      const ids = plan.map((c) => c.id).join(', ')
+      console.info(`[disponibilidad] Perfil de energía «oficina» aplicado (con corriente, ${who(deviceId)}): ${ids}.`)
     })
   }
 
   /** Vuelve a los valores de la copia si lo que hay que cambiar es justo `expected`; después quita la copia. */
   restore(expected: readonly PowerChange[]): Promise<void> {
+    const deviceId = requestOrigin()?.deviceId ?? null
     return this.enqueue(async () => {
       const { run, userDataDir } = this.options
       const backup = await readPowerBackup(userDataDir).catch(() => null)
@@ -143,7 +153,8 @@ export class PowerActions {
       const plan = restoreChanges(current, backup.ac)
       // Igual que al aplicar: de qué valor a cuál, tal como se enseñó.
       if (!samePowerPlan(plan, expected)) throw new Error(POWER_PLAN_STALE_MESSAGE)
-      const result = plan.length > 0 ? await this.write(backup.scheme, plan, 'restore') : { after: current, failed: [] }
+      const result =
+        plan.length > 0 ? await this.write(backup.scheme, plan, 'restore', deviceId) : { after: current, failed: [] }
       if (result.failed.length > 0) throw new Error(failedMessage(result.failed))
       // Lo que hoy no se pudo leer (y por eso no se restauró) se queda en la copia; si no queda nada, fuera la copia.
       const pending: Partial<Record<PowerSettingId, number>> = {}
@@ -151,15 +162,20 @@ export class PowerActions {
         if (result.after[id].ac === null) pending[id] = value
       }
       await updatePowerBackup(userDataDir, Object.keys(pending).length > 0 ? { ...backup, ac: pending } : null)
-      console.info('[disponibilidad] Energía restaurada a como estaba antes del perfil «oficina».')
+      console.info(`[disponibilidad] Energía restaurada a como estaba antes del perfil «oficina» (${who(deviceId)}).`)
     })
   }
 
   /**
    * Escribe los valores con corriente, activa el plan, comprueba qué quedó y anota en `audit.log` lo que cambió de
-   * verdad (aunque sea una parte). Solo valores enteros de `powercfg` y ajustes de la tabla.
+   * verdad (aunque sea una parte), con quién lo pidió. Solo valores enteros de `powercfg` y ajustes de la tabla.
    */
-  private async write(scheme: string, plan: readonly PowerChange[], action: 'apply' | 'restore'): Promise<WriteResult> {
+  private async write(
+    scheme: string,
+    plan: readonly PowerChange[],
+    action: 'apply' | 'restore',
+    deviceId: string | null
+  ): Promise<WriteResult> {
     const { run } = this.options
     for (const change of plan) {
       const def = POWER_SETTINGS.find((d) => d.id === change.id)
@@ -178,7 +194,7 @@ export class PowerActions {
     const after = await readPowerSettings(run, scheme)
     const failed = plan.filter((c) => after[c.id].ac !== c.to)
     const done = plan.filter((c) => after[c.id].ac === c.to)
-    if (done.length > 0) this.options.audit?.({ event: 'power-profile', action, changes: describe(done) })
+    if (done.length > 0) this.options.audit?.({ event: 'power-profile', action, changes: describe(done), deviceId })
     return { after, failed }
   }
 

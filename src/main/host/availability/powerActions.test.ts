@@ -6,6 +6,7 @@ import { POWER_SETTINGS } from '@shared/availability'
 import type { PowerChange, PowerSettingId } from '@shared/availability'
 import type { AuditEvent } from '../audit'
 import { parsePowerBackup, readPowerBackup } from '../hostLock'
+import { withRequestOrigin } from '../requestOrigin'
 import {
   POWER_NOTHING_TO_RESTORE_MESSAGE,
   POWER_PLAN_STALE_MESSAGE,
@@ -120,8 +121,22 @@ describe('perfil oficina', () => {
       {
         event: 'power-profile',
         action: 'apply',
-        changes: { display: '1800→0', lockDisplay: '60→0', sleep: '1800→0', unattendedSleep: '120→0', lid: '1→0' }
+        changes: { display: '1800→0', lockDisplay: '60→0', sleep: '1800→0', unattendedSleep: '120→0', lid: '1→0' },
+        deviceId: null
       }
+    ])
+  })
+
+  it('el registro dice qué dispositivo lo pidió (el de la petición en curso)', async () => {
+    const fake = fakePowercfg(LAPTOP)
+    const audit: AuditEvent[] = []
+    const actions = new PowerActions({ userDataDir: dir, run: fake.run, audit: (e) => audit.push(e) })
+    await withRequestOrigin({ deviceId: 'dev-casa' }, () => actions.applyOffice(OFFICE_PLAN))
+    const back = OFFICE_PLAN.map((c) => ({ id: c.id, from: c.to, to: c.from }))
+    await withRequestOrigin({ deviceId: null }, () => actions.restore(back))
+    expect(audit.map((e) => e.event === 'power-profile' && [e.action, e.deviceId])).toEqual([
+      ['apply', 'dev-casa'],
+      ['restore', null]
     ])
   })
 
@@ -150,7 +165,8 @@ describe('perfil oficina', () => {
       {
         event: 'power-profile',
         action: 'apply',
-        changes: { display: '1800→0', lockDisplay: '60→0', sleep: '1800→0', unattendedSleep: '120→0' }
+        changes: { display: '1800→0', lockDisplay: '60→0', sleep: '1800→0', unattendedSleep: '120→0' },
+        deviceId: null
       }
     ])
     // Restaurar devuelve lo que sí cambió.

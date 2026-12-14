@@ -112,6 +112,8 @@ export interface HostProcessOptions {
   githubCli?: string
   /** Solo pruebas (`ORQUESTA_WINGET_CLI`): el winget con el que se instala GitHub CLI. */
   wingetCli?: string
+  /** Solo pruebas (`ORQUESTA_FAKE_AVAILABILITY`): la disponibilidad falsa de ese archivo, sin tocar el sistema. */
+  availabilityFake?: string
 }
 
 export interface HostProcessDeps {
@@ -262,7 +264,8 @@ export function createHostProcess(options: HostProcessOptions, deps: HostProcess
         return localServer.setIcon(icon)
       },
       ...(options.githubCli !== undefined ? { githubCli: options.githubCli } : {}),
-      ...(options.wingetCli !== undefined ? { wingetCli: options.wingetCli } : {})
+      ...(options.wingetCli !== undefined ? { wingetCli: options.wingetCli } : {}),
+      ...(options.availabilityFake !== undefined ? { availabilityFake: options.availabilityFake } : {})
     })
     host = created
     // Lo mismo que el anfitrión, pero sus canales con respuesta esperan a que esté cargado.

@@ -20,6 +20,8 @@ import type {
   TailscaleResult
 } from '@shared/types'
 import { auditLogPaths } from './audit'
+import type { AvailabilitySource } from './availability/availabilitySource'
+import type { HostSystem } from './createHost'
 import { DEVICES_FILE } from './devices'
 import { SCOPE_DENIED_MESSAGE } from './dispatch'
 import { readHostLock, readLocalToken, updateListenConfig } from './hostLock'
@@ -43,6 +45,7 @@ import {
   PAIR_WRONG_CODE_MESSAGE
 } from './network'
 import { PAIR_RATE_PER_MINUTE } from './pairing'
+import { requestOrigin } from './requestOrigin'
 import type { TailscaleClient, TailscaleWhois } from './tailscale'
 import { createTestHost, RawClient } from './testing'
 import type { TestHost } from './testing'
@@ -127,6 +130,8 @@ interface StartOptions {
   pollIntervalMs?: number
   /** false: como el anfitrión dentro de la ventana (sin red). */
   withNetwork?: boolean
+  /** Piezas del sistema falso del anfitrión de prueba que se sustituyen. */
+  system?: Partial<HostSystem>
 }
 
 interface Started {
@@ -136,7 +141,7 @@ interface Started {
 
 /** Anfitrión de prueba + endpoint local + red (como `hostProcess.ts`, con Tailscale en memoria). */
 async function start(options: StartOptions = {}): Promise<Started> {
-  const host = createTestHost(base, { network: () => network })
+  const host = createTestHost(base, { network: () => network, ...(options.system ? { system: options.system } : {}) })
   th = host
   await host.host.start()
   const server = await startLocalHostServer({ host: host.host, userDataDir: host.userData, hostVersion: '9.9.9', timings: FAST })
@@ -462,6 +467,24 @@ describe('red: emparejar y conectar por TCP', () => {
       expect(Object.keys(event).sort()).toEqual(['active', 'expiresAt', 'reason'])
     }
     await vi.waitFor(() => expect(lv.events<PairedDevice[]>(HOST_EVENT.devicesChanged).at(-1)).toHaveLength(1))
+  })
+
+  it('el perfil de energía sabe quién lo pidió: el dispositivo emparejado por TCP o, desde el visor local, nadie', async () => {
+    const origins: (string | null | undefined)[] = []
+    const record = async (): Promise<void> => {
+      origins.push(requestOrigin()?.deviceId)
+    }
+    const source: AvailabilitySource = { read: async () => null, applyOffice: record, restore: record }
+    const s = await start({ listen: { enabled: true, port: 0 }, system: { createAvailabilitySource: () => source } })
+    const { port } = await listening()
+    const { token, deviceId } = await pairDevice(port)
+    const device = await deviceViewer(port, token)
+    expect(await device.invoke(HOST_INVOKE.powerApply, [[]])).toEqual({ ok: true, value: null })
+    const lv = await localViewer(s)
+    expect(await lv.invoke(HOST_INVOKE.powerRestore, [[]])).toEqual({ ok: true, value: null })
+    expect(origins).toEqual([deviceId, null])
+    // Fuera de una petición (un temporizador, el arranque), nadie.
+    expect(requestOrigin()).toBeNull()
   })
 
   it('el token local por TCP no vale: `fail auth` y al registro de seguridad con el origen (sin el token)', async () => {

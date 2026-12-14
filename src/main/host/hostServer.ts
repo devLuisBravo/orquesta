@@ -70,6 +70,7 @@ import {
 import type { HostIdentity, HostLock } from './hostLock'
 import { listenExclusive, localEndpoint } from './localEndpoint'
 import { invokeIdOf, parseClientMessage } from './protocolSchemas'
+import { withRequestOrigin } from './requestOrigin'
 import { eventScope, INVOKE_SCOPES, scopeAllows, strictestScope } from './scope'
 import type { HostScope } from './scope'
 import { SizeOwners } from './sizeOwners'
@@ -683,8 +684,11 @@ export class HostServer {
     const { id } = message
     let result: IpcResult<unknown>
     try {
-      // `dispatch` no lanza; por si acaso, un fallo aquí no puede dejar la petición sin respuesta.
-      result = await this.options.host.dispatch(message.ch, message.args, scope)
+      // `dispatch` no lanza; por si acaso, un fallo aquí no puede dejar la petición sin respuesta. Con quién lo pidió
+      // (para el registro de seguridad: el perfil de energía).
+      result = await withRequestOrigin({ deviceId: conn.deviceId }, () =>
+        this.options.host.dispatch(message.ch, message.args, scope)
+      )
     } catch (error) {
       result = { ok: false, error: error instanceof Error ? error.message : 'Error inesperado' }
     }

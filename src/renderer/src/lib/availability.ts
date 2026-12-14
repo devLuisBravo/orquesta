@@ -207,9 +207,13 @@ export function weekdayInitial(day: string): string {
   return ['D', 'L', 'M', 'X', 'J', 'V', 'S'][date.getDay()] ?? ''
 }
 
-/** El tooltip de un día: «3 esperas · 2 h 10 min (inactividad 2, tapa 1)». */
+/**
+ * El tooltip de un día: «3 esperas · 2 h 10 min (inactividad 2, tapa 1)». Un día sin entradas pero con tiempo es una
+ * espera que venía de antes: «En espera 24 h».
+ */
 export function standbyDayTip(day: StandbyDay): string {
   if (day.count === 0 && day.ms === 0) return 'Sin esperas'
+  if (day.count === 0) return `En espera ${formatSpan(day.ms)}`
   const reasons = (Object.entries(day.reasons) as [StandbyReason, number][])
     .filter(([, n]) => n > 0)
     .map(([reason, n]) => `${STANDBY_REASON_LABEL[reason]} ${n}`)
@@ -240,8 +244,8 @@ export interface AvailabilityCheck {
 const KEY_EXPIRY_WARN_MS = 14 * 86_400_000
 
 /**
- * Lo que decide si se puede trabajar con esa máquina desde fuera: si vuelve sola tras reiniciar (ARSO y el arranque
- * con el sistema), si se dormirá, si hay un reinicio pendiente y Tailscale (si está).
+ * Lo que decide si se puede trabajar con esa máquina desde fuera: si vuelve sola tras reiniciar (ARSO, BitLocker y el
+ * arranque con el sistema), si se dormirá, si hay un reinicio pendiente y Tailscale (si está).
  */
 export function availabilityChecks(availability: MachineAvailability, now: number): AvailabilityCheck[] {
   const checks: AvailabilityCheck[] = []
@@ -250,6 +254,8 @@ export function availabilityChecks(availability: MachineAvailability, now: numbe
   const lastUpdate = boots.find((b) => b.cause === 'update' && b.sessionOpen === true) ?? null
   if (arso === 'policy-off') checks.push({ id: 'return', tone: 'warn', label: 'ARSO quitado por directiva' })
   else if (arso === 'opted-out') checks.push({ id: 'return', tone: 'warn', label: 'ARSO desactivado' })
+  // Por defecto, ARSO no entra con BitLocker en pausa (p. ej. en una actualización de firmware).
+  else if (availability.bitlocker === 'suspended') checks.push({ id: 'return', tone: 'warn', label: 'BitLocker en pausa' })
   else if (autostart.enabled === false || autostart.runKey === false || autostart.approved === false) {
     checks.push({ id: 'return', tone: 'warn', label: 'Orquesta no arranca con Windows' })
   } else if (lastUpdate && !cameBack(lastUpdate)) {
@@ -262,11 +268,9 @@ export function availabilityChecks(availability: MachineAvailability, now: numbe
   if (applied === null) checks.push({ id: 'sleep', tone: 'unknown', label: 'Energía sin leer' })
   else if (onBattery) checks.push({ id: 'sleep', tone: 'warn', label: 'Con batería: se dormirá' })
   else if (applied) checks.push({ id: 'sleep', tone: 'ok', label: 'No se dormirá con corriente' })
-  else {
-    const sleep = availability.power.settings?.sleep.ac ?? null
-    const label = sleep ? `Se dormirá a los ${formatPowerSeconds(sleep)}` : 'Se puede dormir con corriente'
-    checks.push({ id: 'sleep', tone: 'warn', label })
-  }
+  // Sin el perfil, lo primero que lo duerme depende del equipo (con espera moderna, apagar la pantalla ya lo hace):
+  // los valores van en el detalle.
+  else checks.push({ id: 'sleep', tone: 'warn', label: 'Puede dormirse con corriente' })
 
   const hours = formatActiveHours(availability.activeHours)
   if (availability.rebootPending === true) {

@@ -111,10 +111,20 @@ function StandbyBars({ availability }: { availability: MachineAvailability }): R
   )
 }
 
-/** Un dato suelto: «ARSO Activo». */
-function Fact({ label, value, tone = 'text-muted' }: { label: string; value: string; tone?: string }): React.JSX.Element {
+/** Un dato suelto: «ARSO Activo». `wide`: ocupa dos columnas (un texto largo, como el de Tailscale). */
+function Fact({
+  label,
+  value,
+  tone = 'text-muted',
+  wide = false
+}: {
+  label: string
+  value: string
+  tone?: string
+  wide?: boolean
+}): React.JSX.Element {
   return (
-    <span className="inline-flex min-w-0 items-baseline gap-1.5">
+    <span className={`inline-flex min-w-0 items-baseline gap-1.5 ${wide ? 'col-span-2' : ''}`}>
       <span className="text-dim">{label}</span>
       <span className={`truncate ${tone}`}>{value}</span>
     </span>
@@ -248,9 +258,13 @@ export function AvailabilityDetails({
           tone={availability.arso === 'policy-off' || availability.arso === 'opted-out' ? 'text-warn' : 'text-muted'}
         />
         <Fact label="Arranca con Windows" value={autostart.text} tone={AVAILABILITY_TONE_TEXT[autostart.tone]} />
-        <Fact label="BitLocker" value={bitlockerText(availability.bitlocker)} />
-        <Fact label="Tailscale" value={tailscaleText(availability.tailscale, now)} />
+        <Fact
+          label="BitLocker"
+          value={bitlockerText(availability.bitlocker)}
+          tone={availability.bitlocker === 'suspended' ? 'text-warn' : 'text-muted'}
+        />
         {hours && <Fact label="Horas activas" value={hours} />}
+        <Fact label="Tailscale" value={tailscaleText(availability.tailscale, now)} wide />
       </div>
 
       {pending && (
