@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import type { MachineIconId } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { useFocusStore } from '@renderer/state/focusStore'
 import { pendingQueue } from '@renderer/lib/pending'
@@ -19,6 +20,8 @@ import type { PickerAgent, PickerMachine, PickerRepo } from '@renderer/lib/focus
 /** Dónde vive un agente o un repo: máquina (si hay más de una) › space › repo, y su rama. */
 export interface FocusAddress {
   machine: string | null
+  /** Icono de la máquina (solo con más de una). */
+  machineIcon: MachineIconId | null
   space: string | null
   repo: string
   text: string
@@ -61,17 +64,22 @@ export function useFocusModel(): FocusModel {
     const windowsOf = (machineId: string): boolean => useStore.getState().windowsOf(machineId)
     const machines: PickerMachine[] =
       machinesInfo.length > 0
-        ? orderMachines(machinesInfo).map((m) => ({ machineId: m.machineId, name: m.isLocal ? 'Este equipo' : m.name, isLocal: m.isLocal }))
-        : [{ machineId: localMachineId, name: 'Este equipo', isLocal: true }]
+        ? orderMachines(machinesInfo).map((m) => ({
+            machineId: m.machineId,
+            name: m.isLocal ? 'Este equipo' : m.name,
+            isLocal: m.isLocal,
+            icon: m.icon
+          }))
+        : [{ machineId: localMachineId, name: 'Este equipo', isLocal: true, icon: 'desktop' as const }]
     const multiMachine = machines.length > 1
     const shownSpaces = visibleSpaces(spaces, machinesInfo)
 
     const addressOf = (ref: ProjectRef): FocusAddress => {
       const own = shownSpaces.filter((s) => s.machineId === ref.machineId)
       const space = spaceOfProject(own, ref.path, windowsOf(ref.machineId))
-      const machine = multiMachine ? (machines.find((m) => m.machineId === ref.machineId)?.name ?? null) : null
-      const parts = { machine, space: space?.name ?? null, repo: baseName(ref.path) }
-      return { ...parts, text: addressText(parts) }
+      const info = multiMachine ? machines.find((m) => m.machineId === ref.machineId) : undefined
+      const parts = { machine: info?.name ?? null, space: space?.name ?? null, repo: baseName(ref.path) }
+      return { ...parts, machineIcon: info?.icon ?? null, text: addressText(parts) }
     }
 
     const subjects = new Map<string, FocusSubject>()

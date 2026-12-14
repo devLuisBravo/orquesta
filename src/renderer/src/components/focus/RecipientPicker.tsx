@@ -4,6 +4,8 @@ import type { FocusSubject } from '@renderer/lib/focus'
 import { SHAPE_WORD } from '@renderer/lib/focus'
 import { isSelectable, pickerRows, stepPicker, type SelectableRow } from '@renderer/lib/focusPicker'
 import { AgentAvatar } from './AgentAvatar'
+import { FocusWhere } from './FocusWhere'
+import { MachineIcon } from '../ui/MachineIcon'
 import { StateShape } from './StateShape'
 import { AssistIcon, PlusSmall, SearchIcon } from './FocusIcons'
 import { titleOf } from './focusActions'
@@ -119,6 +121,7 @@ export function RecipientPicker({ model }: { model: FocusModel }): React.JSX.Ele
           if (row.type === 'machine') {
             return (
               <div key={`m${n}`} className="fx-pg-m">
+                <MachineIcon icon={row.machine.icon ?? 'desktop'} size={12} />
                 {row.machine.name}
                 <span>· {row.count === 1 ? '1 agente' : `${row.count} agentes`}</span>
               </div>
@@ -127,8 +130,7 @@ export function RecipientPicker({ model }: { model: FocusModel }): React.JSX.Ele
           if (row.type === 'repo') {
             return (
               <div key={`r${n}`} className="fx-pg-r">
-                {row.repo.space ? `${row.repo.space} › ` : ''}
-                <b>{row.repo.name}</b>
+                <FocusWhere address={{ machine: null, machineIcon: null, space: row.repo.space, repo: row.repo.name, text: '' }} />
               </div>
             )
           }

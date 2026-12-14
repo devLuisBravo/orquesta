@@ -29,6 +29,7 @@ import {
 import { renderMarkdown } from '../settings/MarkdownPreview'
 import { useRequestResponder, type RequestPhase } from '../agentsView/useRequestResponder'
 import { AgentAvatar } from './AgentAvatar'
+import { FocusWhere } from './FocusWhere'
 import { StateShape } from './StateShape'
 import { DotsH, LaterIcon, TermIcon } from './FocusIcons'
 import { useAgentTurn } from './useAgentTurn'
@@ -88,21 +89,7 @@ export function FocusCard({ subject, model }: { subject: FocusSubject; model: Fo
               </button>
             </span>
           </div>
-          <div className="fx-addr">
-            {[address.machine, address.space, address.repo].filter(Boolean).map((part, i) => (
-              <span key={i}>
-                {i > 0 && <span className="fx-sep"> › </span>}
-                {part}
-              </span>
-            ))}
-            {record.branch && (
-              <>
-                {' · '}
-                <code>{record.branch}</code>
-                {record.worktree && <span className="fx-wt"> en worktree</span>}
-              </>
-            )}
-          </div>
+          <FocusWhere className="fx-addr" address={address} branch={record.branch} worktree={record.worktree !== null} />
         </div>
       </header>
 
