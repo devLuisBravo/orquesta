@@ -1,7 +1,9 @@
 // `claude` falso para los tests e2e: sin red, sin credenciales.
+import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
 
 const args = process.argv.slice(2)
@@ -9,6 +11,13 @@ const args = process.argv.slice(2)
 // Los tests no pueden leer el canvas de xterm: anotan aquí cada arranque interactivo.
 const logArgs = () => {
   if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify(args)}\n`)
+}
+
+// `fake:orphan`: el proceso que se queda vivo en la consola tras salir el `claude` falso.
+if (args[0] === '--fake-orphan') {
+  if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ orphanPid: process.pid })}\n`)
+  setTimeout(() => process.exit(0), Number(args[1]) || 8000)
+  await new Promise(() => {})
 }
 
 if (args.includes('--version')) {
@@ -357,7 +366,8 @@ async function askPermission(tool, toolInput, terminal = null) {
 }
 
 /**
- * Órdenes para los tests (se escriben como un prompt): `fake:working`, `fake:done <mensaje>`,
+ * Órdenes para los tests (se escriben como un prompt): `fake:exit` (sale solo), `fake:orphan <ms>` (sale y deja un
+ * hijo vivo en su consola), `fake:working`, `fake:done <mensaje>`,
  * `fake:needs`, `fake:waiting` y `fake:error`. Mandan los hooks que mandaría Claude Code. Peticiones que se
  * responden desde la app: `fake:permission <herramienta> <arg>`, `fake:question`, `fake:plan`, y
  * `fake:reject|approve <herramienta> <arg>` (se rechaza o se aprueba en la «terminal»).
@@ -365,6 +375,18 @@ async function askPermission(tool, toolInput, terminal = null) {
 async function fakeCommand(name, rest) {
   const [tool = 'Bash', ...args] = rest.split(/\s+/).filter(Boolean)
   switch (name) {
+    case 'exit':
+      // Sale solo, como `/exit` en Claude Code (nadie lo cierra desde Orquesta).
+      return process.exit(0)
+    case 'orphan': {
+      // Deja un proceso vivo en la misma consola durante `<ms>` (por defecto 8 s) y sale; el proceso anota su PID.
+      // Con `start /b` desde un `cmd` intermedio: un hijo directo de Node iría en su job y moriría con él.
+      const ms = Number(tool) > 0 ? Number(tool) : 8000
+      const line = `"start "" /b "${process.execPath}" "${fileURLToPath(import.meta.url)}" --fake-orphan ${ms}"`
+      spawn('cmd.exe', ['/d', '/s', '/c', line], { stdio: 'ignore', windowsVerbatimArguments: true })
+      setTimeout(() => process.exit(0), 1000)
+      return
+    }
     case 'permission':
       return askPermission(tool, toolInputFor(tool, args.join(' ')))
     case 'question':

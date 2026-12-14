@@ -1,6 +1,8 @@
 // Envoltorio inyectable de node-pty: agentManager depende de esta interfaz y los tests usan un PTY falso.
 
 import * as nodePty from 'node-pty'
+import { windowsProcessOps } from '../agents/processTree'
+import { conptyHandlesOf, releaseWhenUnused } from './conptyRelease'
 
 export interface Disposable {
   dispose(): void
@@ -32,7 +34,12 @@ export interface PtySpawnOptions {
 
 export type PtyFactory = (options: PtySpawnOptions) => PtyProcess
 
+/**
+ * node-pty real. En Windows, cuando el proceso sale solo, cierra también su consola (ConPTY) en cuanto no quede ningún
+ * proceso suyo vivo en ella (`conptyRelease.ts`); si la cerró `kill()`, no hace falta.
+ */
 export const nodePtyFactory: PtyFactory = (options) => {
+  const spawnedAt = Date.now()
   const pty = nodePty.spawn(options.file, options.args, {
     name: 'xterm-256color',
     cwd: options.cwd,
@@ -40,6 +47,19 @@ export const nodePtyFactory: PtyFactory = (options) => {
     cols: options.cols,
     rows: options.rows
   })
+  const conpty = process.platform === 'win32' ? conptyHandlesOf(pty) : null
+  let killed = false
+  if (conpty) {
+    const rootPid = pty.pid
+    pty.onExit(() => {
+      if (killed) return
+      void releaseWhenUnused(conpty, rootPid, spawnedAt, {
+        listProcesses: () => windowsProcessOps.list(),
+        schedule: (run, ms) => setTimeout(run, ms).unref(),
+        log: (message) => console.info(message)
+      })
+    })
+  }
   return {
     get pid() {
       return pty.pid
@@ -48,6 +68,12 @@ export const nodePtyFactory: PtyFactory = (options) => {
     onExit: (listener) => pty.onExit(listener),
     write: (data) => pty.write(data),
     resize: (cols, rows) => pty.resize(cols, rows),
-    kill: () => pty.kill()
+    kill: () => {
+      // Ya salió (aunque node-pty aún no haya emitido `exit`): su `kill()` no cerraría la consola y mataría el PID,
+      // que Windows ya puede haber dado a otro proceso. La consola la cierra el `exit` de arriba.
+      if (conpty?.exited()) return
+      killed = true
+      pty.kill()
+    }
   }
 }
