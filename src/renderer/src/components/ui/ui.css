@@ -131,6 +131,29 @@
     color: var(--color-muted);
   }
 
+  /* Estado neutro (Trabajando, Visto, Dormido…): forma y palabra en gris, sin cápsula (ver `StateTag`). */
+  .ui-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    color: var(--color-muted);
+    font-size: 12px;
+    line-height: 16px;
+    white-space: nowrap;
+  }
+  .ui-state svg {
+    flex: none;
+  }
+  .ui-state-w {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ui-state.ui-state--bare {
+    gap: 0;
+  }
+
   /* ===== Superficies. Cristal (con desenfoque) solo en lo que flota: menús, hojas, popovers (`ui-glass`) y la caja de
      escribir (`ui-glass--thin`, más transparente). La tarjeta (`ui-card`) es la superficie principal de una vista, con
      contorno de estado opcional. ===== */
