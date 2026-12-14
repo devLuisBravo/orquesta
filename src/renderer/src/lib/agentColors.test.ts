@@ -10,8 +10,9 @@ import {
   withAlpha
 } from './agentColors'
 
-/** Colores de estado de styles.css: trabajando, te necesita, terminado y error. */
-const STATUS_HEX = ['#7aa2f7', '#ff9e3b', '#9ece6a', '#f7768e']
+/** Colores de estado y acento (styles.css y Foco), oscuro y claro. */
+const STATUS_HEX = ['#7aa2f7', '#ff9e3b', '#9ece6a', '#f7768e', '#ffa01f', '#ff5a4f', '#3ccf63', '#74adff']
+const STATUS_HEX_LIGHT = ['#2f63d8', '#d35a00', '#2f7d18', '#c8243f', '#bf5200', '#cc1f2f', '#1d7a36', '#0062d1']
 
 function rgb(hex: string): [number, number, number] {
   const n = Number.parseInt(hex.slice(1), 16)
@@ -35,6 +36,17 @@ describe('paleta de agentes', () => {
     for (const color of AGENT_COLORS) {
       for (const status of STATUS_HEX) {
         expect(distance(AGENT_COLOR_HEX[color], status), `${color} vs ${status}`).toBeGreaterThan(60)
+      }
+    }
+  })
+
+  it('en claro, también se distinguen entre sí y de los estados', () => {
+    for (const a of AGENT_COLORS) {
+      for (const status of STATUS_HEX_LIGHT) {
+        expect(distance(AGENT_COLOR_HEX_LIGHT[a], status), `${a} vs ${status}`).toBeGreaterThan(55)
+      }
+      for (const b of AGENT_COLORS) {
+        if (a !== b) expect(distance(AGENT_COLOR_HEX_LIGHT[a], AGENT_COLOR_HEX_LIGHT[b]), `${a} vs ${b}`).toBeGreaterThan(55)
       }
     }
   })

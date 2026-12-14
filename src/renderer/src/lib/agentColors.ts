@@ -2,30 +2,32 @@ import { AGENT_COLORS, type AgentColor, type AgentRecord } from '@shared/types'
 import type { ResolvedTheme } from './theme'
 
 /**
- * Tono de cada color propio de agente. Van en barras y bordes (nunca en un punto redondo) y se alejan
- * de los colores de estado: azul trabajando, naranja te necesita, verde terminado y rojo error.
+ * Tono de cada color propio de agente (glifo de Foco, tintes, barras y bordes; nunca un punto redondo). Ocho tonos que
+ * se distinguen entre sí y de los de estado (naranja te necesita, rojo error, verde listo) y del azul del acento, en
+ * oscuro y en claro, con contraste para líneas finas. Las claves son las guardadas; algunas ya no nombran su tono
+ * (`lime` es arena, `coral` plata, `indigo` morado): la etiqueta visible es la de `AGENT_COLOR_LABEL`.
  */
 export const AGENT_COLOR_HEX: Record<AgentColor, string> = {
-  violet: '#c084fc',
-  teal: '#14b8a6',
-  pink: '#f472d0',
-  yellow: '#f5d90a',
-  cyan: '#22d3ee',
-  lime: '#c6f432',
-  coral: '#ff5a36',
-  indigo: '#5b4bf0'
+  violet: '#b48aff',
+  teal: '#2bd0a8',
+  pink: '#ff6fd0',
+  yellow: '#f2e04a',
+  cyan: '#40e0f0',
+  lime: '#d6bf8f',
+  coral: '#c4c8d4',
+  indigo: '#c14bff'
 }
 
 /** Los mismos colores, más oscuros, para que se lean sobre el fondo del tema claro. */
 export const AGENT_COLOR_HEX_LIGHT: Record<AgentColor, string> = {
-  violet: '#9333ea',
-  teal: '#0d8f66',
-  pink: '#d0349e',
-  yellow: '#b38f00',
-  cyan: '#0780b5',
-  lime: '#5f9900',
-  coral: '#e0401c',
-  indigo: '#4338ca'
+  violet: '#6e56d8',
+  teal: '#00a07a',
+  pink: '#c2268f',
+  yellow: '#7d6f00',
+  cyan: '#1a6a8a',
+  lime: '#8b6d3f',
+  coral: '#5f6675',
+  indigo: '#9b2bd9'
 }
 
 export function agentPalette(theme: ResolvedTheme): Record<AgentColor, string> {
@@ -53,14 +55,14 @@ export function stateOutlineColor(outline: string): string {
 }
 
 export const AGENT_COLOR_LABEL: Record<AgentColor, string> = {
-  violet: 'Violeta',
+  violet: 'Lavanda',
   teal: 'Verde azulado',
   pink: 'Rosa',
   yellow: 'Amarillo',
   cyan: 'Cian',
-  lime: 'Lima',
-  coral: 'Coral',
-  indigo: 'Índigo'
+  lime: 'Arena',
+  coral: 'Plata',
+  indigo: 'Morado'
 }
 
 /** Hash FNV-1a de 32 bits: estable entre sesiones y plataformas. */
