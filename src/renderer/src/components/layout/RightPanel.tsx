@@ -21,6 +21,7 @@ import { machineStatusText, machineTone } from '@renderer/lib/machineIcons'
 import type { MachineInfo } from '@shared/types'
 import { MachineIcon } from '../ui/MachineIcon'
 import { Tooltip } from '../ui/Tooltip'
+import { BackupCloudButton } from '../backup/BackupCloudButton'
 
 const TABS: { id: RightTab; label: string; Icon: typeof GearIcon; tip?: string }[] = [
   { id: 'agents', label: 'Agentes', Icon: RobotIcon },
@@ -191,6 +192,7 @@ export function RightPanel(): React.JSX.Element {
               <span className="min-w-0 truncate text-dim">Ningún repositorio seleccionado</span>
             )}
           </h2>
+          {selected && !offline && <BackupCloudButton key={projectKey} project={selected} levels={levels} />}
           <Tooltip content="Plegar panel" side="left">
             <button
               type="button"
