@@ -35,31 +35,35 @@ const WEBGL_RELEASE_MS = 5000
  */
 const SCROLLBACK = 5000
 
+/** Tema oscuro: fondo igual que `--color-bg` (casi negro), texto neutro y ANSI vivos pero sin brillo excesivo. */
 export const TERMINAL_THEME: ITheme = {
   background: '#0c0c0f',
-  foreground: '#d7dce5',
-  cursor: '#c0caf5',
+  foreground: '#e2e2e8',
+  cursor: '#e2e2e8',
   cursorAccent: '#0c0c0f',
-  selectionBackground: '#2e3a55',
-  black: '#1a1e27',
+  selectionBackground: '#2b3a55',
+  black: '#26262c',
   red: '#f7768e',
   green: '#9ece6a',
   yellow: '#e0af68',
   blue: '#7aa2f7',
   magenta: '#bb9af7',
   cyan: '#7dcfff',
-  white: '#c0caf5',
-  brightBlack: '#545c70',
+  white: '#c8c8d0',
+  brightBlack: '#6b6b76',
   brightRed: '#ff8fa3',
   brightGreen: '#b3e083',
   brightYellow: '#f0c788',
   brightBlue: '#94b6ff',
   brightMagenta: '#ccb0ff',
   brightCyan: '#a0dcff',
-  brightWhite: '#e6ebf5'
+  brightWhite: '#f3f3f6'
 }
 
-/** Para el tema claro: fondo igual que `--color-bg` claro y colores ANSI oscurecidos para leerse sobre blanco. */
+/**
+ * Para el tema claro: fondo igual que `--color-bg` claro y colores ANSI oscurecidos para leerse sobre blanco (todos con
+ * contraste de al menos 4,5:1; «white» y «brightWhite», grises legibles: los TUI los usan como texto atenuado).
+ */
 export const TERMINAL_THEME_LIGHT: ITheme = {
   background: '#fbfbfc',
   foreground: '#1f2430',
@@ -73,7 +77,7 @@ export const TERMINAL_THEME_LIGHT: ITheme = {
   blue: '#1f5fd1',
   magenta: '#8a3fc4',
   cyan: '#0e7490',
-  white: '#6b7280',
+  white: '#57606a',
   brightBlack: '#5b6375',
   brightRed: '#d43450',
   brightGreen: '#4a8c22',
@@ -81,7 +85,7 @@ export const TERMINAL_THEME_LIGHT: ITheme = {
   brightBlue: '#3570e0',
   brightMagenta: '#9d52d6',
   brightCyan: '#117f9c',
-  brightWhite: '#9ca3af'
+  brightWhite: '#6e7781'
 }
 
 /** Para el tema intermedio: fondo igual que `--color-bg` intermedio (grafito) y ANSI tipo GitHub «dark dimmed». */

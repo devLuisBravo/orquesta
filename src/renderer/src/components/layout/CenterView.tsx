@@ -1,11 +1,18 @@
 import { useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import type { AgentStatus, SetupTaskInfo } from '@shared/types'
+import type { AgentStatus, MachineIconId, SetupTaskInfo } from '@shared/types'
 import { selectedLayout, useStore } from '@renderer/state/store'
 import { useSettingsStore } from '@renderer/state/settingsStore'
 import { settingsVisible, targetKey } from '@renderer/lib/settings/levels'
-import { agentKey, findAgent, serverKey, type MachineAgent, type MachineServer } from '@renderer/lib/machines'
-import { errorBanner, isAlive } from '@renderer/lib/format'
+import {
+  agentKey,
+  findAgent,
+  serverKey,
+  showMachineGroups,
+  type MachineAgent,
+  type MachineServer
+} from '@renderer/lib/machines'
+import { baseName, errorBanner, isAlive } from '@renderer/lib/format'
 import { STATE_STYLE, seenState, stateLabel, type VisibleState } from '@renderer/lib/agentState'
 import { SERVER_STYLE, isServerActive } from '@renderer/lib/servers'
 import { useNow } from '@renderer/lib/clock'
@@ -13,11 +20,10 @@ import { setupStatusText, setupTaskLabel } from '@renderer/lib/setup'
 import { findAccount } from '@renderer/lib/account'
 import { agentFeatures, agentProviderOf } from '@renderer/lib/providers'
 import { clampPercent, CONTEXT_TOOLTIP } from '@renderer/lib/metrics'
-import { agentColor, agentColorVar, stateOutlineColor } from '@renderer/lib/agentColors'
+import { agentColor, stateOutlineColor } from '@renderer/lib/agentColors'
 import { paneIndex, paneRects, type CellRect, type Pane } from '@renderer/lib/panes'
 import { nextMounted, sameList } from '@renderer/lib/terminalMounts'
-import { BranchIcon, CloseIcon, MaximizeIcon, PowerIcon, RestoreIcon } from '../icons'
-import { StateDot } from '../StateDot'
+import { CloseIcon, MaximizeIcon, PowerIcon, RestoreIcon, ServerIcon } from '../icons'
 import { AgentColorPicker } from '../AgentColorPicker'
 import { EffortBars } from '../EffortBars'
 import { NewAgentButton } from '../NewAgentButton'
@@ -28,31 +34,29 @@ import { NewAgentAccountLine } from '../accounts/NewAgentAccountLine'
 import { SettingsView } from '../settings/SettingsView'
 import { AgentsView } from '../agentsView/AgentsView'
 import { FocusView } from '../focus/FocusView'
+import { AgentGlyph } from '../ui/AgentGlyph'
+import { Button, IconButton } from '../ui/Button'
+import { Chip } from '../ui/Chip'
+import { Sky } from '../ui/Sky'
+import { StateTag } from '../ui/StateTag'
 import { Tooltip } from '../ui/Tooltip'
+import { Where } from '../ui/Where'
+import './terminals.css'
 
-const headerButton = 'rounded px-2 py-0.5 text-muted hover:bg-hover hover:text-fg disabled:opacity-40'
-const iconButton =
-  'flex size-6 shrink-0 items-center justify-center rounded text-dim hover:bg-hover hover:text-fg disabled:opacity-40'
-/**
- * Botones de la cabecera de un panel: en paneles estrechos (menos de 20rem) no ocupan sitio y aparecen al pasar el
- * ratón por la cabecera o al llegar con el teclado (siguen en el orden del foco: ancho 0, no ocultos).
- */
-const headerControls =
-  'flex shrink-0 items-center @max-xs:w-0 @max-xs:overflow-hidden group-hover/header:w-auto group-focus-within/header:w-auto'
 /**
  * Borde neutro y más claro del panel con foco: el foco no se confunde con un estado (los de color son te necesita,
- * error y listo) ni con el agente (su color va en el tinte de la cabecera).
+ * error y listo) ni con el agente (su color va en su glifo).
  */
-const FOCUSED_BORDER = 'color-mix(in srgb, var(--color-fg) 42%, transparent)'
+const FOCUSED_BORDER = 'color-mix(in srgb, var(--color-fg) 34%, transparent)'
 
 /** Separación entre paneles (px a cada lado de la celda). */
-const PANE_GAP = 2
+const PANE_GAP = 3
 /** Borde de cada panel (px). */
 const PANE_BORDER = 1
-/** Cabecera de un panel (`h-9`). */
-const HEADER_HEIGHT = 36
-/** Aviso de una línea bajo la cabecera (agente cerrado, error del servidor). */
-const BANNER_HEIGHT = 24
+/** Cabecera de un panel (`.tv-head`). */
+const HEADER_HEIGHT = 40
+/** Aviso de una línea bajo la cabecera (agente cerrado, error del servidor; `.tv-banner`). */
+const BANNER_HEIGHT = 28
 
 interface Inset {
   top: number
@@ -77,7 +81,7 @@ const FRAME_INSET: Inset = { top: PANE_GAP, right: PANE_GAP, bottom: PANE_GAP, l
 /** Hueco de la terminal dentro del panel: debajo de la cabecera (y del aviso, si lo hay). */
 function terminalInset(headerHeight: number): Inset {
   const side = PANE_GAP + PANE_BORDER
-  return { top: side + headerHeight, right: side, bottom: side, left: side }
+  return { top: side + headerHeight, right: side, bottom: side + 4, left: side }
 }
 
 function agentBanner(agent: MachineAgent): { text: string; error: boolean } | null {
@@ -91,12 +95,7 @@ function agentBanner(agent: MachineAgent): { text: string; error: boolean } | nu
 function Banner({ text, error }: { text: string; error: boolean }): React.JSX.Element {
   return (
     <Tooltip content={text}>
-      <div
-        className={`flex shrink-0 items-center truncate border-b border-line px-3 text-[11px] select-text ${
-          error ? 'text-status-error' : 'text-dim'
-        }`}
-        style={{ height: BANNER_HEIGHT }}
-      >
+      <div className={`tv-banner${error ? ' is-error' : ''}`} style={{ height: BANNER_HEIGHT }}>
         <span className="truncate">{text}</span>
       </div>
     </Tooltip>
@@ -117,37 +116,36 @@ function PaneControls({ index, maximized, closable, title }: PaneControlsProps):
   const maxLabel = maximized ? 'Restaurar panel' : 'Maximizar panel'
   return (
     <>
-      <Tooltip content={maxLabel}>
-        <button
-          type="button"
-          className={iconButton}
-          onClick={() => toggleMaximize(index)}
-          aria-label={`${maxLabel}: ${title}`}
-        >
-          {maximized ? <RestoreIcon className="size-3" /> : <MaximizeIcon className="size-3" />}
-        </button>
-      </Tooltip>
+      <IconButton label={`${maxLabel}: ${title}`} tip={maxLabel} onClick={() => toggleMaximize(index)}>
+        {maximized ? <RestoreIcon className="size-3.5" /> : <MaximizeIcon className="size-3.5" />}
+      </IconButton>
       {closable && (
-        <Tooltip content="Cerrar panel">
-          <button
-            type="button"
-            className={iconButton}
-            onClick={() => closePane(index)}
-            aria-label={`Cerrar panel: ${title}`}
-          >
-            <CloseIcon className="size-3" />
-          </button>
-        </Tooltip>
+        <IconButton label={`Cerrar panel: ${title}`} tip="Cerrar panel" onClick={() => closePane(index)}>
+          <CloseIcon className="size-3.5" />
+        </IconButton>
       )}
     </>
   )
 }
 
+/** Máquina (solo con varias) y repo del agente, para su cabecera; la rama va aparte (`Where`). */
+function useAgentWhere(agent: MachineAgent): { machine: string | null; machineIcon: MachineIconId | null; repo: string } {
+  const machine = useStore((s) =>
+    showMachineGroups(s.machines) ? (s.machines.find((m) => m.machineId === agent.machineId) ?? null) : null
+  )
+  const repo = useStore(
+    (s) =>
+      s.projects.find((p) => p.machineId === agent.machineId && p.path === agent.record.projectPath)?.name ??
+      baseName(agent.record.projectPath)
+  )
+  return { machine: machine?.name ?? null, machineIcon: machine?.icon ?? null, repo }
+}
+
 /**
- * Cabecera del panel de un agente, con el tinte de su color (más intenso con el foco): nombre y, detrás, el estado
- * (punto + palabra) y, si caben, esfuerzo, modelo, contexto y rama. El nombre manda: lo que no cabe tras él pasa a una
- * segunda línea oculta (nunca se corta a medias) y del estado queda solo el punto, con la palabra en su tooltip. El
- * selector de color aparece con los botones al pasar el ratón. Nada se sale del panel.
+ * Cabecera del panel de un agente: su glifo en su color, el nombre (clic para renombrar), el estado con forma y palabra
+ * y, si caben, dónde está (repo y rama), modelo, contexto y esfuerzo. A la derecha, siempre visibles: dictar, color,
+ * maximizar, cerrar el panel y cerrar el agente. Lo que no cabe tras el estado baja a una línea que no se ve: nunca se
+ * corta a medias ni se sale del panel.
  */
 function AgentPaneHeader({
   agent,
@@ -165,6 +163,7 @@ function AgentPaneHeader({
   const renameAgent = useStore((s) => s.renameAgent)
   const [editing, setEditing] = useState(false)
   const now = useNow()
+  const where = useAgentWhere(agent)
   const { record, runtime } = agent
   const key = agentKey(agent)
   const label = stateLabel(state, runtime, now)
@@ -174,15 +173,11 @@ function AgentPaneHeader({
   const closeTitle = runtime.status === 'closing' ? 'Cerrando…' : alive ? 'Cerrar agente' : 'Quitar agente'
   // Su terminal captura el ratón (Grok): para seleccionar texto, Mayús.
   const mouseHint = alive && agentFeatures(agentProviderOf(record)).mouseHint
+  const branch = record.branch ?? (record.worktree ? `worktree ${record.worktree.slug}` : null)
 
   return (
-    <div
-      // @container: en paneles estrechos los botones solo aparecen con el ratón encima o con el foco.
-      className={`group/header agent-tint @container flex shrink-0 items-center gap-1.5 overflow-hidden border-b ${
-        focused ? 'is-active bg-raised' : 'bg-panel'
-      } border-line pr-1 pl-3`}
-      style={{ height: HEADER_HEIGHT, '--agent': agentColorVar(color) } as React.CSSProperties}
-    >
+    <div className={`tv-head${focused ? ' is-focused' : ''}`} style={{ height: HEADER_HEIGHT }}>
+      <AgentGlyph record={record} size="sm" />
       {editing ? (
         <TitleEditor
           initial={record.title}
@@ -196,80 +191,62 @@ function AgentPaneHeader({
       ) : (
         <Tooltip content={`${record.title}\nClic para renombrar`}>
           <span
-            className={`min-w-12 cursor-text truncate text-fg decoration-dim underline-offset-2 hover:underline ${
-              focused ? 'font-semibold' : ''
-            } ${alive ? '' : 'opacity-70'}`}
+            className={`tv-name${alive ? '' : ' is-closed'}`}
             onClick={() => editAfterFocus(() => setEditing(true))}
           >
             {record.title}
           </span>
         </Tooltip>
       )}
-      {/* Una sola línea: el punto siempre; detrás, lo que quepa entero (lo demás baja a una línea que no se ve). */}
-      <div className="flex h-4 min-w-2 flex-1 basis-0 flex-wrap items-center gap-x-1.5 overflow-hidden text-[11px] leading-4">
-        <Tooltip content={label}>
-          <span role="img" aria-label={`Estado: ${label}`} className="flex h-4 shrink-0 items-center">
-            <StateDot state={state} />
-          </span>
-        </Tooltip>
-        <span aria-hidden className={`shrink-0 whitespace-nowrap ${STATE_STYLE[state].text}`}>
-          {label}
-        </span>
-        {recording && <span className="shrink-0 whitespace-nowrap text-danger">🎙 grabando…</span>}
-        <span className="ml-1.5 flex h-4 shrink-0 items-center">
-          <EffortBars level={runtime.effort ?? record.effort ?? null} size="sm" />
-        </span>
+      <StateTag state={state} label={label} className="tv-state" />
+      <StateTag state={state} label={label} compact className="tv-state-compact" />
+      {recording && <Chip tone="error">Grabando</Chip>}
+      {/* Lo que quepa entero en una línea; lo demás baja a una segunda que no se ve. */}
+      <div className="tv-meta">
+        <Where
+          address={{ machine: where.machine, machineIcon: where.machineIcon, space: null, repo: where.repo }}
+          branch={branch}
+          worktree={Boolean(record.worktree)}
+          nowrap
+          className="tv-where"
+        />
         {runtime.model && (
           <Tooltip content={`Modelo: ${runtime.model}`}>
-            <span className="shrink-0 whitespace-nowrap text-dim">{runtime.model}</span>
+            <span className="tv-meta-i">{runtime.model}</span>
           </Tooltip>
         )}
         {runtime.contextPercent !== null && (
           <Tooltip content={CONTEXT_TOOLTIP}>
-            <span className="ml-1.5 shrink-0 whitespace-nowrap text-dim tabular-nums">
-              ctx {Math.round(clampPercent(runtime.contextPercent))}%
-            </span>
+            <span className="tv-meta-i tabular-nums">contexto {Math.round(clampPercent(runtime.contextPercent))} %</span>
           </Tooltip>
         )}
+        <span className="tv-meta-i flex h-4 items-center">
+          <EffortBars level={runtime.effort ?? record.effort ?? null} size="sm" />
+        </span>
         {mouseHint && (
           <Tooltip content="Su terminal captura el ratón">
-            <span className="ml-1.5 shrink-0 whitespace-nowrap text-dim">Selecciona con Mayús</span>
-          </Tooltip>
-        )}
-        {record.branch && (
-          <Tooltip content={`Rama: ${record.branch}`}>
-            <span className="ml-1.5 flex shrink-0 items-center gap-1 whitespace-nowrap text-dim">
-              <BranchIcon className="size-3 shrink-0" />
-              <span className="font-mono">{record.branch}</span>
-            </span>
+            <span className="tv-meta-i">Selecciona con Mayús</span>
           </Tooltip>
         )}
       </div>
-      <div className={headerControls}>
-        {/* Su color: un cuadradito que solo aparece con el ratón encima (no se confunde con el punto del estado). */}
+      <div className="tv-tools">
+        <VoiceButton agentId={key} agentTitle={record.title} sizeClass="tv-voice" />
         <AgentColorPicker
           color={color}
           agentTitle={record.title}
           onChange={(next) => void setAgentColor(key, next)}
-          sizeClass="size-6"
-          className="opacity-0 group-hover/header:opacity-100 focus-visible:opacity-100"
+          sizeClass="size-7"
         />
-        <VoiceButton agentId={key} agentTitle={record.title} sizeClass="size-6" />
         <PaneControls {...controls} />
-        <Tooltip content={closeTitle}>
-          {/* En un span: deshabilitado (cerrándose), el botón no recibe el ratón y el tooltip no saldría. */}
-          <span className="inline-flex">
-            <button
-              type="button"
-              disabled={runtime.status === 'closing'}
-              onClick={() => void closeOrDismissAgent(key)}
-              className={`${iconButton} hover:text-danger`}
-              aria-label={`${closeTitle}: ${record.title}`}
-            >
-              <PowerIcon className="size-3" />
-            </button>
-          </span>
-        </Tooltip>
+        <IconButton
+          label={`${closeTitle}: ${record.title}`}
+          tip={closeTitle}
+          disabled={runtime.status === 'closing'}
+          onClick={() => void closeOrDismissAgent(key)}
+          className="tv-power"
+        >
+          <PowerIcon className="size-3.5" />
+        </IconButton>
       </div>
     </div>
   )
@@ -292,56 +269,44 @@ function ServerPaneHeader({
   const key = serverKey(server)
   const style = SERVER_STYLE[runtime.status]
   const active = isServerActive(runtime.status)
+  const word = style.label.charAt(0).toUpperCase() + style.label.slice(1)
 
   return (
-    <div
-      className={`group/header @container flex shrink-0 items-center gap-2 overflow-hidden border-b border-line pr-1 pl-3 ${
-        focused ? 'bg-raised' : 'bg-panel'
-      }`}
-      style={{ height: HEADER_HEIGHT }}
-    >
-      <Tooltip content={style.label}>
-        <span role="img" aria-label={style.label} className={`inline-block size-2 shrink-0 rounded-full ${style.dot}`} />
-      </Tooltip>
-      <span className="min-w-0 truncate text-fg">
-        Servidor · {config.name}
-        {runtime.port !== null && ` · :${runtime.port}`}
+    <div className={`tv-head${focused ? ' is-focused' : ''}`} style={{ height: HEADER_HEIGHT }}>
+      <span className="tv-head-icon" aria-hidden>
+        <ServerIcon className="size-4" />
       </span>
-      <span className={`hidden shrink-0 text-[11px] @2xs:inline ${style.text}`}>{style.label}</span>
-      <div className={`ml-auto gap-1 ${headerControls}`}>
+      <span className="tv-name">
+        Servidor · {config.name}
+        {runtime.port !== null && <span className="tv-port"> · :{runtime.port}</span>}
+      </span>
+      {runtime.status === 'error' ? (
+        <Chip tone="error">{word}</Chip>
+      ) : (
+        <span className="ui-state tv-state" role="img" aria-label={style.label}>
+          {word}
+        </span>
+      )}
+      <div className="tv-meta" />
+      <div className="tv-tools">
         {active ? (
           <>
-            <button
-              type="button"
-              className={headerButton}
-              disabled={runtime.status === 'stopping'}
-              onClick={() => void stopServer(key)}
-            >
+            <Button size="sm" disabled={runtime.status === 'stopping'} onClick={() => void stopServer(key)}>
               Parar
-            </button>
-            <button
-              type="button"
-              className={headerButton}
-              disabled={runtime.status === 'stopping'}
-              onClick={() => void restartServer(key)}
-            >
+            </Button>
+            <Button size="sm" disabled={runtime.status === 'stopping'} onClick={() => void restartServer(key)}>
               Reiniciar
-            </button>
+            </Button>
           </>
         ) : (
-          <button type="button" className={headerButton} onClick={() => void startServer(key)}>
+          <Button size="sm" onClick={() => void startServer(key)}>
             Levantar
-          </button>
+          </Button>
         )}
         {runtime.port !== null && (
-          <button
-            type="button"
-            className={headerButton}
-            disabled={runtime.status !== 'up'}
-            onClick={() => void openServer(key)}
-          >
+          <Button size="sm" variant="text" disabled={runtime.status !== 'up'} onClick={() => void openServer(key)}>
             Abrir
-          </button>
+          </Button>
         )}
         <PaneControls {...controls} />
       </div>
@@ -354,17 +319,14 @@ function SetupHeader({ info }: { info: SetupTaskInfo }): React.JSX.Element {
   const account = useStore((s) => findAccount(s.accounts, info.accountId))
   const running = info.status === 'running'
   return (
-    <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
-      <span
-        className={`inline-block size-2 shrink-0 rounded-full ${
-          running ? 'bg-status-working' : 'bg-status-done'
-        }`}
-      />
-      <span className="truncate text-fg">{setupTaskLabel(info, account?.name ?? null, account?.provider)}</span>
-      <span className="shrink-0 text-[11px] text-dim">{setupStatusText(info)}</span>
-      <button type="button" className={`ml-auto ${headerButton}`} onClick={backToAgent}>
+    <div className="tv-setup">
+      <StateTag state={running ? 'working' : 'done'} label={setupStatusText(info)} />
+      <span className="truncate font-medium text-fg">
+        {setupTaskLabel(info, account?.name ?? null, account?.provider)}
+      </span>
+      <Button size="sm" className="ml-auto" onClick={backToAgent}>
         Volver a las terminales
-      </button>
+      </Button>
     </div>
   )
 }
@@ -374,16 +336,11 @@ function Notice(): React.JSX.Element | null {
   const setNotice = useStore((s) => s.setNotice)
   if (!notice) return null
   return (
-    <div className="flex shrink-0 items-start gap-3 border-b border-danger/30 bg-danger/10 px-4 py-2 text-danger">
+    <div className="tv-notice" role="alert">
       <span className="flex-1 select-text">{notice}</span>
-      <button
-        type="button"
-        onClick={() => setNotice(null)}
-        className="rounded p-0.5 hover:bg-danger/20"
-        aria-label="Cerrar aviso"
-      >
-        <CloseIcon className="size-3" />
-      </button>
+      <IconButton label="Cerrar aviso" onClick={() => setNotice(null)}>
+        <CloseIcon className="size-3.5" />
+      </IconButton>
     </div>
   )
 }
@@ -442,7 +399,7 @@ function PaneFrame({
   const state = agent ? seenState(agent.runtime, seenSince) : null
   // El borde es del estado: de color y doble (1 px más por fuera, en el hueco entre paneles) solo si el agente te
   // quiere decir algo (te necesita, error o listo); si no, neutro, más claro con el foco. El color del agente va en
-  // el tinte de la cabecera.
+  // su glifo.
   const outline = state ? STATE_STYLE[state].outline : null
   const borderColor = outline ? stateOutlineColor(outline) : focused ? FOCUSED_BORDER : 'var(--color-line)'
   const ring = outline ? `0 0 0 ${PANE_BORDER}px ${borderColor}` : undefined
@@ -456,7 +413,7 @@ function PaneFrame({
     <section
       aria-label={title}
       data-state={state ?? undefined}
-      className="absolute flex flex-col overflow-hidden rounded-sm bg-bg"
+      className="tv-pane"
       style={{ ...rectStyle(rect, FRAME_INSET), border: `${PANE_BORDER}px solid ${borderColor}`, boxShadow: ring }}
       onMouseDown={() => focusPane(index)}
     >
@@ -536,12 +493,14 @@ export function CenterView(): React.JSX.Element {
   }
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col bg-bg">
+    <main className="tv-center flex min-w-0 flex-1 flex-col">
       {viewedSetup && !agentsMode && <SetupHeader info={viewedSetup} />}
 
       <Notice />
 
       <div className="relative min-h-0 flex-1">
+        {/* Rejilla con un margen alrededor: las celdas se miden sobre este contenedor. */}
+        <div className="absolute inset-1">
         {layout.panes.map((pane, index) => {
           const target = resolved[index]
           const rect = rects[index]
@@ -594,6 +553,7 @@ export function CenterView(): React.JSX.Element {
             />
           )
         })}
+        </div>
         {setupList.map((task) => (
           <TerminalView
             key={`setup:${task.id}`}
@@ -619,18 +579,21 @@ export function CenterView(): React.JSX.Element {
         {focusMode && <FocusView />}
 
         {!covered && layout.panes.length === 0 && (
-          <div className="flex h-full flex-col items-center justify-center gap-3 text-dim">
-            {selected ? (
-              <>
-                <span className="text-muted">Este repositorio no tiene agentes abiertos</span>
-                <div className="flex flex-col items-center gap-1.5">
-                  <NewAgentButton project={selected} />
-                  {local && <NewAgentAccountLine projectPath={selected.path} />}
-                </div>
-              </>
-            ) : (
-              <span>Elige un repositorio en la columna izquierda.</span>
-            )}
+          <div className="tv-empty">
+            <Sky />
+            <div className="tv-empty-in">
+              {selected ? (
+                <>
+                  <h2>Este repo no tiene agentes abiertos</h2>
+                  <div className="flex flex-col items-center gap-2">
+                    <NewAgentButton project={selected} primary />
+                    {local && <NewAgentAccountLine projectPath={selected.path} />}
+                  </div>
+                </>
+              ) : (
+                <p>Elige un repo en la columna izquierda.</p>
+              )}
+            </div>
           </div>
         )}
       </div>

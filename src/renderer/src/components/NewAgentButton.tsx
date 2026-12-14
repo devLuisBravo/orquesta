@@ -1,59 +1,56 @@
 import { useStore } from '@renderer/state/store'
 import type { ProjectRef } from '@renderer/lib/machines'
 import { DotsIcon, PlusIcon } from './icons'
+import { Button, IconButton } from './ui/Button'
 import { Tooltip } from './ui/Tooltip'
 
 /**
- * «+ Nuevo agente»: lanza al momento «Agente N» con los valores por defecto. Al lado, un botón pequeño
- * abre el diálogo con todas las opciones. Son hermanos (sin botones anidados).
+ * «+ Nuevo agente»: lanza al momento «Agente N» con los valores por defecto. Al lado, un botón de icono abre el
+ * diálogo con todas las opciones. Son hermanos (sin botones anidados). `primary`: la acción principal de su bloque
+ * (el centro vacío); si no, secundario.
  */
 export function NewAgentButton({
   project,
   wide = false,
+  primary = false,
   disabled: off = false
 }: {
   project: ProjectRef | null
   /** Sin acciones (p. ej. su máquina no está conectada). */
   disabled?: boolean
-  /** Ocupa todo el ancho (panel derecho). */
+  /** Ocupa todo el ancho (inspector). */
   wide?: boolean
+  primary?: boolean
 }): React.JSX.Element {
   const quickLaunchAgent = useStore((s) => s.quickLaunchAgent)
   const openNewAgent = useStore((s) => s.openNewAgent)
   const launching = useStore((s) => s.quickLaunchingFor !== null)
   const disabled = project === null || launching || off
-  const shared =
-    'flex items-center justify-center rounded border border-accent/40 bg-accent/10 text-accent hover:bg-accent/20 disabled:cursor-not-allowed disabled:border-line disabled:bg-transparent disabled:text-dim'
 
   return (
-    <div className={`flex gap-1 ${wide ? 'w-full' : ''}`}>
-      {/* En spans: deshabilitados, los botones no reciben el ratón y el tooltip no saldría. */}
+    <div className={`flex items-center gap-1 ${wide ? 'w-full' : ''}`}>
+      {/* En un span: deshabilitado, el botón no recibe el ratón y el tooltip no saldría. */}
       <Tooltip content="Con los valores por defecto">
-        <span className={`flex ${wide ? 'flex-1' : ''}`}>
-          <button
-            type="button"
+        <span className={`flex ${wide ? 'min-w-0 flex-1' : ''}`}>
+          <Button
+            variant={primary ? 'primary' : 'secondary'}
             disabled={disabled}
             onClick={() => project && void quickLaunchAgent(project)}
-            className={`${shared} gap-2 py-2 ${wide ? 'flex-1' : 'px-4'}`}
+            className={wide ? 'w-full justify-center' : ''}
           >
-            <PlusIcon />
+            <PlusIcon className="size-3.5" />
             {launching ? 'Lanzando…' : 'Nuevo agente'}
-          </button>
+          </Button>
         </span>
       </Tooltip>
-      <Tooltip content="Con opciones">
-        <span className="flex shrink-0">
-          <button
-            type="button"
-            disabled={project === null || off}
-            onClick={() => project && openNewAgent(project)}
-            className={`${shared} w-8 shrink-0`}
-            aria-label="Nuevo agente con opciones…"
-          >
-            <DotsIcon />
-          </button>
-        </span>
-      </Tooltip>
+      <IconButton
+        label="Nuevo agente con opciones…"
+        tip="Con opciones"
+        disabled={project === null || off}
+        onClick={() => project && openNewAgent(project)}
+      >
+        <DotsIcon className="size-3.5" />
+      </IconButton>
     </div>
   )
 }
