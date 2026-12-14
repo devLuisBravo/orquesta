@@ -202,7 +202,7 @@ async function sendTo(
     if (model.inQueue) advance(model.queue, subject.key)
   }
   if (target.inQueue && request && request.state === 'pending') {
-    if (target.ask === 'permission') {
+    if (target.ask === 'permission' || target.ask === 'spawn') {
       const ok = await respondTo(subject.key, request.id, denyResponse(text))
       if (ok) resolve('Rechazado con mensaje a')
       return ok

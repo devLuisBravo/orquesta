@@ -4,7 +4,10 @@ import { useStore } from '@renderer/state/store'
 import { getApi } from '@renderer/lib/api'
 import { findAgent } from '@renderer/lib/machines'
 import { visibleState } from '@renderer/lib/agentState'
-import { agentFeatures, agentProviderOf } from '@renderer/lib/providers'
+import { agentFeatures, agentProviderOf, providerName } from '@renderer/lib/providers'
+import { findAccount } from '@renderer/lib/account'
+import { baseName } from '@renderer/lib/format'
+import { spawnAiText, spawnWorktreeText } from '@renderer/lib/agentLinks'
 import {
   REQUEST_EXPIRED_TEXT,
   REQUEST_STALE_TEXT,
@@ -23,7 +26,7 @@ import {
   type QuestionDraft
 } from '@renderer/lib/agentRequest'
 import { renderMarkdown } from '../settings/MarkdownPreview'
-import { openAgentTerminal } from './openTerminal'
+import { openAgentInFocus, openAgentTerminal } from './openTerminal'
 import { HelpTip, Tooltip } from '../ui/Tooltip'
 import { buttonClass } from '../ui/Button'
 import { useRequestResponder, type RequestPhase as Phase } from './useRequestResponder'
@@ -115,6 +118,16 @@ function RequestPanel({ agentId, request }: { agentId: string; request: AgentReq
       )}
       {request.kind === 'plan' && (
         <PlanBody request={request} expired={expired} disabled={busy} respond={respond} status={status} />
+      )}
+      {request.kind === 'spawn' && (
+        <SpawnBody
+          agentId={agentId}
+          request={request}
+          expired={expired}
+          disabled={busy}
+          respond={respond}
+          status={status}
+        />
       )}
 
       {expired && (
@@ -223,6 +236,65 @@ function PermissionBody({ request, expired, disabled, respond, status }: BodyPro
             <MessageField
               label="Mensaje para el agente al rechazar"
               placeholder="Por qué no, o qué debería hacer en su lugar…"
+              submitLabel="Rechazar y enviar"
+              disabled={disabled}
+              onSubmit={(message) => respond(denyResponse(message))}
+              onCancel={() => {
+                setWriting(false)
+                toggleRef.current?.focus()
+              }}
+            />
+          )}
+        </ActionBar>
+      )}
+    </>
+  )
+}
+
+// ── Crear un agente ───────────────────────────────────────────────────────────────────────────────
+
+/** Un agente pide crear otro: lo que pide, Crear, Rechazar con mensaje y, para cambiarlo antes, «Editar en Foco». */
+function SpawnBody({ agentId, request, expired, disabled, respond, status }: BodyProps & { agentId: string }): React.JSX.Element {
+  const [writing, setWriting] = useState(false)
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  const detail = request.spawn
+  const accountName = useStore((s) => {
+    const agent = findAgent(s.agents, agentId)
+    return agent?.machineId === s.localMachineId ? (findAccount(s.accounts, detail?.accountId)?.name ?? null) : null
+  })
+  if (!detail) return <p className="text-base wrap-anywhere text-fg select-text">{request.title}</p>
+  return (
+    <>
+      <p className="max-h-32 overflow-y-auto text-base wrap-anywhere whitespace-pre-wrap text-fg select-text">{detail.task}</p>
+      <p className="mt-1.5 text-caption text-muted">
+        {[detail.name, baseName(detail.projectPath), spawnAiText(providerName(detail.provider), accountName, detail.model), spawnWorktreeText(detail.worktree)]
+          .filter(Boolean)
+          .join(' · ')}
+      </p>
+      {!expired && (
+        <ActionBar status={status}>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={BTN_PRIMARY} disabled={disabled} onClick={() => respond({ decision: 'allow' })}>
+              Crear
+            </button>
+            <button type="button" className={BTN_DEFAULT} disabled={disabled} onClick={() => openAgentInFocus(agentId)}>
+              Editar en Foco
+            </button>
+            <button
+              ref={toggleRef}
+              type="button"
+              aria-expanded={writing}
+              className={BTN_TOGGLE}
+              disabled={disabled}
+              onClick={() => setWriting((v) => !v)}
+            >
+              Rechazar con mensaje…
+            </button>
+          </div>
+          {writing && (
+            <MessageField
+              label="Mensaje para el agente al rechazar"
+              placeholder="Por qué no crearlo, o qué debería hacer en su lugar…"
               submitLabel="Rechazar y enviar"
               disabled={disabled}
               onSubmit={(message) => respond(denyResponse(message))}

@@ -1,8 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { AgentRequest, AgentRequestQuestion } from '@shared/types'
+import type { AgentRequest, AgentRequestQuestion, AgentRequestResponse, AgentSpawnDetail } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { useFocusStore } from '@renderer/state/focusStore'
 import { getApi } from '@renderer/lib/api'
+import { findAccount } from '@renderer/lib/account'
+import {
+  askedLabel,
+  spawnAiText,
+  spawnAllowResponse,
+  spawnDraftErrors,
+  spawnDraftOf,
+  spawnWorktreeText,
+  type SpawnDraft
+} from '@renderer/lib/agentLinks'
 import { agentProviderOf, providerName } from '@renderer/lib/providers'
 import { isTextField } from '@renderer/lib/shortcuts'
 import {
@@ -34,10 +44,11 @@ import { DotsH, LaterIcon, TermIcon } from './FocusIcons'
 import { useAgentTurn } from './useAgentTurn'
 import { TurnTimelineList } from './TurnTimelineList'
 import { turnTimelineOn } from './useTurnWatch'
-import { advance, noteInfo, noteOk, openTerminal, resumeSubject, sleepSubject } from './focusActions'
+import { advance, noteInfo, noteOk, openTerminal, resumeSubject, sleepSubject, titleOf } from './focusActions'
 import type { FocusModel } from './useFocusModel'
 import { Button, IconButton } from '../ui/Button'
 import { Chip } from '../ui/Chip'
+import { CreatedByChip } from '../CreatedByChip'
 
 /** Lleva el foco a la caja (Rechazar con mensaje, Pedir cambios, Otra respuesta). */
 export function focusComposer(): void {
@@ -74,6 +85,7 @@ export function FocusCard({ subject, model }: { subject: FocusSubject; model: Fo
             <Chip tone={stateTone(shape) ?? 'neutral'} icon={<StateShape shape={shape} />} meta={tail && `· ${tail}`}>
               {SHAPE_WORD[shape]}
             </Chip>
+            <CreatedByChip record={record} onGo={(key) => goToAgent(key, model)} />
             <span className="fx-head-tools">
               {model.multiProvider && <span className="fx-ia">{providerName(provider)}</span>}
               <IconButton
@@ -91,7 +103,7 @@ export function FocusCard({ subject, model }: { subject: FocusSubject; model: Fo
 
       <div className="fx-secs">
         <section className="fx-sec">
-          <div className="fx-lab">Pediste</div>
+          <div className="fx-lab">{askedLabel(turn.askedFrom)}</div>
           <div className="fx-bd">
             {turn.asked ? (
               <>
@@ -166,6 +178,13 @@ export function FocusCard({ subject, model }: { subject: FocusSubject; model: Fo
   )
 }
 
+/** Lleva la ficha a otro agente (el creador, desde «creado por»), si está en Foco; con borrador, pide confirmar. */
+function goToAgent(key: string, model: FocusModel): void {
+  if (!model.subjects.has(key)) return
+  const focus = useFocusStore.getState()
+  focus.guard(() => useFocusStore.getState().pin(key, 'picked'), titleOf(key), titleOf(focus.currentKey))
+}
+
 /** «Más tarde» (Alt+↓): el agente pasa al final de la cola y entra el siguiente. */
 export function deferCurrent(subject: FocusSubject, model: FocusModel): void {
   if (!model.inQueue || model.queue.length < 2) return
@@ -213,7 +232,7 @@ function AskBlock({
   const address = model.addressOf({ machineId: subject.machineId, path: subject.record.projectPath }).text
   const [busy, setBusy] = useState(false)
 
-  if (request && (kind === 'permission' || kind === 'plan' || kind === 'question' || kind === 'expired')) {
+  if (request && (kind === 'permission' || kind === 'plan' || kind === 'question' || kind === 'spawn' || kind === 'expired')) {
     return <RequestBlock key={request.id} subject={subject} request={request} model={model} address={address} />
   }
 
@@ -431,7 +450,140 @@ function RequestBlock({
     )
   }
 
+  if (request.kind === 'spawn' && request.spawn) {
+    return (
+      <SpawnBlock
+        subject={subject}
+        detail={request.spawn}
+        model={model}
+        busy={busy}
+        phase={phase}
+        onAnswer={answer}
+      />
+    )
+  }
+
   return <QuestionsBlock subject={subject} request={request} busy={busy} phase={phase} onAnswer={answer} />
+}
+
+/**
+ * Un agente pide crear otro: tarea, repo (y dónde), IA · cuenta · modelo y worktree, con Crear, Editar (tarea, nombre
+ * y worktree antes de crear) y Rechazar con mensaje (en la caja).
+ */
+function SpawnBlock({
+  subject,
+  detail,
+  model,
+  busy,
+  phase,
+  onAnswer
+}: {
+  subject: FocusSubject
+  detail: AgentSpawnDetail
+  model: FocusModel
+  busy: boolean
+  phase: RequestPhase
+  onAnswer: (response: AgentRequestResponse, verb: string, quote?: string) => void
+}): React.JSX.Element {
+  const [draft, setDraft] = useState<SpawnDraft | null>(null)
+  const accountName = useStore((s) =>
+    subject.machineId === s.localMachineId ? (findAccount(s.accounts, detail.accountId)?.name ?? null) : null
+  )
+  const address = model.addressOf({ machineId: subject.machineId, path: detail.projectPath })
+  const errors = draft ? spawnDraftErrors(draft) : []
+  const response = spawnAllowResponse(detail, draft)
+  const name = (draft ? draft.name : (detail.name ?? '')).trim()
+  const create = (): void => {
+    if (!response) return
+    const task = draft?.task.trim() ?? detail.task
+    onAnswer(response, name ? `Creado ${name} a petición de` : 'Agente creado a petición de', task)
+  }
+  const edit = (patch: Partial<SpawnDraft>): void => setDraft((d) => ({ ...(d ?? spawnDraftOf(detail)), ...patch }))
+
+  return (
+    <div data-spawn>
+      <p className="fx-q">¿Crear este agente?</p>
+      {draft ? (
+        <div className="fx-spawn-edit">
+          <label className="fx-spawn-field">
+            <span className="fx-spawn-k">Tarea</span>
+            <textarea
+              className="fx-other fx-spawn-ta"
+              aria-label="Tarea del agente nuevo"
+              value={draft.task}
+              disabled={busy}
+              rows={4}
+              spellCheck={false}
+              onChange={(e) => edit({ task: e.target.value })}
+            />
+          </label>
+          <label className="fx-spawn-field">
+            <span className="fx-spawn-k">Nombre</span>
+            <input
+              type="text"
+              className="fx-other"
+              aria-label="Nombre del agente nuevo"
+              placeholder="Automático"
+              value={draft.name}
+              disabled={busy}
+              onChange={(e) => edit({ name: e.target.value })}
+            />
+          </label>
+          <label className="fx-spawn-check">
+            <input
+              type="checkbox"
+              checked={draft.worktree}
+              disabled={busy}
+              onChange={(e) => edit({ worktree: e.target.checked })}
+            />
+            <span>En un worktree nuevo</span>
+          </label>
+          {errors.length > 0 && (
+            <p role="alert" className="fx-status fx-bad">
+              {errors[0]}
+            </p>
+          )}
+        </div>
+      ) : (
+        <dl className="fx-spawn">
+          <dt>Tarea</dt>
+          <dd className="fx-pre-wrap">{detail.task}</dd>
+          {detail.name && (
+            <>
+              <dt>Nombre</dt>
+              <dd>{detail.name}</dd>
+            </>
+          )}
+          <dt>Repo</dt>
+          <dd>
+            <Where address={address} worktree={detail.worktree} />
+          </dd>
+          <dt>IA</dt>
+          <dd>{spawnAiText(providerName(detail.provider), accountName, detail.model)}</dd>
+          <dt>Dónde</dt>
+          <dd>{spawnWorktreeText(detail.worktree)}</dd>
+        </dl>
+      )}
+      <div className="fx-actions">
+        <Button variant="primary" disabled={busy || response === null} onClick={create}>
+          Crear
+        </Button>
+        {draft ? (
+          <Button variant="text" disabled={busy} onClick={() => setDraft(null)}>
+            Deshacer cambios
+          </Button>
+        ) : (
+          <Button disabled={busy} onClick={() => setDraft(spawnDraftOf(detail))}>
+            Editar
+          </Button>
+        )}
+        <Button variant="text" disabled={busy} onClick={focusComposer}>
+          Rechazar con mensaje
+        </Button>
+      </div>
+      <PhaseStatus phase={phase} />
+    </div>
+  )
 }
 
 function PlanMarkdown({ text }: { text: string }): React.JSX.Element {

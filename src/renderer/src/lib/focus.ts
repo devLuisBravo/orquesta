@@ -220,6 +220,7 @@ export function sendLabel(target: ComposerTarget): string {
   if (!target.inQueue) return `Enviar a ${name}`
   switch (ask) {
     case 'permission':
+    case 'spawn':
       return `Rechazar y enviar a ${name}`
     case 'plan':
       return `Pedir cambios a ${name}`
@@ -254,6 +255,8 @@ export function composerPlaceholder(target: ComposerTarget): string {
   switch (ask) {
     case 'permission':
       return `Escribe por qué no, y ${name} seguirá con esa indicación…`
+    case 'spawn':
+      return `Por qué no crearlo, y ${name} seguirá con esa indicación…`
     case 'plan':
       return `Qué cambiarías del plan de ${name}…`
     case 'question':

@@ -14,6 +14,8 @@ export interface AgentTurnView {
   digest: TurnDigest | null
   /** Lo último que le pediste; null si no se sabe. */
   asked: string | null
+  /** El encargo lo mandó otro agente: su nombre («Le pidió api-auth»); null si fuiste tú. */
+  askedFrom: string | null
   /** Correcciones que mandaste después dentro del mismo encargo. */
   followUps: string[]
   /** Qué hizo, en una línea; null si no se sabe («—»). */
@@ -43,6 +45,7 @@ export function useAgentTurn(subject: FocusSubject): AgentTurnView {
     return {
       digest: null,
       asked: sentAsked,
+      askedFrom: null,
       followUps: [],
       did: null,
       facts: [],
@@ -64,6 +67,7 @@ export function useAgentTurn(subject: FocusSubject): AgentTurnView {
   return {
     digest,
     asked: digest?.asked?.text ?? sentAsked,
+    askedFrom: digest?.asked?.from ?? null,
     followUps: digest?.asked?.followUps ?? [],
     did: summary ?? fallbackDid,
     facts: digest ? didFacts(digest) : [],
