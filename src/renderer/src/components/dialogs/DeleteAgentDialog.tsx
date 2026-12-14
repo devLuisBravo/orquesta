@@ -70,6 +70,7 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
   }
 
   const ready = status.phase === 'ready' ? status.status : null
+  const detached = ready?.branch === 'HEAD'
   const dirty = ready !== null && ready.exists && isDirty(ready)
   const willRemove = removeToo && ready !== null && ready.exists
   const waiting = removeToo && status.phase === 'loading'
@@ -137,7 +138,14 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
                 )}
                 {(ready.unpushed ?? 0) > 0 && (
                   <span>
-                    {ready.unpushed} {ready.unpushed === 1 ? 'commit sin subir' : 'commits sin subir'}
+                    {ready.unpushed}{' '}
+                    {detached
+                      ? ready.unpushed === 1
+                        ? 'commit que no está en ninguna rama'
+                        : 'commits que no están en ninguna rama'
+                      : ready.unpushed === 1
+                        ? 'commit sin subir'
+                        : 'commits sin subir'}
                   </span>
                 )}
                 {ready.ignored.length > 0 && (
@@ -153,10 +161,17 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
                 <span>Si lo borras, lo que no esté en commits subidos se pierde.</span>
               </div>
             )}
-            <span className="text-[11px] text-dim">
-              La rama{ready?.branch ? <> <span className="font-mono">{ready.branch}</span></> : ''} se conserva: solo se
-              borra la carpeta del worktree.
-            </span>
+            {detached ? (
+              // Los worktrees de Grok no tienen rama: lo commiteado solo ahí se pierde con la carpeta.
+              <span className="text-[11px] text-dim">
+                No está en ninguna rama (HEAD desacoplado): se borra la carpeta y, con ella, los commits que solo estén ahí.
+              </span>
+            ) : (
+              <span className="text-[11px] text-dim">
+                La rama{ready?.branch ? <> <span className="font-mono">{ready.branch}</span></> : ''} se conserva: solo se
+                borra la carpeta del worktree.
+              </span>
+            )}
           </div>
         )}
       </div>
