@@ -36,6 +36,12 @@ export const AGENT_FORM_KEYS = [
 ] as const
 type AgentFormKey = (typeof AGENT_FORM_KEYS)[number]
 
+/**
+ * Las que maneja el formulario de un subagente de Grok (`.grok/agents`): su frontmatter no está documentado entero;
+ * nombre, descripción y modelo sí. El resto se conserva.
+ */
+export const GROK_AGENT_FORM_KEYS = ['name', 'description', 'model'] as const satisfies readonly AgentFormKey[]
+
 export function splitTools(value: unknown): string[] {
   const items = Array.isArray(value)
     ? value.filter((v): v is string => typeof v === 'string')
@@ -116,10 +122,11 @@ function keyChanged(key: AgentFormKey, initial: AgentFormValues, values: AgentFo
 export function buildAgentFrontmatter(
   initial: AgentFormValues | null,
   values: AgentFormValues,
-  original: Record<string, unknown>
+  original: Record<string, unknown>,
+  keys: readonly AgentFormKey[] = AGENT_FORM_KEYS
 ): Record<string, JsonValue> {
   const out: Record<string, JsonValue> = {}
-  for (const key of AGENT_FORM_KEYS) {
+  for (const key of keys) {
     if (initial && !keyChanged(key, initial, values)) out[key] = (original[key] as JsonValue | undefined) ?? null
     else out[key] = formValue(key, values, original[key])
   }

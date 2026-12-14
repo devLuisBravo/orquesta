@@ -13,6 +13,7 @@ function isCascadeSection(section: SettingsSection): section is SettingsSection 
 export function inheritedCountOf(section: SettingsSection, cascade: CascadeView | null): number | undefined {
   if (!cascade) return undefined
   if (section === 'claudeMd') return cascade.claudeMd.length
+  if (section === 'instructions') return cascade.agentsMd?.length ?? 0
   if (section === 'orchestrator') return inheritedOrchestrators(cascade).filter((i) => inheritedState(i) === 'used').length
   if (isCascadeSection(section)) return usedInheritedCount(cascade, section)
   return undefined
@@ -30,6 +31,8 @@ export function levelSectionStatus(
 ): SectionStatus | null {
   if (section === 'newAgents') return cascade ? { text: levelDefaultsStatus(cascade.agentDefaults), tone: 'ok' } : null
   if (section === 'account') return accountText ? { text: accountText, tone: 'ok' } : null
+  // Los de Grok van en `orquesta.json`, no en la cascada: el índice no dice nada de ellos.
+  if (section === 'grokNewAgents') return null
   if (!overview) return null
   return sectionStatus(section, overview, { inherited: inheritedCountOf(section, cascade) })
 }
