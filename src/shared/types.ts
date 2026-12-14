@@ -23,7 +23,11 @@ export type { EffortLevel, ModelAlias, PermissionMode } from './providers'
 // Los de cualquier proveedor (peticiones, registros y estado de los agentes).
 export type { AgentEffort, AgentPermissionMode } from './providers'
 
-export type AgentKind = 'orchestrator' | 'claude'
+/**
+ * `assist`: el agente Assist (`@shared/assist`), en la carpeta de Orquesta y no en un repo. Nunca se lanza con
+ * `agent:launch`: solo por los canales `assist:*`. El renderer lo aparta de las listas de agentes.
+ */
+export type AgentKind = 'orchestrator' | 'claude' | 'assist'
 
 /**
  * Color propio de cada agente, para distinguirlos (barra en la tarjeta, cabecera y borde de su terminal).
@@ -207,6 +211,11 @@ export interface ClientPrefs {
   checkUpdates: boolean
   /** Tipo de letra de la vista Docs (leer, editar y PDF). Opcional: los `client.json` antiguos no lo tienen. */
   docsFont?: DocsFont
+  /**
+   * Máquinas que Assist puede usar a través de esta ventana (relé, `client/mcpRelay.ts`). Sin marcar, ninguna. Opcional:
+   * los `client.json` antiguos no lo tienen.
+   */
+  assistMachines?: string[]
 }
 
 /** Ajustes del anfitrión (cada máquina los suyos): cómo nacen sus agentes. */

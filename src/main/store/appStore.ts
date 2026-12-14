@@ -59,6 +59,9 @@ import {
   PRIMARY_ACCOUNT_NAME
 } from '@shared/types'
 import { DEFAULT_DOCS_LEVEL_SETTINGS } from '@shared/docs'
+import { DEFAULT_ASSIST_CONFIG } from '@shared/assist'
+import type { AssistConfig, AssistSession } from '@shared/assist'
+import { AssistConfigSchema, normalizeAssistConfig } from '@shared/assistSchemas'
 import type { DocsLevelSettings } from '@shared/docs'
 import { DocsFontSchema, DocsOwnDirSchema } from '@shared/docsSchemas'
 import { samePath } from '../spaces/scanRepos'
@@ -100,7 +103,11 @@ const StoreFileSchema = z.object({
   // «Nuevos agentes» de los proveedores que no son Claude, por nivel. Opcional y laxo, como lo anterior.
   providerAgentDefaults: z.unknown().optional(),
   // Docs por nivel (`@shared/docs`): carpeta y lo que se dice a los agentes. Opcional y laxo, como lo anterior.
-  docsLevels: z.unknown().optional()
+  docsLevels: z.unknown().optional(),
+  // Assist (`@shared/assist`), si esta es su máquina casa. Laxo: lo que no valga vuelve a su valor por defecto.
+  assist: z.unknown().optional(),
+  // Conversación de Assist de hoy (agente y día). Laxa.
+  assistSession: z.unknown().optional()
 })
 
 type NormalizedKeys =
@@ -120,6 +127,8 @@ type NormalizedKeys =
   | 'mcpApprovals'
   | 'providerAgentDefaults'
   | 'docsLevels'
+  | 'assist'
+  | 'assistSession'
 
 /**
  * `settings` de `orquesta.json`: las preferencias del visor y los ajustes del anfitrión en un solo objeto plano
@@ -165,6 +174,10 @@ export type StoreData = Omit<z.infer<typeof StoreFileSchema>, NormalizedKeys> & 
    * La carpeta del equipo es absoluta (elegida en un diálogo o con un handle); las demás, relativas.
    */
   docsLevels: Record<string, DocsLevelSettings>
+  /** Assist en esta máquina (activado o no, IA, nivel, permisos y pausa). */
+  assist: AssistConfig
+  /** Su conversación de hoy: el agente y el día. */
+  assistSession: AssistSession
 }
 
 /** La cuenta 1: el entorno heredado (`configDir: null`). */
@@ -192,7 +205,9 @@ export function emptyStoreData(): StoreData {
     cascadeOptOuts: {},
     mcpApprovals: {},
     providerAgentDefaults: {},
-    docsLevels: {}
+    docsLevels: {},
+    assist: { ...DEFAULT_ASSIST_CONFIG, grants: [] },
+    assistSession: { agentId: null, day: null }
   }
 }
 
@@ -402,13 +417,25 @@ function pickValid<T extends object>(
 }
 
 /** Preferencias del visor guardadas en `settings`; lo que no valga se queda con el valor por defecto. */
+/** La conversación de Assist guardada; lo que no valga, vacío. */
+export function normalizeAssistSession(raw: unknown): AssistSession {
+  const src = asRecord(raw)
+  const agentId = IdSchema.safeParse(src['agentId'])
+  const day = typeof src['day'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(src['day']) ? src['day'] : null
+  return { agentId: agentId.success ? agentId.data : null, day }
+}
+
 export function normalizeClientPrefs(raw: unknown): ClientPrefs {
   const keys = Object.keys(DEFAULT_CLIENT_PREFS) as (keyof ClientPrefs)[]
   const src = asRecord(raw)
   const prefs = pickValid(src, DEFAULT_CLIENT_PREFS, ClientPrefsSchema, keys)
   // Opcional (sin valor por defecto en el archivo): solo si el guardado vale.
   const docsFont = DocsFontSchema.safeParse(src['docsFont'])
-  return docsFont.success ? { ...prefs, docsFont: docsFont.data } : prefs
+  const out = docsFont.success ? { ...prefs, docsFont: docsFont.data } : prefs
+  const assistMachines = ClientPrefsSchema.safeParse({ ...prefs, assistMachines: src['assistMachines'] })
+  return assistMachines.success && assistMachines.data.assistMachines
+    ? { ...out, assistMachines: assistMachines.data.assistMachines }
+    : out
 }
 
 /**
@@ -677,7 +704,9 @@ export class AppStore {
         cascadeOptOuts: normalizeCascadeOptOuts(parsed.cascadeOptOuts, spaceIds),
         mcpApprovals: normalizeMcpApprovals(parsed.mcpApprovals, spaceIds),
         providerAgentDefaults: normalizeProviderAgentDefaults(parsed.providerAgentDefaults, spaceIds),
-        docsLevels: normalizeDocsLevels(parsed.docsLevels, spaceIds)
+        docsLevels: normalizeDocsLevels(parsed.docsLevels, spaceIds),
+        assist: normalizeAssistConfig(parsed.assist),
+        assistSession: normalizeAssistSession(parsed.assistSession)
       }
     } catch (error) {
       const backup = `${this.file}.corrupt-${timestampForFile(new Date())}`
@@ -1040,6 +1069,26 @@ export class AppStore {
   }
 
   /** Docs de un nivel (copia; sin nada guardado, los valores por defecto). */
+  getAssist(): AssistConfig {
+    return structuredClone(this.data.assist)
+  }
+
+  /** Sustituye la configuración de Assist (ya validada por quien llama). */
+  setAssist(config: AssistConfig): AssistConfig {
+    this.data.assist = AssistConfigSchema.parse(structuredClone(config))
+    this.scheduleSave()
+    return this.getAssist()
+  }
+
+  getAssistSession(): AssistSession {
+    return { ...this.data.assistSession }
+  }
+
+  setAssistSession(session: AssistSession): void {
+    this.data.assistSession = normalizeAssistSession(session)
+    this.scheduleSave()
+  }
+
   getDocsLevel(level: ConfigLevel): DocsLevelSettings {
     return { ...DEFAULT_DOCS_LEVEL_SETTINGS, ...this.data.docsLevels[levelKey(level)] }
   }

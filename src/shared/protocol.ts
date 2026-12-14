@@ -84,6 +84,23 @@ export function hasDocs(caps: readonly string[] | null | undefined): boolean {
   return caps?.includes(CAP_DOCS) ?? false
 }
 
+/**
+ * Capacidad `assist` (`welcome.caps`): Assist puede vivir en ese anfitrión (`@shared/assist`, canales `assist:*`,
+ * `agent:deliver` y eventos `assist:*`). Sin ella, la interfaz no lo ofrece ahí ni le manda nada del relé.
+ */
+export const CAP_ASSIST = 'assist'
+
+/** ¿Puede ese anfitrión tener Assist (y recibir sus mensajes por el relé)? */
+export function hasAssist(caps: readonly string[] | null | undefined): boolean {
+  return caps?.includes(CAP_ASSIST) ?? false
+}
+
+/**
+ * Capacidad del visor `relay` (`hello.caps`): atiende las peticiones del relé de Assist (`relay` → `relay-reply`). Un
+ * anfitrión solo las manda a visores de ámbito `full` o más que la anuncian.
+ */
+export const CLIENT_CAP_RELAY = 'relay'
+
 /** ¿Tiene ese anfitrión la copia continua en GitHub? */
 export function hasBackup(caps: readonly string[] | null | undefined): boolean {
   return caps?.includes(CAP_BACKUP) ?? false
@@ -137,6 +154,8 @@ export interface HelloMessage {
   minProtocol: number
   client: { kind: ClientKind; version: string }
   token: string
+  /** Capacidades del visor (aditivo: un anfitrión anterior lo ignora). Hoy, `CLIENT_CAP_RELAY`. */
+  caps?: string[]
 }
 
 /** Máximo de caracteres de `PairMessage.code` (el código tiene 6; se admiten espacios y guiones). */
@@ -189,6 +208,19 @@ export interface PingMessage {
   t: 'ping'
 }
 
+/**
+ * Respuesta del visor a una petición del relé de Assist (`RelayMessage`), con el mismo `id`. `ok: false` con
+ * `unreachable` = ese visor no puede (máquina no marcada o sin conexión): el anfitrión prueba con otro visor.
+ */
+export interface RelayReplyMessage {
+  t: 'relay-reply'
+  id: number
+  ok: boolean
+  value?: unknown
+  error?: string
+  unreachable?: boolean
+}
+
 export interface PongMessage {
   t: 'pong'
 }
@@ -202,6 +234,7 @@ export type ClientMessage =
   | UnsubscribeMessage
   | PingMessage
   | PongMessage
+  | RelayReplyMessage
 
 // ── Anfitrión → visor ────────────────────────────────────────────────────────────────────────────────────
 
@@ -294,7 +327,21 @@ export interface ResyncMessage extends StreamRef {
   t: 'resync'
 }
 
+/**
+ * Petición del relé de Assist (anfitrión → un visor con `CLIENT_CAP_RELAY`): una operación de `RELAY_OPS` sobre otra
+ * máquina que ese visor tiene conectada (`machineId` vacío en `list` = todas las marcadas). Se responde con
+ * `relay-reply`; el anfitrión no espera más de `ASSIST_RELAY_TIMEOUT_MS`.
+ */
+export interface RelayMessage {
+  t: 'relay'
+  id: number
+  machineId: string
+  op: string
+  args: unknown
+}
+
 export type HostMessage =
+  | RelayMessage
   | WelcomeMessage
   | PairedMessage
   | FailMessage

@@ -221,6 +221,20 @@ export function createMachineApi(machineId: string, transport: MachineTransport)
       setLevel: (level, patch) => invoke(HOST_INVOKE.docsSetLevel, level, patch),
       setMachineDir: (handle) => invoke(HOST_INVOKE.docsSetMachineDir, handle),
       onChanged: (listener) => on(HOST_EVENT.docsChanged, listener)
+    },
+    assist: {
+      get: () => invoke(HOST_INVOKE.assistGet),
+      configure: (patch) => invoke(HOST_INVOKE.assistConfigure, patch),
+      send: (text) => invoke(HOST_INVOKE.assistSend, text),
+      newConversation: () => invoke(HOST_INVOKE.assistNewConversation),
+      pause: (paused) => invoke(HOST_INVOKE.assistPause, paused),
+      addGrant: (grant) => invoke(HOST_INVOKE.assistGrantAdd, grant),
+      revokeGrant: (grantId) => invoke(HOST_INVOKE.assistGrantRevoke, grantId),
+      respond: (proposalId, decision, edit) =>
+        edit ? invoke(HOST_INVOKE.assistRespond, proposalId, decision, edit) : invoke(HOST_INVOKE.assistRespond, proposalId, decision),
+      undo: (activityId) => invoke(HOST_INVOKE.assistUndo, activityId),
+      onChanged: (listener) => on(HOST_EVENT.assistChanged, listener),
+      onSeen: (listener) => on(HOST_EVENT.assistSeen, listener)
     }
   }
 }
