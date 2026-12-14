@@ -3,12 +3,13 @@ import type { SetupTask, SetupTaskInfo } from '@shared/types'
 
 export const SETUP_TASK_LABEL: Record<SetupTask, string> = {
   'install-claude': 'Instalar Claude Code',
+  'install-grok': 'Instalar Grok',
   login: 'Iniciar sesión en Claude',
   'install-gh': 'Instalar GitHub CLI',
   'gh-login': 'Iniciar sesión en GitHub'
 }
 
-/** Clave de una tarea en el store: `install-claude` va sola; cada inicio de sesión, por cuenta (`login:<id>`). */
+/** Clave de una tarea en el store: las de instalar van solas; cada inicio de sesión, por cuenta (`login:<id>`). */
 export function setupTaskKey(info: Pick<SetupTaskInfo, 'task' | 'accountId'>): string {
   return info.accountId ? `${info.task}:${info.accountId}` : info.task
 }

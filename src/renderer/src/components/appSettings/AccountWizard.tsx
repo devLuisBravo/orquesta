@@ -5,7 +5,7 @@ import type { AccountsState, AgentDataEvent, SetupTaskInfo } from '@shared/types
 import { useStore } from '@renderer/state/store'
 import { errorMessage, getApi, machineApi } from '@renderer/lib/api'
 import { findAccount, globalAccount, planLabel, providerShortName, validateAccountName } from '@renderer/lib/account'
-import { addableProviders, notInstalledText, providerName } from '@renderer/lib/providers'
+import { addableProviders, notInstalledText, providerInstallTask, providerName } from '@renderer/lib/providers'
 import { findLoginUrl, LOGIN_OUTPUT_TAIL, loginTaskKey, setupStatusText } from '@renderer/lib/setup'
 import { machineKey } from '@renderer/lib/machines'
 import { terminalSource } from '@renderer/lib/terminalBus'
@@ -16,6 +16,68 @@ import { AccountChip } from '../accounts/AccountChip'
 import { buttonClass, iconButton, inputBase, Notice } from '../settings/ui'
 import { ProviderLogo } from '../ui/ProviderLogo'
 import { HelpTip, Tooltip } from '../ui/Tooltip'
+
+/**
+ * La IA elegida no está en esa máquina: «Instalar» con su instalador oficial y la terminal debajo (al terminar, el store
+ * vuelve a buscar las CLIs y el aviso desaparece). Sin la tarea en su anfitrión (uno anterior), solo el aviso.
+ */
+function MissingProvider({ machineId, provider }: { machineId: string; provider: ProviderId }): React.JSX.Element {
+  const remote = useStore((s) => machineId !== s.localMachineId)
+  const installTask = useStore((s) =>
+    providerInstallTask(provider, s.machines.find((m) => m.machineId === machineId)?.hostCaps)
+  )
+  const install = useStore((s) => (installTask ? (setupTasksOn(s, machineId)[installTask] ?? null) : null))
+  const upsertSetupTask = useStore((s) => s.upsertSetupTask)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const running = install?.status === 'running'
+
+  async function run(): Promise<void> {
+    if (!installTask) return
+    setBusy(true)
+    setError(null)
+    try {
+      upsertSetupTask(await machineApi(machineId).setup.run(installTask, LOGIN_SIZE.cols, LOGIN_SIZE.rows), machineId)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Notice tone="warn">
+        <span className="flex items-center gap-2.5">
+          <span className="min-w-0 flex-1">{notInstalledText(provider)}</span>
+          {installTask && (
+            <button type="button" className={buttonClass.ghost} disabled={busy || running} onClick={() => void run()}>
+              {running ? 'Instalando…' : 'Instalar'}
+            </button>
+          )}
+        </span>
+      </Notice>
+      {error && <Notice tone="error">{error}</Notice>}
+      {install && (
+        <div className="overflow-hidden rounded-md border border-line bg-bg">
+          <div className="flex items-center gap-1.5 border-b border-line px-2.5 py-1 text-[11px] text-muted">
+            <span>Instalar {providerName(provider)}</span>
+            <span className="ml-auto text-dim">{setupStatusText(install)}</span>
+          </div>
+          <div className="h-40">
+            <TerminalView
+              kind="proc"
+              id={remote ? machineKey(machineId, install.id) : install.id}
+              visible
+              alive={running}
+              inline
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
 
 /**
  * Añadir una cuenta (3 pasos) o volver a iniciar sesión en una que ya existe (2 pasos). Con `provider`, añadir empieza
@@ -362,7 +424,7 @@ export function AccountWizard({
             </HelpTip>
           </div>
         )}
-        {providerMissing && <Notice tone="warn">{notInstalledText(provider)}</Notice>}
+        {providerMissing && <MissingProvider machineId={machineId} provider={provider} />}
         <div className="flex flex-col gap-1.5">
           <span className="flex items-center gap-1.5">
             <label htmlFor={nameId} className="text-muted">

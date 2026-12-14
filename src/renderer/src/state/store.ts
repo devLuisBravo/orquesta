@@ -8,6 +8,7 @@ import { create } from 'zustand'
 import {
   DEFAULT_CLIENT_PREFS,
   DEFAULT_HOST_SETTINGS,
+  isProviderInstallTask,
   type AccountsState,
   type AgentColor,
   type AppInfo,
@@ -1861,13 +1862,13 @@ function connectMachineEvents(machineId: string, isLocal: boolean): () => void {
     api.agents.onAlert((alert) => playAlert(machineId, alert.kind)),
     api.servers.onUpdate((info) => store().upsertServer(onMachine(machineId, info))),
     api.servers.onRemoved((id) => store().forgetServer(machineKey(machineId, id))),
-    // Al terminar la instalación, se vuelve a buscar `claude`. Al terminar un inicio de sesión no hace falta
-    // nada: el anfitrión vuelve a comprobar esa cuenta y manda las cuentas.
+    // Al terminar una instalación (`claude` o `grok`), se vuelven a buscar las CLIs. Al terminar un inicio de sesión
+    // no hace falta nada: el anfitrión vuelve a comprobar esa cuenta y manda las cuentas.
     api.setup.onUpdate((info) => {
       const prev = tasksOf()[setupTaskKey(info)]
       store().upsertSetupTask(info, machineId)
       const justExited = info.status === 'exited' && !(prev?.id === info.id && prev.status === 'exited')
-      if (!justExited || info.task !== 'install-claude') return
+      if (!justExited || !isProviderInstallTask(info.task)) return
       if (isLocal) void store().recheckClaude()
       else void recheckRemoteClaude(machineId)
     }),

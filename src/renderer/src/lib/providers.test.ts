@@ -14,7 +14,8 @@ import {
   modelChoiceOf,
   modelOptions,
   permissionOptions,
-  providerInstallCommand
+  providerInstallCommand,
+  providerInstallTask
 } from './providers'
 
 const host: HostInfo = { platform: 'win32', appVersion: '1.4.0', claudePath: 'C:\\claude.exe', claudeVersion: '2.1' }
@@ -133,5 +134,14 @@ describe('providerInstallCommand', () => {
     expect(providerInstallCommand('claude', 'win32')).toBe('irm https://claude.ai/install.ps1 | iex')
     expect(providerInstallCommand('grok', 'win32')).toBe('irm https://x.ai/cli/install.ps1 | iex')
     expect(providerInstallCommand('grok', 'darwin')).toBe('curl -fsSL https://x.ai/cli/install.sh | bash')
+  })
+})
+
+describe('providerInstallTask', () => {
+  it('Claude siempre; Grok solo si su anfitrión anuncia `install-grok`', () => {
+    expect(providerInstallTask('claude', undefined)).toBe('install-claude')
+    expect(providerInstallTask('grok', undefined)).toBeNull()
+    expect(providerInstallTask('grok', ['config-levels'])).toBeNull()
+    expect(providerInstallTask('grok', ['config-levels', 'install-grok'])).toBe('install-grok')
   })
 })

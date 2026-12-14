@@ -14,7 +14,8 @@ import {
   type ProviderModelsResult,
   type StoredProviderId
 } from '@shared/providers'
-import type { HostInfo } from '@shared/types'
+import { hostCanInstall } from '@shared/protocol'
+import { PROVIDER_INSTALL_TASKS, type HostInfo, type SetupTask } from '@shared/types'
 import { installCommand } from './format'
 
 /** Nombre del proveedor para la interfaz («Claude Code», «Grok»). */
@@ -115,6 +116,15 @@ const INSTALL_COMMANDS: Readonly<Record<ProviderId, (platform: string | null | u
 
 export function providerInstallCommand(provider: ProviderId, platform: string | null | undefined): string {
   return INSTALL_COMMANDS[provider](platform)
+}
+
+/**
+ * La tarea que instala su CLI desde Orquesta en una máquina (`install-claude`, `install-grok`), o null si su anfitrión
+ * no la tiene (uno anterior a `CAP_INSTALL_GROK`): entonces se da el comando para copiar. `hostCaps` son las de la
+ * máquina (`MachineInfo.hostCaps`).
+ */
+export function providerInstallTask(provider: ProviderId, hostCaps: readonly string[] | null | undefined): SetupTask | null {
+  return hostCanInstall(provider, hostCaps) ? PROVIDER_INSTALL_TASKS[provider] : null
 }
 
 // ── Nuevo agente: catálogos por proveedor ────────────────────────────────────────────────────────

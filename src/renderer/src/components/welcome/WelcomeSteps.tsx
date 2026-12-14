@@ -6,7 +6,7 @@ import { PROVIDER_INFO } from '@shared/providers'
 import type { AccountInfo, SetupTaskInfo } from '@shared/types'
 import { errorMessage, getApi } from '@renderer/lib/api'
 import { providerShortName } from '@renderer/lib/account'
-import { providerInstallCommand } from '@renderer/lib/providers'
+import { providerInstallCommand, providerInstallTask } from '@renderer/lib/providers'
 import { loginTaskKey, setupStatusText, setupTaskLabel } from '@renderer/lib/setup'
 import { TAILSCALE_ABOUT, TAILSCALE_DOWNLOAD_URL, tailscaleLine } from '@renderer/lib/thisMachine'
 import { anyAiReady, welcomeAis, welcomeAiText, type WelcomeAi } from '@renderer/lib/welcome'
@@ -181,9 +181,10 @@ function DeviceCodeLine({ machineId, account }: { machineId: string; account: Ac
 }
 
 /**
- * Una IA: su logo, su nombre, su estado y sus botones (siempre a la vista). Claude Code se instala desde aquí y su
- * sesión se inicia en una terminal debajo; las demás dan su comando de instalación para copiar y su sesión se inicia
- * con el asistente de cuentas (con el código de dispositivo también aquí, mientras dura).
+ * Una IA: su logo, su nombre, su estado y sus botones (siempre a la vista). Se instala desde aquí con su instalador
+ * oficial, con la terminal debajo (con un anfitrión que no sepa instalarla, su comando para copiar). La sesión de Claude
+ * Code se inicia en una terminal debajo; la de las demás, con el asistente de cuentas (con el código de dispositivo
+ * también aquí, mientras dura).
  */
 function AiRow({
   ai,
@@ -197,10 +198,10 @@ function AiRow({
   onWizard(target: WizardTarget): void
 }): React.JSX.Element {
   const info = PROVIDER_INFO[ai.provider]
-  const isClaude = ai.provider === 'claude'
   const deviceLogin = info.capabilities.login === 'device-code'
   const account = ai.account
-  const install = useStore((s) => (isClaude ? (s.setupTasks['install-claude'] ?? null) : null))
+  const installTask = useStore((s) => providerInstallTask(ai.provider, s.machines.find((m) => m.isLocal)?.hostCaps))
+  const install = useStore((s) => (installTask ? (s.setupTasks[installTask] ?? null) : null))
   const login = useStore((s) => (account ? (s.setupTasks[loginTaskKey(account.id)] ?? null) : null))
   const runSetup = useStore((s) => s.runSetup)
   const loginAccount = useStore((s) => s.loginAccount)
@@ -231,12 +232,12 @@ function AiRow({
           busy={checking}
           onClick={() => void recheck(recheckClaude)}
         />
-        {isClaude ? (
+        {installTask ? (
           <button
             type="button"
             className={stepButton}
             disabled={installing}
-            onClick={() => void runSetup('install-claude', false)}
+            onClick={() => void runSetup(installTask, false)}
           >
             {installing ? 'Instalando…' : 'Instalar'}
           </button>
@@ -266,10 +267,10 @@ function AiRow({
     )
   }
 
-  // Las terminales de Claude Code, mientras importan: en marcha o sin haber dejado la IA lista (para leer qué pasó).
+  // Las terminales, mientras importan: en marcha o sin haber dejado la IA lista (para leer qué pasó).
   const showInstall = install !== null && (installing || ai.state === 'missing')
   const showLogin = !deviceLogin && login !== null && ai.state !== 'missing' && (loggingIn || ai.state !== 'ready')
-  const manual = isClaude && install !== null && !installing && ai.state === 'missing'
+  const manual = install !== null && !installing && ai.state === 'missing'
   const showDevice = deviceLogin && ai.state === 'logging-in' && account !== null
 
   return (

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { PROVIDER_INFO } from '@shared/providers'
 import type { SetupTaskInfo } from '@shared/types'
 import { useStore } from '@renderer/state/store'
-import { providerInstallCommand } from '@renderer/lib/providers'
+import { providerInstallCommand, providerInstallTask } from '@renderer/lib/providers'
 import { providerNotices, type ProviderNotice } from '@renderer/lib/providerNotices'
 import { loginTaskKey } from '@renderer/lib/setup'
 import { AccountWizard, type WizardTarget } from './appSettings/AccountWizard'
@@ -56,7 +56,7 @@ function CheckButton({ label, busyLabel, onCheck }: { label: string; busyLabel: 
   )
 }
 
-/** Un aviso de una IA. Claude Code se instala aquí; las demás dan su comando para copiar. */
+/** Un aviso de una IA. Se instala aquí (con un anfitrión que no sepa instalarla, su comando para copiar). */
 function ProviderBanner({
   notice,
   onWizard
@@ -65,7 +65,8 @@ function ProviderBanner({
   onWizard(target: WizardTarget): void
 }): React.JSX.Element {
   const platform = useStore((s) => s.appInfo?.platform ?? null)
-  const install = useStore((s) => (notice.provider === 'claude' ? s.setupTasks['install-claude'] : undefined))
+  const installTask = useStore((s) => providerInstallTask(notice.provider, s.machines.find((m) => m.isLocal)?.hostCaps))
+  const install = useStore((s) => (installTask ? s.setupTasks[installTask] : undefined))
   const login = useStore((s) => (notice.kind === 'missing' ? undefined : s.setupTasks[loginTaskKey(notice.account.id)]))
   const runSetup = useStore((s) => s.runSetup)
   const loginAccount = useStore((s) => s.loginAccount)
@@ -79,8 +80,8 @@ function ProviderBanner({
         <span className="flex-1">
           No se encontró {info.name} (<code>{info.cli}</code>): sin él no se lanzan sus agentes.
         </span>
-        {notice.provider === 'claude' ? (
-          <SetupButton info={install} label="Instalar" onRun={() => void runSetup('install-claude', true)} />
+        {installTask ? (
+          <SetupButton info={install} label="Instalar" onRun={() => void runSetup(installTask, true)} />
         ) : (
           <CopyCommandButton command={providerInstallCommand(notice.provider, platform)} className={bannerButton} />
         )}
