@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { AgentDefaultsView } from '@shared/cascade'
+import { isDefaultsProvider, type AgentDefaultsView, type ProviderDefaultsView } from '@shared/cascade'
 import {
   isEffortLevel,
   isPermissionMode,
@@ -16,6 +16,12 @@ import { agentDefaults, AGENT_TITLE_MAX, defaultWorktree } from '@renderer/lib/n
 import { isolationToSave } from '@renderer/lib/agentDefaults'
 import { dialogLaunchFields, originText, saveAsDefaultChanges } from '@renderer/lib/levelDefaults'
 import { machineLevels } from '@renderer/lib/settings/levels'
+import {
+  providerLaunchChoices,
+  providerOriginText,
+  providerSaveAsDefault
+} from '@renderer/lib/settings/providerDefaults'
+import { machineProviderSettings } from '@renderer/lib/settings/settingsProviders'
 import { errorMessage, machineApi } from '@renderer/lib/api'
 import type { ProjectRef } from '@renderer/lib/machines'
 import { getLastTerminalSize } from '@renderer/lib/terminalBus'
@@ -143,6 +149,9 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
   // parte de lo resuelto y solo manda lo que se cambie. Sin ellos, los de Ajustes de la app, como siempre.
   const [levels] = useState(() => machineLevels(useStore.getState().machines, machineId))
   const [levelView, setLevelView] = useState<AgentDefaultsView | null>(null)
+  // Con ajustes por IA en el anfitrión, los «Nuevos agentes» de Grok (máquina → space → repo), resueltos para el repo.
+  const [providerSettings] = useState(() => machineProviderSettings(useStore.getState().machines, machineId))
+  const [providerView, setProviderView] = useState<ProviderDefaultsView | null>(null)
   // Predeterminados al abrir; con niveles, lo resuelto en cuanto llega.
   const [prefs, setPrefs] = useState(() => useStore.getState().hostSettings.agentDefaults)
   // Colores de todos los agentes vivos (de este proyecto y de los demás), fijados al abrir para que el color aleatorio
@@ -239,6 +248,29 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
     }
   }, [machineId, provider, accountValue, modelsKey])
 
+  // Con una IA que tiene «Nuevos agentes» propios (Grok): lo resuelto para este repo rellena modelo, esfuerzo y permisos.
+  const ownDefaultsProvider = providerSettings && isDefaultsProvider(provider) ? provider : null
+  useEffect(() => {
+    if (!ownDefaultsProvider) return
+    let cancelled = false
+    machineApi(machineId)
+      .providerDefaults.get(ownDefaultsProvider, { kind: 'repo', projectPath })
+      .then((view) => {
+        if (cancelled || providerRef.current !== ownDefaultsProvider) return
+        setProviderView(view)
+        const choices = providerLaunchChoices(ownDefaultsProvider, view.resolved)
+        const choice = modelChoiceOf([], choices.model)
+        setModelChoice(choice)
+        setCustomModel(choice === CUSTOM_MODEL_CHOICE ? (choices.model ?? '') : '')
+        setEffort(choices.effort ?? '')
+        setPermissionMode(choices.permissionMode ?? '')
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [machineId, projectPath, ownDefaultsProvider])
+
   useEffect(() => {
     let cancelled = false
     machineApi(machineId)
@@ -281,8 +313,11 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
 
   const model = modelChoice === CUSTOM_MODEL_CHOICE ? customModel.trim() : modelChoice
   const canWorktree = caps.worktree && (inspection?.hasCommits ?? false)
-  // Con un proveedor sin «Nuevos agentes» (Grok), lo elegido va tal cual y no se guarda como predeterminado.
+  // Con un proveedor sin los «Nuevos agentes» de Claude (Grok), lo elegido va tal cual. Con ajustes por IA en el
+  // anfitrión, Grok tiene los suyos: «Usar como predeterminado» los guarda en la máquina.
   const usesDefaults = caps.launchDefaults
+  const providerDefaults = ownDefaultsProvider !== null && providerView?.provider === ownDefaultsProvider ? providerView : null
+  const canSaveDefault = usesDefaults || ownDefaultsProvider !== null
   const canLaunch =
     inspection !== null &&
     title.trim() !== '' &&
@@ -327,6 +362,25 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
       setLaunching(false)
       return
     }
+    if (saveAsDefault && ownDefaultsProvider) {
+      try {
+        await machineApi(machineId).providerDefaults.set(
+          ownDefaultsProvider,
+          { kind: 'machine' },
+          providerSaveAsDefault({
+            model: model || null,
+            effort: effort || null,
+            permissionMode: permissionMode || null
+          })
+        )
+      } catch (err) {
+        setLaunchError(`El agente ya está en marcha, pero no se guardó como predeterminado: ${errorMessage(err)}`)
+        setLaunched(true)
+        return
+      }
+      closeNewAgent()
+      return
+    }
     if (saveAsDefault && usesDefaults && levels) {
       // Cada campo cambiado, en el nivel del que salía (el repo, su space o la máquina).
       const isolation = isolationToSave(defaultWorktree(inspection, prefs.isolation), useWorktree, prefs.isolation)
@@ -365,10 +419,18 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
 
   // Con niveles, de dónde sale cada valor mientras no se cambie («del space self»).
   // Solo con un proveedor que usa los «Nuevos agentes» (Claude).
-  const hint = (key: 'model' | 'effort' | 'permissionMode', value: string | null): string | null =>
-    usesDefaults && levelView && value === levelView.resolved[key]
+  const hint = (key: 'model' | 'effort' | 'permissionMode', value: string | null): string | null => {
+    if (providerDefaults) {
+      const resolved = providerDefaults.resolved[key]
+      const origin = providerDefaults.origin[key]
+      return origin !== 'cli' && value === resolved
+        ? providerOriginText(provider, origin, providerDefaults.spaceName)
+        : null
+    }
+    return usesDefaults && levelView && value === levelView.resolved[key]
       ? originText(levelView.origin[key], levelView.spaceName)
       : null
+  }
   // Con niveles, «el de Claude Code» no se puede pedir si la cascada fija un valor (el diálogo no manda null).
   const fixed = (key: 'model' | 'effort' | 'permissionMode'): boolean => usesDefaults && levels && prefs[key] !== null
 
@@ -691,13 +753,19 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
 
         <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3.5">
           <Tooltip
-            content={usesDefaults ? 'Guardar como valores por defecto' : `${shortName} no usa predeterminados`}
+            content={
+              canSaveDefault
+                ? usesDefaults
+                  ? 'Guardar como valores por defecto'
+                  : `Por defecto para ${shortName} en esta máquina`
+                : `${shortName} no usa predeterminados`
+            }
           >
-            <label className={`mr-auto flex items-center gap-1.5 text-[11px] text-muted ${usesDefaults ? '' : 'opacity-50'}`}>
+            <label className={`mr-auto flex items-center gap-1.5 text-[11px] text-muted ${canSaveDefault ? '' : 'opacity-50'}`}>
               <input
                 type="checkbox"
-                checked={saveAsDefault && usesDefaults}
-                disabled={!usesDefaults}
+                checked={saveAsDefault && canSaveDefault}
+                disabled={!canSaveDefault}
                 onChange={(e) => setSaveAsDefault(e.target.checked)}
               />
               Usar como predeterminado
