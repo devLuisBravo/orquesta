@@ -610,14 +610,17 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                     <HelpTip label="Más información: Aislar en worktree" maxWidth={360}>
                       <span className="flex flex-col gap-1">
                         <span>
-                          Su propia carpeta y rama, sin pisar a los demás
+                          {provider === 'grok' ? 'Su propia carpeta, sin pisar a los demás' : 'Su propia carpeta y rama, sin pisar a los demás'}
                           {inspection.liveAgentCount > 0
                             ? ` (${inspection.liveAgentCount} ${inspection.liveAgentCount === 1 ? 'agente vivo' : 'agentes vivos'} ahora)`
                             : ''}
                           .
                         </span>
                         <span>
-                          Carpeta: <span className="font-mono">.claude/worktrees/{slug}</span>
+                          Carpeta:{' '}
+                          <span className="font-mono">
+                            {provider === 'grok' ? `worktrees/…/${slug} (en la carpeta de la cuenta de Grok)` : `.claude/worktrees/${slug}`}
+                          </span>
                         </span>
                         {base && (
                           <span>
@@ -637,7 +640,11 @@ export function NewAgentDialog({ project: target }: { project: ProjectRef }): Re
                   <div className={`flex flex-col gap-1 pl-[38px] text-[11px] ${worktree ? 'text-muted' : 'text-dim'}`}>
                     <div className="flex min-w-0 items-center gap-1.5">
                       <BranchIcon className="size-3 shrink-0" />
-                      <span className="truncate font-mono text-fg">{worktreeBranch(slug)}</span>
+                      {provider === 'grok' ? (
+                        <span className="truncate text-fg">Sin rama propia (HEAD desacoplado)</span>
+                      ) : (
+                        <span className="truncate font-mono text-fg">{worktreeBranch(slug)}</span>
+                      )}
                       {base && (
                         <span className="shrink-0 text-dim">
                           desde <span className="font-mono">{base.ref ?? 'HEAD'}</span>
