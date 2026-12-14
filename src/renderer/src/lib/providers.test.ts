@@ -9,6 +9,7 @@ import {
   DEFAULT_MODEL_CHOICE,
   effortOptions,
   explicitLaunchFields,
+  hostTooOldText,
   initialLaunchChoices,
   launchProviderField,
   modelChoiceOf,
@@ -54,20 +55,53 @@ describe('agentBlockedReason', () => {
 })
 
 describe('addableProviders', () => {
-  it('un anfitrión sin la lista (antiguo): solo Claude', () => {
-    expect(addableProviders(host).map((p) => p.id)).toEqual(['claude'])
+  const oldHost: HostInfo = { ...host, appVersion: '1.3.2' }
+  const tower = { machineName: 'Torre', hostVersion: '1.3.2' }
+
+  it('un anfitrión sin la lista (antiguo) y sin saber qué máquina es: solo Claude', () => {
+    expect(addableProviders(oldHost).map((p) => p.id)).toEqual(['claude'])
   })
 
-  it('las que anuncia, con su CLI instalada o no', () => {
-    const info: HostInfo = { ...host, providers: [{ id: 'claude', version: '2.1', path: 'C:\\claude.exe' }, { id: 'grok', version: null, path: null }] }
-    expect(addableProviders(info)).toEqual([
-      { id: 'claude', name: 'Claude Code', installed: true },
-      { id: 'grok', name: 'Grok', installed: false }
+  it('un anfitrión antiguo: Grok desactivado con el motivo y la versión', () => {
+    expect(addableProviders(oldHost, tower)).toEqual([
+      { id: 'claude', name: 'Claude Code', installed: true, unavailable: null },
+      {
+        id: 'grok',
+        name: 'Grok',
+        installed: null,
+        unavailable: 'Grok necesita Orquesta 1.4 o posterior en Torre (tiene 1.3.2). Actualízala desde su ventana.'
+      }
     ])
   })
 
+  it('sin saber su versión: el mismo motivo sin el paréntesis', () => {
+    for (const hostVersion of [null, '', undefined]) {
+      expect(addableProviders(oldHost, { machineName: 'Torre', hostVersion })[1].unavailable).toBe(
+        'Grok necesita Orquesta 1.4 o posterior en Torre. Actualízala desde su ventana.'
+      )
+    }
+    expect(hostTooOldText('grok', { machineName: 'Torre', hostVersion: '1.3.2 (dev)' })).toContain('(tiene 1.3.2)')
+  })
+
+  it('las que anuncia, con su CLI instalada o no, sin motivo', () => {
+    const info: HostInfo = { ...host, providers: [{ id: 'claude', version: '2.1', path: 'C:\\claude.exe' }, { id: 'grok', version: null, path: null }] }
+    const expected = [
+      { id: 'claude', name: 'Claude Code', installed: true, unavailable: null },
+      { id: 'grok', name: 'Grok', installed: false, unavailable: null }
+    ]
+    expect(addableProviders(info)).toEqual(expected)
+    expect(addableProviders(info, tower)).toEqual(expected)
+  })
+
+  it('un anfitrión con la lista que no trae un proveedor: no sale', () => {
+    const info: HostInfo = { ...host, providers: [{ id: 'claude', version: '2.1', path: 'C:\\claude.exe' }] }
+    expect(addableProviders(info, tower).map((p) => p.id)).toEqual(['claude'])
+  })
+
   it('aún sin saber nada de la máquina: Claude, sin saber si está', () => {
-    expect(addableProviders(null)).toEqual([{ id: 'claude', name: 'Claude Code', installed: null }])
+    const expected = [{ id: 'claude', name: 'Claude Code', installed: null, unavailable: null }]
+    expect(addableProviders(null)).toEqual(expected)
+    expect(addableProviders(null, tower)).toEqual(expected)
   })
 })
 

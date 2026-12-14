@@ -245,13 +245,24 @@ export function AccountWizard({
   const [accountId, setAccountId] = useState<string | null>(target.kind === 'login' ? target.accountId : null)
   const account = findAccount(accounts, accountId)
   // La IA: la de la cuenta si ya existe; si no, la elegida o la primera instalada de las que anuncia la máquina.
-  const addable = addableProviders(hostInfo)
+  // Versión de Orquesta de la máquina: la que manda su anfitrión o, si no, la de la conexión.
+  const machineHostVersion = useStore((s) => s.machines.find((m) => m.machineId === machineId)?.hostVersion ?? null)
+  const addable = addableProviders(hostInfo, {
+    machineName,
+    hostVersion: hostInfo?.appVersion || machineHostVersion
+  })
   const [pickedProvider, setPickedProvider] = useState<ProviderId | null>(
     target.kind === 'add' ? (target.provider ?? null) : null
   )
   const provider: ProviderId =
-    account?.provider ?? pickedProvider ?? addable.find((p) => p.installed !== false)?.id ?? 'claude'
-  const providerMissing = addable.find((p) => p.id === provider)?.installed === false
+    account?.provider ??
+    pickedProvider ??
+    addable.find((p) => p.unavailable === null && p.installed !== false)?.id ??
+    'claude'
+  const chosen = addable.find((p) => p.id === provider)
+  // Una IA que su anfitrión no admite (antiguo): ni se instala ni se sigue; solo el motivo.
+  const providerUnavailable = account ? null : (chosen?.unavailable ?? null)
+  const providerMissing = providerUnavailable === null && chosen?.installed === false
   const toolName = providerName(provider)
   const shortName = providerShortName(provider)
   const deviceLogin = PROVIDER_INFO[provider].capabilities.login === 'device-code'
@@ -321,7 +332,7 @@ export function AccountWizard({
   const displayName = account?.name ?? (name.trim() || 'Nombre')
 
   function next(): void {
-    if (providerMissing) return
+    if (providerMissing || providerUnavailable) return
     const problem = validateAccountName(name, accounts?.accounts ?? [])
     if (problem) {
       setNameError(problem)
@@ -389,25 +400,33 @@ export function AccountWizard({
           <div role="radiogroup" aria-label="IA de la cuenta" className="flex flex-wrap gap-2">
             {addable.map((option) => {
               const missing = option.installed === false
+              const disabled = missing || option.unavailable !== null
               const checked = option.id === provider
               return (
-                <Tooltip key={option.id} content={missing ? notInstalledText(option.id) : null}>
+                <Tooltip
+                  key={option.id}
+                  content={option.unavailable ?? (missing ? notInstalledText(option.id) : null)}
+                >
                   <label
                     className={`flex min-w-[150px] items-center gap-2.5 rounded-md border px-3 py-2.5 ${
                       checked ? 'border-accent/50 bg-accent/10' : 'border-line'
-                    } ${missing ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-hover'}`}
+                    } ${disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-hover'}`}
                   >
                     <input
                       type="radio"
                       name="account-provider"
                       className="accent-accent"
                       checked={checked}
-                      disabled={missing}
+                      disabled={disabled}
                       onChange={() => setPickedProvider(option.id)}
                     />
                     <ProviderLogo provider={option.id} size={20} className="text-muted" />
                     <span className="text-[13px] text-fg">{option.name}</span>
-                    {missing && <span className="text-[11px] text-dim">no instalado</span>}
+                    {option.unavailable !== null ? (
+                      <span className="text-[11px] text-dim">no disponible</span>
+                    ) : (
+                      missing && <span className="text-[11px] text-dim">no instalado</span>
+                    )}
                   </label>
                 </Tooltip>
               )
@@ -424,6 +443,13 @@ export function AccountWizard({
             </HelpTip>
           </div>
         )}
+        {addable
+          .filter((option) => option.unavailable !== null)
+          .map((option) => (
+            <p key={option.id} className="text-[11px] text-dim" data-provider-unavailable={option.id}>
+              {option.unavailable}
+            </p>
+          ))}
         {providerMissing && <MissingProvider machineId={machineId} provider={provider} />}
         <div className="flex flex-col gap-1.5">
           <span className="flex items-center gap-1.5">
@@ -471,7 +497,9 @@ export function AccountWizard({
         <button type="button" className={buttonClass.ghost} onClick={onClose}>
           Cancelar
         </button>
-        <button type="button" className={buttonClass.primary} disabled={providerMissing} onClick={next}>
+        <button type="button" className={buttonClass.primary} disabled={providerMissing || providerUnavailable !== null}
+          onClick={next}
+        >
           Siguiente
         </button>
       </>

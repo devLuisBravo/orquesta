@@ -84,17 +84,43 @@ export interface AddableProvider {
   name: string
   /** Su CLI está en esa máquina (null = aún no se sabe). */
   installed: boolean | null
+  /** Por qué no se puede elegir en esa máquina (su anfitrión es antiguo); null si se puede. */
+  unavailable: string | null
+}
+
+/** Primera versión de Orquesta cuyo anfitrión admite cuentas de cada proveedor (null: cualquiera). */
+export const PROVIDER_MIN_HOST_VERSION: Readonly<Record<ProviderId, string | null>> = {
+  claude: null,
+  grok: '1.4'
+}
+
+/** La máquina donde se añade la cuenta, para explicar por qué una IA no está. */
+export interface AddableHost {
+  /** Nombre de la máquina («Torre»). */
+  machineName: string
+  /** Versión de Orquesta de su anfitrión; null o vacía si no se sabe. */
+  hostVersion?: string | null
+}
+
+/** «Grok necesita Orquesta 1.4 o posterior en Torre (tiene 1.3.2). Actualízala desde su ventana.» */
+export function hostTooOldText(provider: ProviderId, host: AddableHost): string {
+  const min = PROVIDER_MIN_HOST_VERSION[provider] ?? ''
+  const version = host.hostVersion?.trim().split(/\s+/)[0] ?? ''
+  const has = version ? ` (tiene ${version})` : ''
+  return `${providerName(provider)} necesita Orquesta ${min} o posterior en ${host.machineName}${has}. Actualízala desde su ventana.`
 }
 
 /**
  * Las IAs con las que se puede añadir una cuenta en una máquina: Claude siempre (cualquier anfitrión lo admite) y las
- * demás solo si su anfitrión las anuncia (uno antiguo no tiene `account:create-for`). `info` null: aún no se sabe.
+ * demás si su anfitrión las anuncia. Un anfitrión antiguo (sin la lista `providers`, ni `account:create-for`) no las
+ * admite: con `host`, salen desactivadas con el motivo; sin él, no salen. `info` null: aún no se sabe (solo Claude).
  */
-export function addableProviders(info: HostInfo | null | undefined): AddableProvider[] {
+export function addableProviders(info: HostInfo | null | undefined, host?: AddableHost): AddableProvider[] {
   const out: AddableProvider[] = []
   for (const id of PROVIDERS) {
-    if (!hostAcceptsProvider(info?.providers, id)) continue
-    out.push({ id, name: providerName(id), installed: providerCliFound(info, id) })
+    const entry = { id, name: providerName(id), installed: providerCliFound(info, id) }
+    if (hostAcceptsProvider(info?.providers, id)) out.push({ ...entry, unavailable: null })
+    else if (info && !info.providers && host) out.push({ ...entry, unavailable: hostTooOldText(id, host) })
   }
   return out
 }
