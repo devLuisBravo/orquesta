@@ -29,6 +29,10 @@
   --fx-token-hover: rgb(255 255 255 / 0.13);
   --fx-glyph-tile: rgb(255 255 255 / 0.06);
   --fx-card-sheen: rgb(255 255 255 / 0.03);
+  --fx-card-glass: rgb(19 19 23 / 0.74);
+  --fx-row-glass: rgb(255 255 255 / 0.035);
+  --fx-row-hi: inset 0 1px 0 rgb(255 255 255 / 0.05);
+  --fx-stars: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='480' height='480'%3E%3Cg fill='none' stroke='rgba%28190,205,255,0.05%29' stroke-width='0.5'%3E%3Cpath d='M175 87L224 83M212 343L305 309M212 343L332 331M34 47L29 54M430 284L433 299M430 284L332 331M58 197L78 158M308 39L308 41M308 39L227 40M269 119L224 83M29 54L34 47M29 54L45 133M232 224L269 119M45 133L73 124M45 133L78 158M56 292L58 197M227 40L213 35M227 40L224 83M433 299L430 284M73 124L45 133M73 124L78 158M332 331L305 309M308 41L308 39M308 41L227 40M305 309L332 331M213 35L227 40M213 35L224 83M123 33L175 87M295 449L332 331M295 449L212 343M78 158L73 124M224 83L227 40M224 83L175 87'/%3E%3C/g%3E%3Cg fill='rgba%28190,205,255,0.05%29'%3E%3Ccircle cx='175' cy='87' r='1.6'/%3E%3Ccircle cx='212' cy='343' r='1.1'/%3E%3Ccircle cx='34' cy='47' r='1.1'/%3E%3Ccircle cx='430' cy='284' r='1.1'/%3E%3Ccircle cx='58' cy='197' r='1.6'/%3E%3Ccircle cx='308' cy='39' r='1.1'/%3E%3Ccircle cx='269' cy='119' r='1.1'/%3E%3Ccircle cx='29' cy='54' r='1.1'/%3E%3Ccircle cx='232' cy='224' r='1.6'/%3E%3Ccircle cx='45' cy='133' r='1.1'/%3E%3Ccircle cx='56' cy='292' r='1.1'/%3E%3Ccircle cx='227' cy='40' r='1.1'/%3E%3Ccircle cx='433' cy='299' r='1.6'/%3E%3Ccircle cx='73' cy='124' r='1.1'/%3E%3Ccircle cx='332' cy='331' r='1.1'/%3E%3Ccircle cx='308' cy='41' r='1.1'/%3E%3Ccircle cx='305' cy='309' r='1.6'/%3E%3Ccircle cx='213' cy='35' r='1.1'/%3E%3Ccircle cx='123' cy='33' r='1.1'/%3E%3Ccircle cx='295' cy='449' r='1.1'/%3E%3Ccircle cx='78' cy='158' r='1.6'/%3E%3Ccircle cx='224' cy='83' r='1.1'/%3E%3C/g%3E%3C/svg%3E");
   --fx-bg: #0c0c0f;
   --fx-page: #08080a;
   --fx-raised: rgb(255 255 255 / 0.075);
@@ -108,6 +112,10 @@
   --fx-token-hover: rgb(0 0 0 / 0.09);
   --fx-glyph-tile: rgb(0 0 0 / 0.04);
   --fx-card-sheen: rgb(255 255 255 / 0);
+  --fx-card-glass: rgb(255 255 255 / 0.76);
+  --fx-row-glass: rgb(255 255 255 / 0.62);
+  --fx-row-hi: inset 0 1px 0 rgb(255 255 255 / 0.9);
+  --fx-stars: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='480' height='480'%3E%3Cg fill='none' stroke='rgba%2840,50,90,0.045%29' stroke-width='0.5'%3E%3Cpath d='M175 87L224 83M212 343L305 309M212 343L332 331M34 47L29 54M430 284L433 299M430 284L332 331M58 197L78 158M308 39L308 41M308 39L227 40M269 119L224 83M29 54L34 47M29 54L45 133M232 224L269 119M45 133L73 124M45 133L78 158M56 292L58 197M227 40L213 35M227 40L224 83M433 299L430 284M73 124L45 133M73 124L78 158M332 331L305 309M308 41L308 39M308 41L227 40M305 309L332 331M213 35L227 40M213 35L224 83M123 33L175 87M295 449L332 331M295 449L212 343M78 158L73 124M224 83L227 40M224 83L175 87'/%3E%3C/g%3E%3Cg fill='rgba%2840,50,90,0.045%29'%3E%3Ccircle cx='175' cy='87' r='1.6'/%3E%3Ccircle cx='212' cy='343' r='1.1'/%3E%3Ccircle cx='34' cy='47' r='1.1'/%3E%3Ccircle cx='430' cy='284' r='1.1'/%3E%3Ccircle cx='58' cy='197' r='1.6'/%3E%3Ccircle cx='308' cy='39' r='1.1'/%3E%3Ccircle cx='269' cy='119' r='1.1'/%3E%3Ccircle cx='29' cy='54' r='1.1'/%3E%3Ccircle cx='232' cy='224' r='1.6'/%3E%3Ccircle cx='45' cy='133' r='1.1'/%3E%3Ccircle cx='56' cy='292' r='1.1'/%3E%3Ccircle cx='227' cy='40' r='1.1'/%3E%3Ccircle cx='433' cy='299' r='1.6'/%3E%3Ccircle cx='73' cy='124' r='1.1'/%3E%3Ccircle cx='332' cy='331' r='1.1'/%3E%3Ccircle cx='308' cy='41' r='1.1'/%3E%3Ccircle cx='305' cy='309' r='1.6'/%3E%3Ccircle cx='213' cy='35' r='1.1'/%3E%3Ccircle cx='123' cy='33' r='1.1'/%3E%3Ccircle cx='295' cy='449' r='1.1'/%3E%3Ccircle cx='78' cy='158' r='1.6'/%3E%3Ccircle cx='224' cy='83' r='1.1'/%3E%3C/g%3E%3C/svg%3E");
 }
 
 .fx *,
@@ -2030,4 +2038,354 @@
 }
 .fx-report {
   border-top: 0;
+}
+
+/* =====================================================================================================================
+   v3: más contenida (cabe a 1280×720), glifo sin baldosa, buscador fino, dirección por niveles, selector propio,
+   constelación de fondo y cristal ligero (desenfoque real solo en la ficha, la caja y el buscador).
+   ===================================================================================================================== */
+.fx-page {
+  background:
+    radial-gradient(900px 420px at 50% -160px, var(--fx-glow), transparent 72%),
+    radial-gradient(600px 360px at 85% -120px, var(--fx-glow2), transparent 70%),
+    var(--fx-stars),
+    var(--fx-page);
+  background-repeat: no-repeat, no-repeat, repeat, no-repeat;
+}
+.fx-col {
+  max-width: 760px;
+  padding: 12px 28px 190px;
+}
+.fx-composer-in {
+  max-width: 760px;
+}
+.fx-top {
+  height: 40px;
+  margin-bottom: 6px;
+}
+.fx-day {
+  font-size: 18px;
+  line-height: 24px;
+  letter-spacing: -0.015em;
+}
+.fx-count {
+  height: 28px;
+}
+
+/* Ficha */
+.fx-block {
+  background: linear-gradient(180deg, var(--fx-card-sheen), transparent 120px), var(--fx-card-glass);
+  backdrop-filter: blur(18px) saturate(1.4);
+  border-radius: 22px;
+  padding: 20px 24px 14px;
+  margin: 6px 0 22px;
+}
+.fx-block.fx-empty-b {
+  padding: 14px 24px 20px;
+}
+.fx-ti.fx-on > .fx-node {
+  top: 26px;
+}
+.fx-card-head {
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 12px;
+}
+.fx-head-row {
+  gap: 10px;
+  min-height: 28px;
+}
+.fx-name {
+  font-size: 20px;
+  line-height: 26px;
+  letter-spacing: -0.015em;
+}
+.fx-tag {
+  height: 22px;
+  padding: 0 9px 0 6px;
+}
+.fx-head-tools .fx-icon-btn {
+  width: 30px;
+  height: 30px;
+}
+.fx-secs {
+  margin-top: 18px;
+}
+.fx-sec {
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: 18px;
+  padding-bottom: 16px;
+}
+.fx-lab {
+  line-height: 22px;
+}
+.fx-bd {
+  font-size: 14px;
+  line-height: 22px;
+}
+.fx-q {
+  font-size: 17px;
+  line-height: 24px;
+  letter-spacing: -0.012em;
+  margin-bottom: 10px !important;
+}
+.fx-q-s {
+  font-size: 14px;
+  line-height: 22px;
+}
+.fx-note {
+  margin-bottom: 12px !important;
+}
+.fx-cmd,
+.fx-err {
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+}
+.fx-md {
+  border-radius: 14px;
+  padding: 4px 18px 8px;
+  max-height: 36vh;
+}
+.fx-opts {
+  border-radius: 14px;
+  margin-bottom: 12px;
+}
+.fx-opt {
+  padding: 9px 14px;
+}
+.fx-btn {
+  height: 30px;
+  padding: 0 14px;
+}
+.fx-btn.fx-primary {
+  padding: 0 16px;
+}
+.fx-btn.fx-sm {
+  height: 28px;
+}
+.fx-card-foot {
+  padding-top: 0;
+}
+.fx-empty h2,
+.fx-num b {
+  font-size: 22px;
+  line-height: 28px;
+}
+
+/* Glifo: sin baldosa, en la ficha como en las filas */
+.fx-av.fx-lg {
+  width: 32px;
+  height: 32px;
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+}
+.fx-av.fx-lg svg {
+  width: 30px;
+  height: 30px;
+}
+
+/* «Después»: cristal simulado (sin desenfoque) para que con muchas filas siga fluido */
+.fx-pend {
+  height: 46px;
+  border-radius: 14px;
+  margin-bottom: 6px;
+  background: linear-gradient(180deg, var(--fx-row-glass), transparent), var(--fx-row-glass);
+  box-shadow: var(--fx-row-hi);
+  border-color: var(--fx-line);
+}
+.fx-pend:hover {
+  background: var(--fx-btn-hover);
+}
+.fx-ti.fx-pending > .fx-node {
+  top: 13px;
+}
+
+/* Buscador «Para», más fino; «Nuevo agente en…» en gris y pequeño */
+.fx-pop-search {
+  height: 46px;
+  padding: 0 16px;
+  gap: 10px;
+}
+.fx-pop-search svg {
+  width: 16px;
+  height: 16px;
+}
+.fx-pop-search input {
+  font-family: var(--fx-font);
+  font-size: 14px;
+  letter-spacing: 0;
+}
+.fx-pi {
+  min-height: 32px;
+}
+.fx-pi.fx-new,
+.fx-pi.fx-new .fx-pn {
+  color: var(--fx-dim);
+  font-size: 12px;
+  min-height: 28px;
+}
+.fx-pi.fx-new svg {
+  width: 12px;
+  height: 12px;
+}
+.fx-pg-m {
+  align-items: center;
+  gap: 6px;
+}
+
+/* Dónde: cada nivel con su tratamiento */
+.fx-where {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+  color: var(--fx-dim);
+}
+.fx-w-m,
+.fx-w-s {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fx-dim);
+  white-space: nowrap;
+}
+.fx-w-i {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.fx-w-r {
+  color: var(--fx-fg);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.fx-w-b {
+  font-family: var(--fx-mono);
+  font-size: 12px;
+  line-height: 18px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--fx-token);
+  color: var(--fx-muted);
+  white-space: nowrap;
+}
+.fx-w-wt {
+  color: var(--fx-dim);
+  font-size: 12px;
+}
+.fx-addr.fx-where {
+  display: flex;
+  margin-top: 2px;
+}
+.fx-pend .fx-qaddr {
+  font-size: 12px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+.fx-para-addr .fx-where {
+  flex-wrap: nowrap;
+}
+.fx-pg-r .fx-w-r {
+  font-weight: 600;
+}
+
+/* Selector propio: cápsula y menú flotante de cristal */
+.fx-sel {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--fx-token);
+  padding: 0 10px 0 12px;
+  color: var(--fx-fg);
+  white-space: nowrap;
+  max-width: 320px;
+  min-width: 0;
+}
+.fx-sel:hover:not(:disabled) {
+  background: var(--fx-token-hover);
+}
+.fx-sel:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.fx-sel[aria-expanded='true'] {
+  background: var(--fx-token-hover);
+}
+.fx-sel-l {
+  color: var(--fx-dim);
+}
+.fx-sel-v {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.fx-sel-v .fx-where {
+  flex-wrap: nowrap;
+  font-weight: 400;
+}
+.fx-sel svg {
+  flex: none;
+  color: var(--fx-muted);
+}
+.fx-sh-row .fx-sel {
+  max-width: 200px;
+}
+.fx-menu {
+  position: fixed;
+  z-index: 50;
+  overflow: auto;
+  padding: 6px;
+  background: var(--fx-glass-solid);
+  border: 1px solid var(--fx-glass-border);
+  border-radius: 16px;
+  backdrop-filter: blur(30px) saturate(1.6);
+  box-shadow: var(--fx-glass-hi), var(--fx-float-shadow);
+  outline: none;
+}
+.fx-menu:focus-visible {
+  box-shadow: var(--fx-glass-hi), 0 0 0 2px var(--fx-accent), var(--fx-float-shadow);
+}
+.fx-menu-o {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px 0 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fx-menu-o[data-active='true'] {
+  background: var(--fx-sel);
+  box-shadow: inset 0 0 0 1px var(--fx-line-strong);
+}
+.fx-menu-o[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+.fx-menu-c {
+  display: inline-flex;
+  color: var(--fx-accent);
+}
+
+/* Micrófono escuchando: alineado con su botón, sin mover el resto */
+.fx-mic {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.fx-mic button {
+  display: grid;
+  place-items: center;
+}
+.fx-listening {
+  font-size: 13px;
+  line-height: 18px;
 }
