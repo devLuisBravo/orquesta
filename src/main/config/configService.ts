@@ -11,6 +11,8 @@ import { basename, dirname } from 'node:path'
 import { LEVEL_CLAUDE_MD_FILES, LEVEL_SETTINGS_SCOPES, levelEditError, levelRefError, sameLevel } from '@shared/cascade'
 import type { ConfigLevel } from '@shared/cascade'
 import {
+  GROK_AGENTS_DIR,
+  isAgentsMdBridge,
   ORCHESTRATOR_FILE,
   type AgentFileSummary,
   type ConfigEdit,
@@ -20,6 +22,7 @@ import {
   type ConfigOverview,
   type ConfigPreview,
   type DisabledHook,
+  type InstructionsState,
   type JsonValue,
   type ProjectConfigOverview,
   type SkillSummary
@@ -27,6 +30,12 @@ import {
 import { ConfigNameSchema } from '@shared/schemas'
 import { samePath } from '../spaces/scanRepos'
 import { writeFileAtomic } from '../store/appStore'
+import {
+  ALREADY_MIGRATED_MESSAGE,
+  claudeAgentToGrok,
+  migrateToAgentsMd,
+  SYMLINK_MESSAGE
+} from './agentsMd'
 import { addHook, commandHookObject, listHooks, removeHook, updateHook } from './hooks'
 import { loadJsonObject, setAtPath } from './jsonText'
 import { lineDiff } from './lineDiff'
@@ -55,7 +64,8 @@ import {
 export const WARN_MODEL = 'El cambio de modelo se aplica en sesiones nuevas.'
 export const WARN_ENV = 'Las variables de entorno pueden necesitar una sesión nueva para que los agentes abiertos las vean.'
 export const WARN_MCP = 'Los cambios en .mcp.json pueden necesitar una sesión nueva para que los agentes abiertos los vean.'
-export const WARN_CLAUDE_MD = 'Los cambios en CLAUDE.md pueden necesitar una sesión nueva para que los agentes abiertos los vean.'
+export const WARN_CLAUDE_MD =
+  'Los cambios en las instrucciones (CLAUDE.md o AGENTS.md) pueden necesitar una sesión nueva para que los agentes abiertos los vean.'
 /** En el space y el equipo, todo llega a los agentes al lanzarlos (`--settings`, `--add-dir`, `--mcp-config`). */
 export const WARN_INHERITED = 'Los agentes abiertos no ven este cambio: lo heredado les llega al lanzarlos o reanudarlos.'
 
@@ -174,7 +184,7 @@ class PlanBuilder {
   /** Avisos de lo que no se recarga solo. En el space y el equipo, uno solo para todo (`build`). */
   warn(file: FileRead, after: string): void {
     if (this.upper || (file.exists && file.content === after)) return
-    if (file.ref.kind === 'claudeMd') this.warnings.add(WARN_CLAUDE_MD)
+    if (file.ref.kind === 'claudeMd' || file.ref.kind === 'agentsMd') this.warnings.add(WARN_CLAUDE_MD)
     else if (file.ref.kind === 'mcp') this.warnings.add(WARN_MCP)
     else if (file.ref.kind === 'settings') {
       const before = file.exists ? parseJson(file.content) : { ok: true as const, value: {} }
@@ -418,9 +428,11 @@ export class ConfigService {
         return
       }
       case 'grokAgentSave':
+        return this.planAgentSave(b, edit)
       case 'agentCopyToGrok':
+        return this.planCopyToGrok(b, edit)
       case 'migrateToAgentsMd':
-        return void b.errors.push('Este cambio aún no está disponible en este equipo.')
+        return this.planMigrate(b)
       case 'hookEnable': {
         const disabled = this.deps
           .getDisabledHooks()
@@ -437,12 +449,17 @@ export class ConfigService {
     }
   }
 
-  private async planAgentSave(b: PlanBuilder, edit: Extract<ConfigEdit, { kind: 'agentSave' }>): Promise<void> {
-    const target = await b.read({ kind: 'agent', file: edit.file })
+  /** Un subagente de Claude (`agentSave`) o de Grok (`grokAgentSave`): el mismo motor, en su carpeta. */
+  private async planAgentSave(
+    b: PlanBuilder,
+    edit: Extract<ConfigEdit, { kind: 'agentSave' | 'grokAgentSave' }>
+  ): Promise<void> {
+    const kind = edit.kind === 'agentSave' ? 'agent' : 'grokAgent'
+    const target = await b.read({ kind, file: edit.file })
     let source = target
     const renaming = edit.previousFile !== undefined && edit.previousFile !== edit.file
     if (renaming) {
-      const prev = await b.read({ kind: 'agent', file: edit.previousFile as string })
+      const prev = await b.read({ kind, file: edit.previousFile as string })
       if (!prev.exists) return void b.errors.push(`El agente ${prev.relPath} ya no existe: recarga.`)
       if (target.exists) return void b.errors.push(`Ya existe ${target.relPath}. Elige otro nombre de archivo.`)
       source = prev
@@ -452,6 +469,34 @@ export class ConfigService {
     b.validate(target, result.value)
     b.write(target, result.value)
     if (renaming) b.remove(source)
+  }
+
+  /** «Copiar a Grok»: mismo cuerpo, solo el frontmatter que entiende Grok. Nunca pisa uno existente sin `overwrite`. */
+  private async planCopyToGrok(b: PlanBuilder, edit: Extract<ConfigEdit, { kind: 'agentCopyToGrok' }>): Promise<void> {
+    const source = await b.read({ kind: 'agent', file: edit.file })
+    if (!source.exists) return void b.errors.push(`El agente ${source.relPath} ya no existe: recarga.`)
+    const target = await b.read({ kind: 'grokAgent', file: edit.target ?? edit.file })
+    if (target.exists && edit.overwrite !== true) {
+      return void b.errors.push(`${OVERWRITE_PREFIX}${target.relPath}. Confirma para sustituirlo.`)
+    }
+    const result = claudeAgentToGrok(source.content)
+    if (!result.ok) return void b.errors.push(`${source.relPath}: ${result.error}`)
+    if (target.exists) b.warnings.add(`${OVERWRITE_PREFIX}${target.relPath}: se sustituye.`)
+    b.validate(target, result.value)
+    b.write(target, result.value)
+  }
+
+  /** «Pasar a AGENTS.md» (`agentsMd.ts`). Con un enlace simbólico en medio, no se toca nada. */
+  private async planMigrate(b: PlanBuilder): Promise<void> {
+    const claude = await b.read({ kind: 'claudeMd', file: 'CLAUDE.md' })
+    const agents = await b.read({ kind: 'agentsMd' })
+    if ((await isSymlink(claude.abs)) || (await isSymlink(agents.abs))) return void b.errors.push(SYMLINK_MESSAGE)
+    const result = migrateToAgentsMd(claude.exists ? claude.content : null, agents.exists ? agents.content : null)
+    if (result.kind === 'error') return void b.errors.push(result.message)
+    if (result.kind === 'nothing') return void b.warnings.add(ALREADY_MIGRATED_MESSAGE)
+    // Primero AGENTS.md: si la escritura de CLAUDE.md fallara, el contenido ya está a salvo.
+    b.finish(agents, result.agentsMd)
+    b.finish(claude, result.claudeMd)
   }
 
   private async planSkillSave(b: PlanBuilder, edit: Extract<ConfigEdit, { kind: 'skillSave' }>): Promise<void> {
@@ -483,6 +528,26 @@ export class ConfigService {
     // Si el renombrado falla, no queda nada editado con el nombre viejo.
     b.ops.push({ op: 'renameDir', from: dirname(prev.abs), to: targetDir })
     if (result.value !== prev.content) b.ops.push({ op: 'write', abs: target.abs, content: result.value })
+  }
+
+  /** `instructions` del resumen: qué hay y si «Pasar a AGENTS.md» tiene algo que hacer. */
+  private async instructionsState(dir: string): Promise<InstructionsState> {
+    const read = async (ref: ConfigFileRef): Promise<{ exists: boolean; content: string; link: boolean }> => {
+      try {
+        const f = await readConfigFile(dir, ref, this.forbidden)
+        return { exists: f.exists, content: f.content, link: await isSymlink(f.abs) }
+      } catch {
+        return { exists: false, content: '', link: true }
+      }
+    }
+    const [claude, agents] = await Promise.all([read({ kind: 'claudeMd', file: 'CLAUDE.md' }), read({ kind: 'agentsMd' })])
+    const claudeMdIsBridge = claude.exists && isAgentsMdBridge(claude.content)
+    const result = migrateToAgentsMd(claude.exists ? claude.content : null, agents.exists ? agents.content : null)
+    return {
+      agentsMd: agents.exists,
+      claudeMdIsBridge,
+      canMigrate: !claude.link && !agents.link && result.kind === 'done'
+    }
   }
 
   private async planDelete(
@@ -531,6 +596,8 @@ export class ConfigService {
 
     const { orchestrator, agents } = await this.listAgents(dir)
     const skills = await this.listSkills(dir)
+    const grokAgents = level.kind === 'repo' ? (await this.listAgents(dir, 'grokAgent')).agents : []
+    const instructions = await this.instructionsState(dir)
 
     let mcp: ConfigOverview['mcp']
     try {
@@ -557,6 +624,8 @@ export class ConfigService {
       skills,
       mcp,
       hooks,
+      instructions,
+      grokAgents,
       disabledHooks: this.deps
         .getDisabledHooks()
         .filter((h) => disabledAt(h, level))
@@ -589,21 +658,26 @@ export class ConfigService {
     }
   }
 
-  private async listAgents(dir: string): Promise<{ orchestrator: AgentFileSummary | null; agents: AgentFileSummary[] }> {
-    const entries = (await this.listDir(dir, AGENTS_DIR))
+  /** Los subagentes de Claude (`.claude/agents`, con el orquestador aparte) o de Grok (`.grok/agents`). */
+  private async listAgents(
+    dir: string,
+    kind: 'agent' | 'grokAgent' = 'agent'
+  ): Promise<{ orchestrator: AgentFileSummary | null; agents: AgentFileSummary[] }> {
+    const agentsDir = kind === 'agent' ? AGENTS_DIR : GROK_AGENTS_DIR
+    const entries = (await this.listDir(dir, agentsDir))
       .filter((e) => (e.isFile() || e.isSymbolicLink()) && e.name.toLowerCase().endsWith('.md'))
       .sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }))
     let orchestrator: AgentFileSummary | null = null
     const agents: AgentFileSummary[] = []
     for (const entry of entries) {
       const file = entry.name.slice(0, -3)
-      const relPath = `${AGENTS_DIR}/${entry.name}`
+      const relPath = `${agentsDir}/${entry.name}`
       const summary: AgentFileSummary = { file, relPath, name: null, description: null, model: null, error: null }
       if (!ConfigNameSchema.safeParse(file).success || !entry.name.endsWith('.md')) {
         summary.error = 'Nombre de archivo que la app no puede editar (solo letras, números, punto, guion y guion bajo).'
       } else {
         try {
-          const f = await readConfigFile(dir, { kind: 'agent', file }, this.forbidden)
+          const f = await readConfigFile(dir, { kind, file }, this.forbidden)
           const parsed = parseFrontmatterData(f.content)
           if (parsed.ok && parsed.value.data) {
             summary.name = str(parsed.value.data['name'])
@@ -615,7 +689,7 @@ export class ConfigService {
           summary.error = message(error)
         }
       }
-      if (file === ORCHESTRATOR_FILE) orchestrator = summary
+      if (kind === 'agent' && file === ORCHESTRATOR_FILE) orchestrator = summary
       else agents.push(summary)
     }
     return { orchestrator, agents }
@@ -669,6 +743,15 @@ export class ConfigService {
  * para no sustituir el enlace por un archivo normal. `assertInsideRoot` ya comprobó que el destino
  * real está dentro de la raíz.
  */
+/** ¿Es un enlace simbólico (o una junction)? No existe = no. */
+async function isSymlink(abs: string): Promise<boolean> {
+  const st = await fs.lstat(abs).catch(() => null)
+  return st?.isSymbolicLink() ?? false
+}
+
+/** Comienzo del error (y del aviso) de «Copiar a Grok» con el destino ya existente: la interfaz lo reconoce. */
+export const OVERWRITE_PREFIX = 'Ya existe '
+
 export async function writeTarget(abs: string): Promise<string> {
   const st = await fs.lstat(abs).catch(() => null)
   return st?.isSymbolicLink() ? fs.realpath(abs) : abs
