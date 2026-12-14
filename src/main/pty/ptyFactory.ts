@@ -2,7 +2,7 @@
 
 import * as nodePty from 'node-pty'
 import { windowsProcessOps } from '../agents/processTree'
-import { conptyHandlesOf, releaseWhenUnused } from './conptyRelease'
+import { conptyHandlesOf, releaseWhenUnused, sharedProcessList } from './conptyRelease'
 
 export interface Disposable {
   dispose(): void
@@ -34,6 +34,9 @@ export interface PtySpawnOptions {
 
 export type PtyFactory = (options: PtySpawnOptions) => PtyProcess
 
+/** Lista de procesos de las comprobaciones de la consola: una para todas las que coinciden. */
+const listForConsoles = sharedProcessList(() => windowsProcessOps.list())
+
 /**
  * node-pty real. En Windows, cuando el proceso sale solo, cierra también su consola (ConPTY) en cuanto no quede ningún
  * proceso suyo vivo en ella (`conptyRelease.ts`); si la cerró `kill()`, no hace falta.
@@ -54,7 +57,7 @@ export const nodePtyFactory: PtyFactory = (options) => {
     pty.onExit(() => {
       if (killed) return
       void releaseWhenUnused(conpty, rootPid, spawnedAt, {
-        listProcesses: () => windowsProcessOps.list(),
+        listProcesses: listForConsoles,
         schedule: (run, ms) => setTimeout(run, ms).unref(),
         log: (message) => console.info(message)
       })

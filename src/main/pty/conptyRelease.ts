@@ -60,10 +60,32 @@ export function conptyHandlesOf(pty: unknown): ConptyHandles | null {
 }
 
 /**
- * Primera comprobación tras el `exit`: deja terminar antes a quien ya está parando el árbol (`reapSurvivors` de agentes y
- * servidores, que también lista procesos con PowerShell) y no compite con él.
+ * Primera comprobación tras el `exit`: bien fuera de la parada de un agente o un servidor, que lista procesos dos veces
+ * con PowerShell (foto y `reapSurvivors`, unos 2 s cada una en un equipo cargado): así no compite con ella.
  */
-export const CONPTY_FIRST_CHECK_MS = 2_000
+export const CONPTY_FIRST_CHECK_MS = 10_000
+
+/** Una lista de procesos sirve a todas las comprobaciones que coincidan en este margen (varias terminales a la vez). */
+const SHARED_LIST_MS = 3_000
+
+/**
+ * `list` compartida: mientras una lista está en curso o tiene menos de `SHARED_LIST_MS`, se reutiliza en vez de lanzar
+ * otro PowerShell.
+ */
+export function sharedProcessList(list: () => Promise<ProcInfo[]>, now: () => number = Date.now): () => Promise<ProcInfo[]> {
+  let last: { at: number; result: Promise<ProcInfo[]> } | null = null
+  return () => {
+    if (last && now() - last.at < SHARED_LIST_MS) return last.result
+    const result = list()
+    const entry = { at: now(), result }
+    last = entry
+    // Si falla, la siguiente vuelve a probar.
+    result.catch(() => {
+      if (last === entry) last = null
+    })
+    return result
+  }
+}
 
 /** Esperas entre comprobaciones mientras siga vivo alguno; la última se repite (una lista de procesos cada 30 min). */
 export const CONPTY_RETRY_MS: readonly number[] = [15_000, 60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000]

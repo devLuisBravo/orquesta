@@ -129,34 +129,35 @@ test('salida natural y cierre desde Orquesta: la consola de cada agente se cierr
   const first = await agentWithConsole(connection, lock.pid, 'Agente que sale solo')
   connection.send(HOST_SEND.agentWrite, [first.agent.record.id, 'fake:exit\r'])
   await expect.poll(() => pidAlive(first.agent.runtime.pid as number), { timeout: 15_000 }).toBe(false)
-  await expect.poll(() => conhostsOf(lock.pid).includes(first.conhost), { timeout: 15_000 }).toBe(false)
+  // La comprobación va 10 s después del `exit` (fuera de la parada) y lista procesos con PowerShell.
+  await expect.poll(() => conhostsOf(lock.pid).includes(first.conhost), { timeout: 30_000 }).toBe(false)
 
   // Cerrar desde Orquesta (dos Ctrl+C: también sale solo, sin `pty.kill()`).
   const second = await agentWithConsole(connection, lock.pid, 'Agente que se cierra')
   const closed = await connection.invoke(HOST_INVOKE.agentClose, [second.agent.record.id])
   expect(closed.ok && closed.value.runtime.status).toBe('closed')
-  await expect.poll(() => conhostsOf(lock.pid).includes(second.conhost), { timeout: 15_000 }).toBe(false)
+  await expect.poll(() => conhostsOf(lock.pid).includes(second.conhost), { timeout: 30_000 }).toBe(false)
 })
 
 test('un proceso que sigue vivo en la consola no se mata: la consola se cierra cuando termina', async () => {
-  test.setTimeout(120_000)
+  test.setTimeout(150_000)
   const { lock } = await ensure()
   const connection = await connect(lock)
   const { agent, conhost } = await agentWithConsole(connection, lock.pid, 'Agente que deja un hijo')
 
-  // Sale y deja un hijo vivo 8 s en su consola.
-  connection.send(HOST_SEND.agentWrite, [agent.record.id, 'fake:orphan 8000\r'])
+  // Sale y deja un hijo vivo 20 s en su consola.
+  connection.send(HOST_SEND.agentWrite, [agent.record.id, 'fake:orphan 20000\r'])
   await expect.poll(() => orphanPids().length, { timeout: 15_000 }).toBe(1)
   const orphan = orphanPids()[0] as number
   orphans.push(orphan)
   await expect.poll(() => pidAlive(agent.runtime.pid as number), { timeout: 15_000 }).toBe(false)
 
-  // Pasado el `exit` del PTY (1 s de node-pty y la comprobación), el hijo sigue vivo y su consola también.
-  await new Promise((done) => setTimeout(done, 4000))
+  // Pasada la primera comprobación (10 s tras el `exit`, que llega 1 s después), el hijo sigue vivo y su consola también.
+  await new Promise((done) => setTimeout(done, 15_000))
   expect(pidAlive(orphan)).toBe(true)
   expect(conhostsOf(lock.pid)).toContain(conhost)
 
   // Al terminar el hijo, la consola se cierra en el siguiente intento.
-  await expect.poll(() => pidAlive(orphan), { timeout: 15_000 }).toBe(false)
+  await expect.poll(() => pidAlive(orphan), { timeout: 30_000 }).toBe(false)
   await expect.poll(() => conhostsOf(lock.pid).includes(conhost), { timeout: 60_000, intervals: [2000] }).toBe(false)
 })

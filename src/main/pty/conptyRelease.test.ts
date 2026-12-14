@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ProcInfo } from '../agents/processTree'
-import { conptyHandlesOf, releaseWhenUnused, survivorsOf } from './conptyRelease'
+import { conptyHandlesOf, releaseWhenUnused, sharedProcessList, survivorsOf } from './conptyRelease'
 
 const SPAWNED = Date.parse('2026-12-14T10:00:00.000Z')
 const at = (iso: string): string => new Date(iso).toISOString()
@@ -62,7 +62,7 @@ describe('releaseWhenUnused', () => {
     })
     expect(h.release).toHaveBeenCalledTimes(1)
     // Solo la espera inicial (para no competir con quien esté parando el árbol).
-    expect(waits).toEqual([2000])
+    expect(waits).toEqual([10_000])
   })
 
   it('con un hijo vivo espera, y la cierra cuando ya no está', async () => {
@@ -131,5 +131,28 @@ describe('conptyHandlesOf', () => {
       _conoutSocketWorker: { dispose: () => { throw new Error('parado') } }
     }
     expect(() => conptyHandlesOf({ _agent: agent })?.release()).not.toThrow()
+  })
+})
+
+describe('sharedProcessList', () => {
+  it('una lista sirve a las comprobaciones que coinciden en 3 s; después, o si falla, se lanza otra', async () => {
+    let t = 0
+    let calls = 0
+    let fail = false
+    const list = sharedProcessList(async () => {
+      calls++
+      if (fail) throw new Error('powershell')
+      return []
+    }, () => t)
+    await Promise.all([list(), list()])
+    t = 2_999
+    await list()
+    expect(calls).toBe(1)
+    t = 3_000
+    fail = true
+    await expect(list()).rejects.toThrow('powershell')
+    fail = false
+    await list()
+    expect(calls).toBe(3)
   })
 })
