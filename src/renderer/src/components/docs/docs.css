@@ -1,0 +1,470 @@
+/* Vista Docs (`docs/rediseno/05-documentacion.md` §D8): fondo `page`, solo tokens, ≥ 12 px y sin animaciones.
+   El azul, solo para enlaces y selección. Las casillas de tarea van por forma, no por color. */
+
+.dx-view {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  background: var(--color-page);
+  color: var(--color-fg);
+}
+
+/* ── Barra lateral (dónde) ── */
+
+.dx-side {
+  display: flex;
+  width: 280px;
+  flex-shrink: 0;
+  flex-direction: column;
+  border-right: 1px solid var(--color-hairline);
+  background: var(--color-panel);
+  min-height: 0;
+}
+.dx-side-head {
+  padding: 14px 16px 8px;
+  font-size: 12px;
+  color: var(--color-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.dx-side-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 8px 16px;
+}
+.dx-machine {
+  margin: 12px 8px 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.dx-tree,
+.dx-tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.dx-tree ul {
+  padding-left: 14px;
+}
+.dx-row {
+  display: flex;
+  width: 100%;
+  min-height: 28px;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  padding: 0 8px;
+  text-align: left;
+  font-size: 13px;
+  color: var(--color-fg);
+}
+.dx-row:hover {
+  background: var(--color-fill-soft);
+}
+.dx-row[aria-current='true'],
+.dx-row[aria-selected='true'] {
+  background: var(--color-selected);
+}
+.dx-row .dx-row-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dx-row .dx-row-meta {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--color-dim);
+}
+.dx-row--root {
+  font-weight: 600;
+}
+.dx-row--dir {
+  color: var(--color-muted);
+}
+.dx-chev {
+  display: inline-flex;
+  width: 12px;
+  flex-shrink: 0;
+  justify-content: center;
+  color: var(--color-dim);
+}
+.dx-note {
+  padding: 4px 8px 4px 26px;
+  font-size: 12px;
+  color: var(--color-dim);
+}
+.dx-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px 0 6px 20px;
+}
+.dx-name-form {
+  display: flex;
+  gap: 4px;
+  padding: 2px 4px 6px 20px;
+}
+.dx-name-form input {
+  min-width: 0;
+  flex: 1;
+  height: 28px;
+  border: 1px solid var(--color-accent);
+  border-radius: 8px;
+  background: var(--color-well);
+  padding: 0 8px;
+  font-size: 13px;
+  color: var(--color-fg);
+  outline: none;
+}
+.dx-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 180px;
+  padding: 4px;
+}
+.dx-menu button {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  padding: 6px 10px;
+  text-align: left;
+  font-size: 13px;
+  color: var(--color-fg);
+}
+.dx-menu button:hover,
+.dx-menu button:focus-visible {
+  background: var(--color-fill-hover);
+  outline: none;
+}
+.dx-menu button.is-danger {
+  color: var(--color-error);
+}
+
+/* ── Centro ── */
+
+.dx-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.dx-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-bottom: 1px solid var(--color-hairline);
+  padding: 12px 24px 10px;
+}
+.dx-path {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.dx-path b {
+  font-weight: 600;
+  color: var(--color-fg);
+}
+.dx-path .dx-sep {
+  color: var(--color-dim);
+}
+.dx-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.dx-tools .dx-spacer {
+  flex: 1;
+}
+.dx-count {
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.dx-drag {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  gap: 6px;
+  border: 1px dashed var(--color-hairline-strong);
+  border-radius: 999px;
+  padding: 0 10px;
+  font-size: 12px;
+  color: var(--color-muted);
+  cursor: grab;
+  user-select: none;
+}
+.dx-status {
+  font-size: 12px;
+  color: var(--color-dim);
+}
+.dx-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  border-radius: 12px;
+  background: var(--color-fill-soft);
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.dx-banner--needs {
+  background: var(--color-needs-soft);
+}
+.dx-banner p {
+  margin: 0;
+  flex: 1;
+  min-width: 200px;
+}
+.dx-scroll {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+.dx-column {
+  margin: 0 auto;
+  padding: 24px 32px 64px;
+}
+.dx-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 32px;
+  text-align: center;
+  color: var(--color-muted);
+}
+.dx-empty h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--color-fg);
+}
+.dx-props {
+  margin-bottom: 16px;
+  border-radius: 12px;
+  background: var(--color-fill-soft);
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.dx-props summary {
+  cursor: pointer;
+  color: var(--color-muted);
+}
+.dx-props dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 8px 0 0;
+}
+.dx-props dt {
+  color: var(--color-muted);
+}
+.dx-props dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ── Lectura ── */
+
+.dx-prose {
+  line-height: 1.65;
+  color: var(--color-fg);
+  user-select: text;
+  overflow-wrap: break-word;
+}
+.dx-prose h1,
+.dx-prose h2,
+.dx-prose h3,
+.dx-prose h4 {
+  margin: 1.2em 0 0.5em;
+  line-height: 1.3;
+  font-weight: 600;
+}
+.dx-prose h1 {
+  font-size: 1.65em;
+}
+.dx-prose h2 {
+  font-size: 1.35em;
+}
+.dx-prose h3 {
+  font-size: 1.15em;
+}
+.dx-prose .doc-block:first-child > :first-child {
+  margin-top: 0;
+}
+.dx-prose p,
+.dx-prose ul,
+.dx-prose ol,
+.dx-prose blockquote,
+.dx-prose pre,
+.dx-prose table {
+  margin: 0.6em 0;
+}
+.dx-prose ul {
+  list-style: disc;
+  padding-left: 1.4em;
+}
+.dx-prose ol {
+  list-style: decimal;
+  padding-left: 1.4em;
+}
+.dx-prose li {
+  margin: 0.15em 0;
+}
+.dx-prose li:has(> .doc-task) {
+  list-style: none;
+  margin-left: -1.2em;
+}
+.dx-prose a {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.dx-prose a.doc-link--missing,
+.dx-prose .doc-link--missing {
+  color: var(--color-dim);
+  text-decoration-style: dashed;
+}
+.dx-prose code {
+  border-radius: 4px;
+  background: var(--color-code-bg);
+  padding: 0 0.3em;
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+}
+.dx-prose pre {
+  overflow-x: auto;
+  border-radius: 8px;
+  background: var(--color-code-bg);
+  padding: 12px;
+}
+.dx-prose pre code {
+  background: transparent;
+  padding: 0;
+}
+.dx-prose blockquote {
+  border-left: 2px solid var(--color-hairline-strong);
+  padding-left: 12px;
+  color: var(--color-muted);
+}
+.dx-prose hr {
+  border: 0;
+  border-top: 1px solid var(--color-hairline);
+  margin: 1.4em 0;
+}
+.dx-prose table {
+  border-collapse: collapse;
+}
+.dx-prose td,
+.dx-prose th {
+  border: 1px solid var(--color-hairline);
+  padding: 4px 8px;
+}
+.dx-prose img {
+  max-width: 100%;
+  border-radius: 6px;
+}
+.dx-prose .doc-external-img {
+  font-size: 12px;
+  color: var(--color-dim);
+}
+/* Casilla: cuadrado vacío o cuadrado con marca (forma, no color). */
+.dx-prose .doc-task {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  margin-right: 6px;
+  vertical-align: -2px;
+  border: 1.5px solid var(--color-muted);
+  border-radius: 4px;
+  cursor: pointer;
+  position: relative;
+}
+.dx-prose .doc-task[aria-checked='true']::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 0.5px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--color-fg);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.dx-prose .doc-task:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.dx-prose[data-tasks-locked='true'] .doc-task {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* ── Edición ── */
+
+.dx-editor {
+  display: block;
+  width: 100%;
+  min-height: 60vh;
+  resize: none;
+  border: 0;
+  background: transparent;
+  line-height: 1.65;
+  color: var(--color-fg);
+  outline: none;
+  field-sizing: content;
+}
+
+/* ── Popover «Aa» ── */
+
+.dx-font {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  align-items: center;
+  gap: 10px 12px;
+  font-size: 13px;
+}
+.dx-font .dx-seg button {
+  font-size: 12px;
+}
+
+/* Segmento (Leer · Editar, letra, ancho): como el de Foco. */
+.dx-seg {
+  display: inline-flex;
+  border: 1px solid var(--color-hairline-strong);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+.dx-seg button {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.dx-seg button[aria-pressed='true'] {
+  background: var(--color-fill);
+  color: var(--color-fg);
+  font-weight: 600;
+  box-shadow: var(--shadow-edge);
+}

@@ -34,6 +34,7 @@ import { NewAgentAccountLine } from '../accounts/NewAgentAccountLine'
 import { SettingsView } from '../settings/SettingsView'
 import { AgentsView } from '../agentsView/AgentsView'
 import { FocusView } from '../focus/FocusView'
+import { DocsView } from '../docs/DocsView'
 import { AgentGlyph } from '../ui/AgentGlyph'
 import { Button, IconButton } from '../ui/Button'
 import { Chip } from '../ui/Chip'
@@ -457,7 +458,8 @@ export function CenterView(): React.JSX.Element {
   const settingsWindows = useStore((s) => s.windowsOf(settingsFor?.machineId ?? s.localMachineId))
   // Foco y Agentes cubren la rejilla: las terminales siguen montadas pero ocultas.
   const focusMode = useStore((s) => s.centerMode === 'focus')
-  const agentsMode = useStore((s) => s.centerMode === 'agents') || focusMode
+  const docsMode = useStore((s) => s.centerMode === 'docs')
+  const agentsMode = useStore((s) => s.centerMode === 'agents') || focusMode || docsMode
 
   const setupList = Object.values(setupTasks)
   const viewedSetup =
@@ -575,7 +577,8 @@ export function CenterView(): React.JSX.Element {
           </div>
         )}
 
-        {agentsMode && !focusMode && <AgentsView />}
+        {agentsMode && !focusMode && !docsMode && <AgentsView />}
+        {docsMode && <DocsView />}
         {focusMode && <FocusView />}
 
         {!covered && layout.panes.length === 0 && (

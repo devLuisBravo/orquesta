@@ -7,7 +7,7 @@ import type { CenterMode } from './uiMemory'
 
 export type ShortcutAction =
   | { type: 'new-agent' }
-  /** Vista del centro: Ctrl+1 Foco, Ctrl+2 Agentes, Ctrl+3 Terminales. */
+  /** Vista del centro: Ctrl+1 Foco, Ctrl+2 Agentes, Ctrl+3 Terminales, Ctrl+4 Docs. */
   | { type: 'view'; mode: CenterMode }
   /** Agente vivo número `index` (0–8) del proyecto, en el orden de las tarjetas. */
   | { type: 'agent-n'; index: number }
@@ -63,7 +63,7 @@ export function allowedWhileTyping(action: ShortcutAction): boolean {
 }
 
 /** Orden de las vistas en la barra de título y en Ctrl+1/2/3. */
-export const VIEW_ORDER: readonly CenterMode[] = ['focus', 'agents', 'terminals']
+export const VIEW_ORDER: readonly CenterMode[] = ['focus', 'agents', 'terminals', 'docs']
 
 /** Acción de un `keydown`; null si no es un atajo de la app. */
 export function matchShortcut(event: KeyLike, mac: boolean): ShortcutAction | null {
@@ -73,7 +73,7 @@ export function matchShortcut(event: KeyLike, mac: boolean): ShortcutAction | nu
 
   const n = digit(event)
   if (n !== null) {
-    // Sin Mayús, las vistas (solo 1–3); con Mayús, el agente N del repo (por el código: Mayús+1 da «!»).
+    // Sin Mayús, las vistas (solo 1–4); con Mayús, el agente N del repo (por el código: Mayús+1 da «!»).
     if (!event.shiftKey) return n <= VIEW_ORDER.length ? { type: 'view', mode: VIEW_ORDER[n - 1] } : null
     return { type: 'agent-n', index: n - 1 }
   }
@@ -102,7 +102,7 @@ export function shortcutList(mac: boolean): ShortcutHelp[] {
   const mod = mac ? '⌘' : 'Ctrl+Mayús+'
   const plain = mac ? '⌘' : 'Ctrl+'
   return [
-    { keys: `${plain}1 · 2 · 3`, label: 'Ir a Foco, Agentes o Terminales' },
+    { keys: `${plain}1 · 2 · 3 · 4`, label: 'Ir a Foco, Agentes, Terminales o Docs' },
     { keys: `${mod}N`, label: 'Nuevo agente en el repositorio' },
     { keys: `${mac ? '⌘⇧' : 'Ctrl+Mayús+'}1…9`, label: 'Ir al agente vivo N del repositorio' },
     { keys: `${plain},`, label: 'Ajustes del proyecto' },

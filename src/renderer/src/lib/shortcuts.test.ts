@@ -21,11 +21,12 @@ describe('matchShortcut en Windows y Linux', () => {
     expect(matchShortcut(key('d', 'KeyD', ctrl), false)).toBeNull()
   })
 
-  it('Ctrl+1/2/3 cambian de vista; Ctrl+4…9 no son atajo', () => {
+  it('Ctrl+1/2/3/4 cambian de vista; Ctrl+5…9 no son atajo', () => {
     expect(matchShortcut(key('1', 'Digit1', ctrl), false)).toEqual({ type: 'view', mode: 'focus' })
     expect(matchShortcut(key('2', 'Digit2', ctrl), false)).toEqual({ type: 'view', mode: 'agents' })
     expect(matchShortcut(key('3', 'Digit3', ctrl), false)).toEqual({ type: 'view', mode: 'terminals' })
-    expect(matchShortcut(key('4', 'Digit4', ctrl), false)).toBeNull()
+    expect(matchShortcut(key('4', 'Digit4', ctrl), false)).toEqual({ type: 'view', mode: 'docs' })
+    expect(matchShortcut(key('5', 'Digit5', ctrl), false)).toBeNull()
     expect(matchShortcut(key('0', 'Digit0', ctrl), false)).toBeNull()
   })
 

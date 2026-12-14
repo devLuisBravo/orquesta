@@ -39,7 +39,8 @@ export default function App(): React.JSX.Element {
   const initialized = useStore((s) => s.initialized)
   const welcome = useWelcomeVisible()
   // Foco es global: sin la columna del «dónde» ni el panel derecho.
-  const focus = useStore((s) => s.centerMode === 'focus')
+  // Docs también: lleva su propia columna de niveles.
+  const focus = useStore((s) => s.centerMode === 'focus' || s.centerMode === 'docs')
   const settings = useStore((s) => s.appSettingsOpen)
 
   useEffect(() => {

@@ -11,11 +11,12 @@ import { Tooltip } from '../ui/Tooltip'
 const MODES: { mode: CenterMode; label: string }[] = [
   { mode: 'focus', label: 'Foco' },
   { mode: 'agents', label: 'Agentes' },
-  { mode: 'terminals', label: 'Terminales' }
+  { mode: 'terminals', label: 'Terminales' },
+  { mode: 'docs', label: 'Docs' }
 ]
 
 /**
- * Interruptor del centro «Foco | Agentes | Terminales» (radios con ←/→, como un grupo de radios; Ctrl+1/2/3). En
+ * Interruptor del centro «Foco | Agentes | Terminales | Docs» (radios con ←/→, como un grupo de radios; Ctrl+1/2/3/4). En
  * «Foco», el número de agentes que te necesitan (piden algo o se pararon por un error); los listos no dejan marca.
  */
 function CenterSwitch(): React.JSX.Element {

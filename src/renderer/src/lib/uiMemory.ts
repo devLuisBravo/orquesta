@@ -22,7 +22,7 @@ export type RightTab = (typeof RIGHT_TABS)[number]
  * Qué se ve en el centro: Foco (lo que te necesita, de todas las máquinas; pantalla de inicio), la vista «Agentes»
  * (todas las tarjetas) o la rejilla de terminales del proyecto.
  */
-export const CENTER_MODES = ['focus', 'terminals', 'agents'] as const
+export const CENTER_MODES = ['focus', 'terminals', 'agents', 'docs'] as const
 export type CenterMode = (typeof CENTER_MODES)[number]
 
 /** Paneles guardados de un proyecto: todos, también los reservados. Índices sobre `panes`. */
