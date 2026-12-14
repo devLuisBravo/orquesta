@@ -257,11 +257,14 @@ export interface TurnTimeline {
   agentId: string
   promptId: string | null
   source: TimelineSource
-  /** ≤ `MAX_TIMELINE_ENTRIES`; los más antiguos se pliegan. Con `afterSeq`, solo las posteriores. */
+  /**
+   * ≤ `MAX_TIMELINE_ENTRIES`; los más antiguos se pliegan. Con `afterSeq`, solo las nuevas y las que cambiaron (una
+   * lectura agrupada que crece, un comando que acaba): el visor sustituye la que tenga con el mismo `seq`.
+   */
   entries: TimelineEntry[]
   /** Hubo más de lo que cabe: se quitaron entradas del principio. */
   truncated: boolean
-  /** Último `seq` incluido: la siguiente petición pide desde aquí. */
+  /** Cursor: la siguiente petición lo manda como `afterSeq` (con el mismo `epoch`). No es un `seq` de entrada. */
   lastSeq: number
   /** Cambia si el archivo se rehízo (`/clear`, otra sesión, otro turno): el visor tira lo que tenga. */
   epoch: string
@@ -272,7 +275,7 @@ export interface TurnTimeline {
 /** Qué turno pide `agent:turn-timeline` y desde dónde. */
 export interface TurnTimelineRequest {
   turn: 'current' | 'previous'
-  /** Solo las entradas con `seq` mayor (si `epoch` coincide; si no, todo). */
+  /** `lastSeq` de la respuesta anterior: solo lo nuevo o cambiado desde entonces (si `epoch` coincide; si no, todo). */
   afterSeq?: number
   epoch?: string
 }
