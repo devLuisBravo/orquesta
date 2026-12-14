@@ -343,6 +343,46 @@ describe('CascadeService: canales', () => {
   })
 })
 
+describe('agentes que se coordinan (MCP de Orquesta)', () => {
+  it('apagado: nada de Orquesta en --mcp-config ni en el --settings', async () => {
+    const prepared = await service.prepareLaunch({ projectPath: repo, kind: 'claude', dialog: {}, session: SESSION() })
+    expect(prepared.plan.cascade).toMatchObject({ mcpConfigPath: null, settingsPath: null, mcp: false })
+  })
+
+  it('encendido: la entrada orquesta con variables, el permiso, y la misma carpeta para la misma política', async () => {
+    await service.setAgentDefaults(SPACE, { set: { linksEnabled: true }, unset: [] })
+    // Un `orquesta` heredado no se pasa nunca: el nombre es nuestro.
+    await writeIn(equipo, '.mcp.json', JSON.stringify({ mcpServers: { github: GITHUB, orquesta: { command: 'x' } } }))
+    store.setMcpApproval({ kind: 'machine' }, 'github', mcpFingerprint(GITHUB))
+    store.setMcpApproval({ kind: 'machine' }, 'orquesta', mcpFingerprint({ command: 'x' }))
+    const a = await service.prepareLaunch({ projectPath: repo, kind: 'claude', dialog: {}, session: SESSION() })
+    const b = await service.prepareLaunch({ projectPath: repo, kind: 'claude', dialog: {}, session: SESSION() })
+    expect(a.plan.cascade.mcp).toBe(true)
+    expect(a.plan.cascade.runDir).toBe(b.plan.cascade.runDir)
+    const mcp = (await json(a.plan.cascade.mcpConfigPath)) as { mcpServers: Record<string, unknown> }
+    expect(mcp.mcpServers['orquesta']).toEqual({
+      type: 'http',
+      url: 'http://127.0.0.1:${ORQUESTA_MCP_PORT}/mcp',
+      headers: { Authorization: 'Bearer ${ORQUESTA_MCP_TOKEN}' }
+    })
+    expect(mcp.mcpServers['github']).toEqual(GITHUB)
+    const settings = (await json(a.plan.cascade.settingsPath)) as { permissions: { allow: string[] }; hooks: unknown }
+    expect(settings.permissions.allow).toContain('mcp__orquesta')
+    expect(settings.hooks).toBeDefined()
+    // Al reanudar, la política de ahora.
+    const record = { id: AGENT_ID, projectPath: repo, kind: 'claude', orchestrate: true } as AgentRecord
+    expect((await service.prepareResume(record, SESSION())).mcp).toBe(true)
+    await service.setAgentDefaults(SPACE, { set: { linksEnabled: false }, unset: [] })
+    expect((await service.prepareResume(record, SESSION())).mcp).toBe(false)
+  })
+
+  it('«ver otras máquinas» solo en el equipo', async () => {
+    await expect(service.setAgentDefaults(SPACE, { set: { linksSee: 'all' }, unset: [] })).rejects.toThrow(/equipo/)
+    const machine = await service.setAgentDefaults({ kind: 'machine' }, { set: { linksSee: 'all' }, unset: [] })
+    expect(machine.resolved.linksSee).toBe('all')
+  })
+})
+
 describe('AGENTS.md siempre para Claude', () => {
   it('sin servidor de hooks ni nada heredado: un --settings propio con el pluginConfigs', async () => {
     const prepared = await service.prepareLaunch({ projectPath: repo, kind: 'claude', dialog: {}, session: null })

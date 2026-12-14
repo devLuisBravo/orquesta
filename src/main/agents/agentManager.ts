@@ -232,6 +232,8 @@ export interface AgentCascadeLaunch {
   env: Env
   /** `run/<sha>` que usa el agente: no se borra mientras siga vivo (`cascadeDirsInUse`). null si no hay. */
   runDir: string | null
+  /** Lleva el MCP de Orquesta (`linksEnabled`): se le da un token propio. Omitido = no. */
+  mcp?: boolean
 }
 
 /** Reanudación de un agente guardado (`claude --resume`), ya resuelta por quien llama. */
