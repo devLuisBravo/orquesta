@@ -62,7 +62,7 @@ export function expiryNotice(expiry: AgentExpiry | undefined, now: number): Expi
     return {
       text: 'Conversación borrada',
       tone: 'gone',
-      title: 'Claude Code ya no guarda la conversación de este agente: no se puede reanudar.'
+      title: 'Su IA ya no guarda la conversación: no se puede reanudar.'
     }
   }
   const days = daysUntilExpiry(expiry.expiresAt, now)
@@ -71,8 +71,7 @@ export function expiryNotice(expiry: AgentExpiry | undefined, now: number): Expi
   return {
     text,
     tone: 'warn',
-    title:
-      'Claude Code borrará la conversación. Reanuda el agente antes.'
+    title: 'Su IA borrará la conversación. Reanuda el agente antes.'
   }
 }
 

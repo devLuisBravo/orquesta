@@ -241,7 +241,7 @@ function PermissionBody({ request, expired, disabled, respond, status }: BodyPro
           </div>
           {writing && (
             <MessageField
-              label="Mensaje para Claude al rechazar"
+              label="Mensaje para el agente al rechazar"
               placeholder="Por qué no, o qué debería hacer en su lugar…"
               submitLabel="Rechazar y enviar"
               disabled={disabled}

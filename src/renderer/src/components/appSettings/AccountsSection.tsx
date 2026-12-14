@@ -557,7 +557,7 @@ function RemoteInstallCard({ machineId, machineName }: { machineId: string; mach
   return (
     <Block
       title={`Claude Code no está en «${machineName}»`}
-      tip="Las cuentas de esa máquina necesitan su propio Claude Code."
+      tip="Para usar Claude allí."
     >
       <div className="flex flex-col gap-2.5">
         <span className="flex items-center gap-2.5">

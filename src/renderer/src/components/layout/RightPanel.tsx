@@ -25,7 +25,7 @@ import { Tooltip } from '../ui/Tooltip'
 const TABS: { id: RightTab; label: string; Icon: typeof GearIcon; tip?: string }[] = [
   { id: 'agents', label: 'Agentes', Icon: RobotIcon },
   { id: 'server', label: 'Servidor', Icon: ServerIcon },
-  { id: 'settings', label: 'Ajustes', Icon: GearIcon, tip: 'Los archivos de Claude Code de este repo: se editan en el centro.' }
+  { id: 'settings', label: 'Ajustes', Icon: GearIcon, tip: 'Ajustes de las IAs del repo' }
 ]
 
 /** La máquina del repo (si no es este equipo): su icono del color de la conexión y su nombre; el estado, en el tooltip. */

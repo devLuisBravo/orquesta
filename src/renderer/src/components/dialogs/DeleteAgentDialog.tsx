@@ -4,6 +4,7 @@ import { useStore } from '@renderer/state/store'
 import { apiFor, errorMessage } from '@renderer/lib/api'
 import { findAgent, recordKey } from '@renderer/lib/machines'
 import { isAlive } from '@renderer/lib/format'
+import { agentProviderOf, providerName } from '@renderer/lib/providers'
 import { buttonClass, cardClass } from '../settings/ui'
 import { PathText } from '../ui/OneLine'
 import { HelpTip } from '../ui/Tooltip'
@@ -54,6 +55,7 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
 
   if (!record) return null
   const worktreePath = record.worktree?.path ?? null
+  const provider = agentProviderOf(record)
 
   async function toggleRemove(checked: boolean): Promise<void> {
     setRemoveToo(checked)
@@ -87,7 +89,7 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
       width="w-[520px]"
     >
       <div className={`flex flex-col gap-4 px-5 py-5 text-muted ${modalBody}`}>
-        <p>Se quita de Orquesta. Su conversación sigue en Claude Code.</p>
+        <p>Se quita de Orquesta. Su conversación sigue en {provider ? providerName(provider) : 'su IA'}.</p>
         {alive && (
           <p className={`flex items-center gap-2 px-3.5 py-2.5 ${cardClass}`}>
             <span>{agentStatus === 'closing' ? 'Se está cerrando' : 'Está abierto'}: primero se cerrará.</span>
