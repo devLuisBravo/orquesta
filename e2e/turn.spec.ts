@@ -6,7 +6,7 @@ import type { ElectronApplication, Page } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentTurnEvent, TurnDigest, TurnTimeline, TurnTimelineRequest } from '../src/shared/turn'
-import type { AccountCreateResult, AgentInfo, LaunchRequest } from '../src/shared/types'
+import type { AccountCreateResult, AccountsState, AgentInfo, LaunchRequest } from '../src/shared/types'
 import { claudeLaunches, cleanupEnvs, close, createEnv, grokHooksSent, grokLaunches, launch, stopHosts } from './helpers'
 import type { Env } from './helpers'
 import { closeLocalConnections, connectMachine, pairCodeOf, startRemoteHost, tailscaleEnv } from './remote-helpers'
@@ -39,7 +39,10 @@ type AgentsApi = {
 type Bridge = {
   orquesta: {
     localMachineId: string
-    accounts: { createFor(provider: 'grok', name: string, cols: number, rows: number): Promise<AccountCreateResult> }
+    accounts: {
+      createFor(provider: 'grok', name: string, cols: number, rows: number): Promise<AccountCreateResult>
+      refresh(): Promise<AccountsState>
+    }
     machine(machineId: string): { agents: AgentsApi }
   }
   e2eTurns?: AgentTurnEvent[]
@@ -139,6 +142,16 @@ test('2. Grok: resumen del turno por sus hooks y línea de tiempo de updates.jso
   const page = launched.page
   const machineId = await machineOf(page, null)
   const created = await page.evaluate(() => (globalThis as unknown as Bridge).orquesta.accounts.createFor('grok', 'Grokito', 80, 24))
+  // El `grok login` falso termina solo (~1,5 s) y deja la sesión: hasta entonces no se puede lanzar con esa cuenta.
+  await expect
+    .poll(
+      async () => {
+        const state = await page.evaluate(() => (globalThis as unknown as Bridge).orquesta.accounts.refresh())
+        return state.accounts.find((a) => a.id === created.account.id)?.auth?.loggedIn ?? null
+      },
+      { timeout: 30_000 }
+    )
+    .toBe(true)
   const agentId = await launchAgent(page, machineId, {
     projectPath: env.repoDir,
     title: 'Turno Grok',
