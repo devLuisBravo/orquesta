@@ -111,6 +111,45 @@ describe('grok: argv de lanzar y reanudar', () => {
     expect(args).toEqual(['-r', AGENT, '--effort', 'high', '--permission-mode', 'default', '--rules', 'Resumen: …'])
     expect(env['ORQUESTA_AGENT_ID']).toBe(AGENT)
   })
+
+  it('worktree: -w con su nombre y --worktree-ref con la ref; al reanudar, en su carpeta y sin -w', () => {
+    expect(launch({ worktreeSlug: 'arreglo', worktreeRef: 'origin/main' }).args).toEqual([
+      '-s',
+      AGENT,
+      '-w',
+      'arreglo',
+      '--worktree-ref',
+      'origin/main'
+    ])
+    expect(launch({ worktreeSlug: 'arreglo', worktreeRef: null }).args).toEqual(['-s', AGENT, '-w', 'arreglo'])
+    expect(launch().cwd).toBeUndefined()
+    const resumed = createGrokAdapter().buildResume({
+      sessionId: AGENT,
+      worktreeSlug: 'arreglo',
+      worktreePath: '/data/accounts/g1/worktrees/dev-app/arreglo',
+      env: grokAccountEnv({ PATH: '/bin' }, HOME, 'linux'),
+      session: SESSION,
+      agentId: AGENT,
+      files: NO_FILES
+    })
+    expect(resumed.args).toEqual(['-r', AGENT])
+    expect(resumed.cwd).toBe('/data/accounts/g1/worktrees/dev-app/arreglo')
+  })
+
+  it('worktree: la carpeta es la del GROK_HOME de la cuenta; olvidar es `grok worktree rm` con su entorno', async () => {
+    const seen: [string, string, string][] = []
+    const adapter = createGrokAdapter({
+      forgetWorktree: async (grokPath, env, path) => {
+        seen.push([grokPath, env['GROK_HOME'] ?? '', path])
+        return true
+      }
+    })
+    const env = grokAccountEnv({ PATH: '/bin' }, HOME, 'linux')
+    expect(adapter.worktrees?.root(env)).toBe(join(HOME, 'worktrees'))
+    expect(adapter.worktrees?.root({ PATH: '/bin' })).toBeNull()
+    await adapter.worktrees?.forget('/bin/grok', env, '/w')
+    expect(seen).toEqual([['/bin/grok', HOME, '/w']])
+  })
 })
 
 describe('grok: cuentas (sesión, modelos, login y logout)', () => {

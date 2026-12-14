@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process'
+import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentRecord } from '@shared/types'
 import type { PtyExitEvent, PtyProcess, PtySpawnOptions } from '../pty/ptyFactory'
@@ -343,6 +347,52 @@ describe('AgentHistory', () => {
     await expect(history.removeWorktree(SLEEPY, false)).rejects.toThrow('no tiene worktree')
     manager.launch(launchPlan)
     await expect(history.removeWorktree(NEW_ID, true)).rejects.toThrow('Cierra el agente')
+  })
+})
+
+describe('AgentHistory: worktrees fuera del repo (Grok)', () => {
+  function git(cwd: string, ...args: string[]): string {
+    return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd,
+      encoding: 'utf8',
+      windowsHide: true
+    }).trim()
+  }
+
+  it('borra solo dentro de la carpeta de su cuenta y después lo olvida la CLI; sin carpeta, no borra', async () => {
+    vi.useRealTimers()
+    const root = await fs.mkdtemp(join(tmpdir(), 'orquesta-hist-grok-'))
+    try {
+      const repo = join(root, 'repo')
+      await fs.mkdir(repo)
+      git(repo, 'init', '-q', '-b', 'main')
+      await fs.writeFile(join(repo, 'a.txt'), 'a', 'utf8')
+      git(repo, 'add', '.')
+      git(repo, 'commit', '-q', '-m', 'init')
+      const path = join(root, 'home', 'worktrees', 'k', 'uno')
+      git(repo, 'worktree', 'add', '-q', '--detach', path)
+      const forgotten: string[] = []
+      let scopeRoot: string | null = null
+      const { history, records } = setup({
+        // Con el PATH de verdad: aquí git es el real.
+        getEnv: async () => ({ ...process.env }) as Record<string, string>,
+        worktreeScope: async () => {
+          if (scopeRoot === null) throw new Error('No se sabe dónde guarda los worktrees la cuenta de este agente.')
+          return { root: scopeRoot, forget: async (p) => void forgotten.push(p) }
+        }
+      })
+      const rec = records[1] as AgentRecord
+      rec.projectPath = repo
+      rec.provider = 'grok'
+      rec.worktree = { slug: 'uno', path, baseRef: null }
+      await expect(history.removeWorktree(ARCHIVED, false)).rejects.toThrow('No se sabe dónde')
+      scopeRoot = join(root, 'home', 'worktrees')
+      const status = await history.removeWorktree(ARCHIVED, false)
+      expect(status.exists).toBe(false)
+      expect(forgotten).toEqual([path])
+    } finally {
+      await fs.rm(root, { recursive: true, force: true })
+    }
   })
 })
 

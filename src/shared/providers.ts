@@ -202,8 +202,9 @@ export const PROVIDER_INFO: Readonly<Record<ProviderId, ProviderInfo>> = {
       rateLimits: false,
       fixedSessionId: true,
       resume: true,
-      // `-w` crea el worktree dentro de su `GROK_HOME`, fuera del repo: por ahora no se ofrece.
-      worktree: false,
+      // `-w <nombre>`: lo crea en `<GROK_HOME>/worktrees/<clave del repo>/<nombre>`, fuera del repo y sin rama (HEAD
+      // desacoplado). Orquesta busca la ruta real, reanuda en ella y lo borra solo dentro de esa carpeta.
+      worktree: true,
       subagentsView: true,
       voice: false,
       appendInstructions: 'text',

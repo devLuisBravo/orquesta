@@ -20,11 +20,18 @@ import {
   grokLogout,
   grokModels,
   grokSessionUsage,
-  grokVersion
+  grokVersion,
+  grokWorktreeForget
 } from './grokCli'
 import type { GrokModelsOutput } from './grokCli'
 import { ensureStatusLine, GROK_CONFIG_FILE } from './grokConfig'
 import { GROK_HOOKS_FILE, hooksFileContent, mapGrokHook } from './grokHooks'
+import {
+  expectedGrokWorktreePath,
+  grokTakenWorktreeSlugs,
+  grokWorktreesRoot,
+  locateGrokWorktree
+} from './grokWorktree'
 
 export const GROK_HOME_VAR = 'GROK_HOME'
 /** Telemetría y avisos de errores de Grok, apagados en todo lo que lanza Orquesta (fase 0). */
@@ -51,6 +58,8 @@ export interface GrokSystem {
   logout(grokPath: string, env: Env): Promise<void>
   /** `grok usage <id>` con ese entorno; null si no se pudo. */
   sessionUsage(grokPath: string, env: Env, sessionId: string): Promise<TokenUsage | null>
+  /** `grok worktree rm <ruta>` (sin `-f`) con ese entorno. Nunca lanza. */
+  forgetWorktree(grokPath: string, env: Env, path: string): Promise<boolean>
 }
 
 const defaultSystem: GrokSystem = {
@@ -58,7 +67,8 @@ const defaultSystem: GrokSystem = {
   grokVersion: (grokPath, env) => grokVersion(grokPath, env),
   models: (grokPath, env) => grokModels(grokPath, env),
   logout: (grokPath, env) => grokLogout(grokPath, env),
-  sessionUsage: (grokPath, env, sessionId) => grokSessionUsage(grokPath, env, sessionId)
+  sessionUsage: (grokPath, env, sessionId) => grokSessionUsage(grokPath, env, sessionId),
+  forgetWorktree: (grokPath, env, path) => grokWorktreeForget(grokPath, env, path)
 }
 
 function sameVar(a: string, b: string, platform: NodeJS.Platform): boolean {
@@ -187,14 +197,31 @@ export function createGrokAdapter(system: Partial<GrokSystem> = {}): ProviderAda
     prepareAccount: (configDir, session) => prepareGrokAccount(configDir, session),
 
     buildLaunch(input) {
-      // `-s`: la sesión con el id del agente (así llegan los hooks y se reanuda). Sin worktree por ahora.
-      return { args: ['-s', input.sessionId, ...flagArgs(input)], env: grokAgentEnv(input) }
+      // `-s`: la sesión con el id del agente (así llegan los hooks y se reanuda). `-w <nombre>`: Grok crea el worktree
+      // en su `GROK_HOME` y abre la sesión en él; con `--worktree-ref`, desde la ref que enseña el diálogo.
+      const worktree = input.worktreeSlug
+        ? ['-w', input.worktreeSlug, ...(input.worktreeRef ? ['--worktree-ref', input.worktreeRef] : [])]
+        : []
+      return { args: ['-s', input.sessionId, ...worktree, ...flagArgs(input)], env: grokAgentEnv(input) }
     },
 
     buildResume(input) {
-      // Sin `-m` (la sesión sigue con el suyo); el modo de permisos sí, para no caer en el de Grok por defecto.
+      // Sin `-m` (la sesión sigue con el suyo); el modo de permisos sí, para no caer en el de Grok por defecto. Con
+      // worktree, en su carpeta: `-w` crearía otro y la sesión es de esa carpeta.
       const args = ['-r', input.sessionId, ...flagArgs({ ...input, model: null })]
-      return { args, env: grokAgentEnv(input) }
+      return { args, env: grokAgentEnv(input), ...(input.worktreePath ? { cwd: input.worktreePath } : {}) }
+    },
+
+    worktrees: {
+      root: (env) => grokWorktreesRoot(env),
+      expectedPath: (env, repo, slug) => expectedGrokWorktreePath(env, repo, slug),
+      locate: (env, repo, slug, gitEnv) => locateGrokWorktree(env, repo, slug, gitEnv),
+      takenSlugs: (env) => grokTakenWorktreeSlugs(env),
+      async forget(cliPath, env, path) {
+        if (!(await sys.forgetWorktree(cliPath, buildPtyEnv(env), path))) {
+          console.warn('[grok] No se pudo quitar el worktree del registro de Grok (lo hará `grok worktree gc`).')
+        }
+      }
     },
 
     async authStatus(cliPath, env) {

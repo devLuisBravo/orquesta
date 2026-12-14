@@ -36,7 +36,20 @@ export interface AgentHistoryDeps {
    */
   prepareProviderResume?(record: AgentRecord, accountId: string | null, session: AgentSessionHooks | null): Promise<string | null>
   pathExists(path: string): Promise<boolean>
+  /**
+   * Dónde puede estar el worktree de un agente cuya CLI los crea fuera del repo (Grok: `<GROK_HOME>/worktrees` de su
+   * cuenta) y qué hacer tras borrarlo (olvidarlo en el registro de la CLI). null = los de Claude, en
+   * `<repo>/.claude/worktrees`. Lanza si no se puede saber. Omitido = siempre null.
+   */
+  worktreeScope?(record: AgentRecord): Promise<WorktreeScope | null>
   now?: () => Date
+}
+
+/** Carpeta de worktrees de la CLI del agente y lo que se hace tras borrar uno. */
+export interface WorktreeScope {
+  root: string
+  /** Después de `git worktree remove`. Nunca lanza. */
+  forget?(path: string): Promise<void>
 }
 
 export class AgentHistory {
@@ -172,7 +185,11 @@ export class AgentHistory {
     if (this.isBeingRemoved(worktree.path)) throw new Error('Ya se está borrando ese worktree.')
     this.removing.add(worktree.path)
     try {
-      return await removeWorktree(record.projectPath, worktree, force, await this.deps.getEnv())
+      const scope = this.deps.worktreeScope ? await this.deps.worktreeScope(record) : null
+      const env = await this.deps.getEnv()
+      const status = await removeWorktree(record.projectPath, worktree, force, env, undefined, scope?.root)
+      if (scope?.forget && !status.exists) await scope.forget(worktree.path)
+      return status
     } finally {
       this.removing.delete(worktree.path)
     }

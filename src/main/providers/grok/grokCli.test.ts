@@ -6,6 +6,7 @@ import {
   grokLogout,
   grokModels,
   grokSessionUsage,
+  grokWorktreeForget,
   parseGrokDeviceLogin,
   parseGrokModels,
   parseGrokUsage,
@@ -147,5 +148,23 @@ describe('grok usage <id>: tokens de la sesión', () => {
     expect(seen).toEqual([['usage', SESSION]])
     expect(await grokSessionUsage('/bin/grok', {}, '--help', 'linux', run)).toBeNull()
     expect(await grokSessionUsage('/bin/grok', {}, SESSION, 'linux', async () => ({ code: 2, stdout: JSON_OUT }))).toBeNull()
+  })
+})
+
+describe('grok: worktrees', () => {
+  it('grokWorktreeForget: `grok worktree rm <ruta>` sin -f; nunca lanza', async () => {
+    const seen: string[][] = []
+    const run: GrokRunFn = async (_file, args) => {
+      seen.push(args)
+      return { code: 0, stdout: '' }
+    }
+    expect(await grokWorktreeForget('/bin/grok', {}, '/g/worktrees/k/uno', 'linux', run)).toBe(true)
+    expect(seen).toEqual([['worktree', 'rm', '/g/worktrees/k/uno']])
+    expect(await grokWorktreeForget('/bin/grok', {}, '/w', 'linux', async () => ({ code: 1, stdout: '' }))).toBe(false)
+    expect(
+      await grokWorktreeForget('/bin/grok', {}, '/w', 'linux', async () => {
+        throw new Error('ENOENT')
+      })
+    ).toBe(false)
   })
 })

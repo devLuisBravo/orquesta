@@ -21,7 +21,7 @@ import type {
   TerminalSizeEvent,
   TokenUsage
 } from '@shared/types'
-import { recordProvider, unknownProviderMessage } from '@shared/providers'
+import { DEFAULT_PROVIDER, recordProvider, unknownProviderMessage } from '@shared/providers'
 import type { AgentEffort, AgentPermissionMode, ProviderId } from '@shared/providers'
 import { worktreeBranch } from '@shared/slug'
 import type { Env } from '../env/shellEnv'
@@ -34,7 +34,13 @@ import type { ActivityResult, ActivityState, HookEventName } from './activity'
 import { InterruptWatcher, INTERRUPT_POLL_MS } from './interruptWatcher'
 import { defaultProviderRegistry } from '../providers/registry'
 import type { ProviderRegistry } from '../providers/registry'
-import type { ProviderAdapter, ProviderLaunch, ProviderLaunchFiles, ProviderSessionFiles } from '../providers/types'
+import type {
+  ProviderAdapter,
+  ProviderLaunch,
+  ProviderLaunchFiles,
+  ProviderSessionFiles,
+  ProviderWorktrees
+} from '../providers/types'
 import { appendedSystemPrompt, orchestratorEnv } from './orchestrator'
 import { buildSpawnCommand, isConversationMissing, isSessionInBackground, resumeSessionId } from './buildArgs'
 import type { ProcInfo, ProcessTreeOps } from './processTree'
@@ -374,6 +380,7 @@ export class AgentManager {
 
   launch(plan: AgentLaunchPlan): AgentInfo {
     const id = this.newId()
+    const adapter = this.registry().get(plan.provider ?? DEFAULT_PROVIDER)
     const color =
       plan.color ??
       pickAgentColor(this.liveAgents((r) => samePath(r.projectPath, plan.projectPath)).map((r) => r.color))
@@ -384,7 +391,8 @@ export class AgentManager {
       kind: plan.kind,
       agentName: plan.agentName,
       worktree: plan.worktree,
-      branch: plan.worktree ? worktreeBranch(plan.worktree.slug) : plan.branch,
+      // Los worktrees de fuera del repo (Grok) no tienen rama: HEAD desacoplado.
+      branch: plan.worktree ? (adapter.worktrees ? null : worktreeBranch(plan.worktree.slug)) : plan.branch,
       model: plan.model ?? null,
       effort: plan.effort ?? null,
       permissionMode: plan.permissionMode ?? null,
@@ -402,11 +410,12 @@ export class AgentManager {
     entry.runDir = extras.runDir
     this.agents.set(id, entry)
 
-    const launch = this.adapterOf(record).buildLaunch({
+    const launch = adapter.buildLaunch({
       sessionId: id,
       title: plan.title,
       agentName: plan.agentName,
       worktreeSlug: plan.worktree?.slug ?? null,
+      worktreeRef: plan.worktree?.baseRef ?? null,
       model: plan.model,
       effort: plan.effort,
       permissionMode: plan.permissionMode,
@@ -520,6 +529,7 @@ export class AgentManager {
     const launch = adapter.buildResume({
       sessionId,
       worktreeSlug: worktree?.slug ?? null,
+      worktreePath: worktree?.path ?? null,
       permissionMode: record.permissionMode,
       effort: record.effort,
       files: launchFiles(extras),
@@ -544,7 +554,11 @@ export class AgentManager {
   private adapterOf(record: AgentRecord): ProviderAdapter {
     const provider = recordProvider(record)
     if (!provider) throw new Error(unknownProviderMessage(String(record.provider)))
-    return (this.deps.providers ?? defaultProviderRegistry()).get(provider)
+    return this.registry().get(provider)
+  }
+
+  private registry(): ProviderRegistry {
+    return this.deps.providers ?? defaultProviderRegistry()
   }
 
   /**
@@ -683,7 +697,7 @@ export class AgentManager {
       const pty = this.deps.ptyFactory({
         file: command.file,
         args: command.args,
-        cwd: record.projectPath,
+        cwd: spec.launch.cwd ?? record.projectPath,
         env: spec.launch.env,
         ...size
       })
@@ -707,7 +721,7 @@ export class AgentManager {
     }
 
     this.deps.persist(record)
-    if (entry.runtime.status === 'running' && worktree) this.watchWorktree(entry, worktree)
+    if (entry.runtime.status === 'running' && worktree) this.watchWorktree(entry, worktree, spec.env)
     const info = this.info(entry)
     this.deps.emitUpdate(info)
     return info
@@ -1313,25 +1327,41 @@ export class AgentManager {
     this.deps.emitUpdate(this.info(e))
   }
 
-  /** Claude crea el worktree después del diálogo de confianza: se sondea hasta que aparece. */
-  private watchWorktree(e: AgentEntry, worktree: AgentWorktree): void {
+  /**
+   * La CLI crea el worktree después del diálogo de confianza: se sondea hasta que aparece. Los de Claude están en la
+   * ruta prevista y salen en su rama; los de fuera del repo (Grok) se buscan con su adaptador (la ruta real se guarda)
+   * y salen con HEAD desacoplado (sin rama).
+   */
+  private watchWorktree(e: AgentEntry, worktree: AgentWorktree, env: Env): void {
+    let external: ProviderWorktrees | null = null
+    try {
+      external = this.adapterOf(e.record).worktrees ?? null
+    } catch {
+      return
+    }
     const tick = async (): Promise<void> => {
       e.worktreeTimer = null
       if (!e.pty) return
-      const found = await this.deps.pathExists(worktree.path).catch(() => false)
-      if (!e.pty) return
-      if (!found) {
-        e.worktreeTimer = setTimeout(() => void tick(), this.opts.worktreePollMs)
-        return
-      }
-      const branch = await this.deps.currentBranch(worktree.path).catch(() => null)
-      if (!branch || branch === 'HEAD') {
-        // La carpeta existe pero git aún no ha terminado el checkout: se vuelve a mirar.
+      const again = (): void => {
         if (e.pty) e.worktreeTimer = setTimeout(() => void tick(), this.opts.worktreePollMs)
-        return
       }
-      if (branch !== e.record.branch) {
-        e.record.branch = branch
+      const path = external
+        ? await external.locate(env, e.record.projectPath, worktree.slug, env).catch(() => null)
+        : (await this.deps.pathExists(worktree.path).catch(() => false))
+          ? worktree.path
+          : null
+      if (!e.pty) return
+      if (!path) return again()
+      const branch = await this.deps.currentBranch(path).catch(() => null)
+      if (!e.pty) return
+      // La carpeta existe pero git aún no ha terminado el checkout: se vuelve a mirar.
+      if (!branch || (branch === 'HEAD' && !external)) return again()
+      const nextBranch = branch === 'HEAD' ? null : branch
+      const current = e.record.worktree
+      const moved = current !== null && current.path !== path
+      if (moved && current) e.record.worktree = { ...current, path }
+      if (moved || nextBranch !== e.record.branch) {
+        e.record.branch = nextBranch
         this.deps.persist(e.record)
         this.deps.emitUpdate(this.info(e))
       }

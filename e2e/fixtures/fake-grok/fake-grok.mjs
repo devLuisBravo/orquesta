@@ -1,8 +1,9 @@
 // `grok` falso para los tests e2e: sin red, sin credenciales y sin tocar nunca el `~/.grok` real.
 // Imita lo que se midió en la CLI real (docs/research/grok-fase0.md): `models`, `login --device-auth`, `logout`,
 // `usage <id>`, la pregunta de confianza, los hooks HTTP de `<GROK_HOME>/hooks/orquesta.json` y la salida con Ctrl+Q ×2.
+import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 const args = process.argv.slice(2)
 const grokHome = process.env.GROK_HOME || null
@@ -77,6 +78,55 @@ if (args[0] === 'login') {
   }
   console.log('✓ Signed in as fake@example.com')
   process.exit(0)
+}
+
+// ── Worktrees ──
+// Como la CLI real: `<GROK_HOME>/worktrees/<carpeta padre>-<repo>/<nombre>`, HEAD desacoplado, y un nombre que ya existe
+// es un error. `worktree rm <ruta>` (sin `-f`) con `git worktree remove` y sin error si la carpeta ya no está.
+
+const keyPart = (name) =>
+  name
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '-')
+    .replace(/[^a-z0-9-]/g, '')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+const repoKey = (repo) => [keyPart(basename(dirname(repo))), keyPart(basename(repo))].filter(Boolean).join('-')
+
+if (args[0] === 'worktree' && args[1] === 'rm' && args[2]) {
+  log({ worktreeRm: args[2] })
+  if (existsSync(args[2])) {
+    try {
+      const git = ['rev-parse', '--path-format=absolute', '--git-common-dir']
+      const common = execFileSync('git', git, { cwd: args[2], encoding: 'utf8' }).trim()
+      execFileSync('git', ['worktree', 'remove', args[2]], { cwd: dirname(common), stdio: 'ignore' })
+    } catch {
+      console.log(`  kept: ${args[2]}`)
+      process.exit(1)
+    }
+  }
+  console.log(`  removed: ${args[2]}`)
+  process.exit(0)
+}
+
+const worktreeAt = args.findIndex((a) => a === '-w' || a === '--worktree')
+if (worktreeAt !== -1) {
+  const name = args[worktreeAt + 1]
+  const refAt = args.findIndex((a) => a === '--worktree-ref' || a === '--ref')
+  const ref = refAt !== -1 ? args[refAt + 1] : null
+  if (!grokHome || !name) {
+    console.log('Error: fake-grok necesita GROK_HOME y un nombre para -w')
+    process.exit(1)
+  }
+  const dir = join(grokHome, 'worktrees', repoKey(process.cwd()), name)
+  if (existsSync(dir)) {
+    console.log(`Error: couldn't create worktree: A worktree named '${name}' already exists at ${dir}.`)
+    process.exit(1)
+  }
+  mkdirSync(dirname(dir), { recursive: true })
+  execFileSync('git', ['worktree', 'add', '-q', '--detach', dir, ...(ref ? [ref] : [])], { stdio: 'ignore' })
+  log({ worktree: dir, ref })
+  process.chdir(dir)
 }
 
 // ── Interactivo ──

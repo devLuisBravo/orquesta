@@ -87,7 +87,7 @@ describe('providers', () => {
       rateLimits: false,
       fixedSessionId: true,
       resume: true,
-      worktree: false,
+      worktree: true,
       subagentsView: true,
       voice: false,
       appendInstructions: 'text',

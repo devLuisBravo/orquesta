@@ -1,4 +1,5 @@
 import type { ProviderDefaultsView } from '@shared/cascade'
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, promises as fs, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -913,6 +914,26 @@ describe('createHost: agentes de Grok', () => {
     expect(await bad.text()).toBe('')
     expect((await fetch(url(token), { method: 'POST', body })).status).toBe(204)
     await vi.waitFor(() => expect(th.host.agentInfo(agent.record.id)?.runtime.activity).toBe('working'))
+  })
+
+  it('worktree: `-w` con un nombre que Grok no tenga ya y la ruta prevista en el GROK_HOME de su cuenta', async () => {
+    const th = grokSetup()
+    const { project, grokId } = await grokRepo(th)
+    const base: LaunchRequest = { projectPath: project.path, title: 'Arreglo', kind: 'claude', worktree: true, provider: 'grok', accountId: grokId }
+    // Sin commits no hay worktree.
+    expect(await th.host.dispatch(HOST_INVOKE.agentLaunch, [base], 'full')).toMatchObject({ ok: false })
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: project.path, windowsHide: true })
+    git('commit', '-q', '--allow-empty', '-m', 'init')
+    const grokHome = join(th.userData, 'accounts', grokId)
+    // Grok ya tiene uno con ese nombre (de otro agente): no se repite.
+    await fs.mkdir(join(grokHome, 'worktrees', 'otra-clave', 'arreglo'), { recursive: true })
+    const agent = value(await th.host.dispatch(HOST_INVOKE.agentLaunch, [base], 'full'))
+    expect(agent.record.worktree).toMatchObject({ slug: 'arreglo-2' })
+    expect(agent.record.worktree?.path.startsWith(join(grokHome, 'worktrees'))).toBe(true)
+    expect(agent.record.branch).toBeNull()
+    const pty = th.ptys.find((p) => p.options.file === FAKE_GROK && JSON.stringify(p.options.args).includes('-s')) as FakePty
+    expect(JSON.stringify(pty.options.args)).toContain('-w arreglo-2')
   })
 
   it('«Nuevos agentes» de Grok: los de su nivel por provider-defaults, la petición manda y nunca los de Claude', async () => {

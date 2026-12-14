@@ -10,6 +10,10 @@ import type { AgentCascadeLaunch, AgentHookEvent, AgentLaunchPlan, AgentManagerD
 import type { ProcessTreeOps } from './processTree'
 import type { RequestInput } from './requests'
 import { createSubagentFiles } from './subagents'
+import { createClaudeAdapter } from '../providers/claude/claudeAdapter'
+import { createGrokAdapter } from '../providers/grok/grokAdapter'
+import { createProviderRegistry } from '../providers/registry'
+import type { ProviderWorktrees } from '../providers/types'
 
 class FakePty implements PtyProcess {
   readonly pid = 4242
@@ -1518,5 +1522,87 @@ describe('AgentManager: Esc en la terminal sin petición retenida (transcript)',
     manager.launch(PLAN)
     manager.applyHook(IDS[0] as string, hook('UserPromptSubmit', { transcriptPath: transcript }))
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('AgentManager: worktrees de Grok (fuera del repo)', () => {
+  const HOME = 'C:\\o\\accounts\\g1'
+  const GROK_PLAN: AgentLaunchPlan = {
+    ...PLAN,
+    cliPath: 'C:\\x\\grok.exe',
+    provider: 'grok',
+    env: { Path: 'C:\\x', GROK_HOME: HOME },
+    title: 'Arreglo',
+    worktree: { slug: 'arreglo', path: `${HOME}\\worktrees\\dev-a\\arreglo`, baseRef: 'origin/main' }
+  }
+
+  function grokSetup(located: { path: string | null }, branch = 'HEAD') {
+    const calls: unknown[][] = []
+    const worktrees: ProviderWorktrees = {
+      root: () => `${HOME}\\worktrees`,
+      expectedPath: () => null,
+      locate: async (...args) => {
+        calls.push(args)
+        return located.path
+      },
+      takenSlugs: async () => [],
+      forget: async () => undefined
+    }
+    const providers = createProviderRegistry([createClaudeAdapter(), { ...createGrokAdapter(), worktrees }])
+    return { ...setup({ providers, currentBranch: async () => branch }), calls }
+  }
+
+  it('lanza con -w y --worktree-ref, sin rama; al aparecer guarda la ruta real (HEAD desacoplado)', async () => {
+    const located: { path: string | null } = { path: null }
+    const { manager, ptys, updates, calls } = grokSetup(located)
+    const info = manager.launch(GROK_PLAN)
+    const pty = ptys[0] as FakePty
+    expect(pty.options.args).toContain(`-s ${IDS[0]} -w arreglo --worktree-ref origin/main`)
+    expect(pty.options.cwd).toBe('C:\\dev\\a')
+    expect(info.record.branch).toBeNull()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(updates).toHaveLength(1)
+    expect(calls[0]?.slice(1, 3)).toEqual(['C:\\dev\\a', 'arreglo'])
+    located.path = `${HOME}\\worktrees\\real-key\\arreglo`
+    await vi.advanceTimersByTimeAsync(1000)
+    const record = manager.get(IDS[0] as string).record
+    expect(record.worktree).toEqual({ ...GROK_PLAN.worktree, path: located.path })
+    expect(record.branch).toBeNull()
+    expect(updates.at(-1)?.record.worktree?.path).toBe(located.path)
+    // Encontrado: deja de sondear.
+    const n = calls.length
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(calls).toHaveLength(n)
+  })
+
+  it('si el agente pasa a una rama en el worktree, se anota', async () => {
+    const { manager } = grokSetup({ path: GROK_PLAN.worktree?.path ?? null }, 'arreglo-rama')
+    manager.launch(GROK_PLAN)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(manager.get(IDS[0] as string).record.branch).toBe('arreglo-rama')
+  })
+
+  it('reanuda en la carpeta del worktree con -r, sin -w', () => {
+    const { manager, ptys } = grokSetup({ path: null })
+    const stored: AgentRecord = {
+      id: 'dddddddd-2222-4333-8444-555555555555',
+      title: 'Arreglo',
+      projectPath: 'C:\\dev\\a',
+      kind: 'claude',
+      agentName: null,
+      worktree: { slug: 'arreglo', path: `${HOME}\\worktrees\\dev-a\\arreglo`, baseRef: 'origin/main' },
+      branch: null,
+      model: null,
+      effort: null,
+      permissionMode: null,
+      createdAt: '2026-11-01T10:00:00.000Z',
+      lastStatus: 'closed',
+      provider: 'grok'
+    }
+    manager.resume(stored, { cliPath: 'C:\\x\\grok.exe', env: { Path: 'C:\\x', GROK_HOME: HOME }, worktreeExists: true })
+    const pty = ptys[0] as FakePty
+    expect(pty.options.cwd).toBe(stored.worktree?.path)
+    expect(pty.options.args).toContain(`-r ${stored.id}`)
+    expect(pty.options.args).not.toContain('-w')
   })
 })

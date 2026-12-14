@@ -38,7 +38,8 @@ import type { ConfigLevels } from '../config/levels'
 import type { Env } from '../env/shellEnv'
 import type { ProcRunner } from '../procs/procRunner'
 import type { SetupManager } from '../procs/setupTasks'
-import { cliPathOf } from '../providers/registry'
+import { cliPathOf, defaultProviderRegistry } from '../providers/registry'
+import type { ProviderRegistry } from '../providers/registry'
 import type { ServerManager } from '../servers/serverManager'
 import { createProjectFolder, findParentRepo, gitInit, PendingInitStore } from '../spaces/projects'
 import { findRegisteredRepo, findRegisteredRepoSpace, isGitRepo, isScanLocation, samePath, scanRepos } from '../spaces/scanRepos'
@@ -64,6 +65,8 @@ export interface HostHandlerDeps {
   getMachineKind(): Promise<MachineKind | null>
   /** Cuentas de Claude: entorno por cuenta, cascada, sesión, alta/baja y fijadas por space y repo. */
   accounts: AccountService
+  /** Adaptadores de proveedor (worktrees de Grok). Omitido = el registro por defecto. */
+  providers?: ProviderRegistry
   /** `--settings` y entorno de los hooks; null si el servidor de hooks no está disponible. */
   getSessionHooks(): Promise<AgentSessionHooks | null>
   /** Límites de la cuenta global (compatibilidad con la interfaz de una sola cuenta). */
@@ -339,6 +342,18 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
           ? await cascade.providerLaunchDefaults(provider, repo, providerDialogLayer(request))
           : { model: request.model ?? null, effort: request.effort ?? null, permissionMode: request.permissionMode ?? null }
         const extra = await cascade.providerInstructions(repo, request.kind, request.orchestrate)
+        // Su worktree lo crea su CLI fuera del repo (Grok: `-w` en su `GROK_HOME`); la ruta real se confirma al aparecer.
+        let worktree = null
+        if (request.worktree) {
+          if (!inspection.hasCommits) throw new Error(WORKTREE_NO_COMMITS_MESSAGE)
+          const external = (deps.providers ?? defaultProviderRegistry()).get(provider).worktrees
+          if (!external) throw new Error(`${PROVIDER_INFO[provider].name} aún no puede trabajar en un worktree desde Orquesta.`)
+          const taken = [...inspection.takenWorktreeSlugs, ...(await external.takenSlugs(env, repo))]
+          const slug = uniqueSlug(slugify(request.title), taken)
+          const path = external.expectedPath(env, repo, slug)
+          if (!path) throw new Error('No se sabe dónde guarda los worktrees esa cuenta.')
+          worktree = { slug, path, baseRef: inspection.worktreeBase.ref }
+        }
         await accounts.prepareLaunch(accountId, session?.providers?.[provider] ?? null)
         const info = manager.launch({
           cliPath,
@@ -349,7 +364,7 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlers {
           title: request.title,
           kind: request.kind,
           agentName: null,
-          worktree: null,
+          worktree,
           branch: inspection.currentBranch,
           color: request.color ?? null,
           cols: request.cols,

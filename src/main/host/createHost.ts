@@ -512,7 +512,18 @@ export function createHost(options: HostOptions): Host {
       const extra = await cascade.providerInstructions(record.projectPath, record.kind, record.orchestrate === true)
       return extra.text || null
     },
-    pathExists
+    pathExists,
+    // Los worktrees de Grok están en el `GROK_HOME` de la cuenta del agente; tras borrarlo, se quita de su registro.
+    worktreeScope: async (record) => {
+      const provider = recordProvider(record)
+      const worktrees = provider ? providers.get(provider).worktrees : undefined
+      if (!worktrees) return null
+      const { env } = await accounts.agentAccount(record)
+      const root = worktrees.root(env)
+      if (!root) throw new Error('No se sabe dónde guarda los worktrees la cuenta de este agente.')
+      const cliPath = provider ? cliPathOf(await getHostInfo(), provider) : null
+      return { root, ...(cliPath ? { forget: (path: string) => worktrees.forget(cliPath, env, path) } : {}) }
+    }
   })
 
   const procs = new ProcRunner({
@@ -904,6 +915,7 @@ export function createHost(options: HostOptions): Host {
       getHostInfo,
       getMachineKind: () => machineKindPromise,
       accounts,
+      providers,
       getSessionHooks,
       getRateLimits: () => limits.get(accounts.globalId()),
       recheckClaude,

@@ -340,3 +340,27 @@ export async function grokSessionUsage(
     return null
   }
 }
+
+// ── Worktrees (`grok worktree rm`) ──
+
+export const WORKTREE_RM_TIMEOUT_MS = 15_000
+
+/**
+ * `grok worktree rm <ruta>` sin `-f`, con el entorno de la cuenta: quita el worktree del registro de Grok
+ * (`<GROK_HOME>/worktrees.db`). Se usa después de `git worktree remove`, con la carpeta ya borrada; con una que aún
+ * existe y tiene cambios, Grok la conserva (sin `-f` nunca borra trabajo). true si terminó con 0; nunca lanza.
+ */
+export async function grokWorktreeForget(
+  grokPath: string,
+  env: Env,
+  worktreePath: string,
+  platform: NodeJS.Platform = process.platform,
+  run: GrokRunFn = defaultGrokRun
+): Promise<boolean> {
+  try {
+    const { code } = await runGrok(grokPath, ['worktree', 'rm', worktreePath], env, WORKTREE_RM_TIMEOUT_MS, platform, run)
+    return code === 0
+  } catch {
+    return false
+  }
+}

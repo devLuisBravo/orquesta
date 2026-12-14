@@ -81,6 +81,8 @@ export interface ProviderLaunchInput extends ProviderEnvInput {
   agentName?: string | null
   /** Nombre del worktree que crea la CLI. */
   worktreeSlug?: string | null
+  /** Ref de la que sale el worktree (la que enseña el diálogo); null = la que elija la CLI. */
+  worktreeRef?: string | null
   model?: string | null
   effort?: AgentEffort | null
   permissionMode?: AgentPermissionMode | null
@@ -97,6 +99,8 @@ export interface ProviderResumeInput extends ProviderEnvInput {
   sessionId: string
   /** Solo si el worktree sigue existiendo. */
   worktreeSlug?: string | null
+  /** Ruta del worktree (solo si sigue existiendo): los proveedores sin `--worktree` al reanudar se lanzan en ella. */
+  worktreePath?: string | null
   permissionMode?: AgentPermissionMode | null
   effort?: AgentEffort | null
   files: ProviderLaunchFiles
@@ -124,6 +128,25 @@ export interface ProviderLoginWatcher {
 export interface ProviderLaunch {
   args: string[]
   env: Env
+  /** Carpeta del PTY; omitida = la del proyecto. */
+  cwd?: string
+}
+
+/**
+ * Worktrees que la CLI crea fuera del repo (Grok: `<GROK_HOME>/worktrees/<clave>/<nombre>`). Sin esto, los de Claude:
+ * `<repo>/.claude/worktrees/<nombre>`. `env` es el de la cuenta del agente.
+ */
+export interface ProviderWorktrees {
+  /** Carpeta donde los crea la cuenta: solo se borra lo que está dentro. null si no se sabe. */
+  root(env: Env): string | null
+  /** Ruta prevista antes de que exista; null si no se sabe. */
+  expectedPath(env: Env, repo: string, slug: string): string | null
+  /** Ruta real (raíz de un checkout del mismo repo) o null si aún no está. `gitEnv`: con el que se ejecuta git. */
+  locate(env: Env, repo: string, slug: string, gitEnv?: Env): Promise<string | null>
+  /** Nombres que la CLI ya no aceptaría. */
+  takenSlugs(env: Env, repo: string): Promise<string[]>
+  /** Tras `git worktree remove`: lo olvida el registro de la CLI. Nunca lanza. */
+  forget(cliPath: string, env: Env, path: string): Promise<void>
 }
 
 /** Archivos de sesión de la máquina (hooks y status line), una vez por arranque del anfitrión. */
@@ -164,6 +187,8 @@ export interface ProviderAdapter {
   prepareAccount?(configDir: string, session: ProviderSessionFiles | null): Promise<void>
   buildLaunch(input: ProviderLaunchInput): ProviderLaunch
   buildResume(input: ProviderResumeInput): ProviderLaunch
+  /** Con `capabilities.worktree` y worktrees fuera del repo (Grok). Omitido: los de Claude, en el repo. */
+  worktrees?: ProviderWorktrees
 
   // ── Cuentas ──
 
