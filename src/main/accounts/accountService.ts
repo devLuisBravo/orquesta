@@ -27,6 +27,7 @@ import type { Env } from '../env/shellEnv'
 import type { SetupManager } from '../procs/setupTasks'
 import type { ProviderRegistry } from '../providers/registry'
 import type {
+  ProviderAccountOptions,
   ProviderAdapter,
   ProviderAuthStatus,
   ProviderLoginWatcher,
@@ -231,12 +232,16 @@ export class AccountService {
    * Deja en la carpeta de la cuenta lo que necesitan sus agentes antes de lanzarse (en Grok, los hooks y la status line
    * de Orquesta en su `GROK_HOME`). Nada en los proveedores que lo pasan todo por argumentos.
    */
-  async prepareLaunch(accountId: string, session: ProviderSessionFiles | null): Promise<void> {
+  async prepareLaunch(
+    accountId: string,
+    session: ProviderSessionFiles | null,
+    options?: ProviderAccountOptions
+  ): Promise<void> {
     const account = this.require(accountId)
     const adapter = this.adapterOf(account)
     if (!adapter.prepareAccount || account.configDir === null) return
     await fs.mkdir(account.configDir, { recursive: true, mode: 0o700 })
-    await adapter.prepareAccount(account.configDir, session)
+    await adapter.prepareAccount(account.configDir, session, options)
   }
 
   /** Cuentas, global, fijadas por space y repo, y avisos. Sin rutas. */

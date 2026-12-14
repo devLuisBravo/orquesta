@@ -8,7 +8,7 @@
 // cómo emitir los eventos y si hay algún visor que pueda responder a una petición.
 
 import { promises as fs } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 import treeKill from 'tree-kill'
 import { HOST_EVENT } from '@shared/ipc'
@@ -104,6 +104,13 @@ import type { HealthSource, SystemHealthOptions } from './health/systemHealth'
 import { detectMachineKind } from './machineKind'
 import type { HostNetworkApi } from './network'
 import { hostPaths } from './paths'
+import { HostAgentLinks } from './agentLinks'
+import { anyLinksEnabled } from './handlers'
+import { MCP_PORT_ENV, MCP_TOKEN_ENV } from '@shared/agentLinks'
+import { startMcpServer } from '../mcp/mcpServer'
+import type { McpServerHandle } from '../mcp/mcpServer'
+import { McpTokens } from '../mcp/tokens'
+import { createLinkTools } from '../mcp/tools'
 import type { HostPaths } from './paths'
 
 /**
@@ -491,6 +498,11 @@ export function createHost(options: HostOptions): Host {
 
   // Sin `agentDefaults` ni `instructionsFile`: cada lanzamiento y cada reanudación traen su cascada (`cascade`), con
   // «Nuevos agentes» ya resueltos y el prompt en `cascade/run/<sha>/`.
+  // MCP de Orquesta (agentes que se coordinan): un token por agente que lo lleva, en memoria; el servidor arranca en
+  // `start()` y, sin él, ningún agente recibe token.
+  const mcpTokens = new McpTokens()
+  let mcpServer: McpServerHandle | null = null
+  const agentUpdateListeners = new Set<(info: AgentInfo) => void>()
   const manager: AgentManager = new AgentManager({
     ptyFactory: sys.ptyFactory,
     platform,
@@ -498,7 +510,21 @@ export function createHost(options: HostOptions): Host {
     persist: (record) => store.upsertAgent(record),
     emitData: (event) => emit(HOST_EVENT.agentData, event),
     emitSize: (event) => emit(HOST_EVENT.agentSize, event),
-    emitUpdate: (info) => emit(HOST_EVENT.agentUpdate, info),
+    emitUpdate: (info) => {
+      emit(HOST_EVENT.agentUpdate, info)
+      for (const listener of agentUpdateListeners) {
+        try {
+          listener(info)
+        } catch (error) {
+          console.error('[mcp] Error en un oyente de agentes:', error)
+        }
+      }
+    },
+    mcpAccess: {
+      issue: (agentId) =>
+        mcpServer ? { [MCP_PORT_ENV]: String(mcpServer.port), [MCP_TOKEN_ENV]: mcpTokens.issue(agentId) } : null,
+      revoke: (agentId) => mcpTokens.revoke(agentId)
+    },
     emitTurn: (event) => emit(HOST_EVENT.agentTurn, event),
     // Cada visor suena y notifica con sus preferencias al recibir el evento. «Listo» también pide una copia del repo.
     emitAlert: (alert) => {
@@ -532,9 +558,11 @@ export function createHost(options: HostOptions): Host {
     // Grok: sin cascada; sus hooks y su status line en el `GROK_HOME` de la cuenta y las instrucciones por `--rules`.
     prepareProviderResume: async (record, accountId, session) => {
       const provider = recordProvider(record)
-      if (provider && accountId) await accounts.prepareLaunch(accountId, session?.providers?.[provider] ?? null)
+      if (provider && accountId) {
+        await accounts.prepareLaunch(accountId, session?.providers?.[provider] ?? null, { mcp: anyLinksEnabled(store) })
+      }
       const extra = await cascade.providerInstructions(record.projectPath, record.kind, record.orchestrate === true)
-      return extra.text || null
+      return { instructions: extra.text || null, mcp: await linksEnabledIn(record.projectPath) }
     },
     pathExists,
     // Los worktrees de Grok están en el `GROK_HOME` de la cuenta del agente; tras borrarlo, se quita de su registro.
@@ -996,8 +1024,16 @@ export function createHost(options: HostOptions): Host {
     emit: (status) => emit(HOST_EVENT.backupChanged, status)
   })
 
-  const { dispatch, send } = createDispatcher(
-    createHostHandlers({
+  /** ¿Lleva el MCP de Orquesta un agente de ese repo? (la cascada de ahora; sin space, el equipo). */
+  const linksEnabledIn = async (projectPath: string): Promise<boolean> => {
+    try {
+      return (await cascade.agentDefaults({ kind: 'repo', projectPath })).resolved.linksEnabled
+    } catch {
+      return store.getHostSettings().agentDefaults.linksEnabled
+    }
+  }
+
+  const handlers = createHostHandlers({
       store,
       manager,
       history,
@@ -1036,7 +1072,33 @@ export function createHost(options: HostOptions): Host {
         excluded: () => [paths.userDataDir, join(sys.homeDir, '.claude'), ...accounts.configDirs()]
       })
     })
-  )
+  const { dispatch, send } = createDispatcher(handlers)
+
+  // Las herramientas de los agentes, contra este anfitrión: mismo «Nuevo agente», misma cascada y `logs/agents.log`.
+  const agentLinks = new HostAgentLinks({
+    manager,
+    getSpaces: () => store.getSpaces(),
+    repoDefaults: async (projectPath) => (await cascade.agentDefaults({ kind: 'repo', projectPath })).resolved,
+    machineDefaults: () => store.getHostSettings().agentDefaults,
+    launchAgent: (request, origin) => handlers.launchAgent(request, origin),
+    providerOfAccount: (accountId) => accounts.providerOf(accountId),
+    machineId: () => options.identity?.()?.machineId ?? 'local',
+    machineName: () => options.identity?.()?.name ?? hostname(),
+    logDir: join(paths.userDataDir, 'logs'),
+    subscribe: (listener) => {
+      agentUpdateListeners.add(listener)
+      return () => agentUpdateListeners.delete(listener)
+    }
+  })
+
+  /** Arranca el MCP de Orquesta en `127.0.0.1` (puerto libre). Si falla, los agentes se lanzan sin él. */
+  async function startMcp(): Promise<void> {
+    try {
+      mcpServer = await startMcpServer({ tokens: mcpTokens, tools: createLinkTools(agentLinks), version: options.appVersion })
+    } catch (error) {
+      console.error('[mcp] No se pudo arrancar el servidor MCP de Orquesta:', error)
+    }
+  }
 
   async function start(): Promise<void> {
     // Sin agentes vivos todavía: fuera los archivos por lanzamiento de la vez anterior (va antes, en la cola de
@@ -1048,6 +1110,7 @@ export function createHost(options: HostOptions): Host {
       console.error('[app] No se pudo cargar orquesta.json:', error)
     }
     await clearing
+    await startMcp()
     limits.restore(store.getAllRateLimits())
     void getHostInfo()
     void getSessionHooks()
@@ -1071,7 +1134,12 @@ export function createHost(options: HostOptions): Host {
       availability.stop()
       // Una última pasada de la copia (20 s como mucho) antes de cerrar los agentes.
       await backup.stop({ finalPassMs: FINAL_PASS_MS }).catch((error) => console.error('[backup] Error al parar la copia:', error))
-      const stopping = Promise.allSettled([hookServer.stop(), configWatcher.close(), dictation.shutdown()])
+      const stopping = Promise.allSettled([
+        hookServer.stop(),
+        configWatcher.close(),
+        dictation.shutdown(),
+        mcpServer?.close() ?? Promise.resolve()
+      ])
       // Si se sale sin pasar por la confirmación de la ventana, no pueden quedar agentes ni servidores vivos.
       await (hasLiveWork() ? closeAll() : setup.killAll()).catch((error) =>
         console.error('[app] Error al cerrar agentes y servidores:', error)

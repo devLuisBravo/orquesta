@@ -201,7 +201,7 @@ describe('AgentHistory', () => {
       },
       prepareProviderResume: async (record, accountId) => {
         prepared.push([record.id, accountId])
-        return 'Resumen: …'
+        return { instructions: 'Resumen: …' }
       }
     })
     const i = records.findIndex((r) => r.id === ARCHIVED)

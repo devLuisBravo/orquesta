@@ -1276,6 +1276,8 @@ export class AgentManager {
     this.clearMessageStart(e)
     e.messageStart = setTimeout(() => {
       e.messageStart = null
+      // `agent_wait` mira `inboxSize`: que se entere aunque el estado no cambie.
+      if (this.agents.get(e.record.id) === e) this.deps.emitUpdate(this.info(e))
       this.scheduleMessage(e)
     }, this.opts.messageStartMs)
   }
