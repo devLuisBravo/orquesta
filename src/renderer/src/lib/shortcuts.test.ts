@@ -21,11 +21,18 @@ describe('matchShortcut en Windows y Linux', () => {
     expect(matchShortcut(key('d', 'KeyD', ctrl), false)).toBeNull()
   })
 
-  it('Ctrl+1…9 sin Mayús', () => {
-    expect(matchShortcut(key('1', 'Digit1', ctrl), false)).toEqual({ type: 'agent-n', index: 0 })
-    expect(matchShortcut(key('9', 'Digit9', ctrl), false)).toEqual({ type: 'agent-n', index: 8 })
-    expect(matchShortcut(key('!', 'Digit1', ctrlShift), false)).toBeNull()
+  it('Ctrl+1/2/3 cambian de vista; Ctrl+4…9 no son atajo', () => {
+    expect(matchShortcut(key('1', 'Digit1', ctrl), false)).toEqual({ type: 'view', mode: 'focus' })
+    expect(matchShortcut(key('2', 'Digit2', ctrl), false)).toEqual({ type: 'view', mode: 'agents' })
+    expect(matchShortcut(key('3', 'Digit3', ctrl), false)).toEqual({ type: 'view', mode: 'terminals' })
+    expect(matchShortcut(key('4', 'Digit4', ctrl), false)).toBeNull()
     expect(matchShortcut(key('0', 'Digit0', ctrl), false)).toBeNull()
+  })
+
+  it('Ctrl+Mayús+1…9 van al agente N (por el código de la tecla)', () => {
+    expect(matchShortcut(key('!', 'Digit1', ctrlShift), false)).toEqual({ type: 'agent-n', index: 0 })
+    expect(matchShortcut(key('(', 'Digit9', ctrlShift), false)).toEqual({ type: 'agent-n', index: 8 })
+    expect(matchShortcut(key('=', 'Digit0', ctrlShift), false)).toBeNull()
   })
 
   it('Ctrl+, abre los ajustes', () => {
@@ -51,7 +58,8 @@ describe('matchShortcut en macOS', () => {
     expect(matchShortcut(key('n', 'KeyN', cmd), true)).toEqual({ type: 'new-agent' })
     expect(matchShortcut(key('w', 'KeyW', cmd), true)).toEqual({ type: 'close-agent' })
     expect(matchShortcut(key('d', 'KeyD', cmd), true)).toEqual({ type: 'open-beside' })
-    expect(matchShortcut(key('2', 'Digit2', cmd), true)).toEqual({ type: 'agent-n', index: 1 })
+    expect(matchShortcut(key('2', 'Digit2', cmd), true)).toEqual({ type: 'view', mode: 'agents' })
+    expect(matchShortcut(key('2', 'Digit2', { metaKey: true, shiftKey: true }), true)).toEqual({ type: 'agent-n', index: 1 })
     expect(matchShortcut(key(',', 'Comma', cmd), true)).toEqual({ type: 'project-settings' })
   })
 

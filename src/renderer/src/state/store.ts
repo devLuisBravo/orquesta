@@ -29,7 +29,8 @@ import { apiFor, errorMessage, getApi, localMachineId as readLocalMachineId, mac
 import { baseName, isAlive } from '@renderer/lib/format'
 import { markSeen, seenAfterChange, type SeenDone } from '@renderer/lib/agentState'
 import { needsYouCount } from '@renderer/lib/agentsView'
-import { nextPendingAgent } from '@renderer/lib/pending'
+import { nextPendingAgent, pendingQueue } from '@renderer/lib/pending'
+import { focusQueue, nextInQueue } from '@renderer/lib/focus'
 import { waitForState } from '@renderer/lib/waitFor'
 import { drawBadge } from '@renderer/lib/badge'
 import { playSound } from '@renderer/lib/sounds'
@@ -108,6 +109,7 @@ import { globalAccount } from '@renderer/lib/account'
 import type { ShortcutAction } from '@renderer/lib/shortcuts'
 import { REPLY_ENTER_DELAY_MS, REPLY_SUBMIT, replyInput } from '@renderer/lib/reply'
 import { useAgentsViewStore } from './agentsViewStore'
+import { useFocusStore } from './focusStore'
 import type { ResolvedTheme } from '@renderer/lib/theme'
 
 export interface ConfirmOptions {
@@ -835,7 +837,8 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
     rightTab: savedUi?.rightTab ?? 'agents',
     leftCollapsed: savedUi?.leftCollapsed ?? false,
     rightCollapsed: savedUi?.rightCollapsed ?? false,
-    centerMode: savedUi?.centerMode ?? 'terminals',
+    // La app arranca siempre en Foco (la pantalla de inicio); dentro de la sesión se queda en la vista que elijas.
+    centerMode: 'focus',
     history: [],
     historyLoaded: {},
     lastSessionDismissed: false,
@@ -1703,6 +1706,17 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         case 'next-pending': {
           // Las máquinas sin conexión no cuentan.
           const pending = forAttention(state.agents, state.machines, state.localMachineId)
+          if (state.centerMode === 'focus') {
+            // En Foco: la ficha pasa al siguiente de la cola (con un borrador, pide confirmar antes).
+            const focus = useFocusStore.getState()
+            const queue = focusQueue(pendingQueue(pending, state.seenDone).map(agentKey), focus.later)
+            const next = nextInQueue(queue, focus.currentKey)
+            if (!next) return
+            const title = (key: string | null): string =>
+              state.agents.find((a) => agentKey(a) === key)?.record.title ?? 'el agente'
+            focus.guard(() => useFocusStore.getState().pin(next, 'queue'), title(next), title(focus.currentKey))
+            return
+          }
           if (state.centerMode === 'agents') {
             // Sin salir de la vista: abre el minimodal del siguiente pendiente (tras el abierto, si lo hay).
             const view = useAgentsViewStore.getState()
@@ -1716,6 +1730,9 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
         }
         case 'toggle-center':
           state.setCenterMode(state.centerMode === 'agents' ? 'terminals' : 'agents')
+          return
+        case 'view':
+          state.setCenterMode(action.mode)
           return
       }
     },

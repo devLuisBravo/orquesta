@@ -26,6 +26,7 @@ import { TerminalView } from '../terminal/TerminalView'
 import { NewAgentAccountLine } from '../accounts/NewAgentAccountLine'
 import { SettingsView } from '../settings/SettingsView'
 import { AgentsView } from '../agentsView/AgentsView'
+import { FocusView } from '../focus/FocusView'
 import { Tooltip } from '../ui/Tooltip'
 
 const headerButton = 'rounded px-2 py-0.5 text-muted hover:bg-hover hover:text-fg disabled:opacity-40'
@@ -490,7 +491,9 @@ export function CenterView(): React.JSX.Element {
   const terminalEpoch = useStore((s) => s.terminalEpoch)
   const settingsFor = useSettingsStore((s) => s.openFor)
   const settingsWindows = useStore((s) => s.windowsOf(settingsFor?.machineId ?? s.localMachineId))
-  const agentsMode = useStore((s) => s.centerMode === 'agents')
+  // Foco y Agentes cubren la rejilla: las terminales siguen montadas pero ocultas.
+  const focusMode = useStore((s) => s.centerMode === 'focus')
+  const agentsMode = useStore((s) => s.centerMode === 'agents') || focusMode
 
   const setupList = Object.values(setupTasks)
   const viewedSetup =
@@ -592,7 +595,8 @@ export function CenterView(): React.JSX.Element {
           </div>
         )}
 
-        {agentsMode && <AgentsView />}
+        {agentsMode && !focusMode && <AgentsView />}
+        {focusMode && <FocusView />}
 
         {!covered && layout.panes.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-dim">

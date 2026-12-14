@@ -1,10 +1,14 @@
 /**
  * Atajos de teclado de la app. En Windows y Linux van con Ctrl+Mayús (Ctrl+W y Ctrl+N son de la terminal,
- * Claude los usa); en macOS, con Cmd. Ctrl+1…9 y Ctrl+, van sin Mayús. Lógica pura: evento → acción.
+ * Claude los usa); en macOS, con Cmd. Las vistas (Ctrl+1/2/3) y Ctrl+, van sin Mayús; el agente N del repo, con
+ * Ctrl+Mayús+1…9. Lógica pura: evento → acción.
  */
+import type { CenterMode } from './uiMemory'
 
 export type ShortcutAction =
   | { type: 'new-agent' }
+  /** Vista del centro: Ctrl+1 Foco, Ctrl+2 Agentes, Ctrl+3 Terminales. */
+  | { type: 'view'; mode: CenterMode }
   /** Agente vivo número `index` (0–8) del proyecto, en el orden de las tarjetas. */
   | { type: 'agent-n'; index: number }
   | { type: 'project-settings' }
@@ -51,12 +55,15 @@ export function isTextField(target: TargetLike | null | undefined): boolean {
 }
 
 /**
- * Mientras se escribe en un campo solo valen Ctrl+, y el cambio de vista (Ctrl+Mayús+A no escribe nada);
- * el resto de teclas son del campo.
+ * Mientras se escribe en un campo solo valen Ctrl+, y los cambios de vista (Ctrl+1/2/3 y Ctrl+Mayús+A no escriben
+ * nada); el resto de teclas son del campo.
  */
 export function allowedWhileTyping(action: ShortcutAction): boolean {
-  return action.type === 'project-settings' || action.type === 'toggle-center'
+  return action.type === 'project-settings' || action.type === 'toggle-center' || action.type === 'view'
 }
+
+/** Orden de las vistas en la barra de título y en Ctrl+1/2/3. */
+export const VIEW_ORDER: readonly CenterMode[] = ['focus', 'agents', 'terminals']
 
 /** Acción de un `keydown`; null si no es un atajo de la app. */
 export function matchShortcut(event: KeyLike, mac: boolean): ShortcutAction | null {
@@ -64,11 +71,13 @@ export function matchShortcut(event: KeyLike, mac: boolean): ShortcutAction | nu
   const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
   if (!mod) return null
 
-  if (!event.shiftKey) {
-    const n = digit(event)
-    if (n !== null) return { type: 'agent-n', index: n - 1 }
-    if (event.key === ',' || event.code === 'Comma') return { type: 'project-settings' }
+  const n = digit(event)
+  if (n !== null) {
+    // Sin Mayús, las vistas (solo 1–3); con Mayús, el agente N del repo (por el código: Mayús+1 da «!»).
+    if (!event.shiftKey) return n <= VIEW_ORDER.length ? { type: 'view', mode: VIEW_ORDER[n - 1] } : null
+    return { type: 'agent-n', index: n - 1 }
   }
+  if (!event.shiftKey && (event.key === ',' || event.code === 'Comma')) return { type: 'project-settings' }
 
   // Cambio de vista: Ctrl+Mayús+A, y en macOS Cmd+Mayús+A (Cmd+A es «seleccionar todo»).
   if (event.shiftKey && letter(event, 'a')) return { type: 'toggle-center' }
@@ -93,8 +102,9 @@ export function shortcutList(mac: boolean): ShortcutHelp[] {
   const mod = mac ? '⌘' : 'Ctrl+Mayús+'
   const plain = mac ? '⌘' : 'Ctrl+'
   return [
+    { keys: `${plain}1 · 2 · 3`, label: 'Ir a Foco, Agentes o Terminales' },
     { keys: `${mod}N`, label: 'Nuevo agente en el repositorio' },
-    { keys: `${plain}1…9`, label: 'Ir al agente vivo N del repositorio' },
+    { keys: `${mac ? '⌘⇧' : 'Ctrl+Mayús+'}1…9`, label: 'Ir al agente vivo N del repositorio' },
     { keys: `${plain},`, label: 'Ajustes del proyecto' },
     { keys: `${mod}W`, label: 'Cerrar el agente del panel con foco' },
     { keys: `${mod}D`, label: 'Abrir al lado el agente con foco' },
@@ -106,6 +116,11 @@ export function shortcutList(mac: boolean): ShortcutHelp[] {
 /** Tecla del cambio de vista Terminales | Agentes, para mostrarla en la interfaz. */
 export function toggleCenterKeys(mac: boolean): string {
   return mac ? '⌘⇧A' : 'Ctrl+Mayús+A'
+}
+
+/** Tecla de una vista (Ctrl+1 Foco, Ctrl+2 Agentes, Ctrl+3 Terminales), para mostrarla en la interfaz. */
+export function viewKeys(mode: CenterMode, mac: boolean): string {
+  return `${mac ? '⌘' : 'Ctrl+'}${VIEW_ORDER.indexOf(mode) + 1}`
 }
 
 /** Tecla del atajo «siguiente que me necesita», para mostrarla en la interfaz. */

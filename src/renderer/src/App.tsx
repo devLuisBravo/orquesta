@@ -13,6 +13,7 @@ import { connectMachineStatus } from '@renderer/state/machineStore'
 import { connectMachineSnapshots } from '@renderer/state/remoteMachines'
 import { connectHealth } from '@renderer/state/healthStore'
 import { connectAvailability } from '@renderer/state/availabilityStore'
+import { connectFocusReport } from '@renderer/state/focusConnect'
 import { useWelcomeVisible } from '@renderer/state/welcomeStore'
 import { errorMessage } from '@renderer/lib/api'
 import { machineKey } from '@renderer/lib/machines'
@@ -37,6 +38,8 @@ export default function App(): React.JSX.Element {
   const newAgentFor = useStore((s) => s.newAgentFor)
   const initialized = useStore((s) => s.initialized)
   const welcome = useWelcomeVisible()
+  // Foco es global: sin la columna del «dónde» ni el panel derecho.
+  const focus = useStore((s) => s.centerMode === 'focus')
 
   useEffect(() => {
     const disconnects: (() => void)[] = []
@@ -55,7 +58,8 @@ export default function App(): React.JSX.Element {
         connectMachineStatus,
         connectMachineSnapshots,
         connectHealth,
-        connectAvailability
+        connectAvailability,
+        connectFocusReport
       ]) {
         disconnects.push(connect())
       }
@@ -83,9 +87,9 @@ export default function App(): React.JSX.Element {
           <WelcomeScreen />
         ) : (
           <>
-            <LeftSidebar />
+            {!focus && <LeftSidebar />}
             <CenterView />
-            <RightPanel />
+            {!focus && <RightPanel />}
           </>
         )}
       </div>

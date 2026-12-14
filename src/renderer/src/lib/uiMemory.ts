@@ -18,8 +18,11 @@ export const LEGACY_UI_STORAGE_KEY = 'orquesta.ui.v1'
 export const RIGHT_TABS = ['agents', 'server', 'settings'] as const
 export type RightTab = (typeof RIGHT_TABS)[number]
 
-/** Qué se ve en el centro: la rejilla de terminales del proyecto o la vista «Agentes» (todas las tarjetas). */
-export const CENTER_MODES = ['terminals', 'agents'] as const
+/**
+ * Qué se ve en el centro: Foco (lo que te necesita, de todas las máquinas; pantalla de inicio), la vista «Agentes»
+ * (todas las tarjetas) o la rejilla de terminales del proyecto.
+ */
+export const CENTER_MODES = ['focus', 'terminals', 'agents'] as const
 export type CenterMode = (typeof CENTER_MODES)[number]
 
 /** Paneles guardados de un proyecto: todos, también los reservados. Índices sobre `panes`. */

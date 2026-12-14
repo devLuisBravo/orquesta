@@ -42,6 +42,16 @@ export function TerminalIcon({ className }: IconProps): React.JSX.Element {
   )
 }
 
+/** Diana (vista «Foco» del centro: lo que te necesita). */
+export function FocusIcon({ className }: IconProps): React.JSX.Element {
+  return (
+    <svg {...base} className={className}>
+      <circle cx="8" cy="8" r="5.8" />
+      <circle cx="8" cy="8" r="2" fill="currentColor" />
+    </svg>
+  )
+}
+
 /** Cuatro tarjetas (vista «Agentes» del centro). */
 export function CardsIcon({ className }: IconProps): React.JSX.Element {
   return (
