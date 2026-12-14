@@ -37,7 +37,7 @@ describe('«Nuevos agentes» de un nivel', () => {
   it('cada campo: propio con ↺ o heredado con su origen', () => {
     const draft = levelDraftFromView(view)
     expect(levelFieldState(view, draft, 'effort')).toMatchObject({ own: true, locked: false, origin: null })
-    expect(levelFieldState(view, draft, 'effort').resetTip).toBe('Usar el heredado: alto (de serie)')
+    expect(levelFieldState(view, draft, 'effort').resetTip).toBe('Usar el heredado: el de Claude Code (de serie)')
     expect(levelFieldState(view, draft, 'model')).toEqual({
       own: false,
       locked: false,
@@ -54,15 +54,15 @@ describe('«Nuevos agentes» de un nivel', () => {
     expect(draft.own).toEqual(['model', 'effort'])
     expect(levelDraftChange(view, draft)).toEqual({ set: { model: 'haiku' }, unset: [] })
     draft = resetLevelField(view, draft, 'effort')
-    expect(draft.form.effort).toBe('high')
+    expect(draft.form.effort).toBe('')
     expect(levelDraftChange(view, draft)).toEqual({ set: { model: 'haiku' }, unset: ['effort'] })
   })
 
   it('en la máquina, ↺ = el de serie, y solo si es distinto', () => {
     const machine = agentDefaultsView({ kind: 'machine' }, { machine: { model: 'sonnet' } })
     const draft = levelDraftFromView(machine)
-    expect(levelFieldState(machine, draft, 'model').resetTip).toBe('Usar el de serie: opus (de serie)')
-    expect(levelDefaultsStatus(machine)).toBe('sonnet · alto')
+    expect(levelFieldState(machine, draft, 'model').resetTip).toBe('Usar el de serie: el de Claude Code (de serie)')
+    expect(levelDefaultsStatus(machine)).toBe('sonnet · el de Claude Code')
   })
 
   it('estado en el índice', () => {

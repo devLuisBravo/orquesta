@@ -167,7 +167,7 @@ export type AgentDefaultsPatch = Partial<AgentDefaults>
  * Lo que se añade al prompt de sistema para tener el resumen al terminar. La tarjeta lee la línea «Resumen:»
  * (`extractSummary` en `hooks/payload.ts`): el marcador no puede cambiar.
  */
-export const SUMMARY_INSTRUCTION = `Acaba siempre tu mensaje final con una línea aparte que empiece por «Resumen:»: 2 o 3 frases cortas sobre qué hiciste, el resultado y qué necesitas del usuario (o que nada).`
+export const SUMMARY_INSTRUCTION = `Acaba siempre tu mensaje final con una línea aparte que empiece por «Resumen:»: 2 o 3 frases cortas sobre qué hiciste, el resultado y qué necesitas del usuario (o que no necesitas nada).`
 
 /**
  * Los de una instalación nueva. Modelo y esfuerzo sin fijar: decide la CLI o la cuenta. Las instalaciones anteriores a
