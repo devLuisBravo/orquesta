@@ -823,3 +823,71 @@ describe('AppStore: ajustes en cascada (Nuevos agentes por nivel, «No usar aqu�
     expect(s.getMcpApprovals(spaceLevel)).toEqual({})
   })
 })
+
+describe('AppStore: «Nuevos agentes» de los demás proveedores (Grok)', () => {
+  const REPO = 'C:\\dev\\a'
+  const spaceLevel = { kind: 'space', spaceId: space.id } as const
+  const repoLevel = { kind: 'repo', projectPath: REPO } as const
+  const machine = { kind: 'machine' } as const
+
+  it('sin el campo, vacíos; ida y vuelta por nivel sin tocar los de Claude', async () => {
+    await fs.writeFile(join(dir, STORE_FILE), JSON.stringify({ version: 1, spaces: [space], activeSpaceId: null, agents: [] }))
+    const a = new AppStore(dir)
+    await a.load()
+    expect(a.getProviderDefaultsPatch('grok', machine)).toEqual({})
+    a.setProviderDefaultsPatch('grok', machine, { model: 'grok-4.5', effort: 'minimal' })
+    a.setProviderDefaultsPatch('grok', spaceLevel, { permissionMode: 'bypassPermissions' })
+    a.setProviderDefaultsPatch('grok', repoLevel, { model: null })
+    await a.flush()
+    const saved = JSON.parse(await fs.readFile(join(dir, STORE_FILE), 'utf8')) as Record<string, unknown>
+    expect(saved['providerAgentDefaults']).toEqual({
+      grok: {
+        machine: { model: 'grok-4.5', effort: 'minimal' },
+        [`space:${space.id}`]: { permissionMode: 'bypassPermissions' },
+        [`repo:${REPO}`]: { model: null }
+      }
+    })
+    expect(saved['agentDefaultsBySpace']).toEqual({})
+    const b = new AppStore(dir)
+    await b.load()
+    expect(b.getProviderDefaultsPatch('grok', repoLevel)).toEqual({ model: null })
+    expect(b.getHostSettings().agentDefaults).toEqual(DEFAULT_AGENT_DEFAULTS)
+    // Vaciar un nivel quita su entrada; quitar el space, lo suyo.
+    b.setProviderDefaultsPatch('grok', repoLevel, {})
+    b.removeSpace(space.id)
+    b.addSpace(space)
+    expect(b.getProviderDefaultsPatch('grok', spaceLevel)).toEqual({})
+    expect(b.getProviderDefaultsPatch('grok', machine)).toEqual({ model: 'grok-4.5', effort: 'minimal' })
+    expect(() => b.setProviderDefaultsPatch('claude' as 'grok', machine, { model: 'x' })).toThrow(/Claude/)
+  })
+
+  it('lo guardado que no vale se descarta; un proveedor desconocido se conserva y Claude nunca', async () => {
+    const other = 'ffffffff-2222-4333-8444-555555555555'
+    await fs.writeFile(
+      join(dir, STORE_FILE),
+      JSON.stringify({
+        version: 1,
+        spaces: [space],
+        activeSpaceId: null,
+        agents: [],
+        providerAgentDefaults: {
+          claude: { machine: { model: 'opus' } },
+          grok: { machine: { model: 'grok-4.5', effort: 'mucho', raro: 1 }, [`space:${other}`]: { model: 'x' }, otra: {} },
+          codex: { machine: { model: 'gpt-6' } },
+          'NO VALE': { machine: { model: 'x' } }
+        }
+      })
+    )
+    const s = new AppStore(dir)
+    await s.load()
+    expect(s.getProviderDefaultsPatch('grok', machine)).toEqual({ model: 'grok-4.5' })
+    await s.flush()
+    s.setProviderDefaultsPatch('grok', machine, { model: 'grok-4.5' })
+    await s.flush()
+    const saved = JSON.parse(await fs.readFile(join(dir, STORE_FILE), 'utf8')) as Record<string, unknown>
+    expect(saved['providerAgentDefaults']).toEqual({
+      grok: { machine: { model: 'grok-4.5' } },
+      codex: { machine: { model: 'gpt-6' } }
+    })
+  })
+})

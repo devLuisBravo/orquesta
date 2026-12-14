@@ -10,12 +10,16 @@ import {
   FINGERPRINT_PATTERN,
   levelKey,
   parseLevelKey,
+  PROVIDER_DEFAULTS_KEYS,
   type CascadeOptOuts,
   type CascadeSection,
   type ConfigLevel,
+  type DefaultsProviderId,
   type InheritingLevel,
+  type ProviderAgentDefaultsPatch,
   type UpperLevel
 } from '@shared/cascade'
+import { PROVIDER_ID_PATTERN } from '@shared/providers'
 import { SETTINGS_SCOPES } from '@shared/config'
 import type { DisabledHook } from '@shared/config'
 import {
@@ -31,6 +35,7 @@ import {
   IdSchema,
   JsonValueSchema,
   PathSchema,
+  ProviderAgentDefaultsPatchSchema,
   SpaceSchema
 } from '@shared/schemas'
 import type {
@@ -87,7 +92,9 @@ const StoreFileSchema = z.object({
   agentDefaultsBySpace: z.unknown().optional(),
   agentDefaultsByRepo: z.unknown().optional(),
   cascadeOptOuts: z.unknown().optional(),
-  mcpApprovals: z.unknown().optional()
+  mcpApprovals: z.unknown().optional(),
+  // «Nuevos agentes» de los proveedores que no son Claude, por nivel. Opcional y laxo, como lo anterior.
+  providerAgentDefaults: z.unknown().optional()
 })
 
 type NormalizedKeys =
@@ -105,6 +112,7 @@ type NormalizedKeys =
   | 'agentDefaultsByRepo'
   | 'cascadeOptOuts'
   | 'mcpApprovals'
+  | 'providerAgentDefaults'
 
 /**
  * `settings` de `orquesta.json`: las preferencias del visor y los ajustes del anfitrión en un solo objeto plano
@@ -140,6 +148,11 @@ export type StoreData = Omit<z.infer<typeof StoreFileSchema>, NormalizedKeys> & 
   cascadeOptOuts: Record<string, CascadeOptOuts>
   /** MCP del equipo o de un space aprobados en Orquesta (`levelKey` → nombre → huella de lo aprobado). */
   mcpApprovals: Record<string, Record<string, string>>
+  /**
+   * «Nuevos agentes» de los proveedores que no son Claude (id del proveedor → `levelKey` → campos que fija ese nivel).
+   * Los de Claude nunca van aquí. Sin ninguno, `{}`.
+   */
+  providerAgentDefaults: Record<string, Record<string, ProviderAgentDefaultsPatch>>
 }
 
 /** La cuenta 1: el entorno heredado (`configDir: null`). */
@@ -165,7 +178,8 @@ export function emptyStoreData(): StoreData {
     agentDefaultsBySpace: {},
     agentDefaultsByRepo: {},
     cascadeOptOuts: {},
-    mcpApprovals: {}
+    mcpApprovals: {},
+    providerAgentDefaults: {}
   }
 }
 
@@ -472,6 +486,45 @@ export function normalizeMcpApprovals(raw: unknown, spaceIds: ReadonlySet<string
   return out
 }
 
+/** Como mucho, tantos niveles con «Nuevos agentes» propios por proveedor (lo de más se descarta). */
+export const MAX_PROVIDER_DEFAULTS_LEVELS = 2000
+
+/** Un parche de «Nuevos agentes» de un proveedor, campo a campo: lo que no valga (o no se conozca) se descarta. */
+export function normalizeProviderDefaultsPatch(raw: unknown): ProviderAgentDefaultsPatch {
+  const patch: ProviderAgentDefaultsPatch = {}
+  const src = plainObject(raw)
+  if (!src) return patch
+  for (const key of PROVIDER_DEFAULTS_KEYS) {
+    if (!Object.hasOwn(src, key) || src[key] === undefined) continue
+    if (ProviderAgentDefaultsPatchSchema.safeParse({ [key]: src[key] }).success) Object.assign(patch, { [key]: src[key] })
+  }
+  return patch
+}
+
+/**
+ * «Nuevos agentes» por proveedor guardados: nunca Claude; un proveedor que esta versión no conoce se conserva (lo dejó
+ * una más nueva). Niveles: equipo, space que exista o repo con ruta válida; parches vacíos fuera.
+ */
+export function normalizeProviderAgentDefaults(
+  raw: unknown,
+  spaceIds: ReadonlySet<string>
+): Record<string, Record<string, ProviderAgentDefaultsPatch>> {
+  const out: Record<string, Record<string, ProviderAgentDefaultsPatch>> = {}
+  for (const [provider, levels] of Object.entries(plainObject(raw) ?? {})) {
+    if (provider === 'claude' || !PROVIDER_ID_PATTERN.test(provider)) continue
+    const byLevel: Record<string, ProviderAgentDefaultsPatch> = {}
+    for (const [key, value] of Object.entries(plainObject(levels) ?? {}).slice(0, MAX_PROVIDER_DEFAULTS_LEVELS)) {
+      const level = parseLevelKey(key)
+      if (!level) continue
+      if (level.kind !== 'machine' && !inheritingKeyOk(key, spaceIds)) continue
+      const patch = normalizeProviderDefaultsPatch(value)
+      if (Object.keys(patch).length > 0) byLevel[key] = patch
+    }
+    if (Object.keys(byLevel).length > 0) out[provider] = byLevel
+  }
+  return out
+}
+
 /**
  * El `settings` de `orquesta.json` con los dos lados normalizados. Un archivo antiguo puede traer más claves
  * (p. ej. `showCost`): se ignoran al cargar.
@@ -569,7 +622,8 @@ export class AppStore {
           (path) => PathSchema.safeParse(path).success
         ),
         cascadeOptOuts: normalizeCascadeOptOuts(parsed.cascadeOptOuts, spaceIds),
-        mcpApprovals: normalizeMcpApprovals(parsed.mcpApprovals, spaceIds)
+        mcpApprovals: normalizeMcpApprovals(parsed.mcpApprovals, spaceIds),
+        providerAgentDefaults: normalizeProviderAgentDefaults(parsed.providerAgentDefaults, spaceIds)
       }
     } catch (error) {
       const backup = `${this.file}.corrupt-${timestampForFile(new Date())}`
@@ -620,6 +674,7 @@ export class AppStore {
     delete this.data.agentDefaultsBySpace[id]
     delete this.data.cascadeOptOuts[key]
     delete this.data.mcpApprovals[key]
+    for (const byLevel of Object.values(this.data.providerAgentDefaults)) delete byLevel[key]
     this.scheduleSave()
   }
 
@@ -869,6 +924,35 @@ export class AppStore {
     if (Object.keys(next).length > 0) map[level.kind === 'space' ? level.spaceId : level.projectPath] = next
     this.scheduleSave()
     return this.getAgentDefaultsPatch(level)
+  }
+
+  /** «Nuevos agentes» propios de un proveedor (no Claude) en un nivel (copia; `{}` si no fija nada). */
+  getProviderDefaultsPatch(provider: DefaultsProviderId, level: ConfigLevel): ProviderAgentDefaultsPatch {
+    const byLevel = this.data.providerAgentDefaults[provider] ?? {}
+    return structuredClone(byLevel[this.storedLevelKey(byLevel, level)] ?? {})
+  }
+
+  /**
+   * Sustituye lo propio de un proveedor en un nivel (ruta de repo canónica, ya comprobada por quien llama). Lanza si no
+   * valida o si el space no existe; un parche vacío quita la entrada. Los catálogos del proveedor los mira quien llama.
+   */
+  setProviderDefaultsPatch(
+    provider: DefaultsProviderId,
+    level: ConfigLevel,
+    patch: ProviderAgentDefaultsPatch
+  ): ProviderAgentDefaultsPatch {
+    if ((provider as string) === 'claude') throw new Error('Los «Nuevos agentes» de Claude van aparte.')
+    if (level.kind === 'space' && !this.getSpace(level.spaceId)) throw new Error('Ese space no existe.')
+    const next = ProviderAgentDefaultsPatchSchema.parse(patch)
+    const byLevel = (this.data.providerAgentDefaults[provider] ??= {})
+    delete byLevel[this.storedLevelKey(byLevel, level)]
+    if (Object.keys(next).length > 0) {
+      if (Object.keys(byLevel).length >= MAX_PROVIDER_DEFAULTS_LEVELS) throw new Error('Demasiados niveles con ajustes propios.')
+      byLevel[levelKey(level)] = next
+    }
+    if (Object.keys(byLevel).length === 0) delete this.data.providerAgentDefaults[provider]
+    this.scheduleSave()
+    return this.getProviderDefaultsPatch(provider, level)
   }
 
   /** «No usar aquí» de un space o un repo (copia; vacíos si no hay). */
