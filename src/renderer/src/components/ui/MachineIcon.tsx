@@ -6,7 +6,7 @@ import type { MachineTone } from '@renderer/lib/machineIcons'
 /** Clase de color de cada tono; sin tono, el color del texto que lo rodea. */
 const TONE_CLASS: Readonly<Record<MachineTone, string>> = {
   online: 'text-status-done',
-  connecting: 'text-status-working',
+  connecting: 'text-muted',
   error: 'text-status-error',
   offline: 'text-dim',
   neutral: 'text-muted'

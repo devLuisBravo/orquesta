@@ -14,7 +14,7 @@ import {
   meterLevel
 } from '@renderer/lib/metrics'
 import { agentColor } from '@renderer/lib/agentColors'
-import { requestTileStatus, requestTileTitle } from '@renderer/lib/agentRequest'
+import { requestTileStatus } from '@renderer/lib/agentRequest'
 import { agentKey, type MachineAgent } from '@renderer/lib/machines'
 import { doneSummary } from '@renderer/lib/summary'
 import { agentFeatures, agentProviderOf } from '@renderer/lib/providers'
@@ -167,12 +167,10 @@ export function AgentCard({
     />
   ) : (
     <>
-      {/* El clic sigue hasta el botón de la tarjeta, que muestra el agente. */}
-      <Tooltip content={`${record.title}\nClic para renombrar`}>
-        <span className="in-card-name" onClick={() => editAfterFocus(() => setEditing(true))}>
-          {record.title}
-        </span>
-      </Tooltip>
+      {/* El clic sigue hasta el botón de la tarjeta, que muestra el agente, y entra a renombrarlo. */}
+      <span className="in-card-name" onClick={() => editAfterFocus(() => setEditing(true))}>
+        {record.title}
+      </span>
       {record.kind === 'orchestrator' && <Chip>orquestador</Chip>}
     </>
   )
@@ -205,41 +203,31 @@ export function AgentCard({
           <StateTag state={state} label={label} />
           {recording && <Chip tone="error">Grabando</Chip>}
           {account && (
-            <Tooltip content={account.title}>
-              <span className="ml-auto flex max-w-[45%] shrink-0 items-center gap-1 pl-2 text-muted">
-                <ProviderLogo provider={account.provider} size={12} />
-                <span className="truncate">{account.name}</span>
-              </span>
-            </Tooltip>
+            <span className="ml-auto flex max-w-[45%] shrink-0 items-center gap-1 pl-2 text-muted">
+              <ProviderLogo provider={account.provider} size={12} />
+              <span className="truncate">{account.name}</span>
+            </span>
           )}
         </span>
 
         {/* 3. Rama o worktree, en su propia línea. */}
         {where && (
-          <Tooltip content={record.worktree ? `Worktree: ${where}\n${record.worktree.path}` : `Rama: ${where}`}>
-            <span className="ui-where ui-where--nowrap mt-1.5 flex min-w-0">
-              <code className="ui-where-b min-w-0 truncate">{where}</code>
-              {record.worktree && <span className="ui-where-wt">en worktree</span>}
-            </span>
-          </Tooltip>
+          <span className="ui-where ui-where--nowrap mt-1.5 flex min-w-0">
+            <code className="ui-where-b min-w-0 truncate">{where}</code>
+            {record.worktree && <span className="ui-where-wt">en worktree</span>}
+          </span>
         )}
 
         {/* 4. Modelo, esfuerzo, modo de permisos (si no es el normal) y tokens. */}
         {showModelRow && (
           <span className="mt-1.5 flex items-center gap-1.5 text-dim">
-            {runtime.model && (
-              <Tooltip content={`Modelo: ${runtime.model}`}>
-                <span className="min-w-0 truncate text-muted">{runtime.model}</span>
-              </Tooltip>
-            )}
+            {runtime.model && <span className="min-w-0 truncate text-muted">{runtime.model}</span>}
             {runtime.model && <span aria-hidden>·</span>}
             <EffortBars level={effort} showLabel />
             {permission && (
               <>
                 <span aria-hidden>·</span>
-                <Tooltip content={`Modo de permisos: ${permission}`}>
-                  <span className="min-w-0 truncate text-muted">{permission}</span>
-                </Tooltip>
+                <span className="min-w-0 truncate text-muted">{permission}</span>
               </>
             )}
             {runtime.tokens && (
@@ -273,15 +261,13 @@ export function AgentCard({
         )}
 
         {/* 7. Lo que pide ahora, en una línea. */}
-        {asks && request && (
-          <Tooltip content={requestTileTitle(request)} side="left">
-            <span className="mt-2 flex min-w-0">
-              <span className="truncate text-fg">
-                {asks.label}
-                {asks.detail && <span className="text-muted">: {asks.detail}</span>}
-              </span>
+        {asks && (
+          <span className="mt-2 flex min-w-0">
+            <span className="truncate text-fg">
+              {asks.label}
+              {asks.detail && <span className="text-muted">: {asks.detail}</span>}
             </span>
-          </Tooltip>
+          </span>
         )}
       </button>
 

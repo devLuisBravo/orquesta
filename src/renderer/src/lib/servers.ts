@@ -1,18 +1,21 @@
 import type { DevServerStatus } from '@shared/types'
+import type { FocusShape } from './focus'
 
 export interface ServerStatusStyle {
   dot: string
   text: string
   label: string
+  /** Forma del estado (`StateShape`): nunca solo color. */
+  shape: FocusShape
 }
 
-/** stopped = gris, starting = azul, up = verde, stopping = atenuado, error = rojo. */
+/** Color solo en «en marcha» (verde, como Listo) y en error (rojo); lo demás, neutro. */
 export const SERVER_STYLE: Record<DevServerStatus, ServerStatusStyle> = {
-  stopped: { dot: 'bg-status-idle', text: 'text-muted', label: 'parado' },
-  starting: { dot: 'bg-status-working', text: 'text-status-working', label: 'arrancando' },
-  up: { dot: 'bg-status-done', text: 'text-status-done', label: 'en marcha' },
-  stopping: { dot: 'bg-status-closing', text: 'text-dim', label: 'parando…' },
-  error: { dot: 'bg-status-error', text: 'text-status-error', label: 'error' }
+  stopped: { dot: 'bg-status-idle', text: 'text-muted', label: 'parado', shape: 'asleep' },
+  starting: { dot: 'bg-muted', text: 'text-muted', label: 'arrancando', shape: 'working' },
+  up: { dot: 'bg-status-done', text: 'text-status-done', label: 'en marcha', shape: 'done' },
+  stopping: { dot: 'bg-status-closing', text: 'text-dim', label: 'parando…', shape: 'seen' },
+  error: { dot: 'bg-status-error', text: 'text-status-error', label: 'error', shape: 'error' }
 }
 
 /** El proceso existe (hay salida que ver y algo que parar). */

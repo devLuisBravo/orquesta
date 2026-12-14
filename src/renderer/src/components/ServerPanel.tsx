@@ -9,9 +9,10 @@ import { emptyServerForm, formFromConfig, formFromSuggestion, type ServerFormVal
 import { useServerLogTail } from '@renderer/lib/serverLogs'
 import { PlusIcon } from './icons'
 import { ServerFormDialog } from './dialogs/ServerFormDialog'
-import { buttonClass } from './ui/Button'
+import { StateShape } from './focus/StateShape'
+import { Button, buttonClass } from './ui/Button'
 import { OneLine } from './ui/OneLine'
-import { Tooltip } from './ui/Tooltip'
+import { Select } from './ui/Select'
 
 /** Levanta (por su clave) y, si arrancó, abre sus logs en un panel al lado (no sustituye al agente que se ve). */
 async function startAndShow(key: string): Promise<void> {
@@ -25,10 +26,10 @@ async function startAndShow(key: string): Promise<void> {
 function MiniLog({ serverId, lines }: { /** Clave del servidor. */ serverId: string; lines: string[] }): React.JSX.Element {
   const showInFocused = useStore((s) => s.showInFocused)
   return (
-    <div className="mt-1.5 ml-4">
+    <div className="mt-1.5 ml-[22px]">
       <div className="overflow-hidden rounded-[10px] bg-bg px-2 py-1.5 font-mono text-[12px] leading-snug text-dim select-text">
         {lines.length === 0 ? (
-          <div className="italic">Sin salida todavía…</div>
+          <div className="font-sans">Sin salida todavía…</div>
         ) : (
           lines.map((line, i) => (
             <OneLine key={i} className="whitespace-pre" tip={<span className="font-mono whitespace-pre-wrap">{line}</span>}>
@@ -37,13 +38,9 @@ function MiniLog({ serverId, lines }: { /** Clave del servidor. */ serverId: str
           ))
         )}
       </div>
-      <button
-        type="button"
-        onClick={() => showInFocused({ kind: 'server', id: serverId })}
-        className="mt-0.5 rounded px-1 text-[12px] text-muted hover:bg-hover hover:text-fg"
-      >
+      <Button variant="link" className="mt-1 text-[12px]" onClick={() => showInFocused({ kind: 'server', id: serverId })}>
         Ver logs completos
-      </button>
+      </Button>
     </div>
   )
 }
@@ -79,27 +76,27 @@ function ServerItem({
   return (
     <div className={`in-server${viewing ? ' is-viewing' : ''}`}>
       <div className="flex items-center gap-2">
-        <span aria-hidden className={`inline-block size-2 shrink-0 rounded-full ${style.dot}`} />
-        <span className="truncate text-fg">{config.name}</span>
+        <span className={`flex shrink-0 ${style.text}`}>
+          <StateShape shape={style.shape} size={14} />
+        </span>
+        <span className="truncate font-semibold text-fg">{config.name}</span>
         {runtime.port !== null && <span className="shrink-0 font-mono text-muted">:{runtime.port}</span>}
         <span className={`ml-auto shrink-0 text-[12px] ${style.text}`}>{style.label}</span>
       </div>
-      <Tooltip
-        content={
+      <OneLine
+        className="mt-0.5 pl-[22px] font-mono text-[12px] text-dim"
+        tip={
           <span className="font-mono">
             {config.cwd ? `${config.cwd} · ` : ''}
             {config.command}
           </span>
         }
-        maxWidth={420}
       >
-        <div className="mt-0.5 truncate pl-4 font-mono text-[12px] text-dim">
-          {config.cwd ? `${config.cwd} · ` : ''}
-          {config.command}
-        </div>
-      </Tooltip>
+        {config.cwd ? `${config.cwd} · ` : ''}
+        {config.command}
+      </OneLine>
       {runtime.errorMessage && (
-        <div className="mt-1 pl-4 text-[12px] break-words text-status-error select-text">{runtime.errorMessage}</div>
+        <div className="mt-1 pl-[22px] text-[12px] break-words text-error select-text">{runtime.errorMessage}</div>
       )}
       {showMiniLog && <MiniLog serverId={key} lines={logLines} />}
       <div className="mt-2 -ml-2 flex flex-wrap gap-0.5 pl-3">
@@ -187,7 +184,7 @@ function QuickStart({
     return (
       <div className="flex flex-col gap-2 px-1 py-1">
         <p className="text-muted">No se detectó cómo arrancar este repositorio.</p>
-        {detect.status === 'error' && <p className="text-[12px] text-danger select-text">{detect.message}</p>}
+        {detect.status === 'error' && <p className="text-[12px] text-error select-text">{detect.message}</p>}
         {manual}
       </div>
     )
@@ -218,48 +215,28 @@ function QuickStart({
 
   return (
     <div className="flex flex-col gap-1.5 px-1 py-1">
-      <Tooltip content="Guardar como servidor y arrancarlo">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void launch()}
-          className={`${buttonClass('primary')} justify-center`}
-        >
-          {busy ? 'Levantando…' : 'Levantar'}
-        </button>
-      </Tooltip>
+      <Button variant="primary" disabled={busy} onClick={() => void launch()} className="justify-center">
+        {busy ? 'Levantando…' : 'Levantar'}
+      </Button>
       <code className="block text-center text-[12px] break-all text-dim select-text">
         {picked.cwd ? `${picked.cwd} · ` : ''}
         {picked.command} · {picked.source}
         {picked.port !== null ? ` · :${picked.port}` : ''}
       </code>
       {suggestions.length > 1 && (
-        <label className="flex items-center justify-center gap-1.5 text-[12px] text-dim">
-          Otra opción…
-          <select
-            className="max-w-40 rounded border border-line bg-bg px-1 py-0.5 text-muted outline-none focus:border-accent/60"
-            value={choice}
-            disabled={busy}
-            onChange={(e) => setChoice(Number(e.target.value))}
-            aria-label="Otra opción para levantar"
-          >
-            {suggestions.map((s, i) => (
-              <option key={`${s.source}-${s.command}-${i}`} value={i}>
-                {s.cwd ? `${s.cwd} · ` : ''}
-                {s.command}
-              </option>
-            ))}
-          </select>
-        </label>
+        <Select
+          label="Otra opción"
+          className="self-center"
+          value={String(Math.min(choice, suggestions.length - 1))}
+          disabled={busy}
+          options={suggestions.map((s, i) => ({ value: String(i), label: `${s.cwd ? `${s.cwd} · ` : ''}${s.command}` }))}
+          onChange={(v) => setChoice(Number(v))}
+        />
       )}
-      {error && <p className="text-[12px] text-danger select-text">{error}</p>}
-      <button
-        type="button"
-        onClick={onAddManually}
-        className="self-center rounded px-1.5 py-0.5 text-[12px] text-dim hover:bg-hover hover:text-fg"
-      >
+      {error && <p className="text-[12px] text-error select-text">{error}</p>}
+      <Button variant="text" size="sm" className="self-center" onClick={onAddManually}>
         Añadir manualmente
-      </button>
+      </Button>
     </div>
   )
 }
@@ -363,19 +340,17 @@ export function ServerPanel({
           <PlusIcon className="size-3.5" />
           Añadir
         </button>
-        <Tooltip content="Buscar comandos de desarrollo">
-          <button
-            type="button"
-            disabled={detect.status === 'loading'}
-            onClick={() => void runDetect()}
-            className={`${wideClass} flex-1`}
-          >
-            {detect.status === 'loading' ? 'Detectando…' : 'Detectar'}
-          </button>
-        </Tooltip>
+        <button
+          type="button"
+          disabled={detect.status === 'loading'}
+          onClick={() => void runDetect()}
+          className={`${wideClass} flex-1`}
+        >
+          {detect.status === 'loading' ? 'Detectando…' : 'Detectar comandos'}
+        </button>
       </div>
 
-      {detect.status === 'error' && <p className="px-1 text-danger select-text">{detect.message}</p>}
+      {detect.status === 'error' && <p className="px-1 text-error select-text">{detect.message}</p>}
       {detect.status === 'done' && (
         <div className="mt-1 flex flex-col gap-1">
           <h3 className="px-1 pt-1 text-[12px] text-muted">Propuestas</h3>

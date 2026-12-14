@@ -10,7 +10,7 @@ import { TrashIcon } from './icons'
 import { StateShape } from './focus/StateShape'
 import { AgentGlyph } from './ui/AgentGlyph'
 import { Button } from './ui/Button'
-import { Tooltip } from './ui/Tooltip'
+import { OneLine } from './ui/OneLine'
 import { Chevron } from './ui/UiIcons'
 
 /** Rama o worktree del registro, para una línea. */
@@ -36,33 +36,21 @@ function HistoryCard({
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <AgentGlyph record={record} size="sm" />
-          <Tooltip content={record.title}>
-            <span className="truncate font-medium text-fg">{record.title}</span>
-          </Tooltip>
-          <Tooltip content="Dormido">
-            <span role="img" aria-label="Estado: dormido" className="ml-auto flex shrink-0 items-center">
-              <StateShape shape="asleep" size={14} />
-            </span>
-          </Tooltip>
+          <OneLine className="flex-1 font-semibold text-fg">{record.title}</OneLine>
+          {/* La palabra es la de la sección («Dormidos»): aquí, solo su forma. */}
+          <span role="img" aria-label="Estado: dormido" className="ui-state ui-state--bare shrink-0">
+            <StateShape shape="asleep" size={14} />
+          </span>
         </div>
-        <div className="mt-1 flex items-center gap-2 pl-[30px] text-[12px] text-dim">
-          {where && (
-            <Tooltip content={record.worktree ? `${where}\n${record.worktree.path}` : where}>
-              <code className="ui-where-b min-w-0 truncate">{where}</code>
-            </Tooltip>
-          )}
-          <Tooltip content="Creado">
-            <span className="ml-auto shrink-0">{date}</span>
-          </Tooltip>
+        <div className="mt-1 flex min-w-0 items-center gap-2 pl-[30px] text-[12px] text-dim">
+          {where && <code className="ui-where-b min-w-0 truncate">{where}</code>}
+          {record.worktree && <span className="ui-where-wt shrink-0">en worktree</span>}
+          {date && <span className="ml-auto shrink-0">creado {date}</span>}
         </div>
         {notice && (
-          <Tooltip content={notice.title}>
-            <div
-              className={`mt-1 pl-[30px] text-[12px] ${notice.tone === 'gone' ? 'text-danger' : 'text-status-needs-input'}`}
-            >
-              {notice.text}
-            </div>
-          </Tooltip>
+          <div className={`mt-1 pl-[30px] text-[12px] ${notice.tone === 'gone' ? 'text-error' : 'text-needs'}`}>
+            {notice.text}. <span className="text-muted">{notice.title}</span>
+          </div>
         )}
         <div className="mt-2 flex justify-end gap-1.5">{children}</div>
       </div>
@@ -134,31 +122,14 @@ export function ProjectHistory({
             return (
               <li key={key} data-agent-id={key} className="shrink-0">
                 <HistoryCard record={record} now={now}>
-                  <Tooltip
-                    content={
-                      blocked ??
-                      (gone ? 'La conversación ya no existe: no se puede reanudar' : 'Reanuda la conversación')
-                    }
-                  >
-                    {/* En un span: deshabilitado, el botón no recibe el ratón y el tooltip no saldría. */}
-                    <span className="inline-flex">
-                      <Button
-                        size="sm"
-                        disabled={busy || gone || blocked !== null}
-                        onClick={() => void resumeAgent(key)}
-                      >
-                        {busy ? 'Reanudando…' : 'Reanudar'}
-                      </Button>
-                    </span>
-                  </Tooltip>
-                  <Tooltip content="Quitar de Orquesta">
-                    <span className="inline-flex">
-                      <Button size="sm" variant="text" danger disabled={busy} onClick={() => requestDelete(key)}>
-                        <TrashIcon className="size-3.5" />
-                        Eliminar
-                      </Button>
-                    </span>
-                  </Tooltip>
+                  {blocked && <span className="mr-auto self-center text-[12px] text-dim">{blocked}</span>}
+                  <Button size="sm" variant="text" danger disabled={busy} onClick={() => requestDelete(key)}>
+                    <TrashIcon className="size-3.5" />
+                    Eliminar
+                  </Button>
+                  <Button size="sm" disabled={busy || gone || blocked !== null} onClick={() => void resumeAgent(key)}>
+                    {busy ? 'Reanudando…' : 'Reanudar'}
+                  </Button>
                 </HistoryCard>
               </li>
             )
