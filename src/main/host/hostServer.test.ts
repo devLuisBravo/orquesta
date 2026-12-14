@@ -6,6 +6,7 @@ import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/i
 import { CAP_CONFIG_LEVELS, CAP_INSTALL_GROK, CAP_PROVIDER_SETTINGS, PROTOCOL } from '@shared/protocol'
 import type { BufferMessage } from '@shared/protocol'
 import type { AgentDataEvent, AgentInfo, HostInfo, SpacesState, TerminalSizeEvent } from '@shared/types'
+import { DEFAULT_AGENT_OPTIONS } from '../agents/agentManager'
 import { DEV_BUILD_ID } from '../buildInfo'
 import { checkHostLock, HOST_CONFIG_FILE, readHostLock, readLocalToken, writeHostLock } from './hostLock'
 import {
@@ -337,15 +338,16 @@ describe('hostServer: terminales', () => {
     const server = await start()
     const { id, pty } = await launch()
     await output(pty, id, 'principio ')
-    // Más que el tope de 2 M caracteres: lo anterior sale del buffer.
-    const big = 'x'.repeat(2 * 1024 * 1024 + 10)
+    // Más que el tope del buffer de un agente: lo anterior sale del buffer.
+    const max = DEFAULT_AGENT_OPTIONS.bufferMaxChars
+    const big = 'x'.repeat(max + 10)
     const seq = await output(pty, id, big)
     const c = await raw(server)
     await c.hello(await token())
     c.send({ t: 'sub', streams: [{ kind: 'agent', id, afterSeq: 1 }] })
     const buf = await c.next('buf')
     expect(buf).toMatchObject({ seq, reset: true })
-    expect(buf.data).toBe(big.slice(-2 * 1024 * 1024))
+    expect(buf.data).toBe(big.slice(-max))
   })
 
   it('tamaño del PTY: lo marca el último que redimensiona; cada visor suscrito sabe si es suyo, de otro o de nadie', async () => {
@@ -414,7 +416,8 @@ describe('hostServer: terminales', () => {
 
     // El visor lento deja de leer; el anfitrión sigue escribiendo.
     slow.socket.pause()
-    const chunk = (i: number): string => `${String(i).padStart(4, '0')}${'y'.repeat(32 * 1024)}`
+    // 40 × 20 KB: llena de sobra la cola (64 KB) y cabe en el buffer del agente.
+    const chunk = (i: number): string => `${String(i).padStart(4, '0')}${'y'.repeat(20 * 1024)}`
     let all = ''
     for (let i = 0; i < 40; i++) {
       all += chunk(i)
