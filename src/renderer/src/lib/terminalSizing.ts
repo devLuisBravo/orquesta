@@ -12,8 +12,9 @@
 //   dice nada), dueña.
 // - Después: `other` la hace seguidora y `you` dueña. `none` (el dueño se desconectó o el PTY volvió a arrancar) no
 //   cambia el papel: un corte breve del dueño no le cambia el tamaño a nadie.
-// - Al usarla de verdad (una tecla, un pegado o el foco), reclama: pasa a ser la dueña y manda su tamaño. Si el PTY
-//   tenía otro, con el redibujado de ida y vuelta para que Claude Code repinte.
+// - Al usarla de verdad (una tecla, un pegado, un clic o el foco que pone el usuario), reclama: pasa a ser la dueña y
+//   manda su tamaño. Si el PTY tenía otro, con el redibujado de ida y vuelta para que Claude Code repinte. El foco que
+//   le da la propia app (al volver a mostrarla o al elegir su panel) no cuenta: verla no es usarla.
 //
 // Sin DOM ni xterm: lo usa `terminalController.ts`.
 
@@ -50,6 +51,14 @@ function parse(size: TerminalSize | null | undefined): Required<TerminalSize> | 
 
 export function sameSize(a: PtySize | null, b: PtySize | null): boolean {
   return !!a && !!b && a.cols === b.cols && a.rows === b.rows
+}
+
+/**
+ * Si el foco que entra en la terminal cuenta como usarla (y reclama): solo con la ventana activa (el usuario está en
+ * ella) y si no se lo ha dado la propia app al mostrarla o al elegir su panel.
+ */
+export function focusClaims(windowFocused: boolean, givenByApp: boolean): boolean {
+  return windowFocused && !givenByApp
 }
 
 export class TerminalSizing {

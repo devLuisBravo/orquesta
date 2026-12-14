@@ -7,7 +7,7 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import type { AgentBufferSnapshot, AgentDataEvent, PtySize, TerminalSizeEvent } from '@shared/types'
 import { getApi } from '@renderer/lib/api'
 import { setLastTerminalSize, type TerminalSource } from '@renderer/lib/terminalBus'
-import { TerminalSizing } from '@renderer/lib/terminalSizing'
+import { focusClaims, TerminalSizing } from '@renderer/lib/terminalSizing'
 import { isMacPlatform, matchShortcut } from '@renderer/lib/shortcuts'
 import type { ResolvedTheme } from '@renderer/lib/theme'
 
@@ -128,8 +128,10 @@ export function setTerminalTheme(theme: ResolvedTheme): void {
  *
  * Tamaño (`lib/terminalSizing.ts`): con otros visores del mismo PTY (otras ventanas, de este equipo o de otro), lo
  * marca el último que se usó. Esta terminal, si es la dueña, se ajusta a su contenedor y manda su tamaño, como siempre;
- * si no, pone su xterm en el tamaño del PTY y no manda nada hasta que se use (tecla, pegado, clic o foco).
- * El contenedor lleva `data-cols`, `data-rows` y `data-size-role` (`owner` / `follower`), y `data-anchor="bottom"`
+ * si no, pone su xterm en el tamaño del PTY y no manda nada hasta que se use (tecla, pegado, clic o foco del usuario;
+ * el que le da la app al mostrarla no cuenta).
+ * El contenedor lleva `data-cols`, `data-rows`, `data-size-role` (`owner` / `follower`), lo que cabe en él al ajustarse
+ * (`data-fit-cols`, `data-fit-rows`) y `data-anchor="bottom"`
  * cuando enseña las filas de abajo (ver `styles.css`).
  */
 export class TerminalController {
@@ -154,6 +156,8 @@ export class TerminalController {
   private replaying = 0
   /** `performance.now()` del último evento del usuario en la terminal (ver `USER_INPUT_WINDOW_MS`). */
   private lastUserEvent = Number.NEGATIVE_INFINITY
+  /** Dentro de `focus()`: el foco lo da la app, no el usuario (no reclama). */
+  private givingFocus = false
 
   private visible = false
   private inputEnabled = true
@@ -267,7 +271,14 @@ export class TerminalController {
     if (this.focusFrame !== null) cancelAnimationFrame(this.focusFrame)
     this.focusFrame = requestAnimationFrame(() => {
       this.focusFrame = null
-      if (!this.disposed && this.visible) this.term.focus()
+      if (this.disposed || !this.visible) return
+      // `focusin` llega dentro de `term.focus()` (síncrono): así `onFocusIn` sabe que es de la app.
+      this.givingFocus = true
+      try {
+        this.term.focus()
+      } finally {
+        this.givingFocus = false
+      }
     })
   }
 
@@ -398,9 +409,9 @@ export class TerminalController {
     return !(copy && this.term.hasSelection())
   }
 
-  /** El foco dentro de la terminal, solo si la ventana lo tiene (el usuario está en ella). */
+  /** El foco dentro de la terminal, solo si la ventana lo tiene y no lo ha dado la app (ver `focusClaims`). */
   private readonly onFocusIn = (): void => {
-    if (document.hasFocus()) this.claim()
+    if (focusClaims(document.hasFocus(), this.givingFocus)) this.claim()
   }
 
   /** El usuario usó esta terminal: si otro visor marcaba el tamaño, lo marca ella (como `window-size latest`). */
@@ -462,6 +473,11 @@ export class TerminalController {
     data['cols'] = String(this.term.cols)
     data['rows'] = String(this.term.rows)
     data['sizeRole'] = this.sizing.role
+    if (fitted !== null) {
+      // Lo que cabe en su contenedor, medido en el último ajuste (los e2e esperan a él tras cambiar la ventana).
+      data['fitCols'] = String(fitted.cols)
+      data['fitRows'] = String(fitted.rows)
+    }
     if (fitted !== null || this.sizing.isOwner) {
       if (this.sizing.anchorBottom(fitted)) data['anchor'] = 'bottom'
       else delete data['anchor']

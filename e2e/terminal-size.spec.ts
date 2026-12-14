@@ -71,6 +71,13 @@ async function terminalState(page: Page): Promise<Size & { role: string }> {
   return { cols: Number(cols), rows: Number(rows), role: role ?? '' }
 }
 
+/** Lo que cabe en el contenedor de la terminal que se ve, medido en su último ajuste (`data-fit-*`); null sin medir. */
+async function fitOf(page: Page): Promise<Size | null> {
+  const el = terminal(page)
+  const [cols, rows] = await Promise.all([el.getAttribute('data-fit-cols'), el.getAttribute('data-fit-rows')])
+  return cols === null || rows === null ? null : { cols: Number(cols), rows: Number(rows) }
+}
+
 function size(state: Size): Size {
   return { cols: state.cols, rows: state.rows }
 }
@@ -84,6 +91,8 @@ async function typeLine(page: Page, text: string): Promise<void> {
 
 /** `fake:size` en esa ventana (ya dueña): el tamaño del PTY ahora. */
 async function askSize(page: Page, env: Env): Promise<Size> {
+  // Ya dueña: si reclamara al escribir, el redibujado de ida y vuelta (`cols-1`, luego `cols`) se cruzaría con la línea.
+  await expect(terminal(page)).toHaveAttribute('data-size-role', 'owner')
   const before = ptySizes(env).length
   await typeLine(page, 'fake:size')
   await expect.poll(() => ptySizes(env).length, { timeout: 15_000 }).toBe(before + 1)
@@ -135,11 +144,16 @@ test('dos visores del mismo agente: el tamaño lo marca la última ventana en la
   await a.page.screenshot({ path: test.info().outputPath('a-sigue-a-b.png') })
 
   // ── A vuelve a mostrar la terminal y cambia de tamaño sin escribir: no le quita el tamaño a B ───────────────
+  // (Al mostrarla, la app le da el foco: ese foco no es usarla.)
   await a.page.getByRole('radio', { name: 'Agentes', exact: true }).click()
   await a.page.getByRole('radio', { name: 'Terminales', exact: true }).click()
   await expect(terminal(a.page)).toHaveCount(1)
+  await expect.poll(() => fitOf(a.page), { timeout: 15_000 }).not.toBeNull()
+  const fitBefore = await fitOf(a.page)
   await setContentSize(a.app, 1400, 900)
-  await a.page.waitForTimeout(500)
+  // A ya ha medido su contenedor nuevo: el mismo ajuste en el que una dueña mandaría su tamaño.
+  await expect.poll(() => fitOf(a.page), { timeout: 15_000 }).not.toEqual(fitBefore)
+  expect(await terminalState(a.page)).toEqual({ ...size(sizeB), role: 'follower' })
   expect(await askSize(b.page, envB)).toEqual(size(sizeB))
   expect(await terminalState(a.page)).toEqual({ ...size(sizeB), role: 'follower' })
 

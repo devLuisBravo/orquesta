@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sameSize, TerminalSizing } from './terminalSizing'
+import { focusClaims, sameSize, TerminalSizing } from './terminalSizing'
 
 const FITTED = { cols: 100, rows: 30 }
 
@@ -129,6 +129,13 @@ describe('TerminalSizing', () => {
     expect(sizing.anchorBottom(FITTED)).toBe(false)
     sizing.claim(FITTED)
     expect(sizing.anchorBottom({ cols: 10, rows: 5 })).toBe(false)
+  })
+
+  it('el foco reclama solo si lo pone el usuario con la ventana activa, no si lo da la app al mostrarla', () => {
+    expect(focusClaims(true, false)).toBe(true)
+    expect(focusClaims(true, true)).toBe(false)
+    expect(focusClaims(false, false)).toBe(false)
+    expect(focusClaims(false, true)).toBe(false)
   })
 
   it('sameSize', () => {
