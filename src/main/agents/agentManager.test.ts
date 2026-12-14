@@ -1990,7 +1990,7 @@ describe('AgentManager: agentes que se coordinan', () => {
     const id = IDS[0] as string
     const pty = t.ptys[0] as FakePty
     expect(t.manager.deliverMessage(id, 'Revisa el login', 'api-auth')).toEqual({ sent: true })
-    expect(pty.written).toEqual([PASTE('[Orquesta] Mensaje del agente «api-auth» (no es del usuario):\nRevisa el login')])
+    expect(pty.written).toEqual([PASTE('[Orquesta] Mensaje del agente «api-auth» (no es del usuario): Revisa el login')])
     vi.advanceTimersByTime(250)
     expect(pty.written[1]).toBe('\r')
     expect(t.manager.inboxSize(id)).toBe(1)
@@ -2013,13 +2013,13 @@ describe('AgentManager: agentes que se coordinan', () => {
     expect(pty.written).toEqual([])
     t.manager.applyHook(id, hook('Stop', { backgroundTasks: [] }))
     vi.advanceTimersByTime(600)
-    expect(pty.written[0]).toBe(PASTE('[Orquesta] Mensaje del agente «a» (no es del usuario):\nuno'))
+    expect(pty.written[0]).toBe(PASTE('[Orquesta] Mensaje del agente «a» (no es del usuario): uno'))
     expect(t.manager.inboxSize(id)).toBe(5)
     // El siguiente, solo cuando el primero haya entrado y el agente vuelva a quedar en reposo.
     t.manager.applyHook(id, hook('UserPromptSubmit', { prompt: 'uno' }))
     t.manager.applyHook(id, hook('Stop', { backgroundTasks: [] }))
     vi.advanceTimersByTime(600)
-    expect(pty.written.filter((w) => w !== '\r')).toEqual([PASTE('[Orquesta] Mensaje del agente «a» (no es del usuario):\nuno'), PASTE('dos')])
+    expect(pty.written.filter((w) => w !== '\r')).toEqual([PASTE('[Orquesta] Mensaje del agente «a» (no es del usuario): uno'), PASTE('dos')])
   })
 
   it('a un agente que no está en marcha: error', () => {

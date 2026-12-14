@@ -120,10 +120,11 @@ function flagArgs(input: {
   if (input.permissionMode && providerAcceptsPermissionMode('grok', input.permissionMode)) {
     args.push('--permission-mode', input.permissionMode)
   }
+  // Sin preguntar en la terminal por cada herramienta de Orquesta: ya aplica su propia aprobación (paso 0). Antes de
+  // `--rules`, que puede llevar saltos de línea (un `.cmd` corta la línea de comandos en el primero).
+  if (input.mcp) args.push('--allow', GROK_MCP_ALLOW_RULE)
   const rules = input.instructions?.trim()
   if (rules) args.push('--rules', rules)
-  // Sin preguntar en la terminal por cada herramienta de Orquesta: ya aplica su propia aprobación (paso 0).
-  if (input.mcp) args.push('--allow', GROK_MCP_ALLOW_RULE)
   return args
 }
 

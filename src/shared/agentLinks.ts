@@ -155,12 +155,15 @@ export function agentMessageHeader(fromName: string): string {
   return `[Orquesta] Mensaje del agente «${cleanName(fromName)}» (no es del usuario):`
 }
 
-/** Texto que se entrega al destinatario: cabecera y mensaje. */
+/**
+ * Texto que se entrega al destinatario: cabecera y mensaje en la misma línea (un salto justo después podría enviarlo a
+ * medias en una terminal que no respete el pegado).
+ */
 export function agentMessageText(fromName: string, text: string): string {
-  return `${agentMessageHeader(fromName)}\n${text}`
+  return `${agentMessageHeader(fromName)} ${text}`
 }
 
-const HEADER_RE = /^\[Orquesta\] Mensaje del agente «([^»\n]{1,80})» \(no es del usuario\):\r?\n?/
+const HEADER_RE = /^\[Orquesta\] Mensaje del agente «([^»\n]{1,80})» \(no es del usuario\):[ \t]*(?:\r?\n)?/
 
 /** Si un prompt es un mensaje de otro agente: quién lo manda y el texto sin la cabecera. */
 export function parseAgentMessage(prompt: string): { from: string; text: string } | null {

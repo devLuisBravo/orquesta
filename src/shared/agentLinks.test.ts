@@ -106,11 +106,12 @@ describe('política de agentes que se coordinan', () => {
 
   it('cabecera de los mensajes entre agentes, de ida y vuelta', () => {
     const text = agentMessageText('api-auth', 'Revisa el login')
-    expect(text).toBe('[Orquesta] Mensaje del agente «api-auth» (no es del usuario):\nRevisa el login')
+    expect(text).toBe('[Orquesta] Mensaje del agente «api-auth» (no es del usuario): Revisa el login')
     expect(parseAgentMessage(text)).toEqual({ from: 'api-auth', text: 'Revisa el login' })
     expect(parseAgentMessage('Revisa el login')).toBeNull()
     // Un nombre no puede cerrar la cabecera ni partirla.
-    expect(agentMessageText('a»\nb', 'x').split('\n')[0]).toBe('[Orquesta] Mensaje del agente «a b» (no es del usuario):')
+    expect(agentMessageText('a»\nb', 'x')).toBe('[Orquesta] Mensaje del agente «a b» (no es del usuario): x')
+    expect(parseAgentMessage('[Orquesta] Mensaje del agente «a» (no es del usuario):\nx')).toEqual({ from: 'a', text: 'x' })
     expect(spawnDecisionText({ created: true, name: 'docs-fix', id: '7c1e0000-0000-4000-8000-000000000000' })).toBe(
       '[Orquesta] El usuario creó «docs-fix» (id 7c1e0000).'
     )

@@ -417,7 +417,42 @@ async function fakeCommand(name, rest) {
       return hook('StopFailure', { error: 'rate_limit' })
     case 'turn':
       return fakeTurn(rest || 'Arregla el login')
+    case 'mcp':
+      return fakeMcp(tool, args.join(' '))
   }
+}
+
+/**
+ * `fake:mcp <herramienta> [json]`: llama a una herramienta del MCP de Orquesta como el Claude real: la entrada
+ * `orquesta` del `--mcp-config`, con sus `${VAR}` expandidas con el entorno. Anota `{ mcp: { tool, error?, result } }`.
+ */
+async function fakeMcp(tool, json) {
+  const { readFileSync } = await import('node:fs')
+  const at = args.indexOf('--mcp-config')
+  let entry
+  try {
+    entry = at === -1 ? null : JSON.parse(readFileSync(args[at + 1], 'utf8'))?.mcpServers?.orquesta ?? null
+  } catch {
+    entry = null
+  }
+  if (!entry) return log({ mcp: { tool, error: 'no-config' } })
+  const expand = (v) => String(v).replace(/\$\{(\w+)\}/g, (_, name) => process.env[name] ?? '')
+  const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }
+  for (const [k, v] of Object.entries(entry.headers ?? {})) headers[k] = expand(v)
+  const body =
+    tool === 'list'
+      ? { jsonrpc: '2.0', id: 1, method: 'tools/list' }
+      : { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: json ? JSON.parse(json) : {} } }
+  try {
+    const res = await fetch(expand(entry.url), { method: 'POST', headers, body: JSON.stringify(body) })
+    const out = await res.json().catch(() => null)
+    const text = out?.result?.content?.[0]?.text
+    const result = tool === 'list' ? (out?.result?.tools ?? []).map((t) => t.name) : text ? parseText(text) : out
+    log({ mcp: { tool, status: res.status, isError: out?.result?.isError === true, result } })
+  } catch (error) {
+    log({ mcp: { tool, error: String(error) } })
+  }
+  process.stdout.write('> ')
 }
 
 /**
@@ -478,6 +513,7 @@ if (dashDash !== -1 && args[dashDash + 1] !== undefined) {
   console.log(`eco: ${initial}`)
 }
 
+const AGENT_MESSAGE_HEADER = /^\[Orquesta\] Mensaje del agente «[^»]*» \(no es del usuario\):\s*/
 const rl = createInterface({ input: process.stdin })
 rl.on('line', (line) => {
   // Lo recibido, sin las marcas de pegado: los tests lo leen del registro (una línea JSON con `input`).
@@ -485,7 +521,8 @@ rl.on('line', (line) => {
   if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ input: text })}\n`)
   console.log(`eco: ${text}`)
   process.stdout.write('> ')
-  const command = /^fake:(\w+)\s*(.*)$/.exec(text.trim())
+  // Un mensaje de otro agente (cabecera de Orquesta delante): la orden va detrás, como la leería el modelo.
+  const command = /^fake:(\w+)\s*(.*)$/.exec(text.trim().replace(AGENT_MESSAGE_HEADER, ''))
   if (command?.[1] === 'size') printSize()
   else if (command) void fakeCommand(command[1], command[2])
 })
@@ -517,3 +554,12 @@ function windowSize() {
 rl.on('close', () => process.exit(0))
 // Mantiene el proceso vivo aunque stdin no emita nada.
 setInterval(() => {}, 1 << 30)
+
+/** El texto de un resultado de herramienta: JSON si lo es; si no (un error), tal cual. */
+function parseText(text) {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
+}

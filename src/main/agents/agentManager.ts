@@ -568,6 +568,7 @@ export class AgentManager {
     if (prompt !== null && !asArg) entry.pendingPaste = { text: prompt, quiet: null, deadline: null }
     const info = this.start(entry, spec, plan.worktree)
     if (entry.pendingPaste) this.armPaste(entry)
+    else if (asArg && entry.runtime.status === 'running') this.awaitStart(entry)
     return info
   }
 
@@ -1273,6 +1274,14 @@ export class AgentManager {
     setTimeout(() => {
       if (e.pty && e.runtime.status === 'running') e.pty.write('\r')
     }, this.opts.pasteEnterMs)
+    this.awaitStart(e)
+  }
+
+  /**
+   * Un prompt acaba de entrar (mensaje o primera tarea): hasta su `UserPromptSubmit` (o el plazo) no se pega otro, que
+   * se mezclaría con él.
+   */
+  private awaitStart(e: AgentEntry): void {
     this.clearMessageStart(e)
     e.messageStart = setTimeout(() => {
       e.messageStart = null
@@ -1858,6 +1867,7 @@ export class AgentManager {
     setTimeout(() => {
       if (e.pty && e.runtime.status === 'running') e.pty.write('\r')
     }, this.opts.pasteEnterMs)
+    this.awaitStart(e)
   }
 
   private onData(e: AgentEntry, data: string): void {

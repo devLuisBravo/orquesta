@@ -142,7 +142,8 @@ log({
   env: {
     GROK_HOME: process.env.GROK_HOME ?? null,
     DISABLE_TELEMETRY: process.env.DISABLE_TELEMETRY ?? null,
-    ORQUESTA_AGENT_ID: process.env.ORQUESTA_AGENT_ID ?? null
+    ORQUESTA_AGENT_ID: process.env.ORQUESTA_AGENT_ID ?? null,
+    ORQUESTA_MCP_PORT: process.env.ORQUESTA_MCP_PORT ?? null
   }
 })
 console.log(`FAKE-GROK ARGS ${JSON.stringify(args)}`)
@@ -215,6 +216,10 @@ async function fakeCommand(name, rest) {
     case 'error':
       await hook('UserPromptSubmit', { prompt: 'trabajo' }, { prompt: true })
       return hook('StopFailure', { reason: 'rate_limit', error: 'rate_limit' }, { prompt: true })
+    case 'mcp': {
+      const [tool, ...rest2] = rest.split(' ')
+      return fakeMcp(tool, rest2.join(' '))
+    }
     case 'turn':
       return fakeTurn(rest || 'Haz el saludo')
     case 'sub': {
@@ -326,7 +331,8 @@ function onChar(ch) {
     if (text === '') return
     log({ input: text })
     console.log(`eco: ${text}`)
-    const command = /^fake:(\w+)\s*(.*)$/.exec(text)
+    // Un mensaje de otro agente (cabecera de Orquesta delante): la orden va detrás, como la leería el modelo.
+    const command = /^fake:(\w+)\s*(.*)$/.exec(text.replace(/^\[Orquesta\] Mensaje del agente «[^»]*» \(no es del usuario\):\s*/, ''))
     if (command) void fakeCommand(command[1], command[2]).then(() => process.stdout.write('grok> '))
     return
   }
@@ -341,3 +347,52 @@ process.stdin.on('data', (chunk) => {
 process.stdin.on('end', () => process.exit(0))
 // Mantiene el proceso vivo aunque stdin no emita nada.
 setInterval(() => {}, 1 << 30)
+
+/**
+ * `fake:mcp <herramienta> [json]`: como el Grok real, el MCP sale de `[mcp_servers.orquesta]` del `config.toml` de su
+ * `GROK_HOME` (`url` con `${VAR}` y el token de `bearer_token_env_var`). Anota `{ mcp: { tool, error?, result } }`.
+ */
+async function fakeMcp(tool, json) {
+  let text
+  try {
+    text = grokHome ? readFileSync(join(grokHome, 'config.toml'), 'utf8') : ''
+  } catch {
+    text = ''
+  }
+  const section = /\[mcp_servers\.orquesta\]\r?\n([\s\S]*?)(?:\r?\n\[|$)/.exec(text)?.[1] ?? null
+  const value = (key) => (section ? (new RegExp(`^${key}\\s*=\\s*"([^"]*)"`, 'm').exec(section)?.[1] ?? null) : null)
+  const url = value('url')
+  const tokenVar = value('bearer_token_env_var')
+  if (!url || !tokenVar) return log({ mcp: { tool, error: 'no-config' } })
+  // Sin `--allow` para sus herramientas, Grok preguntaría en la terminal: el falso lo anota y no llama.
+  if (!args.some((a, i) => a === 'MCPTool(orquesta__*)' && args[i - 1] === '--allow')) {
+    return log({ mcp: { tool, error: 'permission-required' } })
+  }
+  const expand = (v) => v.replace(/\$\{(\w+)\}/g, (_, name) => process.env[name] ?? '')
+  const body =
+    tool === 'list'
+      ? { jsonrpc: '2.0', id: 1, method: 'tools/list' }
+      : { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: json ? JSON.parse(json) : {} } }
+  try {
+    const res = await fetch(expand(url), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env[tokenVar] ?? ''}` },
+      body: JSON.stringify(body)
+    })
+    const out = await res.json().catch(() => null)
+    const resultText = out?.result?.content?.[0]?.text
+    const result = tool === 'list' ? (out?.result?.tools ?? []).map((t) => t.name) : resultText ? parseText(resultText) : out
+    log({ mcp: { tool, status: res.status, isError: out?.result?.isError === true, result } })
+  } catch (error) {
+    log({ mcp: { tool, error: String(error) } })
+  }
+}
+
+/** El texto de un resultado de herramienta: JSON si lo es; si no (un error), tal cual. */
+function parseText(text) {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
+}
