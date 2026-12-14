@@ -32,7 +32,8 @@ import type {
   MachineIdentity,
   MachineKind,
   Platform,
-  PtySize
+  PtySize,
+  TokenUsage
 } from '@shared/types'
 import { inheritedConfigDir } from '../accounts/accountEnv'
 import { AccountService } from '../accounts/accountService'
@@ -205,6 +206,20 @@ export interface HostOptions {
   wingetCli?: string
   /** Solo tests: sustituye partes del sistema. */
   system?: Partial<HostSystem>
+  /** Solo tests: esperas entre lecturas de los tokens de un turno (omitido = `TOKEN_RETRY_DELAYS_MS`). */
+  tokenRetryDelaysMs?: readonly number[]
+}
+
+/**
+ * Esperas antes de volver a leer los tokens de un turno por la CLI. Grok guarda el uso de la sesión un momento
+ * después del `Stop` (en la prueba real, 1,5 s): hasta entonces `grok usage` no encuentra la sesión del primer turno
+ * o da los totales del turno anterior.
+ */
+export const TOKEN_RETRY_DELAYS_MS: readonly number[] = [1_500, 4_000]
+
+function sameTokens(a: TokenUsage | null, b: TokenUsage | null): boolean {
+  if (!a || !b) return a === b
+  return a.input === b.input && a.output === b.output && a.cacheCreation === b.cacheCreation && a.cacheRead === b.cacheRead
 }
 
 export interface HostProcessStatus {
@@ -691,10 +706,12 @@ export function createHost(options: HostOptions): Host {
 
   /** Lecturas de tokens por la CLI en curso (una por agente; si llega otra mientras, se repite al terminar). */
   const tokenReads = new Map<string, { again: boolean }>()
+  const retryDelays = options.tokenRetryDelaysMs ?? TOKEN_RETRY_DELAYS_MS
 
   /**
    * Tokens de un agente de un proveedor sin transcript que leer (Grok: `grok usage <id>`, toda la sesión, también lo de
-   * antes de reanudar). Al terminar cada turno. Nunca lanza.
+   * antes de reanudar). Al terminar cada turno y, si aún no ha guardado ese turno, otra vez tras `TOKEN_RETRY_DELAYS_MS`.
+   * Nunca lanza.
    */
   async function refreshProviderTokens(agentId: string): Promise<void> {
     const running = tokenReads.get(agentId)
@@ -714,7 +731,16 @@ export function createHost(options: HostOptions): Host {
         const cliPath = cliPathOf(await getHostInfo(), provider)
         if (!cliPath) return
         const accountId = manager.accountIdOf(agentId) ?? accounts.primaryId()
-        const tokens = await adapter.sessionUsage(cliPath, await accounts.envFor(accountId), sessionId)
+        const env = await accounts.envFor(accountId)
+        // Lo que ya se enseña: si la lectura da lo mismo (o nada), la CLI aún no ha guardado este turno.
+        const before = manager.get(agentId).runtime.tokens
+        let tokens = await adapter.sessionUsage(cliPath, env, sessionId)
+        for (const delay of retryDelays) {
+          if (tokens && !sameTokens(tokens, before)) break
+          await new Promise((resolve) => setTimeout(resolve, delay))
+          if (!manager.isLive(agentId)) return
+          tokens = (await adapter.sessionUsage(cliPath, env, sessionId)) ?? tokens
+        }
         if (tokens && manager.isLive(agentId)) manager.setTokens(agentId, tokens)
       } while (slot.again)
     } catch (error) {

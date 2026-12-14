@@ -7,7 +7,7 @@ import type { AgentDefaultsChange, ConfigLevel } from '@shared/cascade'
 import type { ConfigEdit, JsonValue } from '@shared/config'
 import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
 import { DEFAULT_AGENT_DEFAULTS, SUMMARY_INSTRUCTION } from '@shared/types'
-import type { AgentDataEvent, AgentInfo, LaunchRequest, MachineIconId } from '@shared/types'
+import type { AgentDataEvent, AgentInfo, LaunchRequest, MachineIconId, TokenUsage } from '@shared/types'
 import { PROMPTS_DIR } from '../agents/orchestrator'
 import { DEV_BUILD_ID } from '../buildInfo'
 import { NO_SPACE_MESSAGE, NOT_A_REPO_MESSAGE } from '../config/levels'
@@ -912,6 +912,40 @@ describe('createHost: agentes de Grok', () => {
     expect(await bad.text()).toBe('')
     expect((await fetch(url(token), { method: 'POST', body })).status).toBe(204)
     await vi.waitFor(() => expect(th.host.agentInfo(agent.record.id)?.runtime.activity).toBe('working'))
+  })
+
+  it('tokens al terminar el turno: si Grok aún no ha guardado la sesión, se vuelve a leer', async () => {
+    // En la prueba real, `grok usage <id>` da «Session not found» justo en el `Stop` y la sesión 1,5 s después.
+    const sessionUsage = vi
+      .fn<(grokPath: string, env: Record<string, string>, sessionId: string) => Promise<TokenUsage | null>>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({ input: 194782, output: 1850, cacheCreation: 0, cacheRead: 139392 })
+    const th = setup({
+      tokenRetryDelaysMs: [0, 0],
+      system: {
+        grok: {
+          findGrok: async () => FAKE_GROK,
+          grokVersion: async () => 'grok 1.0.112 (test)',
+          models: async () => ({ loggedIn: true, method: 'grok.com', defaultModel: 'grok-4.6', models: [] }),
+          logout: async () => undefined,
+          sessionUsage
+        }
+      }
+    })
+    const { project, grokId } = await grokRepo(th)
+    const request: LaunchRequest = { projectPath: project.path, title: 'Grok', kind: 'claude', worktree: false, provider: 'grok', accountId: grokId }
+    const agent = value(await th.host.dispatch(HOST_INVOKE.agentLaunch, [request], 'full'))
+    const pty = th.ptys.find((p) => p.options.file === FAKE_GROK && JSON.stringify(p.options.args).includes('-s')) as FakePty
+    const port = Number(pty.options.env['ORQUESTA_PORT'])
+    const token = pty.options.env['ORQUESTA_TOKEN'] as string
+    const send = (event: string, body: object) =>
+      fetch(`http://127.0.0.1:${port}/hook/${token}/${agent.record.id}/${event}`, { method: 'POST', body: JSON.stringify(body) })
+    await send('UserPromptSubmit', { session_id: agent.record.id, prompt: 'hola', prompt_id: 'p1' })
+    await send('Stop', { session_id: agent.record.id, prompt_id: 'p1', reason: 'end_turn', last_assistant_message: 'hecho' })
+    await vi.waitFor(() =>
+      expect(th.host.agentInfo(agent.record.id)?.runtime.tokens).toEqual({ input: 194782, output: 1850, cacheCreation: 0, cacheRead: 139392 })
+    )
+    expect(sessionUsage.mock.calls.length).toBeGreaterThanOrEqual(2)
   })
 
   it('sin provider (lanzamiento con un clic): la cuenta de la cascada decide; con uno que no casa, error', async () => {
