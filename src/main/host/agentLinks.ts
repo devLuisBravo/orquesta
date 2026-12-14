@@ -76,9 +76,10 @@ export class HostAgentLinks implements AgentPort {
     return this.deps.machineName()
   }
 
+  /** Los agentes de esta máquina, sin Assist: nadie lo ve ni le escribe por aquí (él usa su token global). */
   agents(): LinkAgent[] {
     const spaces = this.deps.getSpaces()
-    return this.deps.manager.list().map((info) => {
+    return this.deps.manager.list().filter((info) => info.record.kind !== 'assist').map((info) => {
       const space = spaceOf(spaces, info.record.projectPath)
       return {
         info,

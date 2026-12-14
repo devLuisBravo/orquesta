@@ -6,6 +6,7 @@
 
 import type { ConfigLevel } from './cascade'
 import type { AgentEffort, ProviderId } from './providers'
+import type { AgentRequestResponse } from './types'
 
 export const ASSIST_NAME = 'Assist'
 /** Carpeta de Assist dentro de `userData` y la de sus notas dentro de ella (la vista Docs la enseña como raíz). */
@@ -324,6 +325,20 @@ export function assistActionVerb(action: AssistAction): string {
     case 'rule':
       return 'Permitir siempre'
   }
+}
+
+/**
+ * La respuesta a una petición tal como la manda la interfaz (`agent:respond-request`): permitir, rechazar (con el texto
+ * como mensaje) o elegir una opción de la primera pregunta (con el texto como respuesta libre, si lo hay).
+ */
+export function assistAnswerResponse(
+  answer: 'allow' | 'deny' | 'option',
+  option: string | null,
+  text: string | null
+): AgentRequestResponse {
+  if (answer === 'allow') return { decision: 'allow' }
+  if (answer === 'deny') return { decision: 'deny', message: text }
+  return { decision: 'answer', answers: [[...(option ? [option] : []), ...(text ? [text] : [])]] }
 }
 
 /** «AAAA-MM-DD» de una fecha, en hora local. */

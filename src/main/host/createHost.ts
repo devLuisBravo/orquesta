@@ -120,6 +120,8 @@ import { ASSIST_FAST_MODEL, ASSIST_NAME } from '@shared/assist'
 import type { AssistConfig } from '@shared/assist'
 import { AssistFolder, createAssistGit } from '../assist/assistFolder'
 import { AssistService } from '../assist/assistService'
+import { AssistActions } from '../assist/assistActions'
+import { createAssistExecutor } from '../assist/assistExecutor'
 import type { HostPaths } from './paths'
 
 /**
@@ -1208,10 +1210,41 @@ export function createHost(options: HostOptions): Host {
     }
   })
 
+  // Lo que Assist pide: propuestas en Foco o, con un permiso de nivel 2, hecho ya (aquí o por el relé del visor).
+  const assistActions = new AssistActions({
+    config: () => store.getAssist(),
+    executor: createAssistExecutor({
+      machineId: () => agentLinks.machineId(),
+      assistAgentId: () => assist?.agentId() ?? null,
+      local: {
+        deliver: (agentId, text) => manager.deliverMessage(agentId, text, ASSIST_NAME),
+        launch: (request, createdBy) => handlers.launchAgent(request, createdBy ? { createdBy } : {}),
+        repos: () => agentLinks.repos(),
+        respondRequest: (agentId, requestId, response) => manager.respondRequest(agentId, requestId, response),
+        close: (agentId) => manager.close(agentId),
+        resume: (agentId) => history.resume(agentId, 120, 32),
+        archive: (agentId) => {
+          history.archive(agentId)
+        },
+        rename: (agentId, title) => manager.rename(agentId, title),
+        isLive: (agentId) => manager.isLive(agentId),
+        seen: (agentId) => emit(HOST_EVENT.assistSeen, { agentId })
+      }
+    }),
+    changed: () => assist?.emit(),
+    isLive: (machineId, agentId) => (machineId === agentLinks.machineId() ? manager.isLive(agentId) : null),
+    log: (entry) => agentLinks.log({ agentId: assist?.agentId() ?? 'assist', ...entry })
+  })
+  assist.setActions(assistActions)
+
   /** Arranca el MCP de Orquesta en `127.0.0.1` (puerto libre). Si falla, los agentes se lanzan sin él. */
   async function startMcp(): Promise<void> {
     try {
-      mcpServer = await startMcpServer({ tokens: mcpTokens, tools: createLinkTools(agentLinks), version: options.appVersion })
+      mcpServer = await startMcpServer({
+        tokens: mcpTokens,
+        tools: createLinkTools(agentLinks, { assist: assistActions }),
+        version: options.appVersion
+      })
     } catch (error) {
       console.error('[mcp] No se pudo arrancar el servidor MCP de Orquesta:', error)
     }

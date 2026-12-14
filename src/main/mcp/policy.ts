@@ -171,6 +171,7 @@ export function whereOf(machine: string, agent: LinkAgent): string {
 export interface SeenAgent {
   agent: LinkAgent
   machine: string
+  machineId: string
   local: boolean
   peers: readonly LinkAgent[]
 }
