@@ -272,7 +272,9 @@ export function useNewAgentForm(target: ProjectRef) {
         ...(showAccount && accountValue ? { accountId: accountValue } : {}),
         ...launchProviderField(provider),
         ...(size ? { cols: size.cols, rows: size.rows } : {}),
-        ...(initialPrompt ? { initialPrompt } : {})
+        ...(initialPrompt ? { initialPrompt } : {}),
+        // El título sacado de la tarea (Foco) es de la app: el anfitrión lo cambiará por el tema de la sesión.
+        ...(titleOverride !== undefined ? { autoTitle: true } : {})
       })
     } catch (err) {
       setLaunchError(errorMessage(err))
