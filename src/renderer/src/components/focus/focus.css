@@ -821,21 +821,6 @@
   color: var(--color-error);
   padding: 0 14px 6px;
 }
-.fx-assist-note {
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr);
-  gap: 10px;
-  align-items: start;
-  border: 1px dashed var(--color-hairline-strong);
-  border-radius: var(--radius-control);
-  padding: 10px 12px;
-  margin-bottom: 8px;
-  color: var(--color-muted);
-}
-.fx-assist-note b {
-  color: var(--color-fg);
-  font-weight: 600;
-}
 .fx-mic {
   display: inline-flex;
 }
@@ -1490,13 +1475,6 @@
 }
 .fx-chip.fx-tg:hover {
   background: var(--color-chip-hover);
-}
-.fx-assist-note {
-  background: var(--color-glass);
-  backdrop-filter: blur(26px) saturate(1.6);
-  border: 1px solid var(--color-glass-border);
-  border-radius: 22px;
-  box-shadow: var(--shadow-float);
 }
 
 /* «Para» y comandos: cristal (`ui-glass`) */

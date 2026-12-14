@@ -7,6 +7,7 @@ import { deferCurrent } from './FocusCard'
 import { useFocusModel } from './useFocusModel'
 import { useTurnWatch } from './useTurnWatch'
 import { Sky } from '../ui/Sky'
+import { assistAgentKey, useAssistHome } from '@renderer/state/assistStore'
 import './focus.css'
 
 /**
@@ -19,8 +20,10 @@ export function FocusView(): React.JSX.Element {
   const currentKey = useFocusStore((s) => s.currentKey)
   const { queue, pending, current } = model
 
-  // Resumen fresco del turno de lo que se ve: la ficha y la cola.
-  useTurnWatch(current ? [current.key, ...queue.filter((k) => k !== current.key)] : queue)
+  // Resumen fresco del turno de lo que se ve: Assist (lo que está haciendo), la ficha y la cola.
+  const assistKey = assistAgentKey(useAssistHome())
+  const watched = current ? [current.key, ...queue.filter((k) => k !== current.key)] : queue
+  useTurnWatch(assistKey ? [assistKey, ...watched] : watched)
 
   // «Más tarde» solo cuenta mientras sigue pendiente.
   useEffect(() => {

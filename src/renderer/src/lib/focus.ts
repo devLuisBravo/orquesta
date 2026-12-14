@@ -190,11 +190,11 @@ export function oneLine(text: string, max: number): string {
 
 // ── La caja ───────────────────────────────────────────────────────────────────────────────────────
 
-/** A quién va lo que escribes: el agente de la ficha, un agente nuevo en un repo o Assist (aún no disponible). */
+/** A quién va lo que escribes: el agente de la ficha, un agente nuevo en un repo o Assist (`ready`: activado). */
 export type ComposerTarget =
   | { kind: 'agent'; name: string; ask: AskKind; inQueue: boolean; questions: number }
   | { kind: 'new'; repo: string }
-  | { kind: 'assist' }
+  | { kind: 'assist'; ready?: boolean }
   | { kind: 'none' }
 
 /** Un borrador bloquea el cambio de destinatario (un comando con «/» no cuenta). */
@@ -242,7 +242,7 @@ export function composerPlaceholder(target: ComposerTarget): string {
     case 'new':
       return 'Describe la tarea. Será su primer mensaje…'
     case 'assist':
-      return 'Pídeselo a Assist en tus palabras…'
+      return target.ready ? 'Pídeselo a Assist en tus palabras…' : 'Activa Assist arriba para escribirle…'
     case 'none':
       return 'Describe un encargo nuevo, o escribe / para ver los comandos…'
     case 'agent':
@@ -273,7 +273,7 @@ export function composerPlaceholder(target: ComposerTarget): string {
 /** Se puede enviar lo escrito a ese destinatario. */
 export function canSend(target: ComposerTarget, draft: string): boolean {
   if (!draftBlocks(draft)) return false
-  if (target.kind === 'assist') return false
+  if (target.kind === 'assist') return target.ready === true
   if (target.kind !== 'agent') return true
   if (target.ask === 'terminal' || target.ask === 'expired') return false
   return !(target.ask === 'question' && target.inQueue && target.questions > 1)

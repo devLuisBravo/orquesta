@@ -11,6 +11,7 @@ import { FocusCard } from './FocusCard'
 import { titleOf } from './focusActions'
 import { defaultProject } from './FocusComposer'
 import type { FocusModel } from './useFocusModel'
+import { AssistActivityFold, AssistBlock, AssistProposals } from './FocusAssist'
 import { Button } from '../ui/Button'
 import { surfaceClass } from '../ui/Surface'
 
@@ -106,6 +107,8 @@ export function FocusThread({ model }: { model: FocusModel }): React.JSX.Element
             </div>
           ))}
 
+        <AssistActivityFold />
+
         {sent && (
           <div className="fx-ti">
             <span className="fx-node">
@@ -120,6 +123,8 @@ export function FocusThread({ model }: { model: FocusModel }): React.JSX.Element
             <ResolvedLine entry={sent} latest />
           </div>
         )}
+
+        <AssistBlock />
 
         {current && !inQueue && (
           <div className="fx-ti">
@@ -165,6 +170,8 @@ export function FocusThread({ model }: { model: FocusModel }): React.JSX.Element
             </div>
           </div>
         )}
+
+        <AssistProposals />
 
         {rest.length > 0 && (
           <div className="fx-ti">
