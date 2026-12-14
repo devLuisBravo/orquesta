@@ -2,8 +2,10 @@
 
 import { randomUUID } from 'node:crypto'
 import { AGENT_COLORS } from '@shared/types'
-import type { TurnTimeline, TurnTimelineRequest } from '@shared/turn'
+import { TURN_EMIT_MS, TURN_FIELDS, TURN_WATCH_LEASE_MS } from '@shared/turn'
+import type { AgentTurnEvent, TurnField, TurnTimeline, TurnTimelineRequest } from '@shared/turn'
 import type {
+  AgentActivity,
   AgentAlert,
   AgentBackgroundTask,
   AgentDefaults,
@@ -22,7 +24,7 @@ import type {
   TerminalSizeEvent,
   TokenUsage
 } from '@shared/types'
-import { DEFAULT_PROVIDER, recordProvider, unknownProviderMessage } from '@shared/providers'
+import { DEFAULT_PROVIDER, PROVIDER_INFO, recordProvider, unknownProviderMessage } from '@shared/providers'
 import type { AgentEffort, AgentPermissionMode, ProviderId } from '@shared/providers'
 import { worktreeBranch } from '@shared/slug'
 import type { Env } from '../env/shellEnv'
@@ -51,7 +53,8 @@ import type { PermissionHookOutput, RequestInput } from './requests'
 import { SubagentTracker } from './subagents'
 import { batchDelay, OUTPUT_BATCH_MS, OUTPUT_QUIET_BATCH_MS } from '../pty/outputBatch'
 import type { SubagentFiles, SubagentHookInput } from './subagents'
-import type { TurnEvent } from './turnDigest'
+import { initialTurnState, isTurnOpen, reduceTurn } from './turnDigest'
+import type { TurnContext, TurnEvent, TurnState } from './turnDigest'
 
 // Se movió a `./ptyEnv` (lo usan también las tareas, los servidores y los adaptadores); se reexporta para no romper.
 export { buildPtyEnv } from './ptyEnv'
@@ -116,6 +119,8 @@ export interface AgentManagerDeps {
    */
   emitSize?(event: TerminalSizeEvent): void
   emitUpdate(info: AgentInfo): void
+  /** Resumen fresco del turno de un agente mirado (`agent:turn-watch`): ≤ 1 por segundo y agente. */
+  emitTurn?(event: AgentTurnEvent): void
   /** Aviso al entrar en "te necesita", "terminado" o "error". */
   emitAlert?(alert: AgentAlert): void
   /** El agente se quitó de la sesión (para soltar lo asociado: lector de tokens…). */
@@ -302,6 +307,14 @@ interface AgentEntry {
   interrupts: InterruptWatcher | null
   /** Carpeta `run/<sha>` de la cascada que usa; null si no hay. */
   runDir: string | null
+  /** Resumen del turno (`turnDigest.ts`): en memoria, alimentado por los hooks. */
+  turn: TurnState
+  /** Hasta cuándo (`Date.now()`) alguien mira este agente en Foco (`agent:turn-watch`). */
+  turnWatchUntil: number
+  turnTimer: NodeJS.Timeout | null
+  lastTurnEmit: number
+  /** `rev` del último `agent:turn` mandado. */
+  turnEmittedRev: number
 }
 
 /** Archivos y variables que se añaden a un lanzamiento o una reanudación (con o sin cascada). */
@@ -702,7 +715,12 @@ export class AgentManager {
             now: () => this.now().getTime()
           })
         : null,
-      runDir: null
+      runDir: null,
+      turn: initialTurnState(recordProvider(record) ?? DEFAULT_PROVIDER),
+      turnWatchUntil: 0,
+      turnTimer: null,
+      lastTurnEmit: Number.NEGATIVE_INFINITY,
+      turnEmittedRev: -1
     }
     return entry
   }
@@ -830,6 +848,7 @@ export class AgentManager {
     }
     this.stopWorktreeWatch(e)
     this.stopSubagentEmit(e)
+    this.stopTurnEmit(e)
     this.stopMissingCheck(e)
     e.interrupts?.stop()
     e.requests.releaseAll()
@@ -885,6 +904,7 @@ export class AgentManager {
       agentToolInput: hook.agentToolInput ?? null,
       agentToolResponseId: hook.agentToolResponseId ?? null
     })
+    this.feedTurnFromHook(e, hook, state.activity, subagentsChanged)
     if (activityChanged || sessionChanged || messageChanged || requestChanged) this.deps.emitUpdate(this.info(e))
     else if (subagentsChanged) this.scheduleSubagentEmit(e)
     if (alert) this.alert(e, alert)
@@ -989,6 +1009,7 @@ export class AgentManager {
     if (this.agents.get(e.record.id) !== e || !this.acceptsTelemetry(e)) return
     let changed = this.syncRequest(e)
     if (e.requests.size === 0) {
+      this.feedTurn(e, { type: 'interrupted' })
       changed = this.setActivity(e, nextActivity(e.activityState, { type: 'interrupted' }).state) || changed
     }
     this.syncInterruptWatch(e)
@@ -1036,6 +1057,7 @@ export class AgentManager {
    */
   private onInterrupted(e: AgentEntry): void {
     if (this.agents.get(e.record.id) !== e || e.runtime.status !== 'running') return
+    this.feedTurn(e, { type: 'interrupted' })
     let changed = !e.requests.hasPending() && e.requests.releaseAll() && this.syncRequest(e)
     changed = this.setActivity(e, nextActivity(e.activityState, { type: 'interrupted' }).state) || changed
     this.syncInterruptWatch(e)
@@ -1069,9 +1091,95 @@ export class AgentManager {
 
   // ── Foco: resumen y línea de tiempo del turno ──
 
-  /** `agent:turn-watch`: manda `agent:turn` de esos agentes durante la concesión. */
+  /**
+   * `agent:turn-watch`: manda `agent:turn` de esos agentes durante `TURN_WATCH_LEASE_MS` (cada llamada la alarga). El
+   * primero sale enseguida, para que la ficha no espere al siguiente cambio.
+   */
   watchTurns(ids: readonly string[]): void {
-    void ids
+    const until = Date.now() + TURN_WATCH_LEASE_MS
+    for (const id of ids) {
+      const e = this.agents.get(id)
+      if (!e) continue
+      const fresh = e.turnWatchUntil <= Date.now()
+      e.turnWatchUntil = until
+      if (fresh) e.turnEmittedRev = -1
+      this.scheduleTurnEmit(e)
+    }
+  }
+
+  /** ¿Alguien mira este agente en Foco? */
+  private turnWatched(e: AgentEntry): boolean {
+    return e.turnWatchUntil > Date.now()
+  }
+
+  /** Lo que el reductor necesita de este agente. */
+  private turnContext(e: AgentEntry): TurnContext {
+    const provider = e.turn.digest.provider
+    const caps = PROVIDER_INFO[provider].capabilities.turn
+    const unavailable: TurnField[] = TURN_FIELDS.filter((f) => !caps.includes(f))
+    // Sin `PostToolUse` con líneas: en Grok, las líneas solo salen de su sesión (la línea de tiempo).
+    if (provider !== 'claude') unavailable.push('lineCounts')
+    return {
+      provider,
+      cwd: e.record.worktree?.path ?? e.record.projectPath,
+      caseInsensitive: this.deps.platform === 'win32',
+      unavailable,
+      now: this.now().toISOString()
+    }
+  }
+
+  /**
+   * Aplica un evento al resumen del turno. Sin E/S ni eventos nuevos: el digest viaja en los `agent:update` que ya se
+   * emiten y, solo si alguien lo mira, por `agent:turn` (≤ 1/s).
+   */
+  private feedTurn(e: AgentEntry, event: TurnEvent): void {
+    const next = reduceTurn(e.turn, event, this.turnContext(e))
+    if (next === e.turn) return
+    e.turn = next
+    if (this.turnWatched(e)) this.scheduleTurnEmit(e)
+  }
+
+  /** Lo que un hook aporta al turno: su prompt o herramienta (solo del principal) y las fases. */
+  private feedTurnFromHook(e: AgentEntry, hook: AgentHookEvent, activity: AgentActivity, subagentsChanged: boolean): void {
+    if (subagentsChanged) {
+      this.feedTurn(e, {
+        type: 'subagents',
+        subagents: e.subagents.list().map((a) => ({ id: a.id, type: a.type, description: a.description, status: a.status, startedAt: a.startedAt }))
+      })
+    }
+    if (hook.agentId) return
+    if (hook.turn) this.feedTurn(e, hook.turn)
+    if (hook.event === 'Stop') this.feedTurn(e, { type: 'stop' })
+    else if (hook.event === 'StopFailure' && !hook.turn) {
+      this.feedTurn(e, { type: 'failure', failure: { kind: 'api', text: 'unknown', detail: null } })
+    } else if (activity === 'needs-input' && e.turn.digest.phase !== 'needs-input') {
+      // Sin responder en la app (Grok): el permiso es lo último que pidió el principal.
+      const inApp = PROVIDER_INFO[e.turn.digest.provider].capabilities.turn.includes('answerInApp')
+      this.feedTurn(e, { type: 'needs-input', permission: inApp ? null : e.turn.digest.current })
+    }
+  }
+
+  /** `agent:turn` de un agente mirado: como mucho uno cada `TURN_EMIT_MS`, sin perder el último. */
+  private scheduleTurnEmit(e: AgentEntry): void {
+    const emit = this.deps.emitTurn
+    if (!emit || e.turnTimer || this.agents.get(e.record.id) !== e) return
+    const send = (): void => {
+      e.lastTurnEmit = Date.now()
+      if (!this.turnWatched(e) || e.turn.digest.rev === e.turnEmittedRev) return
+      e.turnEmittedRev = e.turn.digest.rev
+      emit({ agentId: e.record.id, digest: e.turn.digest })
+    }
+    const wait = e.lastTurnEmit + TURN_EMIT_MS - Date.now()
+    if (wait <= 0) return send()
+    e.turnTimer = setTimeout(() => {
+      e.turnTimer = null
+      if (this.agents.get(e.record.id) === e) send()
+    }, wait)
+  }
+
+  private stopTurnEmit(e: AgentEntry): void {
+    if (e.turnTimer) clearTimeout(e.turnTimer)
+    e.turnTimer = null
   }
 
   /** `agent:turn-timeline`: la línea de tiempo del turno, leída bajo demanda. */
@@ -1141,6 +1249,8 @@ export class AgentManager {
     const e = this.agents.get(id)
     if (!e) return
     e.runtime.tokens = tokens ? { ...tokens } : null
+    // Los del turno salen de restar los del principio (sin `cache_read`: lo nuevo que entra y lo que sale).
+    if (tokens) this.feedTurn(e, { type: 'tokens', total: { input: tokens.input + tokens.cacheCreation, output: tokens.output } })
     this.deps.emitUpdate(this.info(e))
   }
 
@@ -1340,11 +1450,14 @@ export class AgentManager {
     e.requests.releaseAll()
     this.syncRequest(e)
     e.runtime.exitCode = exitCode
+    this.stopTurnEmit(e)
     const { state, alert } = nextActivity(e.activityState, { type: 'exit', exitCode, closedByUs: e.closedByUs })
     this.setActivity(e, state)
     const early = !e.closedByUs && e.resumeDeadline !== null && Date.now() <= e.resumeDeadline
     const missing = e.conversationMissing && early
     const inBackground = e.sessionInBackground && early
+    // Cerrado a mitad de un encargo (por nosotros o con 0): el turno queda interrumpido.
+    if (isTurnOpen(e.turn) && (e.closedByUs || exitCode === 0)) this.feedTurn(e, { type: 'interrupted' })
     if (missing) {
       // Vio el aviso y salió enseguida sin que lo cerráramos: no se pudo reanudar (aunque saliera con 0).
       e.runtime.errorMessage = CONVERSATION_MISSING_MESSAGE
@@ -1357,6 +1470,7 @@ export class AgentManager {
       this.setStatus(e, 'closed')
     } else {
       e.runtime.errorMessage = `claude terminó con código ${exitCode ?? 'desconocido'}.`
+      this.feedTurn(e, { type: 'failure', failure: { kind: 'process', text: e.runtime.errorMessage, detail: null } })
       this.setStatus(e, 'error')
     }
     if (alert) this.alert(e, alert)
@@ -1431,6 +1545,8 @@ export class AgentManager {
         tokens: e.runtime.tokens ? { ...e.runtime.tokens } : null,
         waiting: e.runtime.waiting ? structuredClone(e.runtime.waiting) : null,
         request: e.runtime.request ? structuredClone(e.runtime.request) : null,
+        // El digest no se muta nunca (el reductor crea uno nuevo): se comparte sin copiar.
+        turn: e.turn.digest.turn > 0 ? e.turn.digest : null,
         subagents: e.subagents.list()
       }
     }

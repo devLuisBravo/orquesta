@@ -144,7 +144,8 @@ describe('AgentManager', () => {
       subagents: [],
       lastMessage: null,
       summary: null,
-      request: null
+      request: null,
+      turn: null
     })
     expect(info.record).toMatchObject({ id: IDS[0], branch: 'main', lastStatus: 'running' })
     expect(updates).toHaveLength(1)
@@ -1630,5 +1631,94 @@ describe('AgentManager: worktrees de Grok (fuera del repo)', () => {
     expect(pty.options.cwd).toBe(stored.worktree?.path)
     expect(pty.options.args).toContain(`-r ${stored.id}`)
     expect(pty.options.args).not.toContain('-w')
+  })
+})
+
+describe('AgentManager: resumen del turno', () => {
+  const hook = (event: AgentHookEvent['event'], extra: Partial<AgentHookEvent> = {}): AgentHookEvent => ({
+    event,
+    sessionId: null,
+    agentId: null,
+    notificationType: null,
+    toolName: null,
+    reason: null,
+    ...extra
+  })
+  const bash = (i: number): AgentHookEvent[] => {
+    const tool = { kind: 'command' as const, command: `echo ${i}` }
+    return [
+      hook('PreToolUse', { toolName: 'Bash', turn: { type: 'tool-start', toolUseId: `t${i}`, tool, summary: `Bash echo ${i}` } }),
+      hook('PostToolUse', {
+        toolName: 'Bash',
+        turn: { type: 'tool-end', toolUseId: `t${i}`, tool, outcome: 'ok', exitCode: null, output: `${i}`, fileChange: null, lines: null }
+      })
+    ]
+  }
+
+  it('el digest se arma con los hooks sin emitir más agent:update que antes', () => {
+    const run = (withTurn: boolean): { updates: number; info: AgentInfo } => {
+      const { manager, updates } = setup()
+      const id = manager.launch(PLAN).record.id
+      const strip = (h: AgentHookEvent): AgentHookEvent => (withTurn ? h : { ...h, turn: null })
+      manager.applyHook(id, strip(hook('UserPromptSubmit', { turn: { type: 'prompt', promptId: 'p1', text: 'Haz cosas' } })))
+      for (let i = 0; i < 50; i++) for (const h of bash(i)) manager.applyHook(id, strip(h))
+      manager.applyHook(id, strip(hook('Stop')))
+      return { updates: updates.length, info: manager.get(id) }
+    }
+    const without = run(false)
+    const withTurn = run(true)
+    expect(withTurn.updates).toBe(without.updates)
+    const turn = withTurn.info.runtime.turn
+    expect(turn).toMatchObject({ provider: 'claude', turn: 1, phase: 'done', promptId: 'p1' })
+    expect(turn?.asked?.text).toBe('Haz cosas')
+    expect(turn?.commands.total).toBe(50)
+  })
+
+  it('las herramientas de un subagente no cuentan en «Hizo»', () => {
+    const { manager } = setup()
+    const id = manager.launch(PLAN).record.id
+    manager.applyHook(id, hook('UserPromptSubmit', { turn: { type: 'prompt', promptId: 'p1', text: 'x' } }))
+    for (const h of bash(1)) manager.applyHook(id, { ...h, agentId: 'sub-1', agentType: 'Explore' })
+    expect(manager.get(id).runtime.turn?.commands.total).toBe(0)
+    expect(manager.get(id).runtime.turn?.subagents.total).toBe(1)
+  })
+
+  it('StopFailure y salida del proceso', () => {
+    const { manager, ptys } = setup()
+    const id = manager.launch(PLAN).record.id
+    manager.applyHook(id, hook('UserPromptSubmit', { turn: { type: 'prompt', promptId: 'p1', text: 'x' } }))
+    manager.applyHook(id, hook('StopFailure', { turn: { type: 'failure', failure: { kind: 'api', text: 'rate_limit', detail: null } } }))
+    expect(manager.get(id).runtime.turn).toMatchObject({ phase: 'failed', failure: { kind: 'api', text: 'rate_limit' } })
+    manager.applyHook(id, hook('UserPromptSubmit', { turn: { type: 'prompt', promptId: 'p2', text: 'y' } }))
+    ;(ptys[0] as FakePty).exit(3)
+    expect(manager.get(id).runtime.turn).toMatchObject({ turn: 2, phase: 'failed', failure: { kind: 'process' } })
+  })
+
+  it('agent:turn solo con concesión, ≤ 1/s, y vence sola', () => {
+    const turns: string[] = []
+    const { manager } = setup({ emitTurn: (e) => turns.push(`${e.agentId}:${e.digest.rev}`) })
+    const id = manager.launch(PLAN).record.id
+    manager.applyHook(id, hook('UserPromptSubmit', { turn: { type: 'prompt', promptId: 'p1', text: 'x' } }))
+    expect(turns).toHaveLength(0)
+    manager.watchTurns([id, '00000000-0000-4000-8000-000000000000'])
+    expect(turns).toHaveLength(1)
+    for (const h of bash(1)) manager.applyHook(id, h)
+    expect(turns).toHaveLength(1)
+    vi.advanceTimersByTime(1000)
+    expect(turns).toHaveLength(2)
+    vi.advanceTimersByTime(10_000)
+    for (const h of bash(2)) manager.applyHook(id, h)
+    vi.advanceTimersByTime(2000)
+    expect(turns).toHaveLength(2)
+  })
+
+  it('Grok: el permiso pendiente es la última herramienta del principal', () => {
+    const { manager } = setup()
+    const id = manager.launch({ ...PLAN, cliPath: 'C:\\x\\grok.exe', provider: 'grok', env: { Path: 'C:\\x', GROK_HOME: 'C:\\g' } }).record.id
+    expect(manager.get(id).record.provider).toBe('grok')
+    manager.applyHook(id, hook('UserPromptSubmit', { turn: { type: 'prompt', promptId: 'p1', text: 'x' } }))
+    manager.applyHook(id, bash(1)[0] as AgentHookEvent)
+    manager.applyHook(id, hook('Notification', { notificationType: 'permission_prompt' }))
+    expect(manager.get(id).runtime.turn).toMatchObject({ phase: 'needs-input', pendingPermission: 'Bash echo 1' })
   })
 })

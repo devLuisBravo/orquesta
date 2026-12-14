@@ -488,6 +488,7 @@ export function createHost(options: HostOptions): Host {
     emitData: (event) => emit(HOST_EVENT.agentData, event),
     emitSize: (event) => emit(HOST_EVENT.agentSize, event),
     emitUpdate: (info) => emit(HOST_EVENT.agentUpdate, info),
+    emitTurn: (event) => emit(HOST_EVENT.agentTurn, event),
     // Cada visor suena y notifica con sus preferencias al recibir el evento.
     emitAlert: (alert) => emit(HOST_EVENT.agentAlert, alert),
     onRemoved: (id) => {
