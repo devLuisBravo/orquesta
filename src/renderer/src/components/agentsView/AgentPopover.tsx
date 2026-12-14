@@ -13,6 +13,8 @@ import { spaceOfProject } from '@renderer/lib/paths'
 import { agentKey, findAgent, type MachineAgent } from '@renderer/lib/machines'
 import { peekBody, placePeek } from '@renderer/lib/peek'
 import { replyText } from '@renderer/lib/reply'
+import { VOICE_REMOTE_HELP, voiceVia } from '@renderer/lib/voice'
+import { agentFeatures, agentProviderOf } from '@renderer/lib/providers'
 import { BranchIcon } from '../icons'
 import { AccountChip } from '../accounts/AccountChip'
 import { VoiceButton } from '../VoiceButton'
@@ -336,6 +338,15 @@ function ReplyBox({
   const draft = useAgentsViewStore((s) => s.drafts[agentId] ?? '')
   const setDraft = useAgentsViewStore((s) => s.setDraft)
   const sendText = useStore((s) => s.sendText)
+  // Agente de otra máquina con dictado: el micro graba con el de este equipo.
+  const remoteVoice = useStore((s) => {
+    const agent = findAgent(s.agents, agentId)
+    return (
+      agent !== undefined &&
+      agentFeatures(agentProviderOf(agent.record)).voice &&
+      voiceVia(agentId, s.localMachineId) === 'dictation'
+    )
+  })
   const [sending, setSending] = useState(false)
   const [sent, setSent] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -350,7 +361,8 @@ function ReplyBox({
 
   const canSend = alive && !sending && replyText(draft) !== null
   const note = alive ? replyNote(state, request) : null
-  const help = note ? `${note}\n${REPLY_KEYS_HELP}` : REPLY_KEYS_HELP
+  const keysHelp = remoteVoice ? `${REPLY_KEYS_HELP}\n${VOICE_REMOTE_HELP}` : REPLY_KEYS_HELP
+  const help = note ? `${note}\n${keysHelp}` : keysHelp
   const pending = request?.state === 'pending'
 
   const send = async (): Promise<void> => {

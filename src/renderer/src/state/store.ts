@@ -84,14 +84,23 @@ import {
   type ProjectRef
 } from '@renderer/lib/machines'
 import {
+  applyDictationStatus,
+  DICTATION_SETTLE_MS,
+  DICTATION_TRACK_IDLE,
   settleVoice,
   startedNewTurn,
   stopsVoice,
+  takeTranscript,
   toggleVoice,
   VOICE_IDLE,
   VOICE_MAX_MS,
-  type VoiceState
+  voiceVia,
+  type DictationTrack,
+  type VoiceState,
+  type VoiceStep,
+  type VoiceVia
 } from '@renderer/lib/voice'
+import type { DictationStatus, DictationTranscript } from '@shared/dictation'
 import { setAgentInputListener } from '@renderer/lib/terminalBus'
 import { dropOrphanLogins, setupTaskKey, upsertTask } from '@renderer/lib/setup'
 import { agentBlockedReason, agentFeatures, agentProviderOf } from '@renderer/lib/providers'
@@ -396,8 +405,13 @@ interface OrquestaState {
   resolveConfirm(ok: boolean): void
   /** Micrófono de un agente vivo: empieza, para y envía, o cambia de agente. */
   toggleVoice(agentKey: string): Promise<void>
-  /** Vuelve a reposo sin tocar nada si pasaron 10 min o el agente que graba ya no está vivo. */
+  /**
+   * Vuelve a reposo si pasaron 10 min o el agente que graba ya no está vivo (con el dictado local, además lo para: su
+   * texto acaba en un aviso).
+   */
   settleVoice(): void
+  /** Ratón o foco en el micro de un agente de otra máquina: deja listo el dictado local (si aún no arrancó). */
+  prepareDictation(agentKey: string): void
   /** Se escribió en la terminal de un agente: si es el que graba y se paró o canceló a mano, a reposo. */
   noteTerminalInput(agentKey: string, data: string): void
   /** Marca como visto el terminado actual del agente (p. ej. al abrir su minimodal). */
@@ -1727,18 +1741,11 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       if (agent?.runtime.status !== 'running') return
       // Sin dictado en su proveedor (Grok): ni con el atajo.
       if (!agentFeatures(agentProviderOf(agent.record)).voice) return
-      const { next, steps } = toggleVoice(voiceOf(state), key, Date.now())
+      const { next, steps } = toggleVoice(voiceOf(state), key, Date.now(), viaOf)
       set(next)
       scheduleVoiceReset(next)
       try {
-        for (const step of steps) {
-          if (step.kind === 'wait') await new Promise((resolve) => setTimeout(resolve, step.ms))
-          // Un toque de Space con el cuadro vacío empieza o para el dictado (modo `tap`).
-          else {
-            const { api, id } = apiFor(step.agentId)
-            api.agents.write(id, ' ')
-          }
-        }
+        for (const step of steps) await runVoiceStep(step)
       } catch (err) {
         set({ notice: errorMessage(err) })
       }
@@ -1749,7 +1756,33 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       const current = voiceOf(state)
       const alive = new Set(state.agents.filter((a) => a.runtime.status === 'running').map(agentKey))
       const next = settleVoice(current, alive, Date.now())
-      if (next !== current) set(next)
+      if (next === current) return
+      set(next)
+      // Grababa con el micro de este equipo para un agente que ya no vive: se para (el texto va a un aviso).
+      const gone = current.recordingAgentId
+      if (gone !== null && !alive.has(gone) && viaOf(gone) === 'dictation') {
+        runVoiceStep({ kind: 'dictate', action: 'stop', agentId: gone }).catch((err: unknown) => {
+          set({ notice: errorMessage(err) })
+        })
+      }
+    },
+
+    prepareDictation(key) {
+      if (viaOf(key) !== 'dictation' || preparingDictation) return
+      if (dictationStatus !== null && dictationStatus.phase !== 'idle') return
+      preparingDictation = true
+      void (async () => {
+        try {
+          const dictation = getApi().dictation
+          const status = dictationStatus ?? (await dictation.status())
+          onDictationStatus(status)
+          if (status.phase === 'idle') onDictationStatus(await dictation.prepare())
+        } catch {
+          // Solo era adelantarse: el clic lo vuelve a intentar y enseña el error.
+        } finally {
+          preparingDictation = false
+        }
+      })()
     },
 
     noteTerminalInput(key, data) {
@@ -1757,7 +1790,8 @@ export const useStore = create<OrquestaState>()((rawSet, get) => {
       const state = get()
       const seenDone = markSeen(state.seenDone, state.agents.find((a) => agentKey(a) === key))
       if (seenDone !== state.seenDone) set({ seenDone })
-      if (state.recordingAgentId !== key || !stopsVoice(data)) return
+      // Con el dictado local, el botón sigue a su estado, no a las teclas de la terminal.
+      if (state.recordingAgentId !== key || viaOf(key) === 'dictation' || !stopsVoice(data)) return
       set(VOICE_IDLE)
       scheduleVoiceReset(VOICE_IDLE)
     },
@@ -1800,9 +1834,94 @@ function scheduleVoiceReset(state: VoiceState): void {
   }, VOICE_MAX_MS + 50)
 }
 
+/** Cómo graba el micro de ese agente: en su terminal o, si es de otra máquina, con el dictado local. */
+function viaOf(key: string): VoiceVia {
+  return voiceVia(key, useStore.getState().localMachineId)
+}
+
+// ── Dictado local (agentes de otra máquina) ──
+
+/** A quién va lo que graba el dictado local (ver `applyDictationStatus`). */
+let dictationTrack: DictationTrack = DICTATION_TRACK_IDLE
+/** Último estado conocido del dictado local (null hasta preguntarlo o recibirlo). */
+let dictationStatus: DictationStatus | null = null
+let preparingDictation = false
+
+/** Un paso de `toggleVoice`: Space en la terminal, el dictado local o una espera. */
+async function runVoiceStep(step: VoiceStep): Promise<void> {
+  if (step.kind === 'wait') {
+    await new Promise((resolve) => setTimeout(resolve, step.ms))
+    return
+  }
+  if (step.kind === 'tap') {
+    // Un toque de Space con el cuadro vacío empieza o para el dictado (modo `tap`).
+    const { api, id } = apiFor(step.agentId)
+    api.agents.write(id, ' ')
+    return
+  }
+  const dictation = getApi().dictation
+  if (step.action === 'stop') {
+    if (dictationTrack.recording === step.agentId) onDictationStatus(await dictation.tap())
+    else if (dictationTrack.armed === step.agentId) {
+      // Aún arrancaba: otro toque hace que no grabe al estar lista.
+      dictationTrack = { ...dictationTrack, armed: null }
+      onDictationStatus(await dictation.tap())
+    }
+    return
+  }
+  // Mientras transcribe lo anterior no se puede grabar: se espera (un rato como mucho).
+  const until = Date.now() + DICTATION_SETTLE_MS
+  while (dictationStatus?.phase === 'transcribing' && Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  // Pidió parar (u otro agente) mientras se esperaba.
+  if (useStore.getState().recordingAgentId !== step.agentId) return
+  dictationTrack = { ...dictationTrack, armed: step.agentId }
+  const status = await dictation.tap()
+  if (status.phase === 'transcribing' && dictationTrack.armed === step.agentId) {
+    dictationTrack = { ...dictationTrack, armed: null }
+    stopVoiceButton(step.agentId)
+    useStore.getState().setNotice('El dictado anterior aún se está transcribiendo. Vuelve a intentarlo en un momento.')
+    return
+  }
+  onDictationStatus(status)
+}
+
+function stopVoiceButton(agentId: string): void {
+  if (useStore.getState().recordingAgentId !== agentId) return
+  useStore.setState(VOICE_IDLE)
+  scheduleVoiceReset(VOICE_IDLE)
+}
+
+/** Nuevo estado del dictado local: el botón del agente para el que graba lo sigue; los fallos, en `notice`. */
+function onDictationStatus(status: DictationStatus): void {
+  dictationStatus = status
+  const update = applyDictationStatus(dictationTrack, status)
+  dictationTrack = update.track
+  if (update.stopped !== null) stopVoiceButton(update.stopped)
+  if (update.notice !== null) useStore.getState().setNotice(update.notice)
+}
+
+/** Texto dictado: al agente para el que se grabó, como «Responder con texto». Nunca se pierde en silencio. */
+async function onDictationTranscript(transcript: DictationTranscript): Promise<void> {
+  const { track, agentId } = takeTranscript(dictationTrack)
+  dictationTrack = track
+  const state = useStore.getState()
+  if (agentId === null) {
+    state.setNotice(`Llegó un texto dictado sin agente al que enviarlo: «${transcript.text}»`)
+    return
+  }
+  const title = state.agents.find((a) => agentKey(a) === agentId)?.record.title ?? 'El agente'
+  const sent = await state.sendText(agentId, transcript.text).catch(() => false)
+  if (!sent) {
+    useStore.getState().setNotice(`«${title}» ya no está en marcha y no se le envió lo dictado: «${transcript.text}»`)
+  }
+}
+
 /**
  * El dictado se da por terminado si el agente que graba deja de estar vivo o desaparece, si se para o
- * cancela a mano desde su terminal o si empieza un turno nuevo (el prompt ya se envió).
+ * cancela a mano desde su terminal o si empieza un turno nuevo (el prompt ya se envió). Con el dictado local
+ * (agentes de otra máquina), el botón sigue a su estado.
  */
 export function connectVoice(): () => void {
   setAgentInputListener((key, data) => useStore.getState().noteTerminalInput(key, data))
@@ -1811,16 +1930,21 @@ export function connectVoice(): () => void {
     if (state.agents === prev.agents || id === null) return
     const before = prev.agents.find((a) => agentKey(a) === id)?.runtime.activity
     const now = state.agents.find((a) => agentKey(a) === id)?.runtime.activity
-    if (startedNewTurn(before, now)) {
+    if (viaOf(id) === 'pty' && startedNewTurn(before, now)) {
       useStore.setState(VOICE_IDLE)
       scheduleVoiceReset(VOICE_IDLE)
       return
     }
     state.settleVoice()
   })
+  const dictation = getApi().dictation
+  const offState = dictation.onState(onDictationStatus)
+  const offTranscript = dictation.onTranscript((transcript) => void onDictationTranscript(transcript))
   return () => {
     setAgentInputListener(null)
     unsubscribe()
+    offState()
+    offTranscript()
   }
 }
 
