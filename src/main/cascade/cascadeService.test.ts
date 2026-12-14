@@ -6,6 +6,7 @@ import { DEFAULT_AGENT_DEFAULTS, SUMMARY_INSTRUCTION, type AgentRecord, type Hos
 import { ConfigService } from '../config/configService'
 import { ConfigWatcher } from '../config/configWatcher'
 import { ConfigLevels, machineConfigDir } from '../config/levels'
+import { GROK_ORCHESTRATOR_INSTRUCTIONS } from '../providers/grok/grokInstructions'
 import { AppStore } from '../store/appStore'
 import {
   CascadeService,
@@ -369,6 +370,14 @@ describe('Grok: instrucciones de encima por --rules', () => {
     expect((await service.providerInstructions(repo, 'claude', false)).text).toBe(SUMMARY_INSTRUCTION)
     await writeIn(equipo, 'AGENTS.md', 'x'.repeat(INSTRUCTIONS_TEXT_MAX))
     await expect(service.providerInstructions(repo, 'claude', false)).rejects.toThrow(/línea de comandos/)
+  })
+
+  it('modo orquestador: las instrucciones propias de Grok, no las de Claude; las escritas a mano, tal cual', async () => {
+    const own = await service.providerInstructions(repo, 'claude', true)
+    expect(own.text).toBe(`${GROK_ORCHESTRATOR_INSTRUCTIONS}\n\n${SUMMARY_INSTRUCTION}`)
+    expect(own.text).not.toContain('Agent)')
+    await service.setAgentDefaults(repoLevel(), { set: { instructions: 'Reparte el trabajo.' }, unset: [] })
+    expect((await service.providerInstructions(repo, 'claude', true)).text).toBe(`Reparte el trabajo.\n\n${SUMMARY_INSTRUCTION}`)
   })
 })
 

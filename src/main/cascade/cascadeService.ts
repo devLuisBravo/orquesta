@@ -36,6 +36,7 @@ import type { AgentDefaults, AgentDefaultsPatch, AgentKind, AgentRecord, HostSet
 import type { AgentCascadeLaunch, AgentLaunchPlan, AgentSessionHooks } from '../agents/agentManager'
 import { appendedSystemPrompt, composeSystemPrompt, orchestratorEnv } from '../agents/orchestrator'
 import { AGENTS_MD_SETTINGS } from '../hooks/sessionSettings'
+import { grokAgentDefaults } from '../providers/grok/grokInstructions'
 import type { ConfigLevels } from '../config/levels'
 import type { ConfigService } from '../config/configService'
 import { repoConfigRoot } from '../config/paths'
@@ -232,7 +233,9 @@ export class CascadeService {
    * Para los proveedores sin cascada (Grok): el modo orquestador y las instrucciones extra como texto. Primero las
    * instrucciones del equipo y del space (su `CLAUDE.md` y su `AGENTS.md`: Grok no sube por encima de la raíz del
    * repo), después las de orquestador y la petición del resumen, con «Nuevos agentes» resueltos en el repo. Solo
-   * `orchestrate`, `instructions` y `summary`: el modelo, el esfuerzo y los permisos van en `providerLaunchDefaults`.
+   * `orchestrate`, `instructions` y `summary`: el modelo, el esfuerzo y los permisos van en `providerLaunchDefaults`. Hoy
+   * solo lo usa Grok: las instrucciones de orquestador por defecto (las de Claude) se cambian por las suyas
+   * (`grokAgentDefaults`).
    * Sin archivo de agente, un agente de tipo orquestador es uno normal con las instrucciones de orquestador. Si el repo
    * ya no es de ningún space, los del equipo. Lanza (`instructionsTooLongMessage`) si el texto no cabe en la línea de
    * comandos.
@@ -249,7 +252,7 @@ export class CascadeService {
       defaults = this.deps.store.getHostSettings().agentDefaults
     }
     const on = kind === 'orchestrator' || (orchestrate ?? defaults.orchestrate)
-    const own = appendedSystemPrompt('claude', on, defaults)
+    const own = appendedSystemPrompt('claude', on, grokAgentDefaults(defaults))
     const upper = (await this.resolve(await this.repoChain(projectPath), null)).launch.upperInstructions
     const text = composeSystemPrompt(upper, own)
     if (text.length > INSTRUCTIONS_TEXT_MAX) throw new Error(instructionsTooLongMessage(text.length))
