@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { IconButton } from '../ui/Button'
 import { OneLine } from '../ui/OneLine'
 import { HelpTip } from '../ui/Tooltip'
+import { CloseSmall } from '../ui/UiIcons'
+import './dialogs.css'
 
 interface ModalProps {
   title: string
@@ -20,7 +23,7 @@ function focusedElement(): HTMLElement | null {
 }
 
 /**
- * Capa modal: Esc cierra, clic fuera cierra. El foco inicial lo decide el contenido (`autoFocus`); si no lo pide
+ * Capa modal de cristal (flota): título de 18 px, subtítulo gris y una × siempre visible. Esc cierra, clic fuera cierra. El foco inicial lo decide el contenido (`autoFocus`); si no lo pide
  * nadie, va al propio diálogo, para que Esc llegue aquí. Al cerrarse, el foco vuelve a donde estaba. Esc dentro de
  * un tooltip lo cierra a él y no al diálogo (el tooltip lo detiene antes). Cabe siempre en la ventana: a 12 % del
  * alto si hay sitio; si no, sube, y si aun así no cabe, su cuerpo (`modalBody`) se desplaza y el pie con los botones
@@ -45,7 +48,7 @@ export function Modal({ title, subtitle, tip, onClose, children, width = 'w-[460
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col items-center bg-black/55 p-6 pt-[var(--modal-inset-top)] backdrop-blur-[2px]"
+      className="dlg-scrim fixed inset-0 z-50 flex flex-col items-center p-6 pt-[var(--modal-inset-top)]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
@@ -66,14 +69,19 @@ export function Modal({ title, subtitle, tip, onClose, children, width = 'w-[460
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className={`${width} floating flex max-h-full max-w-[92vw] shrink-0 flex-col overflow-hidden rounded-lg border border-line bg-panel outline-none`}
+        className={`${width} ui-glass dlg flex max-h-full max-w-[92vw] shrink-0 flex-col overflow-hidden outline-none`}
       >
-        <div className="accent-hairline shrink-0 border-b border-line px-4 py-3.5">
-          <div className="flex items-center gap-2">
-            <div className="min-w-0 text-[13px] font-medium tracking-wide text-fg">{title}</div>
-            {tip && <HelpTip label={`Más información: ${title}`}>{tip}</HelpTip>}
+        <div className="dlg-head">
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-center gap-2">
+              <h2 className="dlg-title">{title}</h2>
+              {tip && <HelpTip label={`Más información: ${title}`}>{tip}</HelpTip>}
+            </div>
+            {subtitle && <OneLine className="dlg-sub">{subtitle}</OneLine>}
           </div>
-          {subtitle && <OneLine className="mt-0.5 text-[11px] text-dim">{subtitle}</OneLine>}
+          <IconButton label="Cerrar" onClick={onClose}>
+            <CloseSmall />
+          </IconButton>
         </div>
         <div className="flex min-h-0 flex-col overflow-y-auto">{children}</div>
       </div>
@@ -87,10 +95,22 @@ export const modalBody = 'min-h-0 overflow-y-auto'
 /** `<form>` que envuelve el cuerpo (`modalBody`) y el pie de un `Modal`. */
 export const modalForm = 'flex min-h-0 flex-col'
 
+/**
+ * Pie de un `Modal`: los botones a la derecha (la acción principal, la última) y, delante, `lead` (p. ej. una casilla o
+ * una nota).
+ */
+export function ModalFooter({ lead, children }: { lead?: React.ReactNode; children: React.ReactNode }): React.JSX.Element {
+  return (
+    <div className="dlg-foot">
+      {lead && <div className="dlg-foot-lead">{lead}</div>}
+      {children}
+    </div>
+  )
+}
+
+/** Clases de los botones de un diálogo, las del sistema (`ui/Button`): para los que aún montan su `<button>`. */
 export const buttonClass = {
-  primary:
-    'rounded border border-accent/50 bg-accent/15 px-3 py-1.5 text-accent hover:bg-accent/25 disabled:cursor-not-allowed disabled:opacity-50',
-  danger:
-    'rounded border border-danger/50 bg-danger/15 px-3 py-1.5 text-danger hover:bg-danger/25 disabled:cursor-not-allowed disabled:opacity-50',
-  ghost: 'rounded border border-line px-3 py-1.5 text-muted hover:bg-hover hover:text-fg'
+  primary: 'ui-btn ui-btn--primary',
+  danger: 'ui-btn ui-btn--danger',
+  ghost: 'ui-btn ui-btn--text'
 }

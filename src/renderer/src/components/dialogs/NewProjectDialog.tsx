@@ -3,11 +3,10 @@ import { PROJECT_NAME_MAX } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { errorMessage } from '@renderer/lib/api'
 import { spaceKey } from '@renderer/lib/machines'
-import { buttonClass, inputClass } from '../settings/ui'
+import { Button } from '../ui/Button'
+import { Field, Input } from '../ui/Field'
 import { PathText } from '../ui/OneLine'
-import { Modal, modalBody, modalForm } from './Modal'
-
-const fieldClass = inputClass
+import { Modal, ModalFooter, modalBody, modalForm } from './Modal'
 
 /** «Nuevo repositorio»: carpeta nueva dentro del space activo con `git init`. El nombre lo valida main. */
 export function NewProjectDialog({ onClose }: { onClose(): void }): React.JSX.Element | null {
@@ -37,7 +36,7 @@ export function NewProjectDialog({ onClose }: { onClose(): void }): React.JSX.El
   }
 
   return (
-    <Modal title="Nuevo repositorio" subtitle={`En ${space.name}`} onClose={onClose} width="w-[420px]">
+    <Modal title="Nuevo repositorio" subtitle={`En ${space.name}`} onClose={onClose} width="w-[440px]">
       <form
         className={modalForm}
         onSubmit={(e) => {
@@ -45,12 +44,10 @@ export function NewProjectDialog({ onClose }: { onClose(): void }): React.JSX.El
           void submit()
         }}
       >
-        <div className={`flex flex-col gap-2.5 px-5 py-5 ${modalBody}`}>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] text-muted">Nombre de la carpeta</span>
-            <input
+        <div className={`flex flex-col gap-2.5 px-6 pt-3 pb-2 ${modalBody}`}>
+          <Field label="Nombre de la carpeta">
+            <Input
               autoFocus
-              className={fieldClass}
               value={name}
               onChange={(e) => {
                 setName(e.target.value)
@@ -60,25 +57,25 @@ export function NewProjectDialog({ onClose }: { onClose(): void }): React.JSX.El
               maxLength={PROJECT_NAME_MAX}
               spellCheck={false}
             />
-          </label>
+          </Field>
           {/* Si no cabe, se corta por el principio: lo que importa es dónde acaba. */}
-          <PathText path={`${base}${trimmed}`} className="text-[11px] text-dim select-text">
+          <PathText path={`${base}${trimmed}`} className="text-[12px] text-dim select-text">
             {base}
-            <span className="text-muted">{trimmed || '…'}</span>
+            <span className="text-fg">{trimmed || '…'}</span>
           </PathText>
-          <p className="text-[11px] text-dim">
+          <p className="dlg-note">
             Se crea la carpeta y se ejecuta <span className="font-mono">git init</span>.
           </p>
-          {error && <p className="text-danger select-text">{error}</p>}
+          {error && <p className="dlg-box is-error select-text">{error}</p>}
         </div>
-        <div className="flex justify-end gap-2 border-t border-line px-5 py-3.5">
-          <button type="button" className={buttonClass.ghost} onClick={onClose}>
+        <ModalFooter>
+          <Button variant="text" onClick={onClose}>
             Cancelar
-          </button>
-          <button type="submit" className={buttonClass.primary} disabled={!trimmed || busy}>
+          </Button>
+          <Button type="submit" variant="primary" disabled={!trimmed || busy}>
             {busy ? 'Creando…' : 'Crear'}
-          </button>
-        </div>
+          </Button>
+        </ModalFooter>
       </form>
     </Modal>
   )

@@ -5,10 +5,9 @@ import { apiFor, errorMessage } from '@renderer/lib/api'
 import { findAgent, recordKey } from '@renderer/lib/machines'
 import { isAlive } from '@renderer/lib/format'
 import { agentProviderOf, providerName } from '@renderer/lib/providers'
-import { buttonClass, cardClass } from '../settings/ui'
+import { Button } from '../ui/Button'
 import { PathText } from '../ui/OneLine'
-import { HelpTip } from '../ui/Tooltip'
-import { Modal, modalBody } from './Modal'
+import { Modal, ModalFooter, modalBody } from './Modal'
 
 type StatusState =
   | { phase: 'idle' }
@@ -89,21 +88,18 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
       onClose={closeDelete}
       width="w-[520px]"
     >
-      <div className={`flex flex-col gap-4 px-5 py-5 text-muted ${modalBody}`}>
-        <p>Se quita de Orquesta. Su conversación sigue en {provider ? providerName(provider) : 'su IA'}.</p>
+      <div className={`flex flex-col gap-4 px-6 pt-3 pb-2 text-muted ${modalBody}`}>
+        <p className="text-base">Se quita de Orquesta. Su conversación sigue en {provider ? providerName(provider) : 'su IA'}.</p>
         {alive && (
-          <p className={`flex items-center gap-2 px-3.5 py-2.5 ${cardClass}`}>
-            <span>{agentStatus === 'closing' ? 'Se está cerrando' : 'Está abierto'}: primero se cerrará.</span>
-            <HelpTip label="Más información: cerrar antes de eliminar">
-              Si no responde, se termina el proceso.
-            </HelpTip>
+          <p className="dlg-box">
+            {agentStatus === 'closing' ? 'Se está cerrando' : 'Está abierto'}: primero se cerrará. Si no responde, se
+            termina el proceso.
           </p>
         )}
         {worktreePath !== null && (
-          <label className="flex items-start gap-2">
+          <label className="dlg-check">
             <input
               type="checkbox"
-              className="mt-0.5"
               checked={removeToo}
               disabled={busy}
               onChange={(e) => void toggleRemove(e.target.checked)}
@@ -113,7 +109,7 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
         )}
 
         {removeToo && (
-          <div className="flex flex-col gap-2 pl-6">
+          <div className="flex flex-col gap-2 pl-6 text-[12px]">
             {status.phase === 'loading' && <span className="text-dim">Comprobando el worktree…</span>}
             {status.phase === 'error' && (
               <span className="text-danger select-text">No se pudo comprobar el worktree: {status.message}</span>
@@ -126,12 +122,12 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
               </span>
             )}
             {dirty && ready && (
-              <div className="flex flex-col gap-1.5 rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-danger">
+              <div className="dlg-box is-error flex flex-col gap-1.5">
                 {!ready.checked && <span>No se pudo comprobar el estado del worktree.</span>}
                 {ready.uncommitted.length > 0 && (
                   <>
                     <span>Cambios sin commitear ({ready.uncommitted.length}):</span>
-                    <pre className="max-h-40 overflow-auto font-mono text-[11px] whitespace-pre text-fg select-text">
+                    <pre className="dlg-pre">
                       {ready.uncommitted.join('\n')}
                     </pre>
                   </>
@@ -153,7 +149,7 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
                     <span>
                       Archivos ignorados por git que también se borrarán (p. ej. <code>.env</code>) ({ready.ignored.length}):
                     </span>
-                    <pre className="max-h-32 overflow-auto font-mono text-[11px] whitespace-pre text-fg select-text">
+                    <pre className="dlg-pre max-h-32">
                       {ready.ignored.join('\n')}
                     </pre>
                   </>
@@ -163,11 +159,11 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
             )}
             {detached ? (
               // Los worktrees de Grok no tienen rama: lo commiteado solo ahí se pierde con la carpeta.
-              <span className="text-[11px] text-dim">
+              <span className="dlg-note">
                 No está en ninguna rama (HEAD desacoplado): se borra la carpeta y, con ella, los commits que solo estén ahí.
               </span>
             ) : (
-              <span className="text-[11px] text-dim">
+              <span className="dlg-note">
                 La rama{ready?.branch ? <> <span className="font-mono">{ready.branch}</span></> : ''} se conserva: solo se
                 borra la carpeta del worktree.
               </span>
@@ -175,20 +171,19 @@ function DeleteAgentDialogContent({ agentId }: { agentId: string }): React.JSX.E
           </div>
         )}
       </div>
-      <div className="flex justify-end gap-2 border-t border-line px-5 py-3.5">
-        <button type="button" className={buttonClass.ghost} disabled={busy} onClick={closeDelete}>
+      <ModalFooter>
+        <Button variant="text" disabled={busy} onClick={closeDelete}>
           Cancelar
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
           autoFocus={!dirty}
-          className={buttonClass.danger}
+          danger
           disabled={busy || waiting || (removeToo && status.phase === 'error')}
           onClick={() => void confirm()}
         >
           {busy ? (alive ? 'Cerrando…' : 'Eliminando…') : dirty ? 'Borrar igualmente' : willRemove ? 'Eliminar y borrar worktree' : 'Eliminar'}
-        </button>
-      </div>
+        </Button>
+      </ModalFooter>
     </Modal>
   )
 }
