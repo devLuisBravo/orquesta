@@ -13,7 +13,8 @@ import {
   launchProviderField,
   modelChoiceOf,
   modelOptions,
-  permissionOptions
+  permissionOptions,
+  providerInstallCommand
 } from './providers'
 
 const host: HostInfo = { platform: 'win32', appVersion: '1.4.0', claudePath: 'C:\\claude.exe', claudeVersion: '2.1' }
@@ -124,5 +125,13 @@ describe('catálogos y valores de partida', () => {
   it('el proveedor viaja en la petición salvo en Claude', () => {
     expect(launchProviderField('claude')).toEqual({})
     expect(launchProviderField('grok')).toEqual({ provider: 'grok' })
+  })
+})
+
+describe('providerInstallCommand', () => {
+  it('el comando oficial de cada IA, según el sistema', () => {
+    expect(providerInstallCommand('claude', 'win32')).toBe('irm https://claude.ai/install.ps1 | iex')
+    expect(providerInstallCommand('grok', 'win32')).toBe('irm https://x.ai/cli/install.ps1 | iex')
+    expect(providerInstallCommand('grok', 'darwin')).toBe('curl -fsSL https://x.ai/cli/install.sh | bash')
   })
 })

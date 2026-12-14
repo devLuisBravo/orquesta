@@ -15,6 +15,7 @@ import {
   type StoredProviderId
 } from '@shared/providers'
 import type { HostInfo } from '@shared/types'
+import { installCommand } from './format'
 
 /** Nombre del proveedor para la interfaz («Claude Code», «Grok»). */
 export function providerName(provider: ProviderId): string {
@@ -100,6 +101,20 @@ export function addableProviders(info: HostInfo | null | undefined): AddableProv
 /** «Grok no está instalado en esta máquina.» */
 export function notInstalledText(provider: ProviderId): string {
   return `${providerName(provider)} no está instalado en esta máquina.`
+}
+
+/**
+ * Comando oficial para instalar la CLI de un proveedor a mano, según el sistema. Grok: el de su guía
+ * (`user-guide/01-getting-started.md`), con el instalador de PowerShell en Windows.
+ */
+const INSTALL_COMMANDS: Readonly<Record<ProviderId, (platform: string | null | undefined) => string>> = {
+  claude: installCommand,
+  grok: (platform) =>
+    platform === 'win32' ? 'irm https://x.ai/cli/install.ps1 | iex' : 'curl -fsSL https://x.ai/cli/install.sh | bash'
+}
+
+export function providerInstallCommand(provider: ProviderId, platform: string | null | undefined): string {
+  return INSTALL_COMMANDS[provider](platform)
 }
 
 // ── Nuevo agente: catálogos por proveedor ────────────────────────────────────────────────────────

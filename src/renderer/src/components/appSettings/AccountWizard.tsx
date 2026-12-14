@@ -4,7 +4,7 @@ import { PROVIDER_INFO, type ProviderDeviceLogin, type ProviderId } from '@share
 import type { AccountsState, AgentDataEvent, SetupTaskInfo } from '@shared/types'
 import { useStore } from '@renderer/state/store'
 import { errorMessage, getApi, machineApi } from '@renderer/lib/api'
-import { findAccount, planLabel, providerShortName, validateAccountName } from '@renderer/lib/account'
+import { findAccount, globalAccount, planLabel, providerShortName, validateAccountName } from '@renderer/lib/account'
 import { addableProviders, notInstalledText, providerName } from '@renderer/lib/providers'
 import { findLoginUrl, LOGIN_OUTPUT_TAIL, loginTaskKey, setupStatusText } from '@renderer/lib/setup'
 import { machineKey } from '@renderer/lib/machines'
@@ -17,8 +17,11 @@ import { buttonClass, iconButton, inputBase, Notice } from '../settings/ui'
 import { ProviderLogo } from '../ui/ProviderLogo'
 import { HelpTip, Tooltip } from '../ui/Tooltip'
 
-/** Añadir una cuenta (3 pasos) o volver a iniciar sesión en una que ya existe (2 pasos). */
-export type WizardTarget = { kind: 'add' } | { kind: 'login'; accountId: string }
+/**
+ * Añadir una cuenta (3 pasos) o volver a iniciar sesión en una que ya existe (2 pasos). Con `provider`, añadir empieza
+ * con esa IA elegida y su nombre como nombre de la cuenta (p. ej. desde la bienvenida).
+ */
+export type WizardTarget = { kind: 'add'; provider?: ProviderId } | { kind: 'login'; accountId: string }
 
 /** idle: sin lanzar · starting: llamando a main · running: terminal en marcha · ok / error: terminó. */
 type Phase = 'idle' | 'starting' | 'running' | 'ok' | 'error'
@@ -127,7 +130,7 @@ function useRemoteLoginUrl(key: string | null, provider: ProviderId): string | n
  * Código y página del inicio de sesión por código de dispositivo (Grok) de una cuenta: lo último de `account:device`
  * o, si aún no llegó nada por ahí (p. ej. al abrir «Ver terminal»), lo que trae la lista de cuentas.
  */
-function useAccountDevice(
+export function useAccountDevice(
   machineId: string,
   accountId: string | null,
   fallback: ProviderDeviceLogin | null | undefined
@@ -181,7 +184,9 @@ export function AccountWizard({
   const account = findAccount(accounts, accountId)
   // La IA: la de la cuenta si ya existe; si no, la elegida o la primera instalada de las que anuncia la máquina.
   const addable = addableProviders(hostInfo)
-  const [pickedProvider, setPickedProvider] = useState<ProviderId | null>(null)
+  const [pickedProvider, setPickedProvider] = useState<ProviderId | null>(
+    target.kind === 'add' ? (target.provider ?? null) : null
+  )
   const provider: ProviderId =
     account?.provider ?? pickedProvider ?? addable.find((p) => p.installed !== false)?.id ?? 'claude'
   const providerMissing = addable.find((p) => p.id === provider)?.installed === false
@@ -195,12 +200,18 @@ export function AccountWizard({
     return task?.status === 'running' ? task : null
   })
   const [step, setStep] = useState(adding ? 1 : 2)
-  const [name, setName] = useState('')
+  // Con la IA ya elegida, su nombre («Grok»), si ninguna cuenta se llama así.
+  const [name, setName] = useState(() => {
+    if (target.kind !== 'add' || !target.provider) return ''
+    const suggested = providerShortName(target.provider)
+    return validateAccountName(suggested, accounts?.accounts ?? []) ? '' : suggested
+  })
   const [nameError, setNameError] = useState<string | null>(null)
   const [taskId, setTaskId] = useState<string | null>(initialTask?.id ?? null)
   const [phase, setPhase] = useState<Phase>(initialTask ? 'running' : 'idle')
   const [failure, setFailure] = useState<string | null>(null)
-  const [makeGlobal, setMakeGlobal] = useState(false)
+  // Si la global no tiene sesión, la nueva se ofrece ya marcada como global.
+  const [makeGlobal, setMakeGlobal] = useState(() => globalAccount(accounts)?.auth?.loggedIn === false)
   const task = useStore((s) => (accountId ? (setupTasksOn(s, machineId)[loginTaskKey(accountId)] ?? null) : null))
   const ownTask = task !== null && task.id === taskId ? task : null
   // En otra máquina, la terminal se identifica con su clave (`machineId|id`).

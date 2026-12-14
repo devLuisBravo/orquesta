@@ -1,22 +1,27 @@
-// Los cuatro pasos de la bienvenida: Claude Code (obligatorio), GitHub y Tailscale (recomendados) y el primer space.
-// Cada uno en una fila: título con su etiqueta y su «?», una línea, un botón (o «Hecho») y, debajo, solo mientras
+// Los cuatro pasos de la bienvenida: tus IAs (al menos una con sesión), GitHub y Tailscale (recomendados) y el primer
+// space. Cada uno en una fila: título con su etiqueta y su «?», una línea, un botón (o «Hecho») y, debajo, solo mientras
 // importa, la terminal de su tarea.
 import { useId, useState } from 'react'
-import type { SetupTaskInfo } from '@shared/types'
-import { getApi } from '@renderer/lib/api'
-import { globalAccount } from '@renderer/lib/account'
-import { accountLabel, installCommand } from '@renderer/lib/format'
+import { PROVIDER_INFO } from '@shared/providers'
+import type { AccountInfo, SetupTaskInfo } from '@shared/types'
+import { errorMessage, getApi } from '@renderer/lib/api'
+import { providerShortName } from '@renderer/lib/account'
+import { providerInstallCommand } from '@renderer/lib/providers'
 import { loginTaskKey, setupStatusText, setupTaskLabel } from '@renderer/lib/setup'
 import { TAILSCALE_ABOUT, TAILSCALE_DOWNLOAD_URL, tailscaleLine } from '@renderer/lib/thisMachine'
+import { anyAiReady, welcomeAis, welcomeAiText, type WelcomeAi } from '@renderer/lib/welcome'
 import { useStore } from '@renderer/state/store'
 import { useWelcomeStore } from '@renderer/state/welcomeStore'
 import { CheckIcon, RestartIcon } from '../icons'
+import { AccountWizard, useAccountDevice, type WizardTarget } from '../appSettings/AccountWizard'
 import { GithubActionButton, GithubStatusText, GithubTaskPanel } from '../github/GithubConnect'
 import { useGithub } from '../github/useGithub'
 import { iconButton } from '../settings/ui'
 import { TerminalView } from '../terminal/TerminalView'
 import type { TailscaleState } from '../thisMachine/useTailscale'
+import { CopyCommandButton } from '../ui/CopyCommandButton'
 import { OneLine, PathText } from '../ui/OneLine'
+import { ProviderLogo } from '../ui/ProviderLogo'
 import { HelpTip, Tooltip } from '../ui/Tooltip'
 
 /** El botón de cada paso (el de acento es «Empezar»). */
@@ -27,11 +32,10 @@ const stepButton =
 const machineSelect =
   'max-w-44 min-w-0 rounded-md border border-line bg-bg px-2 py-1.5 text-fg hover:border-[color-mix(in_srgb,var(--color-accent)_25%,var(--color-line))] focus:border-accent/70 focus:outline-none'
 
-type StepTag = 'required' | 'recommended'
+type StepTag = 'recommended'
 
-const TAG_LABEL: Record<StepTag, string> = { required: 'Obligatorio', recommended: 'Recomendado' }
+const TAG_LABEL: Record<StepTag, string> = { recommended: 'Recomendado' }
 const TAG_CLASS: Record<StepTag, string> = {
-  required: 'border-line bg-raised text-muted',
   recommended: 'border-accent/40 bg-accent/10 text-accent'
 }
 
@@ -118,7 +122,7 @@ function RecheckButton({ label, busy, onClick }: { label: string; busy: boolean;
   )
 }
 
-/** Terminal de una tarea de Claude Code (de este equipo), con qué es y cómo va. */
+/** Terminal de una tarea de la bienvenida (de este equipo), con qué es y cómo va. */
 function SetupTerminal({ info }: { info: SetupTaskInfo }): React.JSX.Element {
   return (
     <div className="flex flex-col gap-1">
@@ -132,107 +136,213 @@ function SetupTerminal({ info }: { info: SetupTaskInfo }): React.JSX.Element {
   )
 }
 
-// ── 1 · Claude Code ───────────────────────────────────────────────────────────────────────────────────────
+// ── 1 · Tus IAs ───────────────────────────────────────────────────────────────────────────────────────────
 
-/** Instalar si falta, iniciar sesión (la cuenta global) si falta; hecho con la cuenta. */
-export function ClaudeStep({ number }: { number: number }): React.JSX.Element {
-  const appInfo = useStore((s) => s.appInfo)
-  // La sesión es la de la cuenta global (en la bienvenida, normalmente la única).
-  const global = useStore((s) => globalAccount(s.accounts))
-  const auth = global?.auth ?? null
-  const install = useStore((s) => s.setupTasks['install-claude'] ?? null)
-  const login = useStore((s) => (global ? (s.setupTasks[loginTaskKey(global.id)] ?? null) : null))
+/** Código e «Abrir página» de un inicio de sesión por código de dispositivo en marcha (Grok), en la fila. */
+function DeviceCodeLine({ machineId, account }: { machineId: string; account: AccountInfo }): React.JSX.Element {
+  const device = useAccountDevice(machineId, account.id, account.device)
+  const [error, setError] = useState<string | null>(null)
+
+  function open(): void {
+    if (!device.url) return
+    setError(null)
+    getApi()
+      .accounts.openDevice(device.url)
+      .catch((err: unknown) => setError(errorMessage(err)))
+  }
+
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-3 rounded-md border border-line bg-raised/50 px-3 py-2" data-device-login>
+        <span className="text-[11px] text-dim">Código</span>
+        <output
+          aria-label={`Código de ${providerShortName(account.provider)}`}
+          className="min-w-0 truncate font-mono text-[15px] tracking-[0.18em] text-fg select-text"
+        >
+          {device.code ?? '…'}
+        </output>
+        <span className="flex-1" />
+        <Tooltip content={device.url ?? 'Esperando la página…'}>
+          {/* En un span: deshabilitado, el botón no recibe el ratón y el tooltip no saldría. */}
+          <span className="inline-flex shrink-0">
+            <button type="button" className={stepButton} disabled={!device.url} onClick={open}>
+              Abrir página ↗
+            </button>
+          </span>
+        </Tooltip>
+      </div>
+      {error && (
+        <span role="alert" className="text-[11px] text-danger select-text">
+          {error}
+        </span>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Una IA: su logo, su nombre, su estado y sus botones (siempre a la vista). Claude Code se instala desde aquí y su
+ * sesión se inicia en una terminal debajo; las demás dan su comando de instalación para copiar y su sesión se inicia
+ * con el asistente de cuentas (con el código de dispositivo también aquí, mientras dura).
+ */
+function AiRow({
+  ai,
+  platform,
+  machineId,
+  onWizard
+}: {
+  ai: WelcomeAi
+  platform: string | null
+  machineId: string
+  onWizard(target: WizardTarget): void
+}): React.JSX.Element {
+  const info = PROVIDER_INFO[ai.provider]
+  const isClaude = ai.provider === 'claude'
+  const deviceLogin = info.capabilities.login === 'device-code'
+  const account = ai.account
+  const install = useStore((s) => (isClaude ? (s.setupTasks['install-claude'] ?? null) : null))
+  const login = useStore((s) => (account ? (s.setupTasks[loginTaskKey(account.id)] ?? null) : null))
   const runSetup = useStore((s) => s.runSetup)
+  const loginAccount = useStore((s) => s.loginAccount)
   const recheckClaude = useStore((s) => s.recheckClaude)
   const refreshAccounts = useStore((s) => s.refreshAccounts)
   const [checking, setChecking] = useState(false)
 
-  const hasClaude = Boolean(appInfo?.claudePath)
   const installing = install?.status === 'running'
-  const loggingIn = login?.status === 'running'
-  const done = hasClaude && auth?.loggedIn === true
+  const loggingIn = login?.status === 'running' || ai.state === 'logging-in'
 
-  async function recheck(): Promise<void> {
+  async function recheck(action: () => Promise<void>): Promise<void> {
     setChecking(true)
-    await recheckClaude()
+    await action()
     setChecking(false)
   }
 
-  let line: string
+  function signIn(): void {
+    if (account && !deviceLogin) void loginAccount(account.id, false)
+    else onWizard(account ? { kind: 'login', accountId: account.id } : { kind: 'add', provider: ai.provider })
+  }
+
   let action: React.ReactNode = null
-  if (!appInfo) {
-    line = 'Comprobando…'
-  } else if (!hasClaude) {
-    line = 'No se encontró en este equipo.'
+  if (ai.state === 'missing') {
     action = (
       <>
-        <RecheckButton label={checking ? 'Buscando…' : 'Buscar de nuevo'} busy={checking} onClick={() => void recheck()} />
-        <button
-          type="button"
-          className={stepButton}
-          disabled={installing}
-          onClick={() => void runSetup('install-claude', false)}
-        >
-          {installing ? 'Instalando…' : 'Instalar Claude Code'}
+        <RecheckButton
+          label={checking ? 'Buscando…' : 'Buscar de nuevo'}
+          busy={checking}
+          onClick={() => void recheck(recheckClaude)}
+        />
+        {isClaude ? (
+          <button
+            type="button"
+            className={stepButton}
+            disabled={installing}
+            onClick={() => void runSetup('install-claude', false)}
+          >
+            {installing ? 'Instalando…' : 'Instalar'}
+          </button>
+        ) : (
+          <CopyCommandButton command={providerInstallCommand(ai.provider, platform)} className={stepButton} />
+        )}
+      </>
+    )
+  } else if (ai.state === 'signed-out' || ai.state === 'unknown') {
+    action = (
+      <>
+        <RecheckButton label="Comprobar de nuevo" busy={checking} onClick={() => void recheck(refreshAccounts)} />
+        <button type="button" className={stepButton} disabled={loggingIn && !deviceLogin} onClick={signIn}>
+          Iniciar sesión
         </button>
       </>
     )
-  } else if (auth === null) {
-    line = 'Instalado · comprobando la sesión…'
-  } else if (auth.loggedIn) {
-    line = `Sesión iniciada como ${accountLabel(auth)}`
-  } else {
-    line = auth.loggedIn === false ? 'Instalado. Falta iniciar sesión.' : 'Instalado. No se pudo comprobar la sesión.'
-    action = (
-      <>
-        <RecheckButton label="Comprobar de nuevo" busy={false} onClick={() => void refreshAccounts()} />
-        <button type="button" className={stepButton} disabled={loggingIn} onClick={() => void runSetup('login', false)}>
-          {loggingIn ? 'Iniciando sesión…' : 'Iniciar sesión'}
-        </button>
-      </>
+  } else if (ai.state === 'logging-in') {
+    action = deviceLogin ? (
+      <button type="button" className={stepButton} onClick={signIn}>
+        Ver
+      </button>
+    ) : (
+      <button type="button" className={stepButton} disabled>
+        Iniciando sesión…
+      </button>
     )
   }
 
-  // Las terminales, mientras importan: en marcha o sin haber dejado el paso listo (para leer qué pasó).
-  const showInstall = install !== null && (installing || !hasClaude)
-  const showLogin = hasClaude && login !== null && (loggingIn || auth?.loggedIn !== true)
-  const manual = install !== null && !installing && !hasClaude
-  const version = appInfo?.claudeVersion
+  // Las terminales de Claude Code, mientras importan: en marcha o sin haber dejado la IA lista (para leer qué pasó).
+  const showInstall = install !== null && (installing || ai.state === 'missing')
+  const showLogin = !deviceLogin && login !== null && ai.state !== 'missing' && (loggingIn || ai.state !== 'ready')
+  const manual = isClaude && install !== null && !installing && ai.state === 'missing'
+  const showDevice = deviceLogin && ai.state === 'logging-in' && account !== null
 
   return (
-    <StepRow
-      number={number}
-      title="Claude Code"
-      tag="required"
-      done={done}
-      line={<OneLine>{line}</OneLine>}
-      action={action}
-      tip={
-        <>
-          Cada agente es Claude Code (<code>claude</code>) con tu cuenta. Orquesta no ve tus credenciales.
-          {appInfo && !hasClaude && (
-            <>
-              {' '}
-              Para instalarlo a mano: <code>{installCommand(appInfo.platform)}</code>
-            </>
-          )}
-          {version && <span className="mt-1 block text-dim">Versión: {version}</span>}
-        </>
-      }
-    >
-      {(showInstall || showLogin || manual) && (
-        <>
+    <li aria-label={info.name} className="flex flex-col gap-2 px-3 py-2.5">
+      <div className="flex items-center gap-3">
+        <ProviderLogo provider={ai.provider} size={16} className="text-muted" />
+        <span className="w-24 shrink-0 text-fg">{info.name}</span>
+        <OneLine className={`flex-1 ${ai.state === 'ready' ? 'text-status-done' : 'text-muted'}`}>
+          {welcomeAiText(ai)}
+        </OneLine>
+        <div className="flex shrink-0 items-center gap-2">{action}</div>
+      </div>
+      {(showInstall || showLogin || manual || showDevice) && (
+        <div className="flex min-w-0 flex-col gap-2 pl-7">
           {showInstall && install && <SetupTerminal info={install} />}
           {manual && (
             <div className="text-[11px] text-dim">
               O a mano, con el comando oficial, y luego «Buscar de nuevo»:
               <code className="mt-1 block rounded-md border border-line bg-panel px-2 py-1 font-mono text-muted select-text">
-                {installCommand(appInfo?.platform)}
+                {providerInstallCommand(ai.provider, platform)}
               </code>
             </div>
           )}
           {showLogin && login && <SetupTerminal info={login} />}
+          {showDevice && <DeviceCodeLine machineId={machineId} account={account} />}
+        </div>
+      )}
+    </li>
+  )
+}
+
+/**
+ * Las IAs de este equipo, una fila por proveedor. Hecho con una cualquiera con la sesión iniciada: ninguna es
+ * obligatoria por sí misma.
+ */
+export function AiStep({ number }: { number: number }): React.JSX.Element {
+  const appInfo = useStore((s) => s.appInfo)
+  const accounts = useStore((s) => s.accounts)
+  const machineId = useStore((s) => s.localMachineId)
+  const [wizard, setWizard] = useState<WizardTarget | null>(null)
+  const ais = welcomeAis(appInfo, accounts)
+
+  return (
+    <StepRow
+      number={number}
+      title="Tus IAs"
+      done={anyAiReady(ais)}
+      line={<OneLine>Usa una o varias; basta con una con sesión.</OneLine>}
+      tip={
+        <>
+          Cada agente es la CLI real de su IA (<code>claude</code>, <code>grok</code>…) con tu cuenta. Orquesta no ve
+          tus credenciales.
         </>
+      }
+    >
+      <ul aria-label="Tus IAs" className="divide-y divide-line rounded-md border border-line">
+        {ais.map((ai) => (
+          <AiRow
+            key={ai.provider}
+            ai={ai}
+            platform={appInfo?.platform ?? null}
+            machineId={machineId}
+            onWizard={setWizard}
+          />
+        ))}
+      </ul>
+      {wizard && (
+        <AccountWizard
+          target={wizard}
+          machineId={machineId}
+          onClose={() => setWizard(null)}
+          onDone={() => setWizard(null)}
+        />
       )}
     </StepRow>
   )

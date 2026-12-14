@@ -1,28 +1,27 @@
 import { useStore } from '@renderer/state/store'
 import { useWelcomeStore } from '@renderer/state/welcomeStore'
-import { globalAccount } from '@renderer/lib/account'
 import { tailscaleReady } from '@renderer/lib/thisMachine'
-import { welcomeStart } from '@renderer/lib/welcome'
+import { anyAiReady, welcomeAis, welcomeStart } from '@renderer/lib/welcome'
 import { buttonClass, cardClass } from './settings/ui'
 import { useTailscale } from './thisMachine/useTailscale'
 import { OtherMachineLinks } from './welcome/OtherMachineLinks'
-import { ClaudeStep, GithubStep, SpaceStep, TailscaleStep } from './welcome/WelcomeSteps'
+import { AiStep, GithubStep, SpaceStep, TailscaleStep } from './welcome/WelcomeSteps'
 
 /**
- * Primera vez (sin spaces), a pantalla completa: cuatro pasos (Claude Code, obligatorio; GitHub y Tailscale,
- * recomendados; y el primer space) y «Empezar», que se activa con lo obligatorio hecho (o con un space de otra máquina
- * conectada). Debajo, discreto, conectar una máquina que ya tienes o enseñar un código para que otra se conecte a
+ * Primera vez (sin spaces), a pantalla completa: cuatro pasos (tus IAs, con al menos una con sesión; GitHub y
+ * Tailscale, recomendados; y el primer space) y «Empezar», que se activa con una IA lista y un space (o con un space de
+ * otra máquina conectada). Debajo, discreto, conectar una máquina que ya tienes o enseñar un código para que otra se conecte a
  * esta. Lo opcional se puede hacer luego en Ajustes.
  */
 export function WelcomeScreen(): React.JSX.Element {
   const localMachineId = useStore((s) => s.localMachineId)
   const notice = useStore((s) => s.notice)
-  const claudeReady = useStore((s) => Boolean(s.appInfo?.claudePath) && globalAccount(s.accounts)?.auth?.loggedIn === true)
+  const aiReady = useStore((s) => anyAiReady(welcomeAis(s.appInfo, s.accounts)))
   const spaceMachines = useStore((s) => s.spaces.map((space) => space.machineId).join('\n'))
   const finish = useWelcomeStore((s) => s.finish)
   const tailscale = useTailscale()
   const start = welcomeStart({
-    claudeReady,
+    aiReady,
     spaceMachines: spaceMachines ? spaceMachines.split('\n') : [],
     localMachineId
   })
@@ -42,7 +41,7 @@ export function WelcomeScreen(): React.JSX.Element {
         )}
 
         <ol aria-label="Pasos" className={`${cardClass} divide-y divide-line`}>
-          <ClaudeStep number={1} />
+          <AiStep number={1} />
           <GithubStep number={2} machineId={localMachineId} />
           <TailscaleStep number={3} tailscale={tailscale} />
           <SpaceStep number={4} />
