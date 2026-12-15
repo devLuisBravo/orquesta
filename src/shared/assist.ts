@@ -6,7 +6,7 @@
 
 import type { ConfigLevel } from './cascade'
 import type { AgentEffort, ProviderId } from './providers'
-import type { AgentRequestResponse } from './types'
+import type { AgentInfo, AgentRequestResponse } from './types'
 
 export const ASSIST_NAME = 'Assist'
 /** Carpeta de Assist dentro de `userData` y la de sus notas dentro de ella (la vista Docs la enseña como raíz). */
@@ -259,6 +259,19 @@ export interface AssistProposalEdit {
   text?: string
   task?: string
   name?: string | null
+}
+
+/** Un agente de otra máquina tal como lo manda el relé (`list`): su info recortada, su repo y su space. */
+export interface RelayAgent {
+  info: AgentInfo
+  repoName: string
+  space: { id: string; name: string } | null
+}
+
+/** Respuesta de `list` del relé: las máquinas marcadas y conectadas, y las marcadas a las que no llega. */
+export interface RelayList {
+  machines: { machineId: string; machine: string; agents: RelayAgent[] }[]
+  unreachable: string[]
 }
 
 /** Operaciones que el anfitrión de Assist pide por el relé de un visor: lista cerrada. */

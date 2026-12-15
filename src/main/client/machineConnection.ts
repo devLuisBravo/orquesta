@@ -28,7 +28,7 @@ import type {
   HostSendContract,
   IpcResult
 } from '@shared/ipc'
-import { MIN_PROTOCOL, PROTOCOL, streamKey, terminalSizeOf } from '@shared/protocol'
+import { CLIENT_CAP_RELAY, MIN_PROTOCOL, PROTOCOL, streamKey, terminalSizeOf } from '@shared/protocol'
 import type {
   BufferMessage,
   ClientKind,
@@ -116,6 +116,24 @@ function resolveProvider<T>(provider: Provider<T>): Promise<T> {
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * Quien atiende el relé de Assist en este visor (`mcpRelay.ts`): de qué máquina viene y la petición sin validar.
+ * Mientras haya uno, cada conexión lo anuncia en `hello` (`CLIENT_CAP_RELAY`).
+ */
+export type RelayHandler = (fromMachineId: string, request: unknown) => Promise<{
+  ok: boolean
+  value?: unknown
+  error?: string
+  unreachable?: boolean
+}>
+
+let relayHandler: RelayHandler | null = null
+
+/** Pone (o quita) quien atiende el relé en todas las conexiones de este proceso (las que saluden desde ahora). */
+export function setRelayHandler(handler: RelayHandler | null): void {
+  relayHandler = handler
 }
 
 export class MachineConnection {
@@ -328,7 +346,14 @@ export class MachineConnection {
     const decoder = new FrameDecoder({ maxBytes: HOST_FRAME_MAX_BYTES })
     const hello = (): void => {
       if (this.socket !== socket) return
-      this.write({ t: 'hello', protocol: PROTOCOL, minProtocol: MIN_PROTOCOL, client: this.options.client, token })
+      this.write({
+        t: 'hello',
+        protocol: PROTOCOL,
+        minProtocol: MIN_PROTOCOL,
+        client: this.options.client,
+        token,
+        ...(relayHandler ? { caps: [CLIENT_CAP_RELAY] } : {})
+      })
     }
     if (!connected) socket.on('connect', hello)
     socket.on('data', (chunk: Buffer) => {
@@ -392,7 +417,27 @@ export class MachineConnection {
       case 'ping':
         this.write({ t: 'pong' })
         return
+      case 'relay':
+        this.onRelay(raw)
+        return
     }
+  }
+
+  /** Petición del relé de Assist: la atiende `mcpRelay.ts` y se contesta con el mismo `id`. */
+  private onRelay(raw: Record<string, unknown>): void {
+    const id = raw['id']
+    const from = this.welcomeInfo?.machineId
+    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 0 || !from) return
+    const socket = this.socket
+    const handler = relayHandler
+    const reply = handler
+      ? handler(from, { id, machineId: raw['machineId'], op: raw['op'], args: raw['args'] }).catch(() => ({ ok: false, error: 'Error inesperado' }))
+      : Promise.resolve({ ok: false, unreachable: true })
+    void reply.then((r) => {
+      // Si se cayó la conexión mientras, el anfitrión ya lo dio por perdido.
+      if (this.socket !== socket) return
+      this.write({ t: 'relay-reply', id, ...r })
+    })
   }
 
   private onWelcome(message: WelcomeMessage): void {

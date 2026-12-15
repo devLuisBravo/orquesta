@@ -38,7 +38,8 @@ import { ClientStore } from './client/clientStore'
 import { ensureHost, HostLaunchError } from './client/hostLauncher'
 import { HostRestartDeclinedError, LocalMachine, liveWorkCount } from './client/localMachine'
 import type { RestartChoice, RestartPrompt } from './client/localMachine'
-import { MachineConnection } from './client/machineConnection'
+import { MachineConnection, setRelayHandler } from './client/machineConnection'
+import { createMcpRelay } from './client/mcpRelay'
 import { localRoutedMachine, MachineRouter } from './client/machineRouter'
 import { MachinesStore, safeStorageCipher } from './client/machinesStore'
 import { RemoteMachines } from './client/remoteMachines'
@@ -195,6 +196,19 @@ function notifyAvailability(machineId: string, payload: unknown): void {
 }
 
 /** Los avisos de cualquier máquina van también a las notificaciones del sistema. */
+// Relé de Assist: el anfitrión casa de Assist pide por esta ventana lo de las otras máquinas que su dueño marcó aquí.
+setRelayHandler(
+  createMcpRelay({
+    marked: () => clientStore?.getClientPrefs().assistMachines ?? [],
+    machines: () =>
+      router.list().map((m) => ({ machineId: m.machineId, name: m.name, online: m.status === 'online', isLocal: m.isLocal })),
+    agents: (machineId) => directoryOf(machineId).list(),
+    invoke: (machineId, channel, args) => router.invoke(machineId, channel, args),
+    seen: (machineId, agentId) =>
+      liveWindow()?.webContents.send(MACHINE_IPC.event, machineId, HOST_EVENT.assistSeen, { agentId })
+  })
+)
+
 router.onEvent((machineId, channel, payload) => {
   if (channel === HOST_EVENT.agentUpdate) directoryOf(machineId).update(payload as AgentInfo)
   else if (channel === HOST_EVENT.agentAlert) void notifyAlert(machineId, payload as AgentAlert)

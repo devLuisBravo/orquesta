@@ -37,6 +37,11 @@ export class AgentDirectory {
     return this.agents.get(agentId) ?? null
   }
 
+  /** Los que conoce ahora (copia). */
+  list(): AgentInfo[] {
+    return [...this.agents.values()]
+  }
+
   get size(): number {
     return this.agents.size
   }

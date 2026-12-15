@@ -116,12 +116,14 @@ import { startMcpServer } from '../mcp/mcpServer'
 import type { McpServerHandle } from '../mcp/mcpServer'
 import { McpTokens } from '../mcp/tokens'
 import { createLinkTools } from '../mcp/tools'
-import { ASSIST_FAST_MODEL, ASSIST_NAME } from '@shared/assist'
+import { ASSIST_FAST_MODEL, ASSIST_NAME, ASSIST_RELAY_TIMEOUT_MS } from '@shared/assist'
+import { RelayArgsSchemas } from '@shared/assistSchemas'
+import type { HostRelay } from './hostServer'
 import type { AssistConfig } from '@shared/assist'
 import { AssistFolder, createAssistGit } from '../assist/assistFolder'
 import { AssistService } from '../assist/assistService'
 import { AssistActions } from '../assist/assistActions'
-import { createAssistExecutor } from '../assist/assistExecutor'
+import { createAssistExecutor, UNREACHABLE_MESSAGE } from '../assist/assistExecutor'
 import type { HostPaths } from './paths'
 
 /**
@@ -240,6 +242,11 @@ export interface HostOptions {
    * anfitrión aparte cuando ya escucha; omitido o null, la copia no hace nada.
    */
   identity?: () => BackupIdentity | null
+  /**
+   * El relé de Assist por los visores conectados (el servidor local del anfitrión aparte). Omitido o null: Assist y
+   * los agentes con `linksSee: 'all'` no llegan a otras máquinas (`unreachable`).
+   */
+  relay?: () => HostRelay | null
   /** Solo tests: sustituye partes del sistema. */
   system?: Partial<HostSystem>
   /** Solo tests: esperas entre lecturas de los tokens de un turno (omitido = `TOKEN_RETRY_DELAYS_MS`). */
@@ -1207,6 +1214,10 @@ export function createHost(options: HostOptions): Host {
     subscribe: (listener) => {
       agentUpdateListeners.add(listener)
       return () => agentUpdateListeners.delete(listener)
+    },
+    relayList: () => {
+      const relay = options.relay?.() ?? null
+      return relay ? relay.relay('', 'list', {}, ASSIST_RELAY_TIMEOUT_MS) : null
     }
   })
 
@@ -1229,6 +1240,11 @@ export function createHost(options: HostOptions): Host {
         rename: (agentId, title) => manager.rename(agentId, title),
         isLive: (agentId) => manager.isLive(agentId),
         seen: (agentId) => emit(HOST_EVENT.assistSeen, { agentId })
+      },
+      relay: (machineId, op, args) => {
+        const relay = options.relay?.() ?? null
+        if (!relay) throw new Error(UNREACHABLE_MESSAGE)
+        return relay.relay(machineId, op, RelayArgsSchemas[op].parse(args), ASSIST_RELAY_TIMEOUT_MS)
       }
     }),
     changed: () => assist?.emit(),
