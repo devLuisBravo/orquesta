@@ -26,14 +26,20 @@ export interface ClaudeArgsInput {
   extraDirs?: readonly string[]
   /** Instrucciones de orquestador (y lo heredado) para `--append-system-prompt-file`. */
   appendSystemPromptFile?: string | null
+  /** Solo los MCP de `--mcp-config` (Assist: ni los del usuario ni los conectores de claude.ai). */
+  strictMcpConfig?: boolean
 }
 
 /** Archivos de la cascada: `[--settings] [--mcp-config] [--add-dir] [--append-system-prompt-file]`, en ese orden. */
 function pushFileArgs(
   args: string[],
-  input: Pick<ClaudeArgsInput, 'settingsPath' | 'mcpConfigPath' | 'addDir' | 'extraDirs' | 'appendSystemPromptFile'>
+  input: Pick<
+    ClaudeArgsInput,
+    'settingsPath' | 'mcpConfigPath' | 'addDir' | 'extraDirs' | 'appendSystemPromptFile' | 'strictMcpConfig'
+  >
 ): void {
   if (input.settingsPath) args.push('--settings', input.settingsPath)
+  if (input.strictMcpConfig && input.mcpConfigPath) args.push('--strict-mcp-config')
   // `--mcp-config` y `--add-dir` admiten varios valores: siempre van seguidos de otra opción o al final.
   if (input.mcpConfigPath) args.push('--mcp-config', input.mcpConfigPath)
   const dirs = [...(input.addDir ? [input.addDir] : []), ...(input.extraDirs ?? [])]
@@ -72,6 +78,7 @@ export interface ClaudeResumeArgsInput {
   extraDirs?: readonly string[]
   /** Se vuelve a pasar: con `--resume` se aplica a partir de la siguiente compactación. */
   appendSystemPromptFile?: string | null
+  strictMcpConfig?: boolean
 }
 
 /**

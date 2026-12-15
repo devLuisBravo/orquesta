@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOST_EVENT, HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
-import { CAP_CONFIG_LEVELS, CAP_INSTALL_GROK, CAP_PROVIDER_SETTINGS, CAP_TURN_TIMELINE, CAP_INITIAL_PROMPT, CAP_BACKUP, CAP_DOCS, PROTOCOL } from '@shared/protocol'
+import { CAP_CONFIG_LEVELS, CAP_INSTALL_GROK, CAP_PROVIDER_SETTINGS, CAP_TURN_TIMELINE, CAP_INITIAL_PROMPT, CAP_BACKUP, CAP_ASSIST, CAP_DOCS, PROTOCOL } from '@shared/protocol'
 import type { BufferMessage } from '@shared/protocol'
 import type { AgentDataEvent, AgentInfo, HostInfo, SpacesState, TerminalSizeEvent } from '@shared/types'
 import { DEFAULT_AGENT_OPTIONS } from '../agents/agentManager'
@@ -113,7 +113,7 @@ describe('hostServer: saludo', () => {
         { id: 'grok', version: null }
       ],
       scope: 'local',
-      caps: [CAP_CONFIG_LEVELS, CAP_PROVIDER_SETTINGS, CAP_INSTALL_GROK, CAP_TURN_TIMELINE, CAP_INITIAL_PROMPT, CAP_BACKUP, CAP_DOCS]
+      caps: [CAP_CONFIG_LEVELS, CAP_PROVIDER_SETTINGS, CAP_INSTALL_GROK, CAP_TURN_TIMELINE, CAP_INITIAL_PROMPT, CAP_BACKUP, CAP_ASSIST, CAP_DOCS]
     })
     expect(welcome.providers?.[0]).not.toHaveProperty('path')
     expect(welcome.now).toBeGreaterThanOrEqual(before - 1000)
@@ -526,5 +526,52 @@ describe('hostServer: vida de la conexión', () => {
     expect(await readHostLock(th.userData)).toMatchObject({ buildId: 'compilacion-de-prueba', startedAt: '2026-12-07T09:00:00.000Z' })
     const c = await raw(server)
     expect((await c.hello(await token())).buildId).toBe('compilacion-de-prueba')
+  })
+})
+
+describe('hostServer: relé de Assist', () => {
+  async function relayViewer(server: LocalHostServer, reply: (m: { id: number; op: string }) => unknown): Promise<RawClient> {
+    const c = await raw(server)
+    c.send({ t: 'hello', protocol: PROTOCOL, minProtocol: PROTOCOL, client: { kind: 'desktop', version: 'test' }, token: await token(), caps: ['relay'] })
+    await c.next('welcome')
+    const seen = new Set<number>()
+    const timer = setInterval(() => {
+      for (const m of c.messages) {
+        if (m.t !== 'relay' || seen.has(m.id)) continue
+        seen.add(m.id)
+        const r = reply(m)
+        if (r !== null) c.send({ t: 'relay-reply', id: m.id, ...(r as object) })
+      }
+    }, 10)
+    c.socket.on('close', () => clearInterval(timer))
+    return c
+  }
+
+  it('sin un visor que anuncie el relé, no se llega', async () => {
+    const server = await start()
+    await viewer(server)
+    await expect(server.server.relay('p1', 'list', {}, 500)).rejects.toThrow(/No se llega/)
+  })
+
+  it('el visor con la capacidad contesta; si no llega a esa máquina, prueba el siguiente', async () => {
+    const server = await start()
+    const first = await relayViewer(server, () => ({ ok: false, unreachable: true }))
+    await relayViewer(server, (m) => ({ ok: true, value: { op: m.op } }))
+    await expect(server.server.relay('p1', 'send', { x: 1 }, 2000)).resolves.toEqual({ op: 'send' })
+    expect(first.messages.some((m) => m.t === 'relay' && m.machineId === 'p1')).toBe(true)
+  })
+
+  it('un error del visor se devuelve; sin respuesta a tiempo, se corta', async () => {
+    const server = await start()
+    const c = await relayViewer(server, (m) => (m.op === 'new' ? { ok: false, error: 'No encuentro el repo' } : null))
+    await expect(server.server.relay('p1', 'new', {}, 2000)).rejects.toThrow('No encuentro el repo')
+    await expect(server.server.relay('p1', 'send', {}, 300)).rejects.toThrow(/a tiempo/)
+    // Una respuesta de otro visor con ese id no vale.
+    const other = await viewer(server)
+    const pending = server.server.relay('p1', 'read', {}, 500)
+    await vi.waitFor(() => expect(c.messages.filter((m) => m.t === 'relay').length).toBe(3))
+    const id = (c.messages.filter((m) => m.t === 'relay').at(-1) as { id: number }).id
+    other.send({ t: 'relay-reply', id, ok: true, value: 'falso' })
+    await expect(pending).rejects.toThrow(/a tiempo/)
   })
 })

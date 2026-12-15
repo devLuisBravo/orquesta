@@ -69,6 +69,7 @@ import type {
   DocWriteResult
 } from './docs'
 import type { AgentTurnEvent, TurnTimeline, TurnTimelineRequest } from './turn'
+import type { AssistConfigPatch, AssistGrantInput, AssistProposalEdit, AssistState } from './assist'
 import type {
   AccountCreateResult,
   AccountsState,
@@ -393,7 +394,31 @@ export const HOST_INVOKE = {
   /** Carpeta (relativa; en el equipo solo quitarla) y casillas de lo que se dice a los agentes, por nivel. */
   docsSetLevel: 'docs:set-level',
   /** Carpeta de docs del equipo con un handle de `fs:browse` (desde otra máquina). */
-  docsSetMachineDir: 'docs:set-machine-dir'
+  docsSetMachineDir: 'docs:set-machine-dir',
+  // Assist (`@shared/assist`). Solo con `CAP_ASSIST`. Su estado llega por `assist:changed`; el de su agente, por
+  // `agent:update` (registro con `kind: 'assist'`).
+  /** Ajustes, conversación de hoy, propuestas y lo que hizo. */
+  assistGet: 'assist:get',
+  /** Activar o apagar, IA, cuenta, modelo, esfuerzo y nivel. */
+  assistConfigure: 'assist:configure',
+  /** Un mensaje del usuario: abre (o reanuda) la conversación del día y se lo entrega. */
+  assistSend: 'assist:send',
+  /** Cierra la conversación de hoy: el siguiente mensaje abre otra. */
+  assistNewConversation: 'assist:new-conversation',
+  /** «Pausar Assist» (true) o reanudar (false): en pausa el MCP devuelve `paused` a toda acción. */
+  assistPause: 'assist:pause',
+  /** Permiso de nivel 2 nuevo. */
+  assistGrantAdd: 'assist:grant-add',
+  assistGrantRevoke: 'assist:grant-revoke',
+  /** [Hacer] (con lo editado) o [No] a una propuesta. Una de regla solo se marca: el diff se aplica en Ajustes. */
+  assistRespond: 'assist:respond',
+  /** «Deshacer» de una acción de «Assist hizo». */
+  assistUndo: 'assist:undo',
+  /**
+   * Mensaje de Assist a un agente de esta máquina (lo usa el relé del visor de Assist): con la cabecera «no es del
+   * usuario», en reposo pegado y, si trabaja o espera, en cola. Solo con `CAP_ASSIST`.
+   */
+  agentDeliver: 'agent:deliver'
 } as const
 
 /**
@@ -674,7 +699,11 @@ export const HOST_EVENT = {
   /** Cambió el estado de la copia en GitHub de un repo (`BackupRepoStatus`). Solo con `CAP_BACKUP`. */
   backupChanged: 'backup:changed',
   /** Cambios en una raíz de docs vigilada (`DocsChangedEvent`, lotes de 300 ms). Solo con `CAP_DOCS`. */
-  docsChanged: 'docs:changed'
+  docsChanged: 'docs:changed',
+  /** Cambió algo de Assist (`AssistState`). Solo con `CAP_ASSIST`. */
+  assistChanged: 'assist:changed',
+  /** Assist marcó como visto un agente de esta máquina (`{ agentId }`): cada visor lo aplica a su «visto». */
+  assistSeen: 'assist:seen'
 } as const
 
 /** Eventos del visor: los emite el main de la ventana. */
@@ -860,6 +889,19 @@ export interface HostInvokeContract {
   [HOST_INVOKE.docsWatch]: { args: [levels: DocsLevel[]]; result: void }
   [HOST_INVOKE.docsSetLevel]: { args: [level: ConfigLevel, patch: DocsLevelSettingsPatch]; result: DocsLevelSettings }
   [HOST_INVOKE.docsSetMachineDir]: { args: [handle: string]; result: DocsLevelSettings }
+  [HOST_INVOKE.assistGet]: { args: []; result: AssistState }
+  [HOST_INVOKE.assistConfigure]: { args: [patch: AssistConfigPatch]; result: AssistState }
+  [HOST_INVOKE.assistSend]: { args: [text: string]; result: AssistState }
+  [HOST_INVOKE.assistNewConversation]: { args: []; result: AssistState }
+  [HOST_INVOKE.assistPause]: { args: [paused: boolean]; result: AssistState }
+  [HOST_INVOKE.assistGrantAdd]: { args: [grant: AssistGrantInput]; result: AssistState }
+  [HOST_INVOKE.assistGrantRevoke]: { args: [grantId: string]; result: AssistState }
+  [HOST_INVOKE.assistRespond]: {
+    args: [proposalId: string, decision: 'do' | 'no', edit?: AssistProposalEdit]
+    result: AssistState
+  }
+  [HOST_INVOKE.assistUndo]: { args: [activityId: string]; result: AssistState }
+  [HOST_INVOKE.agentDeliver]: { args: [agentId: string, text: string]; result: { sent: true } | { queued: number } }
 }
 
 /** Argumentos y resultado de cada canal del anfitrión de ámbito `local`. */
@@ -986,6 +1028,8 @@ export interface HostEventContract {
   [HOST_EVENT.dictationTranscript]: DictationTranscript
   [HOST_EVENT.backupChanged]: BackupRepoStatus
   [HOST_EVENT.docsChanged]: DocsChangedEvent
+  [HOST_EVENT.assistChanged]: AssistState
+  [HOST_EVENT.assistSeen]: { agentId: string }
 }
 
 export interface ClientEventContract {
@@ -1418,6 +1462,24 @@ export interface MachineApi {
     setLevel(level: ConfigLevel, patch: DocsLevelSettingsPatch): Promise<DocsLevelSettings>
     setMachineDir(handle: string): Promise<DocsLevelSettings>
     onChanged(listener: (event: DocsChangedEvent) => void): () => void
+  }
+  /**
+   * Assist en esa máquina (su casa). Solo si su anfitrión anuncia `CAP_ASSIST` (`hasAssist`); si no, cada llamada falla
+   * con «Canal desconocido».
+   */
+  assist: {
+    get(): Promise<AssistState>
+    configure(patch: AssistConfigPatch): Promise<AssistState>
+    send(text: string): Promise<AssistState>
+    newConversation(): Promise<AssistState>
+    pause(paused: boolean): Promise<AssistState>
+    addGrant(grant: AssistGrantInput): Promise<AssistState>
+    revokeGrant(grantId: string): Promise<AssistState>
+    respond(proposalId: string, decision: 'do' | 'no', edit?: AssistProposalEdit): Promise<AssistState>
+    undo(activityId: string): Promise<AssistState>
+    onChanged(listener: (state: AssistState) => void): () => void
+    /** Assist marcó como visto un agente de esa máquina. */
+    onSeen(listener: (event: { agentId: string }) => void): () => void
   }
 }
 

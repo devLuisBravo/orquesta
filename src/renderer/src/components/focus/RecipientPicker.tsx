@@ -12,6 +12,7 @@ import { AssistIcon, PlusSmall, SearchIcon } from './FocusIcons'
 import { titleOf } from './focusActions'
 import type { FocusModel } from './useFocusModel'
 import { PickerDocsButton } from './FocusDocs'
+import { useAssistHome } from '@renderer/state/assistStore'
 
 /** Nombre del destinatario actual, para «Tienes un borrador para …». */
 export function recipientName(): string {
@@ -45,7 +46,7 @@ export function chooseRow(row: SelectableRow, model: FocusModel): void {
 }
 
 /**
- * «Para» (Ctrl+K): busca agente, repo, space o máquina. Assist arriba como «Pronto»; debajo, máquina › space › repo
+ * «Para» (Ctrl+K): busca agente, repo, space o máquina. Assist arriba; debajo, máquina › space › repo
  * › agente y «Nuevo agente en <repo>…». ↑/↓ y Enter eligen; Esc cierra.
  */
 export function RecipientPicker({ model }: { model: FocusModel }): React.JSX.Element {
@@ -54,6 +55,7 @@ export function RecipientPicker({ model }: { model: FocusModel }): React.JSX.Ele
   const currentKey = useFocusStore((s) => s.currentKey)
   const targetKind = useFocusStore((s) => s.target.kind)
   const setPickerOpen = useFocusStore((s) => s.setPickerOpen)
+  const assistOn = useAssistHome() !== null
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
@@ -148,6 +150,7 @@ export function RecipientPicker({ model }: { model: FocusModel }): React.JSX.Ele
                 role="option"
                 aria-selected={selected}
                 className="fx-pi fx-assist"
+                data-testid="assist-recipient"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={pick}
                 onMouseMove={() => setIndex(at)}
@@ -158,11 +161,11 @@ export function RecipientPicker({ model }: { model: FocusModel }): React.JSX.Ele
                 <span className="fx-pn">
                   <b>Assist</b>
                   <small>
-                    Podrá hacer lo mismo que esta pantalla con lenguaje natural: «lanza un agente en web que arregle el
-                    login», «duerme los de tienda».
+                    Lo mismo que esta pantalla, en tus palabras: «lanza un agente en web que arregle el login», «duerme
+                    los de tienda».
                   </small>
                 </span>
-                <span className="fx-soon">Pronto</span>
+                {!assistOn && <span className="fx-soon">Sin activar</span>}
               </div>
             )
           }

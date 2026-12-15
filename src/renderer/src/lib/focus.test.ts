@@ -186,9 +186,11 @@ describe('la caja', () => {
     expect(sendLabel({ kind: 'assist' })).toBe('Enviar a Assist')
   })
 
-  it('no se envía a Assist, a la terminal ni con varias preguntas', () => {
+  it('a Assist solo activado; no a la terminal ni con varias preguntas', () => {
     expect(canSend(agent(), 'no')).toBe(true)
     expect(canSend({ kind: 'assist' }, 'hola')).toBe(false)
+    expect(canSend({ kind: 'assist', ready: true }, 'hola')).toBe(true)
+    expect(canSend({ kind: 'assist', ready: true }, ' ')).toBe(false)
     expect(canSend(agent({ ask: 'terminal' }), 'hola')).toBe(false)
     expect(canSend(agent({ ask: 'question', questions: 2 }), 'hola')).toBe(false)
     expect(canSend(agent({ ask: 'question', questions: 1 }), 'hola')).toBe(true)

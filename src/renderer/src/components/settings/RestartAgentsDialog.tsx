@@ -1,3 +1,4 @@
+import { withoutAssist } from '@renderer/lib/assist'
 import { useState } from 'react'
 import { levelKey, type ConfigLevel } from '@shared/cascade'
 import { useStore } from '@renderer/state/store'
@@ -25,7 +26,7 @@ function RestartAgentsContent({ machineId, level }: { machineId: string; level: 
   const restartAgents = useStore((s) => s.restartAgents)
   const close = useSettingsStore((s) => s.closeRestartOffer)
   const own = spaces.filter((sp) => sp.machineId === machineId)
-  const live = agentsAtLevel(allAgents, machineId, level, own, windows).filter((a) => isAlive(a.runtime.status))
+  const live = agentsAtLevel(withoutAssist(allAgents), machineId, level, own, windows).filter((a) => isAlive(a.runtime.status))
   const [selected, setSelected] = useState<string[]>(() => live.map(agentKey))
   const [busy, setBusy] = useState(false)
 

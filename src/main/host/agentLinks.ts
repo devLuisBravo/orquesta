@@ -12,7 +12,7 @@ import { LaunchRequestSchema } from '@shared/schemas'
 import { recordProvider } from '@shared/providers'
 import type { AgentDefaults, AgentInfo, AgentSpawnEdit, LaunchRequest, Space } from '@shared/types'
 import type { AgentManager, SpawnDecision } from '../agents/agentManager'
-import type { AgentPort, LinkAgent, LinkLogEntry, LinkRepo, SpawnOutcome, SpawnPlan } from '../mcp/port'
+import type { AgentPort, LinkAgent, LinkLogEntry, LinkRepo, OtherMachines, SpawnOutcome, SpawnPlan } from '../mcp/port'
 import { isScanLocation, samePath, scanRepos } from '../spaces/scanRepos'
 import type { LaunchOrigin } from './handlers'
 
@@ -39,6 +39,8 @@ export interface HostAgentLinksDeps {
   logDir: string
   /** Cada agentUpdate (para `agent_wait`). */
   subscribe(listener: (info: AgentInfo) => void): () => void
+  /** `list` del relé de Assist por un visor (`HostServer.relay`). Omitido o null: no hay relé. */
+  relayList?(): Promise<unknown> | null
   now?: () => Date
 }
 
@@ -55,6 +57,45 @@ export function spaceOf(spaces: readonly Space[], projectPath: string): Space | 
       (s) => isScanLocation(s.path, projectPath) || (s.extraProjects ?? []).some((p) => samePath(p, projectPath))
     ) ?? null
   )
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const str = (v: unknown, max: number): string | null => (typeof v === 'string' && v.length <= max ? v : null)
+
+/**
+ * La respuesta de `list` del relé, comprobada: viene de un visor (de confianza, pero otra versión puede mandar otra
+ * forma). Lo que no tenga la forma se descarta; esta misma máquina nunca cuenta como «otra». null si no vale nada.
+ */
+export function parseRelayList(raw: unknown, selfMachineId: string): OtherMachines | null {
+  if (!isRecord(raw) || !Array.isArray(raw['machines'])) return null
+  const machines: OtherMachines['machines'] = []
+  for (const m of raw['machines'].slice(0, 50)) {
+    if (!isRecord(m)) continue
+    const machineId = str(m['machineId'], 100)
+    const machine = str(m['machine'], 200)
+    if (!machineId || !machine || machineId === selfMachineId || !Array.isArray(m['agents'])) continue
+    const agents: LinkAgent[] = []
+    for (const a of m['agents'].slice(0, 200)) {
+      if (!isRecord(a) || !isRecord(a['info'])) continue
+      const info = a['info'] as unknown as AgentInfo
+      if (!isRecord(info.record) || !isRecord(info.runtime) || typeof info.record.id !== 'string') continue
+      if (info.record.kind === 'assist') continue
+      const space = isRecord(a['space']) ? a['space'] : null
+      const spaceId = space ? str(space['id'], 100) : null
+      const spaceName = space ? str(space['name'], 200) : null
+      agents.push({
+        info,
+        repoName: str(a['repoName'], 300) ?? 'repo',
+        space: spaceId && spaceName ? { id: spaceId, name: spaceName } : null,
+        inbox: 0
+      })
+    }
+    machines.push({ machineId, machine, agents })
+  }
+  const unreachable = Array.isArray(raw['unreachable'])
+    ? raw['unreachable'].filter((n): n is string => typeof n === 'string' && n.length <= 200).slice(0, 50)
+    : []
+  return { machines, unreachable }
 }
 
 /** Título de un agente creado por otro: el nombre que pide o 2-3 palabras de la tarea (automático). */
@@ -76,9 +117,10 @@ export class HostAgentLinks implements AgentPort {
     return this.deps.machineName()
   }
 
+  /** Los agentes de esta máquina, sin Assist: nadie lo ve ni le escribe por aquí (él usa su token global). */
   agents(): LinkAgent[] {
     const spaces = this.deps.getSpaces()
-    return this.deps.manager.list().map((info) => {
+    return this.deps.manager.list().filter((info) => info.record.kind !== 'assist').map((info) => {
       const space = spaceOf(spaces, info.record.projectPath)
       return {
         info,
@@ -135,6 +177,17 @@ export class HostAgentLinks implements AgentPort {
         await fs.appendFile(file, line, 'utf8')
       })
       .catch((error) => console.warn('[mcp] No se pudo escribir agents.log:', error))
+  }
+
+  /** Agentes de otras máquinas por el relé del visor (solo leer). null si no hay ningún visor que llegue. */
+  async otherMachines(): Promise<OtherMachines | null> {
+    const pending = this.deps.relayList?.() ?? null
+    if (!pending) return null
+    try {
+      return parseRelayList(await pending, this.machineId())
+    } catch {
+      return null
+    }
   }
 
   /** Espera a que se escriba lo pendiente del registro (cierre y tests). */

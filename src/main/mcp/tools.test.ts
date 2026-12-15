@@ -6,7 +6,17 @@ import { emptyTurnDigest } from '@shared/turn'
 import type { TurnDigest } from '@shared/turn'
 import type { McpToolResult } from './mcpServer'
 import { compactDuration, shortIds } from './policy'
-import type { AgentPort, LinkAgent, LinkLogEntry, LinkRepo, SpawnOutcome, SpawnPlan } from './port'
+import type {
+  AgentPort,
+  AssistRequestOutcome,
+  LinkAgent,
+  LinkLogEntry,
+  LinkRepo,
+  OtherMachines,
+  SpawnOutcome,
+  SpawnPlan
+} from './port'
+import type { AssistAction, AssistActionPlace, AssistLevel } from '@shared/assist'
 import { createLinkTools } from './tools'
 import type { McpCaller } from './tokens'
 
@@ -91,7 +101,7 @@ class FakePort implements AgentPort {
   listeners = new Set<(info: AgentInfo) => void>()
   notes: { agentId: string; text: string }[] = []
   logs: LinkLogEntry[] = []
-  others: (() => Promise<{ agents: LinkAgent[]; machine: string }[] | null>) | undefined
+  others: (() => Promise<OtherMachines | null>) | undefined
 
   machineId(): string {
     return 'm1'
@@ -133,7 +143,7 @@ class FakePort implements AgentPort {
   log(entry: LinkLogEntry): void {
     this.logs.push(entry)
   }
-  otherMachines?(): Promise<{ agents: LinkAgent[]; machine: string }[] | null> {
+  otherMachines?(): Promise<OtherMachines | null> {
     return this.others ? this.others() : Promise.resolve(null)
   }
 }
@@ -246,7 +256,7 @@ describe('agents: visibility', () => {
     const out = await json('agents', {})
     expect(out.unreachable).toEqual(['other machines'])
     const remote = makeAgent({ title: 'remote', path: 'D:/x/repo', space: { id: 'r', name: 'rs' } })
-    port.others = async () => [{ machine: 'portatil', agents: [remote] }]
+    port.others = async () => ({ machines: [{ machineId: 'portatil', machine: 'portatil', agents: [remote] }], unreachable: [] })
     const out2 = await json('agents', {})
     expect(out2.unreachable).toBeUndefined()
     const row = (out2.agents as { name: string; where: string }[]).find((r) => r.name === 'remote')
@@ -596,5 +606,138 @@ describe('agent_wait', () => {
     expect(await error('agent_wait', { ids: [short(a)], seconds: 51 })).toMatch(/Invalid arguments: seconds/)
     expect(await error('agent_wait', { ids: ['12345678'] })).toMatch(/No visible agent/)
     expect(await error('agent_wait', { ids: [short(me)] })).toMatch(/No visible agent/)
+  })
+})
+
+describe('Assist (token global con su puerto)', () => {
+  const ASSIST: McpCaller = { agentId: 'assist', global: true }
+  let requests: { action: AssistAction; place: AssistActionPlace; needsYou: boolean }[]
+  let level: AssistLevel
+  let outcome: AssistRequestOutcome
+
+  beforeEach(() => {
+    requests = []
+    level = 'propose'
+    outcome = { status: 'proposed', n: 7 }
+    tools = createLinkTools(port, {
+      now: () => NOW,
+      assist: {
+        level: () => level,
+        request: async (action, place, options) => {
+          requests.push({ action, place, needsYou: options.targetNeedsYou })
+          return outcome
+        }
+      }
+    })
+  })
+
+  it('sus 7 herramientas, sus instrucciones; en «Solo mira», solo mirar', async () => {
+    expect((await tools.listTools(ASSIST)).map((t) => t.name)).toEqual([
+      'agents',
+      'agent_send',
+      'agent_new',
+      'agent_wait',
+      'agent_answer',
+      'agent_control',
+      'rule_propose'
+    ])
+    expect(tools.instructions?.(ASSIST)).toMatch(/you are Assist/)
+    expect(tools.instructions?.(caller())).not.toMatch(/Assist/)
+    level = 'watch'
+    expect((await tools.listTools(ASSIST)).map((t) => t.name)).toEqual(['agents', 'agent_wait'])
+    expect(await error('agent_send', { id: short(me), text: 'hola' }, ASSIST)).toMatch(/Unknown tool/)
+  })
+
+  it('un agente normal no tiene las de Assist', async () => {
+    expect(await error('agent_control', { id: short(me), action: 'sleep' })).toMatch(/Unknown tool/)
+  })
+
+  it('agent_send es una propuesta con el objetivo y su sitio; nada se entrega', async () => {
+    expect(await json('agent_send', { id: short(me), text: 'hola' }, ASSIST)).toEqual({ status: 'proposed', n: 7 })
+    expect(port.sent).toEqual([])
+    const r = requests[0]!
+    expect(r.action).toMatchObject({ kind: 'send', text: 'hola', target: { agentId: me.info.record.id, machine: 'torre' } })
+    expect(r.place).toEqual({ machineId: 'm1', spaceId: 's1', repo: 'orquesta' })
+  })
+
+  it('pausa y hecho por un permiso salen tal cual', async () => {
+    outcome = { status: 'paused' }
+    expect(await json('agent_send', { id: short(me), text: 'x' }, ASSIST)).toEqual({ status: 'paused' })
+    outcome = { status: 'done', result: 'Mensaje entregado' }
+    expect(await json('agent_send', { id: short(me), text: 'x' }, ASSIST)).toEqual({ status: 'done', result: 'Mensaje entregado' })
+  })
+
+  it('agent_answer: solo con una petición abierta, la opción tiene que existir y siempre «te necesita»', async () => {
+    expect(await error('agent_answer', { id: short(me), answer: 'allow' }, ASSIST)).toMatch(/no pending request/)
+    const asking = makeAgent({
+      title: 'asks',
+      activity: 'needs-input',
+      request: {
+        id: 'req-1',
+        kind: 'question',
+        toolName: 'AskUserQuestion',
+        subagentId: null,
+        title: '¿Qué base de datos?',
+        detail: null,
+        questions: [{ question: '¿Cuál?', header: 'DB', options: [{ label: 'Postgres' }, { label: 'SQLite' }], multiSelect: false }],
+        plan: null,
+        createdAt: new Date(NOW).toISOString(),
+        state: 'pending'
+      } as unknown as AgentRequest
+    })
+    port.list.push(asking)
+    expect(await error('agent_answer', { id: short(asking), answer: 'option', option: 'Mongo' }, ASSIST)).toMatch(
+      /Postgres \/ SQLite/
+    )
+    await json('agent_answer', { id: short(asking), answer: 'option', option: 'sqlite' }, ASSIST)
+    expect(requests[0]?.action).toMatchObject({ kind: 'answer', requestId: 'req-1', option: 'SQLite' })
+    expect(requests[0]?.needsYou).toBe(true)
+  })
+
+  it('agent_control: dormir solo vivos, reanudar solo cerrados; cerrar uno que te necesita lo marca', async () => {
+    const closed = makeAgent({ status: 'closed', activity: 'done' })
+    port.list.push(closed)
+    expect(await error('agent_control', { id: short(closed), action: 'sleep' }, ASSIST)).toMatch(/not running/)
+    expect(await error('agent_control', { id: short(me), action: 'resume' }, ASSIST)).toMatch(/already running/)
+    await json('agent_control', { id: short(closed), action: 'resume' }, ASSIST)
+    const needs = makeAgent({ activity: 'needs-input' })
+    port.list.push(needs)
+    await json('agent_control', { id: short(needs), action: 'close' }, ASSIST)
+    expect(requests.map((r) => r.needsYou)).toEqual([false, true])
+  })
+
+  it('agent_new: repo de esta máquina por nombre, o de otra por el relé; sin repo, error', async () => {
+    expect(await error('agent_new', { task: 'x' }, ASSIST)).toMatch(/Missing repo/)
+    await json('agent_new', { task: 'Arregla docs', repo: 'web' }, ASSIST)
+    expect(requests[0]?.action).toMatchObject({ kind: 'new', machineId: 'm1', repo: 'self › web', where: 'torre › self › web' })
+    expect(requests[0]?.place).toEqual({ machineId: 'm1', spaceId: 's1', repo: 'web' })
+    expect(port.plans).toEqual([])
+    port.others = async () => ({ machines: [{ machineId: 'p1', machine: 'portatil', agents: [] }], unreachable: ['nas'] })
+    await json('agent_new', { task: 'y', repo: 'portatil › self › blog' }, ASSIST)
+    expect(requests[1]?.action).toMatchObject({ kind: 'new', machineId: 'p1', repo: 'self › blog' })
+    expect(await error('agent_new', { task: 'y', repo: 'nas › a › b' }, ASSIST)).toMatch(/Unreachable: nas/)
+  })
+
+  it('agentes de otras máquinas por el relé; las marcadas a las que no llega, en unreachable', async () => {
+    const remote = makeAgent({ title: 'lejos' })
+    port.others = async () => ({ machines: [{ machineId: 'p1', machine: 'portatil', agents: [remote] }], unreachable: ['nas'] })
+    const out = await json('agents', {}, ASSIST)
+    expect(out.unreachable).toEqual(['nas'])
+    expect((out.agents as { where: string }[]).some((a) => a.where.startsWith('portatil'))).toBe(true)
+    await json('agent_send', { id: short(remote), text: 'hola' }, ASSIST)
+    expect(requests[0]?.action).toMatchObject({ target: { machineId: 'p1', machine: 'portatil' } })
+    port.others = undefined
+    expect((await json('agents', {}, ASSIST)).unreachable).toEqual(['other machines'])
+  })
+
+  it('rule_propose: solo Claude, nada demasiado amplio y en el nivel pedido', async () => {
+    expect(await error('rule_propose', { id: short(me), rule: 'Bash', level: 'repo' }, ASSIST)).toMatch(/too broad/)
+    expect(await error('rule_propose', { id: short(me), rule: 'Bash(*)', level: 'repo' }, ASSIST)).toMatch(/too broad/)
+    await json('rule_propose', { id: short(me), rule: 'Bash(npm test)', level: 'space' }, ASSIST)
+    expect(requests[0]?.action).toMatchObject({ kind: 'rule', level: { kind: 'space', spaceId: 's1' }, levelName: 'space self' })
+    const grok = makeAgent()
+    ;(grok.info.record as { provider?: string }).provider = 'grok'
+    port.list.push(grok)
+    expect(await error('rule_propose', { id: short(grok), rule: 'Bash(npm test)', level: 'repo' }, ASSIST)).toMatch(/only for Claude/)
   })
 })

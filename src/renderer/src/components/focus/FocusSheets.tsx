@@ -27,6 +27,7 @@ import { CheckSmall, Chevron } from '../ui/UiIcons'
 import { openTerminal, resumeSubject, sleepSubject } from './focusActions'
 import type { FocusModel } from './useFocusModel'
 import { RepoDocsSection } from './FocusDocs'
+import { AssistSheet } from './FocusAssist'
 import { Button } from '../ui/Button'
 import { Sheet, SheetActions, SheetMessage, SheetNote, SheetRow, SheetSection } from '../ui/Sheet'
 
@@ -34,6 +35,7 @@ import { Sheet, SheetActions, SheetMessage, SheetNote, SheetRow, SheetSection } 
 export function FocusSheet({ model }: { model: FocusModel }): React.JSX.Element | null {
   const sheet = useFocusStore((s) => s.sheet)
   if (!sheet) return null
+  if (sheet.kind === 'assist') return <AssistSheet />
   if (sheet.kind === 'agent') {
     const subject = model.subjects.get(sheet.key)
     return subject ? <AgentSheet key={sheet.key} subject={subject} model={model} /> : null

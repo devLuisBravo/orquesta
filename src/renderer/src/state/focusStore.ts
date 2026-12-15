@@ -21,10 +21,10 @@ export interface FocusLogEntry {
   at: number
 }
 
-/** A quién va la caja: el agente de la ficha, Assist (aún no disponible) o un agente nuevo en un repo. */
+/** A quién va la caja: el agente de la ficha, Assist o un agente nuevo en un repo. */
 export type FocusTarget = { kind: 'card' } | { kind: 'assist' } | { kind: 'new'; project: ProjectRef }
 
-export type FocusSheet = { kind: 'agent'; key: string } | { kind: 'repo'; project: ProjectRef } | null
+export type FocusSheet = { kind: 'agent'; key: string } | { kind: 'repo'; project: ProjectRef } | { kind: 'assist' } | null
 
 interface Confirm {
   text: string

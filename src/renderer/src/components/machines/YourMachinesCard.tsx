@@ -1,3 +1,4 @@
+import { withoutAssist } from '@renderer/lib/assist'
 import { useEffect, useRef, useState } from 'react'
 import type { MachineInfo } from '@shared/types'
 import { errorMessage, getApi } from '@renderer/lib/api'
@@ -266,7 +267,8 @@ export function YourMachinesCard({
 }): React.JSX.Element {
   const machines = useStore((s) => s.machines)
   const spaces = useStore((s) => s.spaces)
-  const agents = useStore((s) => s.agents)
+  const allAgents = useStore((s) => s.agents)
+  const agents = withoutAssist(allAgents)
   const now = useNow()
   const ordered = orderMachines(machines)
 

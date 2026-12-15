@@ -93,7 +93,10 @@ export const EVENT_SCOPES: Record<HostEventChannel, HostScope> = {
   // Copia en GitHub de los repos (rutas, ramas y archivos excluidos): como la config de los repos.
   [HOST_EVENT.backupChanged]: 'full',
   // Cambios en los docs (rutas de las notas): como la config de los repos.
-  [HOST_EVENT.docsChanged]: 'full'
+  [HOST_EVENT.docsChanged]: 'full',
+  // Assist: lo que propone y hace con los agentes de todas las máquinas, y sus permisos: como la config.
+  [HOST_EVENT.assistChanged]: 'full',
+  [HOST_EVENT.assistSeen]: 'full'
 }
 
 /** Ámbito de un evento; uno desconocido, el más exigente. */

@@ -14,6 +14,7 @@ import { connectMachineSnapshots } from '@renderer/state/remoteMachines'
 import { connectHealth } from '@renderer/state/healthStore'
 import { connectAvailability } from '@renderer/state/availabilityStore'
 import { connectFocusReport } from '@renderer/state/focusConnect'
+import { connectAssist } from '@renderer/state/assistStore'
 import { useWelcomeVisible } from '@renderer/state/welcomeStore'
 import { errorMessage } from '@renderer/lib/api'
 import { machineKey } from '@renderer/lib/machines'
@@ -61,7 +62,8 @@ export default function App(): React.JSX.Element {
         connectMachineSnapshots,
         connectHealth,
         connectAvailability,
-        connectFocusReport
+        connectFocusReport,
+        connectAssist
       ]) {
         disconnects.push(connect())
       }

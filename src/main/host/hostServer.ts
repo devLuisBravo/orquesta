@@ -33,7 +33,9 @@ import type { Server, Socket } from 'node:net'
 import { HOST_EVENT, HOST_INVOKE } from '@shared/ipc'
 import type { HostEventChannel, IpcResult } from '@shared/ipc'
 import {
+  CAP_ASSIST,
   CAP_BACKUP,
+  CLIENT_CAP_RELAY,
   CAP_DOCS,
   CAP_CONFIG_LEVELS,
   CAP_INITIAL_PROMPT,
@@ -243,6 +245,22 @@ interface Connection {
   lastSeen: number
   helloTimer: NodeJS.Timeout | null
   streams: Map<string, StreamState>
+  /** Capacidades que anunció el visor en `hello` (`CLIENT_CAP_RELAY`). */
+  caps: string[]
+}
+
+/** Una petición del relé de Assist que espera la respuesta de un visor. */
+interface RelayWait {
+  conn: Connection
+  resolve(reply: { ok: boolean; value?: unknown; error?: string; unreachable?: boolean }): void
+}
+
+export const RELAY_UNREACHABLE_MESSAGE = 'No se llega a esa máquina: abre una ventana de Orquesta conectada a ella.'
+export const RELAY_TIMEOUT_MESSAGE = 'Esa máquina no respondió a tiempo.'
+
+/** El relé de Assist por los visores conectados (`HostServer.relay`). */
+export interface HostRelay {
+  relay(machineId: string, op: string, args: unknown, timeoutMs: number): Promise<unknown>
 }
 
 const STREAM_EVENTS: Partial<Record<HostEventChannel, StreamKind>> = {
@@ -340,6 +358,8 @@ export class HostServer {
   private readonly sizeOwners = new SizeOwners<Connection>()
   /** La conexión cuyo `send` se está atendiendo (null fuera de `send`). */
   private sender: Connection | null = null
+  private relaySeq = 0
+  private readonly relayWaits = new Map<number, RelayWait>()
 
   constructor(private readonly options: HostServerOptions) {
     this.timings = { ...DEFAULT_HOST_SERVER_TIMINGS, ...options.timings }
@@ -527,7 +547,8 @@ export class HostServer {
       closed: false,
       lastSeen: this.now(),
       helloTimer: null,
-      streams: new Map()
+      streams: new Map(),
+      caps: []
     }
     this.connections.add(conn)
     conn.helloTimer = setTimeout(() => this.fail(conn, 'auth', HELLO_MISSING_MESSAGE), this.timings.helloTimeoutMs)
@@ -585,11 +606,69 @@ export class HostServer {
       case 'ping':
         this.write(conn, { t: 'pong' })
         return
+      case 'relay-reply': {
+        // Solo vale la respuesta del mismo visor al que se pidió.
+        const wait = this.relayWaits.get(message.id)
+        if (!wait || wait.conn !== conn) return
+        this.relayWaits.delete(message.id)
+        wait.resolve(message)
+        return
+      }
       case 'pong':
       case 'hello':
       case 'pair':
         return
     }
+  }
+
+  // ── Relé de Assist ──────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Pide una operación del relé (`RELAY_OPS`) a los visores de ámbito `full` o más que la anuncian, primero el local.
+   * Si uno no llega a esa máquina (no la tiene marcada o conectada), prueba el siguiente. Con todo, `timeoutMs` como
+   * mucho. Lanza con un mensaje en español si ninguno puede.
+   */
+  async relay(machineId: string, op: string, args: unknown, timeoutMs: number): Promise<unknown> {
+    const deadline = this.now() + timeoutMs
+    const candidates = [...this.connections]
+      .filter((c) => !c.closed && c.scope && scopeAllows(c.scope, 'full') && c.caps.includes(CLIENT_CAP_RELAY))
+      .sort((a, b) => (a.transport === b.transport ? 0 : a.transport === 'local' ? -1 : 1))
+    let timedOut = false
+    for (const conn of candidates) {
+      const left = deadline - this.now()
+      if (left <= 0) {
+        timedOut = true
+        break
+      }
+      const id = ++this.relaySeq
+      const reply = await new Promise<{ ok: boolean; value?: unknown; error?: string; unreachable?: boolean } | null>(
+        (resolve) => {
+          const timer = setTimeout(() => {
+            this.relayWaits.delete(id)
+            resolve(null)
+          }, left)
+          this.relayWaits.set(id, {
+            conn,
+            resolve: (r) => {
+              clearTimeout(timer)
+              resolve(r)
+            }
+          })
+          if (!this.write(conn, { t: 'relay', id, machineId, op, args })) {
+            this.relayWaits.delete(id)
+            clearTimeout(timer)
+            resolve({ ok: false, unreachable: true })
+          }
+        }
+      )
+      if (reply === null) {
+        timedOut = true
+        break
+      }
+      if (reply.ok) return reply.value
+      if (!reply.unreachable) throw new Error(reply.error || 'No se pudo hacer en esa máquina.')
+    }
+    throw new Error(timedOut ? RELAY_TIMEOUT_MESSAGE : RELAY_UNREACHABLE_MESSAGE)
   }
 
   private greet(conn: Connection, raw: unknown): void {
@@ -624,6 +703,7 @@ export class HostServer {
       return
     }
     conn.greeting = true
+    conn.caps = message.caps ?? []
     void this.welcome(conn, scope, message)
   }
 
@@ -670,7 +750,17 @@ export class HostServer {
       // Ajustes por nivel y su cascada (`config:level-*`, `cascade:*` y `agent-defaults:*-level`) y ajustes por IA
       // (`AGENTS.md`, subagentes de Grok y `provider-defaults:*-level`).
       // Copia continua en GitHub (`backup:*`).
-      caps: [CAP_CONFIG_LEVELS, CAP_PROVIDER_SETTINGS, CAP_INSTALL_GROK, CAP_TURN_TIMELINE, CAP_INITIAL_PROMPT, CAP_BACKUP, CAP_DOCS]
+      // Assist (`assist:*`, `agent:deliver`).
+      caps: [
+        CAP_CONFIG_LEVELS,
+        CAP_PROVIDER_SETTINGS,
+        CAP_INSTALL_GROK,
+        CAP_TURN_TIMELINE,
+        CAP_INITIAL_PROMPT,
+        CAP_BACKUP,
+        CAP_ASSIST,
+        CAP_DOCS
+      ]
     })
     this.countViewers()
   }
@@ -864,6 +954,12 @@ export class HostServer {
   private markClosed(conn: Connection): void {
     if (conn.closed) return
     conn.closed = true
+    // Lo que se le pidió por el relé y no contestó: que pruebe otro visor.
+    for (const [id, wait] of this.relayWaits) {
+      if (wait.conn !== conn) continue
+      this.relayWaits.delete(id)
+      wait.resolve({ ok: false, unreachable: true })
+    }
     conn.streams.clear()
     this.sizeOwners.release(conn)
     this.clearHelloTimer(conn)

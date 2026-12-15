@@ -530,6 +530,10 @@ if (dashDash !== -1 && args[dashDash + 1] !== undefined) {
   const initial = args[dashDash + 1]
   if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ input: initial })}\n`)
   console.log(`eco: ${initial}`)
+  // Assist (`--strict-mcp-config`): su primer mensaje es una orden del test, como las que le llegan después. Va un poco
+  // más tarde: las funciones de abajo aún no están listas en este punto del módulo.
+  const order = /^fake:(\w+)\s*(.*)$/s.exec(initial.trim())
+  if (args.includes('--strict-mcp-config') && order) setTimeout(() => void fakeCommand(order[1], order[2]), 300)
 }
 
 const AGENT_MESSAGE_HEADER = /^\[Orquesta\] Mensaje del agente «[^»]*» \(no es del usuario\):\s*/

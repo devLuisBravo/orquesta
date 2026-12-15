@@ -43,6 +43,8 @@ export interface McpToolResult {
 export interface McpToolProvider {
   /** ¿Tiene ese agente el MCP encendido? Sin esto, `initialize` no lleva instrucciones. */
   enabled(caller: McpCaller): Promise<boolean>
+  /** Instrucciones para ese agente (Assist tiene las suyas). Omitido: `MCP_SERVER_INSTRUCTIONS`. */
+  instructions?(caller: McpCaller): string
   listTools(caller: McpCaller): Promise<McpToolDefinition[]>
   callTool(caller: McpCaller, name: string, args: unknown, signal: AbortSignal): Promise<McpToolResult>
 }
@@ -152,7 +154,7 @@ export function startMcpServer(options: McpServerOptions): Promise<McpServerHand
           protocolVersion: negotiateProtocolVersion(params.protocolVersion),
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: MCP_SERVER_NAME, version: options.version },
-          ...(enabled ? { instructions: MCP_SERVER_INSTRUCTIONS } : {})
+          ...(enabled ? { instructions: options.tools.instructions?.(caller) ?? MCP_SERVER_INSTRUCTIONS } : {})
         }
       }
       case 'ping':

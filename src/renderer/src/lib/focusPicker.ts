@@ -1,4 +1,4 @@
-// Selector «Para» de Foco (Ctrl+K): Assist arriba (aún no disponible) y, debajo, máquina › space › repo › agente, con
+// Selector «Para» de Foco (Ctrl+K): Assist arriba y, debajo, máquina › space › repo › agente, con
 // «Nuevo agente en <repo>…» al final de cada repo. Lógica pura: filas según lo buscado.
 import type { MachineIconId } from '@shared/types'
 import { normalizePath } from './paths'

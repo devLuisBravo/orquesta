@@ -22,7 +22,8 @@ const ClientMessageSchema = z.discriminatedUnion('t', [
     protocol: ProtocolVersionSchema,
     minProtocol: ProtocolVersionSchema,
     client: z.object({ kind: ClientKindSchema, version: z.string().max(100) }),
-    token: z.string().max(512)
+    token: z.string().max(512),
+    caps: z.array(z.string().max(64)).max(32).optional()
   }),
   z.object({
     t: z.literal('pair'),
@@ -41,7 +42,16 @@ const ClientMessageSchema = z.discriminatedUnion('t', [
   }),
   z.object({ t: z.literal('unsub'), streams: z.array(StreamRefSchema).max(MAX_STREAMS_PER_MESSAGE) }),
   z.object({ t: z.literal('ping') }),
-  z.object({ t: z.literal('pong') })
+  z.object({ t: z.literal('pong') }),
+  // Respuesta del relé de Assist: el valor lo valida quien hizo la petición (`relay.ts`).
+  z.object({
+    t: z.literal('relay-reply'),
+    id: SeqSchema,
+    ok: z.boolean(),
+    value: z.unknown().optional(),
+    error: z.string().max(2000).optional(),
+    unreachable: z.boolean().optional()
+  })
 ])
 
 /** El mensaje validado, o null si no es ninguno de los conocidos o no tiene la forma esperada. */

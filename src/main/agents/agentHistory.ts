@@ -6,7 +6,7 @@ import type { ProviderId } from '@shared/providers'
 import type { AgentExpiry, AgentInfo, AgentRecord, WorktreeStatus } from '@shared/types'
 import type { Env } from '../env/shellEnv'
 import type { AppStore } from '../store/appStore'
-import type { AgentCascadeLaunch, AgentManager, AgentSessionHooks } from './agentManager'
+import type { AgentCascadeLaunch, AgentManager, AgentResumePlan, AgentSessionHooks } from './agentManager'
 import { getWorktreeStatus, NO_WORKTREE_STATUS, removeWorktree } from './worktreeStatus'
 import { samePath } from '../spaces/scanRepos'
 
@@ -39,6 +39,15 @@ export interface AgentHistoryDeps {
     accountId: string | null,
     session: AgentSessionHooks | null
   ): Promise<{ instructions: string | null; mcp?: boolean }>
+  /**
+   * Assist (`record.kind === 'assist'`): sus archivos de ahora (sin cascada de repo), si lleva el MCP y el mensaje que
+   * se pega al estar lista. Omitido: un registro de Assist no se reanuda.
+   */
+  prepareAssistResume?(
+    record: AgentRecord,
+    accountId: string | null,
+    session: AgentSessionHooks | null
+  ): Promise<Pick<AgentResumePlan, 'cascade' | 'instructions' | 'mcp' | 'initialPrompt'>>
   pathExists(path: string): Promise<boolean>
   /**
    * Dónde puede estar el worktree de un agente cuya CLI los crea fuera del repo (Grok: `<GROK_HOME>/worktrees` de su
@@ -116,6 +125,11 @@ export class AgentHistory {
       if (!(await this.deps.pathExists(record.projectPath))) throw new Error('La carpeta del proyecto ya no existe.')
       const worktreeExists = record.worktree ? await this.deps.pathExists(record.worktree.path) : false
       const [account, session] = await Promise.all([this.agentAccount(record), this.deps.getSessionHooks()])
+      if (record.kind === 'assist') {
+        if (!this.deps.prepareAssistResume) throw new Error('Assist no está disponible en este equipo.')
+        const plan = await this.deps.prepareAssistResume(record, account.accountId, session)
+        return this.deps.manager.resume(record, { cliPath, ...account, worktreeExists: false, cols, rows, session, ...plan })
+      }
       if (!PROVIDER_INFO[provider].capabilities.launchDefaults) {
         // Sin cascada (es de Claude): las instrucciones como texto y lo que necesita su cuenta.
         const extra = this.deps.prepareProviderResume

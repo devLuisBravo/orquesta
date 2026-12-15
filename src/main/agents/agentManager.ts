@@ -186,7 +186,7 @@ export interface AgentManagerDeps {
    * Tokens del MCP de Orquesta: el entorno del PTY (puerto y token propio) de un agente que lo lleva, o null si el
    * servidor no está; `revoke` al salir su proceso. Omitido = ningún agente lo lleva.
    */
-  mcpAccess?: { issue(agentId: string): Env | null; revoke(agentId: string): void } | null
+  mcpAccess?: { issue(agentId: string, options?: { global?: boolean }): Env | null; revoke(agentId: string): void } | null
   now?: () => Date
   options?: Partial<AgentManagerOptions>
 }
@@ -282,6 +282,8 @@ export interface AgentResumePlan {
   instructions?: string | null
   /** Como `AgentLaunchPlan.mcp`. */
   mcp?: boolean
+  /** Mensaje que se pega cuando la CLI esté lista (Assist: el del usuario que la despertó). */
+  initialPrompt?: string | null
 }
 
 /** Lo que necesita el PTY para informar a Orquesta: `--settings` y el entorno. */
@@ -544,7 +546,8 @@ export class AgentManager {
     const entry = this.newEntry(record, id)
     entry.runDir = extras.runDir
     this.agents.set(id, entry)
-    const mcpEnv = this.issueMcp(id, plan.mcp ?? plan.cascade?.mcp ?? false)
+    const assist = plan.kind === 'assist'
+    const mcpEnv = this.issueMcp(id, plan.mcp ?? plan.cascade?.mcp ?? false, assist)
 
     const launchBase = adapter.buildLaunch({
       sessionId: id,
@@ -562,7 +565,8 @@ export class AgentManager {
       extraEnv: mcpEnv ? { ...(extras.env ?? {}), ...mcpEnv } : extras.env,
       session: plan.session ?? null,
       agentId: id,
-      mcp: mcpEnv !== null
+      mcp: mcpEnv !== null,
+      ...(assist ? { assist } : {})
     })
     // La primera tarea nunca se teclea: va como prompt inicial o, con un `.cmd`, se pega cuando la CLI esté lista.
     const prompt = cleanInitialPrompt(plan.initialPrompt)
@@ -673,7 +677,8 @@ export class AgentManager {
       plan.session ?? null
     )
     entry.runDir = extras.runDir
-    const mcpEnv = this.issueMcp(record.id, plan.mcp ?? plan.cascade?.mcp ?? false)
+    const assist = record.kind === 'assist'
+    const mcpEnv = this.issueMcp(record.id, plan.mcp ?? plan.cascade?.mcp ?? false, assist)
     const launch = adapter.buildResume({
       sessionId,
       worktreeSlug: worktree?.slug ?? null,
@@ -686,14 +691,20 @@ export class AgentManager {
       extraEnv: mcpEnv ? { ...(extras.env ?? {}), ...mcpEnv } : extras.env,
       session: plan.session ?? null,
       agentId: record.id,
-      mcp: mcpEnv !== null
+      mcp: mcpEnv !== null,
+      ...(assist ? { assist } : {})
     })
     entry.missingTail = ''
     entry.resumedSessionId = sessionId
     entry.resumeDeadline = Date.now() + this.opts.resumeCheckMs
     entry.missingTimer = setTimeout(() => this.stopMissingCheck(entry), this.opts.resumeCheckMs)
     const spec = { cliPath: plan.cliPath, env: plan.env, launch, cols: plan.cols, rows: plan.rows }
-    return this.start(entry, spec, worktree)
+    // Un mensaje al reanudar (Assist): como la primera tarea con un `.cmd`, se pega cuando la CLI esté lista.
+    const prompt = cleanInitialPrompt(plan.initialPrompt)
+    if (prompt !== null) entry.pendingPaste = { text: prompt, quiet: null, deadline: null }
+    const info = this.start(entry, spec, worktree)
+    if (entry.pendingPaste) this.armPaste(entry)
+    return info
   }
 
   /**
@@ -1205,9 +1216,10 @@ export class AgentManager {
   // ── Agentes que se coordinan (MCP de Orquesta) ──
 
   /** Token propio del MCP si el agente lo lleva; su entorno (puerto y token) o null. */
-  private issueMcp(id: string, on: boolean): Env | null {
+  private issueMcp(id: string, on: boolean, global = false): Env | null {
     if (!on || !this.deps.mcpAccess) return null
-    return this.deps.mcpAccess.issue(id)
+    // El de Assist es de ámbito global: lo dice su token, nunca un parámetro de la llamada.
+    return this.deps.mcpAccess.issue(id, global ? { global: true } : {})
   }
 
   /** Al salir o quitarse: fuera su token, sus mensajes por entregar y sus peticiones de crear (caducan). */

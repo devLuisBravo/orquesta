@@ -109,6 +109,13 @@ import {
 
 import { TurnTimelineRequestSchema, TurnWatchIdsSchema } from './turnSchemas'
 import {
+  AssistConfigPatchSchema,
+  AssistDecisionSchema,
+  AssistGrantInputSchema,
+  AssistProposalEditSchema,
+  AssistSendTextSchema
+} from './assistSchemas'
+import {
   DocContentSchema,
   DocDirRelSchema,
   DocHashSchema,
@@ -168,7 +175,10 @@ export const ModelSchema = z
 export const EffortSchema = z.enum(EFFORT_LEVELS)
 export const PermissionModeSchema = z.enum(PERMISSION_MODES)
 export const AgentStatusSchema = z.enum(AGENT_STATUSES)
+/** Lo que se puede lanzar con `agent:launch` (Assist no: va por `assist:*`). */
 export const AgentKindSchema = z.enum(['orchestrator', 'claude'])
+/** El de un registro guardado: también Assist. */
+export const StoredAgentKindSchema = z.enum(['orchestrator', 'claude', 'assist'])
 /** Proveedor de un agente. Siempre opcional donde se usa: sin valor, es Claude (`agentProvider`). */
 export const ProviderIdSchema = z.enum(PROVIDERS)
 /** Esfuerzo y modo de permisos de cualquier proveedor (cada proveedor admite los suyos: ver `LaunchRequestSchema`). */
@@ -280,7 +290,7 @@ export const AgentRecordSchema: z.ZodType<AgentRecord> = z.object({
   titleSource: z.enum(['auto', 'user']).optional(),
   autoTitleCount: z.int().min(0).max(AUTO_TITLE_MAX_UPDATES).optional(),
   projectPath: PathSchema,
-  kind: AgentKindSchema,
+  kind: StoredAgentKindSchema,
   agentName: z.string().nullable(),
   worktree: AgentWorktreeSchema.nullable(),
   branch: z.string().nullable(),
@@ -364,7 +374,8 @@ const clientPrefsShape = {
   volume: z.number().min(0).max(1),
   theme: z.enum(APP_THEMES),
   checkUpdates: z.boolean(),
-  docsFont: DocsFontSchema.optional()
+  docsFont: DocsFontSchema.optional(),
+  assistMachines: z.array(z.string().regex(DEVICE_ID_PATTERN)).max(100).optional()
 }
 
 const hostSettingsShape = {
@@ -910,7 +921,21 @@ export const hostInvokeArgSchemas: ArgSchemas<HostInvokeChannel> = {
   [HOST_INVOKE.docsReadAsset]: z.tuple([DocsLevelSchema, DocRelSchema]),
   [HOST_INVOKE.docsWatch]: z.tuple([z.array(DocsLevelSchema).max(50)]),
   [HOST_INVOKE.docsSetLevel]: z.tuple([ConfigLevelSchema, DocsLevelSettingsPatchSchema]),
-  [HOST_INVOKE.docsSetMachineDir]: z.tuple([FolderHandleSchema])
+  [HOST_INVOKE.docsSetMachineDir]: z.tuple([FolderHandleSchema]),
+  // Assist: nada de rutas; los ids se resuelven en el anfitrión.
+  [HOST_INVOKE.assistGet]: z.tuple([]),
+  [HOST_INVOKE.assistConfigure]: z.tuple([AssistConfigPatchSchema]),
+  [HOST_INVOKE.assistSend]: z.tuple([AssistSendTextSchema]),
+  [HOST_INVOKE.assistNewConversation]: z.tuple([]),
+  [HOST_INVOKE.assistPause]: z.tuple([z.boolean()]),
+  [HOST_INVOKE.assistGrantAdd]: z.tuple([AssistGrantInputSchema]),
+  [HOST_INVOKE.assistGrantRevoke]: z.tuple([IdSchema]),
+  [HOST_INVOKE.assistRespond]: z.union([
+    z.tuple([IdSchema, AssistDecisionSchema]),
+    z.tuple([IdSchema, AssistDecisionSchema, AssistProposalEditSchema])
+  ]),
+  [HOST_INVOKE.assistUndo]: z.tuple([IdSchema]),
+  [HOST_INVOKE.agentDeliver]: z.tuple([IdSchema, AssistSendTextSchema])
 }
 
 /** Canales de ámbito `local` (visor de esta máquina): las rutas salen de su diálogo nativo (ya absolutas). */

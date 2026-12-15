@@ -3,6 +3,7 @@
 // `AgentManager`, la cascada y los spaces. Ninguna ruta llega de un agente: los repos van por nombre y los agentes por id.
 
 import type { AgentLinksPolicy } from '@shared/agentLinks'
+import type { AssistAction, AssistActionPlace, AssistLevel } from '@shared/assist'
 import type { ProviderId } from '@shared/providers'
 import type { AgentInfo } from '@shared/types'
 
@@ -89,8 +90,31 @@ export interface AgentPort {
   note(agentId: string, text: string): void
   log(entry: LinkLogEntry): void
   /**
-   * Agentes de otras máquinas, solo para leer (`linksSee: 'all'`), por el relé del visor (pieza 2). Omitido: no hay relé
-   * y esas máquinas salen en `unreachable`.
+   * Agentes de otras máquinas (`linksSee: 'all'` y Assist), por el relé del visor (pieza 2): las que el visor tiene
+   * marcadas y conectadas, y los nombres de las marcadas a las que no llega. null u omitido: no hay ningún visor que
+   * haga de relé (salen como `unreachable`).
    */
-  otherMachines?(): Promise<{ agents: LinkAgent[]; machine: string }[] | null>
+  otherMachines?(): Promise<OtherMachines | null>
+}
+
+/** Lo que devuelve el relé de `list`. */
+export interface OtherMachines {
+  machines: { machineId: string; machine: string; agents: LinkAgent[] }[]
+  unreachable: string[]
+}
+
+/** Lo que pasó con una acción de Assist. */
+export type AssistRequestOutcome =
+  /** Quedó como propuesta en Foco (nivel 1, o nivel 2 sin permiso que la cubra). */
+  | { status: 'proposed'; n: number }
+  /** Se hizo ya, por un permiso de nivel 2. */
+  | { status: 'done'; result: string | null }
+  | { status: 'paused' }
+  | { status: 'failed'; error: string }
+
+/** Lo que las herramientas necesitan de Assist (`assist/assistActions.ts`). Solo para el token de Assist. */
+export interface AssistToolsPort {
+  level(): AssistLevel
+  /** Convierte la acción en propuesta o, si un permiso de nivel 2 la cubre, la hace. Nunca lanza. */
+  request(action: AssistAction, place: AssistActionPlace, options: { targetNeedsYou: boolean }): Promise<AssistRequestOutcome>
 }

@@ -3,6 +3,7 @@
  * llevan su `machineId` y se identifican con claves compuestas (`machineKey`), porque dos máquinas pueden tener los
  * mismos ids o las mismas rutas. Funciones puras.
  */
+import { notAssistItem } from './assist'
 import type {
   AgentInfo,
   AgentRecord,
@@ -133,7 +134,8 @@ export function forAttention<T extends { machineId: string }>(
   localMachineId: string
 ): T[] {
   const ids = attentionMachines(machines, localMachineId)
-  return items.filter((item) => ids.has(item.machineId))
+  // El agente de Assist nunca cuenta como uno más (cola, contadores, insignia): tiene su sitio propio en Foco.
+  return items.filter((item) => ids.has(item.machineId) && notAssistItem(item))
 }
 
 export interface MachineGroup<T> {

@@ -11,6 +11,7 @@ import { HOST_INVOKE, HOST_LOCAL_INVOKE, HOST_SEND } from '@shared/ipc'
 import { agentProvider, missingCliMessage, PROVIDER_INFO } from '@shared/providers'
 import { slugify, uniqueSlug } from '@shared/slug'
 import type { AgentCreatedBy } from '@shared/agentLinks'
+import type { AssistConfigPatch, AssistGrantInput, AssistProposalEdit, AssistState } from '@shared/assist'
 import type {
   AgentInfo,
   ClaudeAuthStatus,
@@ -136,6 +137,11 @@ export interface HostHandlerDeps {
   setMachineIcon?(icon: MachineIconId | null): Promise<MachineIconChoice>
   /** Docs por nivel (`main/docs/`). Omitido: los canales `docs:*` fallan (anfitrión sin docs en los tests). */
   docs?: DocsHost
+  /**
+   * Assist en esta máquina (`main/assist/`). Se pide al usarlo (se arma después de los canales: lanza agentes con
+   * ellos). Sin él, `assist:*` y `agent:deliver` responden con `ASSIST_UNAVAILABLE_MESSAGE`.
+   */
+  assist?(): HostAssistApi | null
   /** Explorador de carpetas con handles opacos (`fsBrowse.ts`), para elegir una carpeta desde otra máquina. */
   folders: Pick<FolderBrowser, 'browse' | 'resolve'>
   /** GitHub con el `gh` de esta máquina: estado, tareas de instalar e iniciar sesión (`githubService.ts`). */
@@ -151,6 +157,22 @@ export interface HostHandlerDeps {
 }
 
 export const BACKUP_UNAVAILABLE_MESSAGE = 'La copia en GitHub no está disponible en este equipo.'
+export const ASSIST_UNAVAILABLE_MESSAGE = 'Assist no está disponible en este equipo.'
+
+/** Lo de Assist que usan los canales (`assist/assistService.ts`). */
+export interface HostAssistApi {
+  state(): AssistState
+  configure(patch: AssistConfigPatch): Promise<AssistState>
+  send(text: string): Promise<AssistState>
+  newConversation(): Promise<AssistState>
+  pause(paused: boolean): AssistState
+  addGrant(grant: AssistGrantInput): AssistState
+  revokeGrant(grantId: string): AssistState
+  respond(proposalId: string, decision: 'do' | 'no', edit?: AssistProposalEdit): Promise<AssistState>
+  undo(activityId: string): Promise<AssistState>
+  /** Mensaje de Assist (de otra máquina, por el relé) a un agente vivo de esta. */
+  deliver(agentId: string, text: string): { sent: true } | { queued: number }
+}
 
 export const HOST_STOP_UNAVAILABLE_MESSAGE = 'Este equipo no se puede parar desde aquí.'
 export const AUTOSTART_UNAVAILABLE_MESSAGE = 'El arranque con el sistema no está disponible en este anfitrión.'
@@ -196,8 +218,15 @@ export interface LaunchOrigin {
   createdBy?: AgentCreatedBy
 }
 
-/** ¿Algún nivel de esta máquina enciende «Agentes que se coordinan»? (equipo, spaces o repos). */
-export function anyLinksEnabled(store: Pick<AppStore, 'getHostSettings' | 'anyAgentDefaultsPatch'>): boolean {
+/**
+ * ¿Lleva alguna cuenta de Grok de esta máquina el MCP de Orquesta? Si algún nivel enciende «Agentes que se coordinan»
+ * (equipo, spaces o repos) o Assist vive aquí con Grok.
+ */
+export function anyLinksEnabled(
+  store: Pick<AppStore, 'getHostSettings' | 'anyAgentDefaultsPatch'> & Partial<Pick<AppStore, 'getAssist'>>
+): boolean {
+  const assist = store.getAssist?.()
+  if (assist?.enabled && assist.provider === 'grok') return true
   return store.getHostSettings().agentDefaults.linksEnabled || store.anyAgentDefaultsPatch((p) => p.linksEnabled === true)
 }
 
@@ -222,6 +251,11 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlersWithLaunc
   const docs = (): DocsHost => {
     if (!deps.docs) throw new Error('Los docs no están disponibles en esta máquina.')
     return deps.docs
+  }
+  const assist = (): HostAssistApi => {
+    const api = deps.assist?.() ?? null
+    if (!api) throw new Error(ASSIST_UNAVAILABLE_MESSAGE)
+    return api
   }
   const autostart = (): HostAutostartApi => {
     const flag = deps.autostart?.() ?? null
@@ -619,6 +653,17 @@ export function createHostHandlers(deps: HostHandlerDeps): HostHandlersWithLaunc
     [HOST_INVOKE.docsSetLevel]: (level, patch) => docs().setLevel(level, patch),
     // La carpeta del equipo desde otra máquina: un handle de `fsBrowse`, nunca una ruta.
     [HOST_INVOKE.docsSetMachineDir]: async (handle) => docs().setMachineDir(await deps.folders.resolve(handle)),
+
+    [HOST_INVOKE.assistGet]: () => assist().state(),
+    [HOST_INVOKE.assistConfigure]: (patch) => assist().configure(patch),
+    [HOST_INVOKE.assistSend]: (text) => assist().send(text),
+    [HOST_INVOKE.assistNewConversation]: () => assist().newConversation(),
+    [HOST_INVOKE.assistPause]: (paused) => assist().pause(paused),
+    [HOST_INVOKE.assistGrantAdd]: (grant) => assist().addGrant(grant),
+    [HOST_INVOKE.assistGrantRevoke]: (grantId) => assist().revokeGrant(grantId),
+    [HOST_INVOKE.assistRespond]: (proposalId, decision, edit) => assist().respond(proposalId, decision, edit),
+    [HOST_INVOKE.assistUndo]: (activityId) => assist().undo(activityId),
+    [HOST_INVOKE.agentDeliver]: (agentId, text) => assist().deliver(agentId, text),
 
     // Ámbito `local`: solo el visor de esta máquina (la carpeta de su diálogo nativo y «Parar este equipo»).
     [HOST_LOCAL_INVOKE.spacesAddPath]: (path) => addSpacePath(requireAbsolute(path)),

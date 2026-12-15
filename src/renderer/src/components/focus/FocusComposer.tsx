@@ -30,6 +30,7 @@ import { Select } from '../ui/Select'
 import { AssistIcon, MicSmall, PlusSmall } from './FocusIcons'
 import { Chevron } from '../ui/UiIcons'
 import { RecipientPicker, recipientName } from './RecipientPicker'
+import { assistAgentKey, assistCall, useAssistHome, useAssistStore } from '@renderer/state/assistStore'
 import { advance, noteOk, openTerminal, resumeSubject, sendWhenReady, sleepSubject, stayInFocus } from './focusActions'
 import type { FocusModel } from './useFocusModel'
 import { Button, IconButton } from '../ui/Button'
@@ -69,8 +70,13 @@ export function FocusComposer({ model }: { model: FocusModel }): React.JSX.Eleme
   return <CardComposer model={model} />
 }
 
-function composerTarget(model: FocusModel, kind: 'card' | 'assist', seenSince: string | undefined): ComposerTarget {
-  if (kind === 'assist') return { kind: 'assist' }
+function composerTarget(
+  model: FocusModel,
+  kind: 'card' | 'assist',
+  seenSince: string | undefined,
+  assistReady: boolean
+): ComposerTarget {
+  if (kind === 'assist') return { kind: 'assist', ready: assistReady }
   const current = model.current
   if (!current) return { kind: 'none' }
   return {
@@ -82,22 +88,48 @@ function composerTarget(model: FocusModel, kind: 'card' | 'assist', seenSince: s
   }
 }
 
-/** Escribir al agente de la ficha (o, con Assist, nada aún). */
+/** Escribir al agente de la ficha o a Assist (a su máquina casa). */
 function CardComposer({ model }: { model: FocusModel }): React.JSX.Element {
   const targetKind = useFocusStore((s) => (s.target.kind === 'assist' ? 'assist' : 'card'))
   const draft = useFocusStore((s) => s.draft)
   const setPickerOpen = useFocusStore((s) => s.setPickerOpen)
   const pickerOpen = useFocusStore((s) => s.pickerOpen)
   const current = model.current
+  const home = useAssistHome()
+  const assistKey = assistAgentKey(home)
+  const assistAgent = useStore((s) => (assistKey ? (s.agents.find((a) => agentKey(a) === assistKey) ?? null) : null))
+  const homeName = useStore((s) => {
+    const m = home ? s.machines.find((x) => x.machineId === home.machineId) : undefined
+    return m ? (m.isLocal ? 'Este equipo' : m.name) : null
+  })
+  const toAssist = targetKind === 'assist'
+  // El dictado va a la terminal del destinatario: la del agente de la ficha o la de Assist.
+  const voiceAgent = toAssist ? assistAgent : current
+  const voiceKey = toAssist ? assistKey : (current?.key ?? null)
   const seenSince = useStore((s) => (current ? s.seenDone[current.key] : undefined))
-  const recording = useStore((s) => current !== null && s.recordingAgentId === current.key)
-  const voice = current?.runtime?.status === 'running' && agentFeatures(agentProviderOf(current.record)).voice
-  const target = composerTarget(model, targetKind, seenSince)
+  const recording = useStore((s) => voiceKey !== null && s.recordingAgentId === voiceKey)
+  const voice = voiceAgent?.runtime?.status === 'running' && agentFeatures(agentProviderOf(voiceAgent.record)).voice
+  const target = composerTarget(model, targetKind, seenSince, home !== null)
   const [sending, setSending] = useState(false)
   const [warn, setWarn] = useState<string | null>(null)
   const address = current ? model.addressOf({ machineId: current.machineId, path: current.record.projectPath }) : null
 
+  const sendToAssist = async (): Promise<void> => {
+    if (!home || !canSend(target, draft) || sending) return
+    const text = draft.trim()
+    setSending(true)
+    setWarn(null)
+    const state = await assistCall(home.machineId, (api) => api.send(text))
+    setSending(false)
+    if (!state) {
+      setWarn(`No se pudo enviar a Assist: ${useAssistStore.getState().error ?? 'error desconocido'}`)
+      return
+    }
+    useFocusStore.getState().setDraft('')
+  }
+
   const send = async (): Promise<void> => {
+    if (toAssist) return sendToAssist()
     if (!current || target.kind !== 'agent' || !canSend(target, draft) || sending) return
     const text = draft.trim()
     const where = address?.text ?? ''
@@ -148,7 +180,11 @@ function CardComposer({ model }: { model: FocusModel }): React.JSX.Element {
       )}
       <span className="fx-para-addr">
         {targetKind === 'assist' ? (
-          'todas tus máquinas y agentes'
+          homeName ? (
+            `todas tus máquinas · vive en ${homeName}`
+          ) : (
+            'todas tus máquinas y agentes'
+          )
         ) : address ? (
           <Where address={address} branch={current?.record.branch ?? null} />
         ) : null}
@@ -166,12 +202,11 @@ function CardComposer({ model }: { model: FocusModel }): React.JSX.Element {
       disabled={target.kind === 'agent' && (target.ask === 'terminal' || target.ask === 'expired')}
       onSend={() => void send()}
       warn={warn}
-      assistNote={targetKind === 'assist'}
       mic={
-        voice && current ? (
+        voice && voiceAgent && voiceKey ? (
           <span className="fx-mic">
             {recording && <span className="fx-listening">Escuchando…</span>}
-            <VoiceButton agentId={current.key} agentTitle={current.record.title} sizeClass="size-8" />
+            <VoiceButton agentId={voiceKey} agentTitle={voiceAgent.record.title} sizeClass="size-8" />
           </span>
         ) : (
           <IconButton disabled label="Dictar (no disponible)">
@@ -403,7 +438,6 @@ function ComposerShell({
   onSend,
   warn,
   mic,
-  assistNote = false,
   showNewButton = true,
   onEscapeEmpty
 }: {
@@ -416,7 +450,6 @@ function ComposerShell({
   onSend: () => void
   warn: string | null
   mic: React.ReactNode
-  assistNote?: boolean
   showNewButton?: boolean
   onEscapeEmpty?: () => void
 }): React.JSX.Element {
@@ -489,18 +522,6 @@ function ComposerShell({
                 </div>
               ))}
             </div>
-          </div>
-        )}
-        {assistNote && (
-          <div className="fx-assist-note">
-            <span style={{ color: 'var(--color-accent)' }}>
-              <AssistIcon />
-            </span>
-            <span>
-              <b>Assist</b> todavía no está disponible. Hará lo mismo que esta pantalla en tus palabras: «lanza un agente en
-              web que arregle el login», «¿qué terminó en agro?», «duerme los agentes de tienda». Responderá aquí y sus
-              propuestas entrarán en el hilo como un bloque más.
-            </span>
           </div>
         )}
         <div className={`fx-composer ${surfaceClass('glass-thin')}`}>
