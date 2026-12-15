@@ -126,8 +126,8 @@ export function ProviderDefaultsSection({
         : [saved ? 'Guardado' : 'Sin cambios', 'text-dim']
 
   const footer = (
-    <div className="flex items-center gap-2 border-t border-hairline bg-page px-8 py-3">
-      <span className={`min-w-0 flex-1 truncate text-[12px] ${hintTone}`} aria-live="polite">
+    <div className="flex flex-wrap items-center justify-end gap-2 border-t border-hairline bg-page px-8 py-3">
+      <span className={`min-w-32 flex-1 truncate text-[12px] ${hintTone}`} aria-live="polite">
         {hint}
       </span>
       <button
