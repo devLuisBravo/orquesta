@@ -76,8 +76,9 @@ export function Block({
   )
   return (
     <section className={`${cardClass} ${className}`}>
-      <div className={`flex min-h-12 items-center gap-2 px-5 ${children ? 'pt-4 pb-1' : 'py-3'}`}>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      {/* En un centro estrecho, las acciones bajan a otra línea en vez de pisar el título (y su interruptor). */}
+      <div className={`flex min-h-12 flex-wrap items-center gap-x-2 gap-y-1 px-5 ${children ? 'pt-4 pb-1' : 'py-3'}`}>
+        <div className="flex min-w-[min(100%,12rem)] flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-2">
             {heading}
             {tip && <HelpTip label={`Más información: ${title}`}>{tip}</HelpTip>}
