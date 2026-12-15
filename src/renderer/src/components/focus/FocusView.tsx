@@ -16,6 +16,7 @@ import './focus.css'
  */
 export function FocusView(): React.JSX.Element {
   const model = useFocusModel()
+  const pickerOpen = useFocusStore((s) => s.pickerOpen)
   const currentKey = useFocusStore((s) => s.currentKey)
   const { queue, pending, current } = model
 
@@ -85,6 +86,7 @@ export function FocusView(): React.JSX.Element {
             <FocusThread model={model} />
           </div>
         </div>
+        {pickerOpen && <div className="fx-scrim" aria-hidden="true" />}
         <FocusComposer model={model} />
       </div>
       <FocusSheet model={model} />

@@ -1871,3 +1871,15 @@
     margin-left: 128px;
   }
 }
+
+/* Velo con el selector «Para» abierto: lo de detrás se oscurece y se difumina; la caja y el selector quedan encima. */
+.fx-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: var(--scrim);
+  backdrop-filter: blur(8px) saturate(0.9);
+}
+.fx-page:has(.fx-scrim) .fx-composer-wrap {
+  background: transparent;
+}

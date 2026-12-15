@@ -136,6 +136,8 @@
   --sheen: rgb(255 255 255 / 0.03);
   --edge: rgb(255 255 255 / 0.05);
   --shade: rgb(0 0 0 / 0.6);
+  /* Velo bajo el selector «Para» de Foco: oscurece y, con `backdrop-filter`, difumina lo de detrás. */
+  --scrim: rgb(0 0 0 / 0.42);
   /* Tinte del color del agente en el fondo de su tarjeta o cabecera (`.agent-tint`): en reposo, con el ratón encima y
      activa. Menos en el tema claro. */
   --agent-tint: 9%;
@@ -222,6 +224,7 @@
   --sheen: rgb(255 255 255 / 0.035);
   --edge: rgb(255 255 255 / 0.06);
   --shade: rgb(0 0 0 / 0.45);
+  --scrim: rgb(0 0 0 / 0.34);
   --agent-tint: 10%;
   --agent-tint-hover: 12%;
   --agent-tint-active: 14%;
@@ -310,6 +313,7 @@
   --sheen: rgb(255 255 255 / 0.75);
   --edge: rgb(255 255 255 / 0.9);
   --shade: rgb(31 36 48 / 0.12);
+  --scrim: rgb(31 36 48 / 0.16);
   --agent-tint: 6%;
   --agent-tint-hover: 8%;
   --agent-tint-active: 10%;
