@@ -111,11 +111,11 @@ function WindowMachines(): React.JSX.Element {
         {machines.map((m) => (
           <Switch
             key={m.machineId}
-            label={m.isLocal ? 'Este equipo' : m.name}
+            label={m.isLocal ? `${m.name} (este equipo)` : m.name}
             checked={marked?.includes(m.machineId) ?? false}
             onChange={(on) => updateClientPrefs({ assistMachines: toggleAssistMachine(marked, m.machineId, on) })}
           >
-            {m.isLocal ? 'Este equipo' : m.name}
+            {m.isLocal ? `${m.name} (este equipo)` : m.name}
           </Switch>
         ))}
       </div>

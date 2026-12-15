@@ -79,7 +79,7 @@ function GrantForm({ homeId, onClose }: { homeId: string; onClose: () => void })
     action: 'control',
     controls: ['sleep', 'resume'],
     machineId: first?.machineId ?? localId,
-    machineName: first ? (first.isLocal ? 'Este equipo' : first.name) : 'Este equipo',
+    machineName: first ? first.name : 'Este equipo',
     spaceId: null,
     spaceName: null,
     repo: '',
@@ -125,10 +125,10 @@ function GrantForm({ homeId, onClose }: { homeId: string; onClose: () => void })
             label="Máquina"
             showLabel={false}
             value={draft.machineId}
-            options={machines.map((m) => ({ value: m.machineId, label: m.isLocal ? 'Este equipo' : m.name }))}
+            options={machines.map((m) => ({ value: m.machineId, label: m.isLocal ? `${m.name} (este equipo)` : m.name }))}
             onChange={(v) => {
               const m = machines.find((x) => x.machineId === v)
-              patch({ machineId: v, machineName: m ? (m.isLocal ? 'Este equipo' : m.name) : v, spaceId: null, spaceName: null })
+              patch({ machineId: v, machineName: m ? m.name : v, spaceId: null, spaceName: null })
             }}
           />
         </Field>

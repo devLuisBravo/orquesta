@@ -99,7 +99,7 @@ export function AssistSetupForm({
             label="Máquina casa"
             showLabel={false}
             value={home}
-            options={capable.map((m) => ({ value: m.machineId, label: m.isLocal ? 'Este equipo' : m.name }))}
+            options={capable.map((m) => ({ value: m.machineId, label: m.isLocal ? `${m.name} (este equipo)` : m.name }))}
             onChange={(v) => {
               setHome(v)
               setAccountId('')

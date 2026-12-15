@@ -100,7 +100,7 @@ function CardComposer({ model }: { model: FocusModel }): React.JSX.Element {
   const assistAgent = useStore((s) => (assistKey ? (s.agents.find((a) => agentKey(a) === assistKey) ?? null) : null))
   const homeName = useStore((s) => {
     const m = home ? s.machines.find((x) => x.machineId === home.machineId) : undefined
-    return m ? (m.isLocal ? 'Este equipo' : m.name) : null
+    return m ? m.name : null
   })
   const toAssist = targetKind === 'assist'
   // El dictado va a la terminal del destinatario: la del agente de la ficha o la de Assist.
