@@ -106,7 +106,7 @@ test('Foco: inicio, lanzar, permiso y siguiente, Para con Ctrl+K, borrador bloqu
   await page.keyboard.press('Control+k')
   const search = focus.getByLabel('Buscar destinatario')
   await expect(search).toBeFocused()
-  await expect(focus.getByText('Pronto')).toBeVisible()
+  await expect(focus.getByText('Sin activar')).toBeVisible()
   await search.fill('login')
   await search.press('Enter')
   await expect(focus.locator('.fx-name')).toHaveText('login-github')
