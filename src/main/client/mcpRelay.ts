@@ -48,6 +48,21 @@ const LAST_MESSAGE_MAX = 2000
 
 class Unreachable extends Error {}
 
+/**
+ * Cerrar un agente puede tardar más que el plazo del relé (espera a que salga su proceso). Basta con que haya empezado:
+ * se espera como mucho `ms` y, si sigue, se da por hecho (su error, si llega tarde, ya no tiene a quién decírselo).
+ */
+async function startedWithin(promise: Promise<unknown>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | null = null
+  const late = promise.catch(() => undefined)
+  try {
+    await Promise.race([promise, new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))])
+  } finally {
+    if (timer) clearTimeout(timer)
+    void late
+  }
+}
+
 /** La info de un agente sin lo pesado (subagentes, resumen) y con el último mensaje recortado. */
 function trimInfo(info: AgentInfo, light: boolean): AgentInfo {
   const runtime = { ...info.runtime, subagents: [], summary: null }
@@ -171,10 +186,12 @@ export function createMcpRelay(deps: McpRelayDeps): (fromMachineId: string, raw:
       case 'control': {
         const args = RelayArgsSchemas.control.parse(raw)
         const id = args.agentId
-        if (args.action === 'sleep') await call(machineId, HOST_INVOKE.agentClose, [id])
+        const closing = Math.max(100, timeoutMs - 3000)
+        if (args.action === 'sleep') await startedWithin(call(machineId, HOST_INVOKE.agentClose, [id]), closing)
         else if (args.action === 'resume') await call(machineId, HOST_INVOKE.agentResume, [id, 120, 32])
         else if (args.action === 'close') {
           const info = deps.agents(machineId).find((a) => a.record.id === id)
+          // Archivar necesita el proceso ya cerrado: aquí sí se espera (como mucho el plazo del relé).
           if (info?.runtime.status === 'running') await call(machineId, HOST_INVOKE.agentClose, [id])
           await call(machineId, HOST_INVOKE.agentArchive, [id])
         } else if (args.action === 'seen') deps.seen(machineId, id)

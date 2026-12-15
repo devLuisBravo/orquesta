@@ -102,3 +102,26 @@ describe('relé de Assist en el visor', () => {
     expect(await t.relay('home', req('home', 'send', { agentId: A1, text: 'x' }))).toMatchObject({ ok: false })
   })
 })
+
+describe('relé: cerrar que tarda', () => {
+  it('dormir responde en cuanto el cierre está en marcha, aunque tarde más que el plazo', async () => {
+    const relay = createMcpRelay({
+      marked: () => ['lap'],
+      machines: () => [
+        { machineId: 'home', name: 'torre', online: true, isLocal: true },
+        { machineId: 'lap', name: 'portatil', online: true, isLocal: false }
+      ],
+      agents: () => [],
+      invoke: (_m, channel) =>
+        channel === HOST_INVOKE.agentClose ? new Promise(() => {}) : Promise.resolve({ ok: true, value: true }),
+      seen: () => undefined,
+      timeoutMs: 3500
+    })
+    const started = Date.now()
+    expect(await relay('home', req('lap', 'control', { agentId: A1, action: 'sleep', name: null }))).toEqual({
+      ok: true,
+      value: { ok: true }
+    })
+    expect(Date.now() - started).toBeLessThan(3000)
+  })
+})
