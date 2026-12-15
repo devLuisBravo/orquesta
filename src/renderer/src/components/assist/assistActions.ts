@@ -2,6 +2,7 @@
 // sus notas (vista Docs) y sus ajustes.
 import type { AssistProposal, AssistProposalEdit } from '@shared/assist'
 import { machineApi } from '@renderer/lib/api'
+import { agentKey as keyOf } from '@renderer/lib/machineKey'
 import { allowWithRule } from '@renderer/lib/assist'
 import { levelConfigApi, machineLevels } from '@renderer/lib/settings/levels'
 import { parseJsonObject } from '@renderer/lib/settings/text'
@@ -65,9 +66,15 @@ export async function reviewRule(homeId: string, proposal: AssistProposal): Prom
   }
 }
 
-/** Su terminal (capa pro): para aceptar la confianza de la carpeta la primera vez, o para mirar qué hace. */
-export function openAssistTerminal(agentKey: string | null): void {
+/**
+ * Su terminal (capa pro): para aceptar la confianza de la carpeta la primera vez, o para mirar qué hace. Si su
+ * conversación de hoy duerme, se reanuda antes (el anfitrión lo hace con los archivos de Assist).
+ */
+export async function openAssistTerminal(agentKey: string | null): Promise<void> {
   if (!agentKey) return
+  const running = (): boolean =>
+    useStore.getState().agents.some((a) => keyOf(a) === agentKey && a.runtime.status === 'running')
+  if (!running()) await useStore.getState().resumeAgent(agentKey)
   const store = useStore.getState()
   store.activateAgent(agentKey)
   store.setCenterMode('terminals')

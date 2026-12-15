@@ -140,7 +140,7 @@ export function AssistBlock(): React.JSX.Element | null {
             <span className="min-w-0 flex-1">
               <b>Assist necesita que abras su terminal una vez</b> para confiar en su carpeta. Acepta allí y vuelve.
             </span>
-            <Button variant="primary" size="sm" disabled={!agentKey} onClick={() => openAssistTerminal(agentKey)}>
+            <Button variant="primary" size="sm" disabled={!agentKey} onClick={() => void openAssistTerminal(agentKey)}>
               Abrir su terminal
             </Button>
           </div>
@@ -409,10 +409,10 @@ export function AssistSheet(): React.JSX.Element | null {
           </Button>
           <Button
             variant="text"
-            disabled={!running}
+            disabled={!agentKey}
             onClick={() => {
               close()
-              openAssistTerminal(agentKey)
+              void openAssistTerminal(agentKey)
             }}
           >
             Abrir su terminal
