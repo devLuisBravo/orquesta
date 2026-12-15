@@ -132,7 +132,7 @@ test('otra máquina: iniciar sesión en una cuenta de allí, su explorador sin c
   await expect(folderBrowser.getByText('«externo» es un repo.', { exact: true })).toBeVisible()
   await folderBrowser.getByRole('button', { name: 'Añadir al space', exact: true }).click()
   await expect(folderBrowser).toBeHidden()
-  const external = page.getByRole('button', { name: /externo/ })
+  const external = page.getByRole('button', { name: /^externo\b/ })
   await external.hover()
   await expect(page.getByRole('tooltip')).toContainText(join(envB.base, 'externo'))
 

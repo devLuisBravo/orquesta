@@ -257,7 +257,7 @@ test('otra máquina: emparejar con el asistente, agente allí, perder la conexi�
   await stopHost(envB.userData)
   await expect(headerB).not.toContainText('Conectada', { timeout: 15_000 })
   await expect(spacesB.getByRole('button', { name: 'space-e2e', exact: true })).toBeDisabled()
-  await expect(spacesB.getByRole('button', { name: 'space-e2e', exact: true })).toHaveClass(/text-dim/)
+  await expect(spacesB.getByRole('button', { name: 'space-e2e', exact: true })).toHaveClass(/\bis-offline\b/)
 
   // ── Vuelve: A reconecta sola. Ese agente ya no vive allí (es «de la última vez»): su terminal no se borra ─────
   await startB()
