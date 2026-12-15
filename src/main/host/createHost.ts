@@ -554,6 +554,9 @@ export function createHost(options: HostOptions): Host {
     emitTurn: (event) => emit(HOST_EVENT.agentTurn, event),
     // Cada visor suena y notifica con sus preferencias al recibir el evento. «Listo» también pide una copia del repo.
     emitAlert: (alert) => {
+      // Assist responde en Foco mientras le hablas: ni sonido ni notificación por cada respuesta (ni copia de su
+      // carpeta). Lo que te pide a ti sí avisa.
+      if (alert.kind !== 'attention' && manager.has(alert.agentId) && manager.get(alert.agentId).record.kind === 'assist') return
       emit(HOST_EVENT.agentAlert, alert)
       if (alert.kind === 'done' && manager.has(alert.agentId)) backup.onAgentDone(manager.get(alert.agentId).record.projectPath)
     },
